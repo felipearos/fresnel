@@ -143,6 +143,9 @@ const TABBED = [
   { page: "/usage", tabs: ["Tasks", "Loops", "Models", "Days"], choices: ["All projects", "This machine"] },
 ] as const;
 
+/** The rows a loop's page folds its sections into on a phone, in order (#1008). */
+const LOOP_ROWS = ["Activity", "Issues", "Repositories", "Plugins", "Notifications", "Raw log", "Cost", "Runs", "Control history", "Run"] as const;
+
 /** The views of All projects on a phone and on a desktop, by the names on their tabs. */
 const FACTORY_PHONE_VIEWS = ["Overview", "Agents", "Pipeline"] as const;
 const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline", "Lanes"] as const;
@@ -160,7 +163,7 @@ const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 2.5,
-  "/loops/ada": 3.5,
+  "/loops/ada": 1.5,
   "/notifications": 1.3,
   "/backlog": 8.5,
   "/ci": 2.5,
@@ -1431,15 +1434,45 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  it("has no fault in the loop page's Details, each row opened by a tap", async () => {
+  /** The top of `place` on the screen, and whether a tap there lands on it. */
+  const landing = (place: Locator) =>
+    place.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 2);
+      const header = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
+      return { below: box.top - header, clear: hit !== null && element.contains(hit) };
+    });
+
+  const ADA = ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`);
+
+  /** The header of one row of a loop's page: a body has folds and titles of its own. */
+  const rowHead = (page: Page, name: string): Locator =>
+    page.locator('[data-slot="fold"] > :is(h2, h3) > button').filter({ has: page.locator("span.font-medium", { hasText: new RegExp(`^${name}$`) }) });
+
+  /** Every row of a loop's page as it stands. A summary's text is without what only a screen reader hears of its tone. */
+  const loopRows = (page: Page): Promise<{ title: string; summary: string; open: boolean }[]> =>
+    page.locator('[data-slot="fold"] > :is(h2, h3) > button').evaluateAll((heads) =>
+      heads.map((head) => {
+        const [title, summary] = [...head.querySelectorAll("span.truncate")].map((text) => text.textContent!.trim());
+        return { title: title ?? "", summary: summary ?? "", open: head.getAttribute("aria-expanded") === "true" };
+      }),
+    );
+
+  /** Opens a row by a tap, unless it is open, and waits for its body. */
+  async function openRow(page: Page, name: string): Promise<void> {
+    const head = rowHead(page, name);
+    if ((await head.getAttribute("aria-expanded")) === "false") await head.tap();
+    // From the header up to its fold, and down to the fold's own body.
+    await head.locator("xpath=../..").locator('> [data-slot="collapsible-content"]').waitFor();
+  }
+
+  it("has no fault in a loop page's sections, each row opened by a tap", async () => {
     const problems: string[] = [];
     await onEachScreen(ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), async (page, width) => {
-      for (const name of ["Activity", "Raw log", "Control history", "Notifications", "Runs", "Run", "Cost"]) {
-        const row = page.locator('[data-thumb] [data-slot="collapsible-trigger"]').filter({ has: page.getByText(name, { exact: true }) });
-        // The second screen finds them open: the page remembers.
-        if ((await row.getAttribute("data-state")) === "closed") await row.tap();
-        await page.locator('[data-slot="collapsible-trigger"][data-state="open"]').filter({ has: page.getByText(name, { exact: true }) }).waitFor();
-      }
+      expect((await loopRows(page)).map(({ title }) => title)).toEqual(LOOP_ROWS);
+      // The second screen finds them open: the page remembers.
+      for (const name of LOOP_ROWS) await openRow(page, name);
+      expect((await loopRows(page)).filter(({ open }) => !open)).toEqual([]);
       expect(await rendered(page)).toBe(true);
       await settled(page, width);
       const findings = await page.evaluate(auditPage);
@@ -1468,6 +1501,188 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       if (wide < 32) problems.push(`${width}px: the link of ticket #7 is ${wide}px wide`);
     });
     expect(problems, problems.join("\n")).toEqual([]);
+  });
+
+  describe("a loop's sections as rows (#1008)", () => {
+    /** `onEachScreen` whose second screen starts with the rows as new, not as the first left them. */
+    const afresh = (path: string, use: (page: Page, width: number) => Promise<void>): Promise<void> =>
+      onEachScreen(path, async (page, width) => {
+        await use(page, width);
+        await page.evaluate(() => sessionStorage.clear());
+      });
+
+    const strip = (page: Page): Locator => page.locator('[data-slot="summary-strip"]');
+
+    it("are ten closed rows in order, each with its line, under what the loop is doing now and the strip", async () => {
+      await afresh(ADA, async (page, width) => {
+        // The plugins' line and the cost's come with reads of their own.
+        await expect.poll(async () => (await loopRows(page)).filter(({ summary }) => summary === "" || summary.endsWith("…")), { timeout: RENDER_TIMEOUT_MS }).toEqual([]);
+        const rows = await loopRows(page);
+        expect(rows.map(({ title }) => title)).toEqual(LOOP_ROWS);
+        expect(rows.filter(({ open }) => open)).toEqual([]);
+
+        const now = await boxOf(page.locator('[data-slot="card"]').filter({ hasText: "Phase 2/5" }));
+        const counters = await boxOf(strip(page));
+        const first = await boxOf(rowHead(page, LOOP_ROWS[0]));
+        expect(now.y + now.height, `now over the strip at ${width}px`).toBeLessThanOrEqual(counters.y);
+        expect(counters.y + counters.height, `the strip over the rows at ${width}px`).toBeLessThanOrEqual(first.y);
+      });
+    });
+
+    it.each([
+      { counter: /no checkout$/, row: "Repositories" },
+      { counter: /^Last 7 days/, row: "Cost" },
+    ])("open $row from its counter, with the header in sight under the page's", async ({ counter, row }) => {
+      await afresh(ADA, async (page, width) => {
+        const head = rowHead(page, row);
+        expect(await head.getAttribute("aria-expanded")).toBe("false");
+        await strip(page).getByRole("button", { name: counter }).tap();
+        await expect.poll(() => head.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        const place = await landing(head);
+        expect(place.clear, `${row} at ${width}px`).toBe(true);
+        expect(place.below).toBeGreaterThanOrEqual(0);
+        const { y, height } = await boxOf(head);
+        // The demo's own bar covers the foot of the screen.
+        expect(y + height).toBeLessThanOrEqual((await boxOf(page.locator(".demo-banner"))).y);
+        expect((await loopRows(page)).filter(({ open }) => open).map(({ title }) => title)).toEqual([row]);
+      });
+    });
+
+    it("stay as they were left after a reload, each loop's apart from another's", async () => {
+      await afresh(ADA, async (page, width) => {
+        const openOn = async (path: string): Promise<string[]> => {
+          await page.goto(`${demo!.origin}${path}`);
+          expect(await rendered(page)).toBe(true);
+          await settled(page, width);
+          return (await loopRows(page)).filter(({ open }) => open).map(({ title }) => title);
+        };
+        await openRow(page, "Runs");
+        await page.reload();
+        expect(await rendered(page)).toBe(true);
+        expect((await loopRows(page)).filter(({ open }) => open).map(({ title }) => title)).toEqual(["Runs"]);
+        expect(await openOn(ofProject("/loops/bo"))).toEqual([]);
+        expect(await openOn(ADA)).toEqual(["Runs"]);
+      });
+    });
+
+    it("check the plugins once a visit, and follow the raw log only once its row opens", async () => {
+      const context = await phone();
+      try {
+        // The demo answers in the page, so no request leaves it to be counted. `boot.ts` puts its own
+        // `fetch` and `EventSource` in place when it runs: each is wrapped as it is set.
+        await context.addInitScript(() => {
+          const asked: string[] = [];
+          (window as Window & { __asked?: string[] }).__asked = asked;
+          let ask = window.fetch;
+          Object.defineProperty(window, "fetch", {
+            configurable: true,
+            get: () => ask,
+            set: (answer: typeof fetch) => {
+              ask = ((input: RequestInfo | URL, init?: RequestInit) => {
+                const url = input instanceof Request ? input.url : String(input);
+                asked.push(`${init?.method ?? "GET"} ${new URL(url, location.href).pathname}`);
+                return answer(input, init);
+              }) as typeof fetch;
+            },
+          });
+          let Source = window.EventSource;
+          Object.defineProperty(window, "EventSource", {
+            configurable: true,
+            get: () => Source,
+            set: (Given: typeof EventSource) => {
+              Source = class extends Given {
+                constructor(url: string | URL) {
+                  super(url);
+                  asked.push(`STREAM ${new URL(url, location.href).pathname}`);
+                }
+              };
+            },
+          });
+        });
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        const asked = (what: RegExp): Promise<number> =>
+          page.evaluate(() => (window as Window & { __asked?: string[] }).__asked!).then((all) => all.filter((one) => what.test(one)).length);
+        const CHECK = /^POST \/api\/(p\/[^/]+\/)?doctor$/;
+        const LOG = /^STREAM \/api\/(p\/[^/]+\/)?loops\/ada\/output$/;
+
+        await page.goto(`${demo!.origin}${ADA}`);
+        expect(await rendered(page)).toBe(true);
+        await expect.poll(async () => (await loopRows(page)).find(({ title }) => title === "Plugins")?.summary, { timeout: RENDER_TIMEOUT_MS }).toMatch(/need a fix$/);
+        expect(await asked(CHECK)).toBe(1);
+
+        const plugins = rowHead(page, "Plugins");
+        const recheck = page.getByRole("button", { name: "Re-check" }).first();
+        await openRow(page, "Plugins");
+        await recheck.waitFor();
+        await plugins.tap();
+        await recheck.waitFor({ state: "detached" });
+        await openRow(page, "Plugins");
+        await recheck.waitFor();
+        await settled(page, SCREENS[0].width);
+        expect(await asked(CHECK)).toBe(1);
+        // One more that is asked for is counted.
+        await recheck.tap();
+        await expect.poll(() => asked(CHECK), { timeout: RENDER_TIMEOUT_MS }).toBe(2);
+
+        // The page's own stream is counted, so the log's would have been.
+        expect(await asked(/^STREAM /)).toBeGreaterThan(0);
+        expect(await asked(LOG)).toBe(0);
+        await openRow(page, "Raw log");
+        await expect.poll(() => asked(LOG), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("open Repositories by itself on a loop that can take work in none, and not for one missing checkout", async () => {
+      // pia's one checkout cannot be read; ada works in two repositories and has none in the third.
+      await afresh(ofProject("/loops/pia"), async (page) => {
+        const open = (await loopRows(page)).filter((row) => row.open);
+        expect(open.map(({ title }) => title)).toEqual(["Repositories"]);
+        expect(open[0]!.summary).toContain("cannot be seen");
+      });
+      await afresh(ADA, async (page) => {
+        const row = (await loopRows(page)).find(({ title }) => title === "Repositories");
+        expect(row).toEqual({ title: "Repositories", summary: "docs: no checkout", open: false });
+      });
+    });
+
+    it.each([
+      { what: "a role without phases", loop: "clara", rows: LOOP_ROWS },
+      { what: "a loop nothing is observed of", loop: "pia", rows: LOOP_ROWS.filter((name) => name !== "Activity" && name !== "Issues") },
+    ])("hold something each on $what", async ({ loop, rows }) => {
+      await afresh(ofProject(`/loops/${loop}`), async (page, width) => {
+        expect((await loopRows(page)).map(({ title }) => title)).toEqual(rows);
+        expect((await loopRows(page)).filter(({ summary }) => summary === "")).toEqual([]);
+        expect(await page.getByText(/^Phase \d/).count()).toBe(0);
+        for (const name of rows) await openRow(page, name);
+        expect(await rendered(page)).toBe(true);
+        const bodies = await page.locator('[data-slot="fold"] > [data-slot="collapsible-content"]').evaluateAll((all) => all.map((body) => (body as HTMLElement).innerText.trim()));
+        expect(bodies).toHaveLength(rows.length);
+        expect(rows.filter((_, at) => bodies[at] === ""), `at ${width}px`).toEqual([]);
+      });
+    });
+
+    it("are not on a desktop: the four tiles and the Details stay on the page", async () => {
+      const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${ADA}`);
+        expect(await rendered(page)).toBe(true);
+        const details = page.getByRole("heading", { name: "Details", exact: true }).locator("..");
+        // The Cost row comes with the usage.
+        await expect
+          .poll(() => details.locator('[data-slot="collapsible-trigger"] > span.font-medium').allTextContents(), { timeout: RENDER_TIMEOUT_MS })
+          .toEqual(["Activity", "Raw log", "Notifications", "Control history", "Runs", "Run", "Cost"]);
+        expect(await page.locator("[data-page-body] [data-item-card] > span:first-child").allTextContents()).toEqual(["Iteration", "This ticket", "Last 7 days", "Context"]);
+        expect(await page.locator('[data-slot="fold"]').count()).toBe(0);
+        expect(await strip(page).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
   });
 
   it("gives Pause, Stop, their menus and Models room for a thumb, and keeps Pause and Stop apart", async () => {
@@ -2333,15 +2548,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       expect(await gallery.getByRole("button", { name: "Show fewer" }).count()).toBe(1);
       expect(await gallery.getByText("Finished", { exact: true }).count()).toBe(1);
     }));
-
-    /** The top of `place` on the screen, and whether a tap there lands on it. */
-    const landing = (place: Locator) =>
-      place.evaluate((element) => {
-        const box = element.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 2);
-        const header = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
-        return { below: box.top - header, clear: hit !== null && element.contains(hit) };
-      });
 
     it.concurrent("draws a strip in one row of 44 px, cut at the edge when there is more", inGallery(async ({ expect, page, gallery }) => {
       const strips = gallery.locator('[data-slot="summary-strip"]');
