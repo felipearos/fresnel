@@ -7089,20 +7089,24 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     }
 
     /** Answers the page's two writes, which the demo refuses, and keeps what they sent. */
-    async function answerWrites(page: Page, answers: { start?: EvalStartResult; add?: EvalInboxWriteResult }): Promise<void> {
+    async function answerWrites(page: Page, answers: { start?: EvalStartResult; add?: EvalInboxWriteResult; held?: boolean }): Promise<void> {
       await page.evaluate((given) => {
-        const seen = window as Window & { __sent?: { path: string; body: unknown }[] };
+        const seen = window as Window & { __sent?: { path: string; body: unknown }[]; __answer?: () => void };
         seen.__sent = [];
+        const held = given.held === true ? new Promise<void>((resolve) => { seen.__answer = resolve; }) : null;
         const real = window.fetch;
         window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
           const answer = pathname.endsWith("/evals/start") ? given.start : pathname.endsWith("/evals/inbox/add") ? given.add : undefined;
           if (answer === undefined) return real(input, init);
           seen.__sent!.push({ path: pathname, body: JSON.parse(String(init?.body)) });
+          await held;
           return Response.json(answer);
         }) as typeof window.fetch;
       }, answers);
     }
+    /** Lets a held answer go. */
+    const letAnswer = (page: Page): Promise<void> => page.evaluate(() => (window as Window & { __answer?: () => void }).__answer!());
     const sent = (page: Page): Promise<{ path: string; body: unknown }[]> =>
       page.evaluate(() => (window as Window & { __sent?: { path: string; body: unknown }[] }).__sent ?? []);
 
@@ -7382,6 +7386,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await expectInScreen(page, said, "the answer");
         const { y, height } = await boxOf(said);
         expect(y + height).toBeLessThanOrEqual((await boxOf(page.locator('[id^="eval-run-"]').first())).y);
+        // On the answer, and not on the button the sheet gives the focus back to.
+        await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? ""), { timeout: RENDER_TIMEOUT_MS }).toMatch(/^Added to the inbox\./);
         expect(await sent(page)).toEqual([
           { path: `/api/p/${SHOWCASE_ID}/evals/inbox/add`, body: { plan: expect.objectContaining({ arms: expect.anything() }), reason: "After the release" } },
         ]);
@@ -7409,6 +7415,58 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await notStarted.count()).toBe(0);
         expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
         expect(await prsOf(page).inputValue()).toBe("2731");
+      });
+    });
+
+    it("keeps the open sheet, the send on its way and its answer when the phone is turned", async () => {
+      await onEvals(SCREENS[0], async (page) => {
+        await answerWrites(page, { add: { ok: false, why: "The inbox is full." }, held: true });
+        await openForm(page);
+        await prsOf(page).fill("2731");
+        await footOf(page).getByRole("button", { name: "Add to inbox", exact: true }).tap();
+        await footOf(page).getByRole("textbox", { name: "Why add to the inbox" }).fill("After the release");
+        await footOf(page).getByRole("button", { name: "Add", exact: true }).tap();
+        const adding = footOf(page).getByRole("button", { name: "Adding…", exact: true });
+        await adding.waitFor();
+        await page.setViewportSize({ width: 844, height: 390 });
+        // The desktop's card is drawn under the sheet by now.
+        await page.locator("[data-action-bar]").waitFor({ state: "detached" });
+        expect(await adding.isDisabled()).toBe(true);
+        expect(await footOf(page).getByRole("textbox", { name: "Why add to the inbox" }).inputValue()).toBe("After the release");
+        await letAnswer(page);
+        await footOf(page).getByText("Not added: The inbox is full.").waitFor();
+        expect(await sent(page)).toHaveLength(1);
+      });
+    });
+
+    it("opens a run that starts after the sheet was closed, from another tab too, and leaves a sheet opened since alone", async () => {
+      await onEvals(SCREENS[0], async (page) => {
+        const id = (await page.locator('[id^="eval-run-"]').nth(5).getAttribute("id"))!.slice("eval-run-".length);
+        const tab = (name: RegExp): Locator => page.getByRole("tab", { name });
+        const sendAndLeave = async (): Promise<void> => {
+          await answerWrites(page, { start: { ok: true, id }, held: true });
+          await openForm(page);
+          await prsOf(page).fill("2731");
+          await footOf(page).getByRole("button", { name: "Start", exact: true }).tap();
+          await footOf(page).getByRole("button", { name: "Starting…", exact: true }).waitFor();
+          await closeForm(page);
+          await tab(/^Inbox/).tap();
+          await newRun(page).waitFor({ state: "detached" });
+        };
+        const ring = page.locator(`[id="eval-run-${id}"] .ring-status-info`);
+        await sendAndLeave();
+        await letAnswer(page);
+        await ring.waitFor();
+        expect(await tab(/^Runs/).getAttribute("aria-selected")).toBe("true");
+        await ring.waitFor({ state: "detached" });
+
+        await sendAndLeave();
+        await tab(/^Runs/).tap();
+        await openForm(page);
+        await letAnswer(page);
+        await ring.waitFor();
+        await ring.waitFor({ state: "detached" });
+        expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
       });
     });
 
@@ -7590,6 +7648,23 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "claimed ticket without a claim", path: ofProject("/ownership"), open: [press(/veri, no claim found/)], save: null },
       { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
       { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
+      {
+        sheet: "new eval run, asked why it goes to the inbox",
+        path: ofProject("/evals"),
+        open: [press("New run"), (page) => page.getByPlaceholder("2731, 2740").fill("2731"), press("Add to inbox")],
+        save: /^Add$/,
+      },
+      {
+        sheet: "new eval run, of a clerk's tickets",
+        path: ofProject("/evals"),
+        open: [
+          press("New run"),
+          (page) => page.getByRole("combobox", { name: "Source" }).click(),
+          (page) => page.getByRole("option", { name: "A clerk's person tickets", exact: true }).click(),
+          (page) => page.getByLabel("Tickets (cap)").waitFor(),
+        ],
+        save: /^Start$/,
+      },
       {
         // Hand-picked, so every case of the set is a row.
         sheet: "new eval run, over the test set",

@@ -10,7 +10,7 @@
  * sheet of `evals-run-sheet.tsx` (#1052).
  */
 import { ChevronRight, Plus, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -197,6 +197,54 @@ export const RunAnswerLine = ({ answer: { ok, said }, className }: { answer: Run
   </AnswerLine>
 );
 
+interface ArmFolds {
+  /** One per arm, in the form's order. */
+  rows: readonly { key: number; open: boolean; held: boolean }[];
+  turn: (index: number, open: boolean) => void;
+  add: () => void;
+  remove: (index: number) => void;
+}
+
+/**
+ * Which arms are open in the sheet, and how arms come and go at any width. An arm has nothing of its own to be known by (its name
+ * is typed), and by its place a removed arm would hand its fold to the next
+ * one, so each gets a key here, and arms come and go only through this.
+ */
+function useArmFolds(form: RunForm, set: (patch: Partial<RunForm>) => void, armIssues: ReturnType<typeof armProblems>): ArmFolds {
+  const [keys, setKeys] = useState<readonly number[]>(() => form.arms.map((_, index) => index));
+  const [opened, setOpened] = useState<readonly number[]>([]);
+  const next = useRef(keys.length);
+  const rows = form.arms.map((_, index) => {
+    const key = keys[index] ?? index;
+    // Not to be closed while it has a problem: Start is off and the reason would be out of sight.
+    return { key, open: opened.includes(key), held: hasFieldProblems([armIssues[index] ?? {}]) };
+  });
+  // Kept as open and not worked out on each draw: the keystroke that fixes the
+  // field would fold it shut and drop the focused input (as `judgingOpen`).
+  const troubled = rows.filter((row) => row.held && !row.open).map((row) => row.key);
+  if (troubled.length > 0) setOpened([...opened, ...troubled]);
+
+  return {
+    rows,
+    turn: (index, open) => {
+      const row = rows[index];
+      if (row === undefined || row.held) return;
+      setOpened(open ? [...opened, row.key] : opened.filter((key) => key !== row.key));
+    },
+    add: () => {
+      const key = next.current++;
+      set({ arms: [...form.arms, nextArm(form.arms)] });
+      setKeys([...keys, key]);
+      setOpened([...opened, key]);
+    },
+    remove: (index) => {
+      set({ arms: form.arms.filter((_, at) => at !== index) });
+      setKeys(keys.filter((_, at) => at !== index));
+      setOpened(opened.filter((key) => key !== keys[index]));
+    },
+  };
+}
+
 /** The New run form's state, what follows from it, and its two sends. What the page does with an answer is its caller's. */
 export function useRunForm({ view, setView, project }: { view: EvalsView | null; setView: EvalSetView | null; project: string | null }) {
   const start = useCommand("/api/evals/start");
@@ -228,6 +276,7 @@ export function useRunForm({ view, setView, project }: { view: EvalsView | null;
   const armIssues = armProblems(form.arms);
   // Checked against the harness's runners only once its view is in; the fallback list above is a guess.
   const judgeIssues = judgeProblems(form.judges, view?.defaults.judgeRunners ?? null);
+  const arms = useArmFolds(form, set, armIssues);
   const fieldProblem = hasFieldProblems(armIssues) || hasFieldProblems(judgeIssues);
   // Judging opens by itself when a judge field is the reason Start is off, and stays open once it
   // has: deriving it per render would fold it shut (and drop the focused input) on the keystroke that fixes the field.
@@ -268,7 +317,7 @@ export function useRunForm({ view, setView, project }: { view: EvalsView | null;
   return {
     form, set, source, effective, setView, clerks, clerkRepos,
     prDetails, setPrDetails,
-    lineups, overlays, armIssues, setArm,
+    lineups, overlays, armIssues, setArm, arms,
     models, judgeRunners, judgeIssues, judgeProblem, setJudge, judgingOpen, setJudgingOpen,
     cost, chips, ready, blocker, emptyPrs,
     start, add, submit, addToInbox,
@@ -404,7 +453,7 @@ export function ArmFields({ run, index }: { run: RunFormState; index: number }) 
 }
 
 /** The arm "+ Arm" adds. */
-export const nextArm = (arms: RunForm["arms"]): RunForm["arms"][number] => ({ name: `arm-${arms.length + 1}`, lineup: "live", overlay: "" });
+const nextArm = (arms: RunForm["arms"]): RunForm["arms"][number] => ({ name: `arm-${arms.length + 1}`, lineup: "live", overlay: "" });
 
 /** The judges, the repeats and the trial cap: what "Judging & limits" folds. */
 export function JudgingFields({ run }: { run: RunFormState }) {
@@ -462,42 +511,23 @@ export function JudgingFields({ run }: { run: RunFormState }) {
   );
 }
 
-export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
-  view: EvalsView | null;
-  setView: EvalSetView | null;
-  project: string | null;
-  onStarted: () => void;
-  /** Scrolls to a run's card once the refreshed list draws it. */
-  onOpenRun: (id: string) => void;
+/** The form as the desktop's card. Its state is the page's (`NewRun`), as a phone turned on its side goes from the sheet to this. */
+export function RunFormCard({ run, answer, folded, setFolded, onSubmit, onAdd }: {
+  run: RunFormState;
+  answer: RunAnswer | null;
+  /** A started run folds the form, so its card is what shows. */
+  folded: boolean;
+  setFolded: (folded: boolean) => void;
+  onSubmit: () => void;
+  onAdd: () => void;
 }) {
-  const run = useRunForm({ view, setView, project });
-  const { form, set, source, judgingOpen, setJudgingOpen, judgeProblem, cost, chips, ready, blocker, emptyPrs, start, add, reason, setReason, inboxOpen, setInboxOpen } = run;
-  const [answer, setAnswer] = useState<RunAnswer | null>(null);
-  const [open, setOpen] = useState(true);
+  const { form, source, arms, judgingOpen, setJudgingOpen, judgeProblem, cost, chips, ready, blocker, emptyPrs, start, add, reason, setReason, inboxOpen, setInboxOpen } = run;
 
-  const submit = async (): Promise<void> => {
-    setAnswer(null);
-    const next = await run.submit();
-    if (next === null) return;
-    onStarted();
-    setAnswer(next);
-    if (next.run === undefined) return;
-    // The form folds so the new card is what shows; the jump waits for the refreshed list to draw it.
-    setOpen(false);
-    onOpenRun(next.run);
-  };
-
-  const addToInbox = async (): Promise<void> => {
-    setAnswer(null);
-    const next = await run.addToInbox();
-    if (next !== null) setAnswer(next);
-  };
-
-  if (!open) {
+  if (folded) {
     return (
       <Card className="gap-2 py-3 shadow-none">
         <CardContent className="flex flex-wrap items-center gap-3 px-5">
-          <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus /> New run</Button>
+          <Button size="sm" variant="outline" onClick={() => setFolded(false)}><Plus /> New run</Button>
           {answer !== null && <RunAnswerLine answer={answer} className="text-xs" />}
         </CardContent>
       </Card>
@@ -521,12 +551,12 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
           {form.arms.map((arm, index) => (
             <div key={index} className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[10rem_12rem_1fr_auto]">
               <ArmFields run={run} index={index} />
-              <Button variant="ghost" size="icon-sm" className="mt-5" aria-label={`Remove arm ${arm.name}`} disabled={form.arms.length === 1} onClick={() => set({ arms: form.arms.filter((_, at) => at !== index) })}>
+              <Button variant="ghost" size="icon-sm" className="mt-5" aria-label={`Remove arm ${arm.name}`} disabled={form.arms.length === 1} onClick={() => arms.remove(index)}>
                 <X />
               </Button>
             </div>
           ))}
-          <Button variant="outline" size="xs" disabled={form.arms.length >= MAX_ARMS} onClick={() => set({ arms: [...form.arms, nextArm(form.arms)] })}>
+          <Button variant="outline" size="xs" disabled={form.arms.length >= MAX_ARMS} onClick={arms.add}>
             <Plus /> Arm
           </Button>
         </div>
@@ -553,7 +583,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
         {answer !== null && <RunAnswerLine answer={answer} className="text-xs" />}
         <div className="flex flex-wrap items-center gap-3">
           <DisabledTip why={start.why ?? blocker} disabled={!ready || start.disabled || start.pending}>
-            <Button size="sm" disabled={!ready || start.disabled || start.pending} onClick={() => void submit()}>
+            <Button size="sm" disabled={!ready || start.disabled || start.pending} onClick={onSubmit}>
               {run.startWords}
             </Button>
           </DisabledTip>
@@ -572,7 +602,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
         {inboxOpen && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
             <Input className="h-8 max-w-72 text-xs" placeholder="Why (optional)" aria-label="Why add to the inbox" value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />
-            <Button size="sm" variant="outline" disabled={!ready || add.disabled || add.pending} onClick={() => void addToInbox()}>
+            <Button size="sm" variant="outline" disabled={!ready || add.disabled || add.pending} onClick={onAdd}>
               {run.addWords}
             </Button>
             <Button size="sm" variant="ghost" disabled={add.pending} onClick={() => setInboxOpen(false)}>Cancel</Button>

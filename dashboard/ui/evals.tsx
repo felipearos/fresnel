@@ -78,8 +78,8 @@ import {
 import { QualityCostChart } from "./evals-plot";
 import { EvalInboxScreen } from "./evals-inbox";
 import { EvalProposalsScreen } from "./evals-proposals";
-import { Field, RunFormCard } from "./evals-run-form";
-import { NewRunSheet, NewRunWaiting } from "./evals-run-sheet";
+import { Field } from "./evals-run-form";
+import { NewRun, NewRunWaiting } from "./evals-run-sheet";
 import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard, EvalSetScreen, writeNotice } from "./evals-set";
 import { EvalSuggestionsScreen } from "./evals-suggestions";
@@ -762,7 +762,6 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
     : setRead.data ?? { version: null, details: false, cases: [], noiseFloor: NO_NOISE_FLOOR, calibrationSuggestions: [], problem: setRead.state === "error" ? setRead.message : null };
   const screen = evalsScreen(read, (view) => view.runs.length);
   const phone = usePhone();
-  const RunForm = phone ? NewRunSheet : RunFormCard;
   return (
     <div className="space-y-4">
       {screen.stale && <ReadNote read={read} />}
@@ -780,7 +779,7 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
       {screen.show === "loading" ? (
         <RunsPlaceholder phone={phone} />
       ) : (
-        <RunForm key={screen.view === null ? "empty" : "read"} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
+        <NewRun key={screen.view === null ? "empty" : "read"} phone={phone} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
       )}
       {screen.show === "empty" && (
         <Quiet>{phone ? "No eval run yet. Start one with New run, or build a test set first." : "No eval run yet. Name a merged PR above and Start, or build a test set first."}</Quiet>

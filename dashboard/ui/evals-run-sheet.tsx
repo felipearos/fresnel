@@ -16,8 +16,8 @@ import { cn } from "@/lib/utils";
 import type { EvalSetView, EvalsView } from "../contracts";
 import { ActionBar } from "./bottom-bar";
 import { DetailSheet } from "./detail-sheet";
-import { armLine, hasFieldProblems, judgingSummary, MAX_ARMS } from "./evals-model";
-import { ArmFields, JudgingFields, nextArm, RunAnswerLine, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
+import { armLine, judgingSummary, MAX_ARMS } from "./evals-model";
+import { ArmFields, JudgingFields, RunAnswerLine, RunFormCard, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
 import { HelpTip } from "./help-tip";
 import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
@@ -39,7 +39,13 @@ function NewRunBar({ opens }: { opens?: { onOpen: () => void; record: string } }
 /** The bar while the first read is out: the form's defaults come from it. */
 export const NewRunWaiting = () => <NewRunBar />;
 
-export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
+/**
+ * The New run form at any width: the desktop's card, or the phone's button and
+ * sheet. The form, its sends and their answer are here, over both, so a phone
+ * turned on its side keeps an open sheet, and the answer of a send on its way.
+ */
+export function NewRun({ phone, view, setView, project, onStarted, onOpenRun }: {
+  phone: boolean;
   view: EvalsView | null;
   setView: EvalSetView | null;
   project: string | null;
@@ -47,43 +53,50 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
   /** Scrolls to a run's card once the refreshed list draws it. */
   onOpenRun: (id: string) => void;
 }) {
-  // Here and not in the sheet, which is taken down when it closes: what was typed stays.
   const run = useRunForm({ view, setView, project });
-  const arms = useArmFolds(run);
   const sheet = useDetailSheet("evals-new-run");
   const { isOpen, close } = sheet;
-  /** `late`: it came after the operator closed the sheet, so the page has to say it. */
+  /** `late`: it came with no sheet open to say it, so the page has to. */
   const [answer, setAnswer] = useState<(RunAnswer & { late: boolean }) | null>(null);
+  const [folded, setFolded] = useState(false);
   /** Where to go once the sheet is closed: a started run, or the answer itself, which is above a list that may be scrolled. */
-  const [goTo, setGoTo] = useState<{ run: string } | "answer" | null>(null);
+  const goTo = useRef<{ run: string } | "answer" | null>(null);
   const said = useRef<HTMLDivElement>(null);
 
-  // An answer comes long after the render that sent it.
-  const openNow = useRef(isOpen);
+  // An answer comes long after the render that sent it: the sheet may be closed by then, or the page be on another tab.
+  const now = useRef({ isOpen, mounted: true });
   useEffect(() => {
-    openNow.current = isOpen;
+    now.current.isOpen = isOpen;
     // Said and read: the next run starts without it. A refusal stays, in the foot.
     if (isOpen) setAnswer((last) => (last?.ok ? null : last));
   }, [isOpen]);
-
-  // Closing is a step back in the history, and the router then puts the page's
-  // scroll back: a jump made before that would be undone.
   useEffect(() => {
-    if (goTo === null || isOpen) return;
-    setGoTo(null);
-    if (goTo !== "answer") onOpenRun(goTo.run);
-    // A turn later, as `onOpenRun` looks for its card: the router's own scroll comes after this effect.
-    else window.setTimeout(() => said.current !== null && scrollToPlace(said.current), 0);
-  }, [goTo, isOpen, onOpenRun]);
+    const at = now.current;
+    at.mounted = true;
+    return () => {
+      at.mounted = false;
+    };
+  }, []);
+
+  /** Only now: closing is a step back in the history, after which the router puts the page's scroll back and the sheet its focus. */
+  const onClosed = (): void => {
+    const to = goTo.current;
+    goTo.current = null;
+    if (to === "answer") {
+      if (said.current !== null) scrollToPlace(said.current);
+    } else if (to !== null) onOpenRun(to.run);
+  };
 
   const settle = (next: RunAnswer): void => {
-    const late = !openNow.current;
-    setAnswer({ ...next, late });
+    const { isOpen: inSheet, mounted } = now.current;
+    setAnswer({ ...next, late: !inSheet });
     if (!next.ok) return;
-    if (next.run !== undefined) setGoTo({ run: next.run });
-    // Late, the operator is reading something else by now.
-    else if (!late) setGoTo("answer");
-    close();
+    if (next.run !== undefined) setFolded(true);
+    // Unmounted, an open sheet is another form's, and closing it would take that one away.
+    if (inSheet && mounted) {
+      goTo.current = next.run === undefined ? "answer" : { run: next.run };
+      close();
+    } else if (next.run !== undefined) onOpenRun(next.run);
   };
   const submit = async (): Promise<void> => {
     setAnswer(null);
@@ -97,6 +110,7 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
     const next = await run.addToInbox();
     if (next !== null) settle(next);
   };
+  const sends = { onSubmit: () => void submit(), onAdd: () => void addToInbox() };
 
   const { onOpen, record } = sheet.row(FORM);
   const open = (): void => {
@@ -107,77 +121,35 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
 
   return (
     <>
-      {answer !== null && !isOpen && (answer.ok || answer.late) && (
-        <div ref={said} className="outline-none">
-          <RunAnswerLine answer={answer} className="text-sm [overflow-wrap:anywhere]" />
-        </div>
+      {phone ? (
+        <>
+          {answer !== null && !isOpen && (answer.ok || answer.late) && (
+            <div ref={said} className="outline-none">
+              <RunAnswerLine answer={answer} className="text-sm [overflow-wrap:anywhere]" />
+            </div>
+          )}
+          <NewRunBar opens={{ onOpen: open, record }} />
+        </>
+      ) : (
+        <RunFormCard run={run} answer={isOpen ? null : answer} folded={folded} setFolded={setFolded} {...sends} />
       )}
-      <NewRunBar opens={{ onOpen: open, record }} />
-      <DetailSheet sheet={sheet} find={(name) => (name === FORM ? run : null)}>
+      <DetailSheet sheet={sheet} find={(name) => (name === FORM ? run : null)} onClosed={onClosed}>
         {() => ({
           title: "New run",
           form: true,
-          body: <FormBody run={run} arms={arms} />,
-          foot: <FormFoot run={run} refusal={answer !== null && !answer.ok ? answer : null} onSubmit={() => void submit()} onAdd={() => void addToInbox()} />,
+          body: <FormBody run={run} />,
+          foot: <FormFoot run={run} refusal={answer !== null && !answer.ok ? answer : null} {...sends} />,
         })}
       </DetailSheet>
     </>
   );
 }
 
-interface ArmFolds {
-  /** One per arm, in the form's order. */
-  rows: readonly { key: number; open: boolean; held: boolean }[];
-  turn: (index: number, open: boolean) => void;
-  add: () => void;
-  remove: (index: number) => void;
-}
-
-/**
- * Which arms are open. An arm has nothing of its own to be known by (its name
- * is typed), and by its place a removed arm would hand its fold to the next
- * one, so each gets a key here, and arms come and go only through this.
- */
-function useArmFolds({ form, set, armIssues }: RunFormState): ArmFolds {
-  const [keys, setKeys] = useState<readonly number[]>(() => form.arms.map((_, index) => index));
-  const [opened, setOpened] = useState<readonly number[]>([]);
-  const next = useRef(keys.length);
-  const rows = form.arms.map((_, index) => {
-    const key = keys[index] ?? index;
-    // Not to be closed while it has a problem: Start is off and the reason would be out of sight.
-    return { key, open: opened.includes(key), held: hasFieldProblems([armIssues[index] ?? {}]) };
-  });
-  // Kept as open and not worked out on each draw: the keystroke that fixes the
-  // field would fold it shut and drop the focused input (as `judgingOpen`).
-  const troubled = rows.filter((row) => row.held && !row.open).map((row) => row.key);
-  if (troubled.length > 0) setOpened([...opened, ...troubled]);
-
-  return {
-    rows,
-    turn: (index, open) => {
-      const row = rows[index];
-      if (row === undefined || row.held) return;
-      setOpened(open ? [...opened, row.key] : opened.filter((key) => key !== row.key));
-    },
-    add: () => {
-      const key = next.current++;
-      set({ arms: [...form.arms, nextArm(form.arms)] });
-      setKeys([...keys, key]);
-      setOpened([...opened, key]);
-    },
-    remove: (index) => {
-      set({ arms: form.arms.filter((_, at) => at !== index) });
-      setKeys(keys.filter((_, at) => at !== index));
-      setOpened(opened.filter((key) => key !== keys[index]));
-    },
-  };
-}
-
 const FOLD_ROW = "group flex min-h-11 w-full items-center gap-2 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
 const Chevron = () => <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />;
 
-function FormBody({ run, arms }: { run: RunFormState; arms: ArmFolds }) {
-  const { form, source, judgeProblem, judgingOpen, setJudgingOpen } = run;
+function FormBody({ run }: { run: RunFormState }) {
+  const { form, source, arms, judgeProblem, judgingOpen, setJudgingOpen } = run;
   return (
     <div className="space-y-6">
       <section className="space-y-3">
@@ -250,7 +222,7 @@ function FormFoot({ run, refusal, onSubmit, onAdd }: { run: RunFormState; refusa
       {blocker !== null && <p className={cn("text-xs [overflow-wrap:anywhere]", emptyPrs ? "text-muted-foreground" : "text-status-warn")}>{blocker}</p>}
       {start.why !== null && <p className="text-xs text-muted-foreground">{start.why}</p>}
       {/* A refusal can list many problems, and the buttons under it must stay on the screen. */}
-      {refusal !== null && <RunAnswerLine answer={refusal} className="max-h-32 overflow-y-auto text-xs [overflow-wrap:anywhere]" />}
+      {refusal !== null && <RunAnswerLine answer={refusal} className="max-h-32 overflow-y-auto overscroll-contain text-xs [overflow-wrap:anywhere]" />}
       {inboxOpen ? (
         <>
           <Input className="h-11" placeholder="Why (optional)" aria-label="Why add to the inbox" value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />

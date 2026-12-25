@@ -4353,8 +4353,7 @@ It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, the settings PRs (#1039), and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046), and the New run sheet of Evals
-(#1052). The ticket and the pull
-request open there too, by address, on the full reads of ticket 4102 and of each
+(#1052). The ticket and the pull request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
 opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
 two for pull requests 7102 and 7096 (#1016). Each passes the same rules at both widths, and
@@ -4596,13 +4595,15 @@ an entry opens in place.
 Evals (`ui/evals-run-sheet.tsx`) keeps its New run form in the sheet (#1052), behind one
 button in the `ActionBar` of the Runs tab, off until the first read answers.
 `useRunForm` in `ui/evals-run-form.tsx` is the form's state and its two sends, and the
-field groups there are drawn by the sheet and by the desktop's card alike. The state
-is on the page and not in the sheet, so closing it keeps what was typed. An arm is one
+field groups there are drawn by the sheet and by the desktop's card alike. `NewRun`
+holds that state over both, so closing the sheet or turning the phone on its side keeps
+what was typed and the answer of a send on its way. An arm is one
 line (`armLine`, `ui/evals-model.ts`) that opens its fields, and by itself when it has a
 problem. The estimate and both buttons are in the foot, where a refusal shows too; any
-other answer closes the sheet and shows above the runs. The page goes to that answer, or to
-the started run, only once the sheet is closed: closing is a step back in the history, and the router
-then puts the page's scroll back. The tabs have an order of their own on a phone (Runs,
+other answer closes the sheet and shows above the runs, as does a refusal that arrives
+after the sheet was closed. The page goes to that answer, or to the started run, in
+`DetailSheet`'s `onClosed`: closing is a step back in the history, after which the router
+puts the page's scroll back and the sheet its focus. The tabs have an order of their own on a phone (Runs,
 Inbox, Proposals, Test set, Suggestions), in the document too, so the focus follows it.
 
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
