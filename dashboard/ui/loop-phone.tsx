@@ -26,11 +26,6 @@ import { useTimeFormat } from "./use-reads";
 /** A small face, the state and the role, then the ticket. The name is in the frame's header, so here only a screen reader hears it. */
 export function LoopHead({ entry, status }: { entry: DashboardLoop; status: ControlView | null }) {
   const href = entry.issue === null ? null : issueHref(entry.repoUrl, entry.issue);
-  const ticket = entry.issue !== null && (
-    <span className="line-clamp-2 [overflow-wrap:anywhere]">
-      {issueRef(entry.issue)} {entry.issueTitle}
-    </span>
-  );
   return (
     <header data-loop-head className="space-y-1">
       <h1 className="sr-only">{entry.loop}</h1>
@@ -44,10 +39,17 @@ export function LoopHead({ entry, status }: { entry: DashboardLoop; status: Cont
       {entry.issue === null ? (
         <p className="text-sm text-muted-foreground">No ticket right now</p>
       ) : href === null ? (
-        <p className="text-sm font-medium">{ticket}</p>
+        <p className="text-sm font-medium">
+          {/* No link opens the ticket here, so a tap shows the whole title. */}
+          <CutText cut="max-md:line-clamp-2" className="[overflow-wrap:anywhere]">
+            {issueRef(entry.issue)} {entry.issueTitle}
+          </CutText>
+        </p>
       ) : (
         <PanelLink href={href} tab={{ kind: "ticket", number: entry.issue }} className="flex min-h-11 items-center text-sm font-medium">
-          {ticket}
+          <span className="line-clamp-2 [overflow-wrap:anywhere]">
+            {issueRef(entry.issue)} {entry.issueTitle}
+          </span>
         </PanelLink>
       )}
     </header>
@@ -69,11 +71,14 @@ export function LoopNotices({
   entry,
   notices,
   parts,
+  reading,
   acting,
 }: {
   entry: DashboardLoop;
   notices: LoopNotice[];
   parts: Partial<Record<NoticeKind, NoticeParts>>;
+  /** The control view has not been read, so a notice of its own may still come. */
+  reading: boolean;
   /** A command is out or asks to be confirmed: the page shows both, so the sheet gives way to it. */
   acting: boolean;
 }) {
@@ -112,7 +117,7 @@ export function LoopNotices({
           ))}
         </ul>
       )}
-      <DetailSheet sheet={sheet} find={(id) => notices.find((notice) => notice.id === id) ?? null}>
+      <DetailSheet sheet={sheet} find={(id) => notices.find((notice) => notice.id === id) ?? (reading ? undefined : null)}>
         {(notice): SheetRecord => {
           const { actions, detail } = parts[notice.kind] ?? {};
           const words = retryOf(notice);
@@ -150,8 +155,8 @@ function FirstNotice({ notice, retry, parts, onMore }: { notice: LoopNotice; ret
     seen.observe(text);
     return () => seen.disconnect();
   }, [notice.reason]);
-  // A link opens the same sheet, so the hint alone needs no second way in.
-  const more = cut || (parts.link === undefined && (notice.hint !== null || Boolean(parts.detail)));
+  // A link opens the same sheet, so what only the sheet says needs no second way in.
+  const more = cut || (parts.link === undefined && (notice.hint !== null || notice.facts.length > 0 || Boolean(parts.detail)));
 
   return (
     <section role="status" aria-label={notice.title} data-loop-notice className={cn("space-y-2 rounded-lg border p-3", TONE_TINT[notice.tone])}>
@@ -193,7 +198,7 @@ export function LoopNow({ entry, nowMs }: { entry: DashboardLoop; nowMs: number 
   if (view === null) {
     return (
       <section data-loop-now aria-label="Now">
-        <p className="text-sm text-muted-foreground">The observer could not read this loop</p>
+        <p className="text-sm text-muted-foreground">{entry.presenceProblem === "unattributed" ? "The observer could not tell which loop this is" : "The observer could not read this loop"}</p>
       </section>
     );
   }

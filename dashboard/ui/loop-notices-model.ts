@@ -93,7 +93,7 @@ function failedNotice(entry: DashboardLoop, controls: LoopControls): LoopNotice 
   if (entry.stopReason?.kind === "failed") {
     return notice("failed", "bad", "Failed", entry.stopReason.why, {
       at: entry.stopReason.at,
-      facts: entry.issue !== null ? [`#${entry.issue}`] : [],
+      facts: [...(entry.issue !== null ? [`#${entry.issue}`] : []), ...(entry.retry ? [`retried for ${entry.retry.cause}`] : [])],
       // It names two buttons, so it shows only where they do.
       hint: controls.canRetry
         ? "Retry & start clears the failure and runs the loop again. Start without retry starts it over the recorded failure."
@@ -101,7 +101,8 @@ function failedNotice(entry: DashboardLoop, controls: LoopControls): LoopNotice 
     });
   }
   const { state, reason, current } = entry.runnerFailure;
-  if (state !== "failed" || reason === null || !current) return null;
+  // A loop that stopped for another reason leads with that one, whose buttons it needs.
+  if (state !== "failed" || reason === null || !current || entry.stopReason !== null) return null;
   return notice("failed", "bad", "Runner failure", reason.summary, { at: reason.at, facts: runnerFacts(reason) });
 }
 
@@ -184,7 +185,7 @@ export function loopNotices({
   const controls = controlsFor(entry, status);
   const hold = holdNotice(entry, status, controls);
   const failed = failedNotice(entry, controls);
-  const earlier = entry.runnerFailure.state === "failed" && !entry.runnerFailure.current ? entry.runnerFailure.reason : null;
+  const beside = entry.runnerFailure.state === "failed" ? entry.runnerFailure : null;
   const { recoverable } = controls;
   const listed: (LoopNotice | null | false)[] = [
     hold?.kind === "waiting" && hold,
@@ -246,11 +247,12 @@ export function loopNotices({
       ),
     failed === null && retryNotice(entry.retry),
     failed === null &&
-      earlier !== null &&
-      notice("earlier-failure", "neutral", "Earlier runner failure", earlier.summary, {
-        at: earlier.at,
-        facts: runnerFacts(earlier),
-        hint: "The loop carried on past it.",
+      beside !== null &&
+      beside.reason !== null &&
+      notice("earlier-failure", "neutral", beside.current ? "Runner failure" : "Earlier runner failure", beside.reason.summary, {
+        at: beside.reason.at,
+        facts: runnerFacts(beside.reason),
+        hint: beside.current ? null : "The loop carried on past it.",
       }),
     endedNotice(entry),
   ];
@@ -321,8 +323,8 @@ export function nowView(entry: DashboardLoop, showPhase: boolean): NowView | nul
     at: live ? entry.heartbeat : (entry.lastEvent?.at ?? entry.heartbeat),
     title: !showPhase ? null : inPhase ? `${name}, phase ${phase.index} of ${phase.total}` : name,
     phase: inPhase ? { index: phase.index, total: phase.total } : null,
-    // One that does not run waits for nothing: its last event is what was seen of it.
-    action: doing !== null ? `${doing.stage}: ${doing.action}` : !live && entry.lastEvent !== null ? entry.lastEvent.name : "Waiting for activity",
+    // An idle loop does wait; one that stopped or is held does not, and its last event is what was seen of it.
+    action: doing !== null ? `${doing.stage}: ${doing.action}` : !live && presence.status !== "idle" && entry.lastEvent !== null ? entry.lastEvent.name : "Waiting for activity",
     warning: presence.warning,
   };
 }

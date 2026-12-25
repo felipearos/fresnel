@@ -390,7 +390,14 @@ export function SignalChecks({ checks }: { checks: StopNowResult["checks"] }) {
  * report: the branch, uncommitted changes and commits no remote has. Read,
  * never repaired.
  */
-export function InterruptedWork({ checkout, whole = false }: { checkout: CheckoutReport; /** Every line, wrapped, for a sheet: nothing else on a phone shows the rest. */ whole?: boolean }) {
+export function InterruptedWork({
+  checkout,
+  whole = false,
+}: {
+  checkout: CheckoutReport;
+  /** Every line, wrapped, for a sheet: nothing else on a phone shows the rest. */
+  whole?: boolean;
+}) {
   const first = whole ? undefined : 5;
   const lines = (items: string[]) => (
     <ul className="mt-1 font-mono text-muted-foreground">
@@ -565,15 +572,15 @@ function ConfirmDialog({
   );
   const buttons = (
     <>
-        <Button variant="outline" onClick={onCancel}>
-          Cancel
+      <Button variant="outline" onClick={onCancel}>
+        Cancel
+      </Button>
+      <DisabledTip why={lockTitle} disabled={busy}>
+        <Button variant="destructive" disabled={busy} onClick={() => onConfirm(confirm)}>
+          {copy.icon}
+          {copy.confirm}
         </Button>
-        <DisabledTip why={lockTitle} disabled={busy}>
-          <Button variant="destructive" disabled={busy} onClick={() => onConfirm(confirm)}>
-            {copy.icon}
-            {copy.confirm}
-          </Button>
-        </DisabledTip>
+      </DisabledTip>
     </>
   );
   // The states gallery draws a seeded confirmation in place: a dozen open
@@ -1377,78 +1384,78 @@ export function Controls({
 
   const buttons = (
     <>
-    {!contextMenu && canStart && !canRetry && (
-      <DisabledTip why={lockTitle} disabled={busy}>
-        <Button size="sm" disabled={busy} onClick={() => void send("start")}>
-          <Play className="size-3.5 fill-current" />
-          {label("start")}
-        </Button>
-      </DisabledTip>
-    )}
-    {!contextMenu && canResume && (
-      <DisabledTip why={lockTitle} disabled={busy}>
-        <Button size="sm" disabled={busy} onClick={() => void send("resume")}>
-          <Play className="size-3.5 fill-current" />
-          {label("resume")}
-        </Button>
-      </DisabledTip>
-    )}
-    {!contextMenu && canPause && (phases ? (
-      <SplitButton
-        label={label("pause")}
-        icon={<Pause className="size-3.5 fill-current" />}
-        variant="outline"
-        disabled={busy}
-        why={lockTitle}
-        onClick={() => void send("pause")}
-        moreLabel="More pause options"
-      >
-        <DropdownMenuItem disabled={busy} onSelect={() => void send("pause")}>After this iteration</DropdownMenuItem>
-        <DropdownMenuItem disabled={busy} onSelect={() => void send("pause", scoped("phase"))}>After this phase</DropdownMenuItem>
-      </SplitButton>
-    ) : (
-      <DisabledTip why={lockTitle} disabled={busy}>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("pause")}>
-          <Pause className="size-3.5 fill-current" />
-          {label("pause")}
-        </Button>
-      </DisabledTip>
-    ))}
-    {!contextMenu && canStop && (
-      <SplitButton
-        // An ellipsis: it opens the confirmation.
-        label="Stop…"
-        icon={<CircleStop className="size-3.5" />}
-        variant="destructive"
-        disabled={busy}
-        why={lockTitle}
-        onClick={() => open({ kind: "stop", scope: "iteration" })}
-        moreLabel="More stop options"
-      >
-        <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</DropdownMenuItem>
-        {phases && <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</DropdownMenuItem>}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop-now" })}>
-          <Zap />
-          Right now (cut it short)…
-        </DropdownMenuItem>
-        {canRestart && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "restart" })}>
-              <RotateCcw />
-              Restart with current lineup…
-            </DropdownMenuItem>
-          </>
-        )}
-      </SplitButton>
-    )}
-    {models}
-    {nothingApplies && (
-      <span className="text-sm text-muted-foreground">
-        {entry.present ? "No action applies to this loop right now." : `No checkout yet: create one ${part === "page" ? "above" : "below"} to run this loop.`}
-      </span>
-    )}
+      {!contextMenu && canStart && !canRetry && (
+        <DisabledTip why={lockTitle} disabled={busy}>
+          <Button size="sm" disabled={busy} onClick={() => void send("start")}>
+            <Play className="size-3.5 fill-current" />
+            {label("start")}
+          </Button>
+        </DisabledTip>
+      )}
+      {!contextMenu && canResume && (
+        <DisabledTip why={lockTitle} disabled={busy}>
+          <Button size="sm" disabled={busy} onClick={() => void send("resume")}>
+            <Play className="size-3.5 fill-current" />
+            {label("resume")}
+          </Button>
+        </DisabledTip>
+      )}
+      {!contextMenu && canPause && (phases ? (
+        <SplitButton
+          label={label("pause")}
+          icon={<Pause className="size-3.5 fill-current" />}
+          variant="outline"
+          disabled={busy}
+          why={lockTitle}
+          onClick={() => void send("pause")}
+          moreLabel="More pause options"
+        >
+          <DropdownMenuItem disabled={busy} onSelect={() => void send("pause")}>After this iteration</DropdownMenuItem>
+          <DropdownMenuItem disabled={busy} onSelect={() => void send("pause", scoped("phase"))}>After this phase</DropdownMenuItem>
+        </SplitButton>
+      ) : (
+        <DisabledTip why={lockTitle} disabled={busy}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("pause")}>
+            <Pause className="size-3.5 fill-current" />
+            {label("pause")}
+          </Button>
+        </DisabledTip>
+      ))}
+      {!contextMenu && canStop && (
+        <SplitButton
+          // An ellipsis: it opens the confirmation.
+          label="Stop…"
+          icon={<CircleStop className="size-3.5" />}
+          variant="destructive"
+          disabled={busy}
+          why={lockTitle}
+          onClick={() => open({ kind: "stop", scope: "iteration" })}
+          moreLabel="More stop options"
+        >
+          <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "stop", scope: "iteration" })}>After this iteration…</DropdownMenuItem>
+          {phases && <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "stop", scope: "phase" })}>After this phase…</DropdownMenuItem>}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={busy} variant="destructive" onSelect={() => open({ kind: "stop-now" })}>
+            <Zap />
+            Right now (cut it short)…
+          </DropdownMenuItem>
+          {canRestart && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={busy} onSelect={() => open({ kind: "restart" })}>
+                <RotateCcw />
+                Restart with current lineup…
+              </DropdownMenuItem>
+            </>
+          )}
+        </SplitButton>
+      )}
+      {models}
+      {nothingApplies && (
+        <span className="text-sm text-muted-foreground">
+          {entry.present ? "No action applies to this loop right now." : `No checkout yet: create one ${part === "page" ? "above" : "below"} to run this loop.`}
+        </span>
+      )}
     </>
   );
   const restartNow =
@@ -1614,13 +1621,13 @@ export function Controls({
       "no-checkout": { actions: create },
       "channel-degraded": { detail: status?.channel.retryAt && <p className="text-sm">Next try at {tf.timeSeconds(status.channel.retryAt)}</p> },
       "old-lineup": { actions: restartNow },
-      stuck: { detail: stuckTickets },
+      stuck: { actions: <div className="w-full">{stuckTickets}</div> },
       "earlier-failure": { detail: <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} /> },
     };
     return (
       <div className="space-y-4">
         {children}
-        <LoopNotices entry={entry} notices={loopNotices({ entry, status, staleLineup: stale })} parts={parts} acting={pending !== null || confirm !== null} />
+        <LoopNotices entry={entry} notices={loopNotices({ entry, status, staleLineup: stale })} parts={parts} reading={status === null} acting={pending !== null || confirm !== null} />
         {now}
         <div data-loop-buttons className="flex flex-wrap items-center gap-2">
           {buttons}
@@ -1940,16 +1947,18 @@ export function LoopHeader({
   status,
   onSent,
   initial,
+  memory,
 }: {
   entry: DashboardLoop;
   status: ControlView | null;
   onSent: () => void;
   initial?: Partial<ControlsState>;
+  memory?: ControlsMemory;
 }) {
   const { ref: gazeRef } = useGaze({ travel: 3, lookAt: "pointer" });
   const shown = shownStatus(entry, status);
   return (
-    <Controls entry={entry} status={status} onSent={onSent} initial={initial}>
+    <Controls entry={entry} status={status} onSent={onSent} initial={initial} memory={memory}>
       <div className="flex min-w-0 max-w-full items-center gap-4">
         <Blobatar
           name={entry.loop}

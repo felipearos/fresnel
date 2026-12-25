@@ -91,7 +91,7 @@ describe("loopNotices", () => {
   // stop reason), so these overlap until every kind stands beside its neighbours.
   it.each<[string, DashboardLoop, ControlView, string[]]>([
     [
-      "waiting, over a failed runner",
+      "waiting, over a stop that a runner failure stands beside",
       loop({
         stopReason: stopReason("interrupted"),
         runnerFailure: runnerFailure(true),
@@ -101,7 +101,13 @@ describe("loopNotices", () => {
         retry: retry(),
       }),
       view({ hold: hold({ kind: "approval" }), channel: channel({ state: "unreachable" }), givenUp, deferrals, stop: stop({ kind: "blocked", confirmation: "pending" }) }),
-      ["waiting", "failed", "interrupted", "control-unreadable", "given-up", "state-record", "agents-unknown", "stop-pending", "deferred", "old-lineup", "stuck"],
+      ["waiting", "interrupted", "control-unreadable", "given-up", "state-record", "agents-unknown", "stop-pending", "deferred", "old-lineup", "stuck", "retrying", "earlier-failure"],
+    ],
+    [
+      "failed, on a record that also says interrupted",
+      loop({ supervisor: "dead", stopReason: stopReason("failed"), runnerFailure: runnerFailure(true), retry: retry(), stateProblem: "unreadable" }),
+      view({ stop: stop() }),
+      ["failed", "interrupted", "state-record", "old-lineup"],
     ],
     [
       "paused, on a degraded channel",
@@ -386,7 +392,9 @@ describe("nowView", () => {
   it("names the last event of a loop that stopped with nothing else seen", () => {
     const stopped = { presence: presence({ status: "blocked", step: null }), lastEvent: { name: "loop.stopped", at: LATER } };
     expect(nowView(loop(stopped), true)).toMatchObject({ label: "Last seen", at: LATER, action: "loop.stopped" });
-    expect(nowView(loop({ ...stopped, presence: presence({ step: null }) }), true)?.action).toBe("Waiting for activity");
+    for (const status of ["running", "idle"] as const) {
+      expect(nowView(loop({ ...stopped, presence: presence({ status, step: null }) }), true)?.action).toBe("Waiting for activity");
+    }
   });
 
   it("is nothing without presence", () => {

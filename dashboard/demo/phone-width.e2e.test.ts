@@ -170,7 +170,7 @@ const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 2.5,
-  "/loops/ada": 1.5,
+  "/loops/ada": 1.4,
   "/notifications": 1.3,
   "/backlog": 5,
   "/ci": 2.5,
@@ -2461,6 +2461,22 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await linesOf(page).first().tap();
         await sheetOn(page).getByText("fix the inbox's permissions and send it again").waitFor();
         await closeSheet(page);
+      });
+    });
+
+    it("opens a line's buttons, and keeps a question through a turn of the phone", async () => {
+      await onEachScreen(ofProject("/loops/ivy"), async (page, width) => {
+        await linesOf(page).filter({ hasText: "Tickets stuck on this loop" }).tap();
+        await sheetOn(page).getByRole("button", { name: "Give back…" }).first().tap();
+        await sheetOn(page).waitFor({ state: "detached" });
+        const dialog = page.locator('[data-slot="dialog-content"]');
+        await dialog.getByRole("textbox").fill("not this one");
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.locator("[data-loop-head]").waitFor({ state: "detached" });
+        expect(await dialog.getByRole("textbox").inputValue()).toBe("not this one");
+        await page.setViewportSize({ width, height: SCREEN });
+        await page.locator("[data-loop-head]").waitFor({ state: "attached" });
+        expect(await dialog.getByRole("textbox").inputValue()).toBe("not this one");
       });
     });
 

@@ -195,7 +195,7 @@ import {
   Reading,
   ageOf,
 } from "./shell-parts";
-import { Controls, LoopHeader, OUTCOME_TONE } from "./controls";
+import { Controls, LoopHeader, OUTCOME_TONE, useControlsMemories } from "./controls";
 import { Tip } from "./tip";
 
 // The heavier screens load on demand, each its own chunk, so the first load
@@ -1694,8 +1694,8 @@ function LoopRun({ entry, nowMs, onDone }: { entry: OverviewLoop; nowMs: number;
  * The page of a present loop from its plugins down. Each section's body is
  * made once and drawn in one of two forms: cards and Details rows, or on a
  * phone (#1008) a strip of counters and closed rows, under the first screen
- * that `loop-phone.tsx` draws (#1009). An
- * element that is not placed mounts nothing, so making them all costs nothing.
+ * that `loop-phone.tsx` draws (#1009). An element that is not placed mounts
+ * nothing, so making them all costs nothing.
  */
 function LoopSections({
   project,
@@ -1923,6 +1923,8 @@ function LoopDetail({
   const nowMs = feed.state === "ready" ? feed.at.getTime() : Date.now();
   const usage = useUsage().read;
   const phone = useIsMobile();
+  // Above both forms of the page: a phone on its side is as wide as a desktop, and turning it must not lose a command that is out.
+  const controlsMemory = useControlsMemories()(name);
   // Held here, above both forms of the page, so a visit asks the doctor once.
   const doctor = usePluginDoctor({
     loop: name,
@@ -1979,6 +1981,7 @@ function LoopDetail({
               status={controlStatus}
               onSent={refresh}
               part="page"
+              memory={controlsMemory}
               now={entry.present && <LoopNow entry={entry} nowMs={nowMs} />}
               create={createCheckout}
             >
@@ -2000,7 +2003,7 @@ function LoopDetail({
                 </>
               )}
               <header>
-                <LoopHeader entry={entry} status={controlStatus} onSent={refresh} />
+                <LoopHeader entry={entry} status={controlStatus} onSent={refresh} memory={controlsMemory} />
               </header>
               {/* The header's buttons and the control record still draw the last control read. */}
               <ReadNote read={control} />
