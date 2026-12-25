@@ -3,7 +3,13 @@
  * repository is missing, and the repository's labels no loop needs. `.tsx` has
  * no tests, so what the page shows is pinned in `labels-model.test.ts`.
  */
-import type { LabelsView, ProjectLabelView } from "../contracts";
+import {
+  CODER_FRONTIER_LABELS,
+  type LabelsView,
+  type LabelUserView,
+  type LoopRole,
+  type ProjectLabelView,
+} from "../contracts";
 
 export interface LabelsPage {
   /** Labels at least one roster loop needs, missing ones first, then by name. */
@@ -44,4 +50,86 @@ export function labelHref(repo: string | null, name: string): string | null {
 export function createCommand(repo: string | null, name: string): string {
   const quoted = /^[A-Za-z0-9._:/-]+$/.test(name) ? name : `'${name.replace(/'/g, "'\\''")}'`;
   return `gh label create ${quoted}${repo === null ? "" : ` --repo ${repo}`}`;
+}
+
+/** The phone's folds. Every label of the view is in exactly one, by name. */
+export interface PhoneLabels {
+  /** Needed by a loop, and the repository is known not to have it. */
+  missing: ProjectLabelView[];
+  /** Needed by a loop, and the repository could not be read: unknown is not missing. */
+  unchecked: ProjectLabelView[];
+  /** Needed by a loop, and on the repository. */
+  present: ProjectLabelView[];
+  /** Needed by no loop. */
+  other: ProjectLabelView[];
+}
+
+export function phoneLabels(view: LabelsView): PhoneLabels {
+  const { needed, other } = labelsPage(view);
+  const having = (onRepo: boolean | null) => needed.filter((label) => label.onRepo === onRepo).sort(byName);
+  return { missing: having(false), unchecked: having(null), present: having(true), other };
+}
+
+/**
+ * The loops in a few words. Three are all named, since "and 1 more" takes as
+ * much room as the name it hides.
+ */
+export function loopsText(users: readonly LabelUserView[]): string {
+  const loops = users.map((user) => user.loop);
+  if (loops.length > 3) return `${loops[0]}, ${loops[1]} and ${loops.length - 2} more`;
+  if (loops.length < 2) return loops.join("");
+  return `${loops.slice(0, -1).join(", ")} and ${loops[loops.length - 1]}`;
+}
+
+export function neededBy(label: ProjectLabelView): string | null {
+  return label.usedBy.length === 0 ? null : `Needed by ${loopsText(label.usedBy)}`;
+}
+
+/** Line two of a row in a fold: what the label means, else who needs it. */
+export function rowFact(label: ProjectLabelView): string | null {
+  // GitHub hands back an empty description for a label that has none.
+  return label.description !== null && label.description.trim() !== "" ? label.description : neededBy(label);
+}
+
+export function labelState(
+  label: ProjectLabelView,
+): "Missing from the repository" | "On the repository" | "Not checked" {
+  if (label.onRepo === null) return "Not checked";
+  return label.onRepo ? "On the repository" : "Missing from the repository";
+}
+
+/** What a missing label costs, or null for one that is not known to be missing. */
+export function stopsText(label: ProjectLabelView): string | null {
+  if (label.onRepo !== false) return null;
+  // A coder's preflight does not ask for these, so a coder starts without them
+  // and then finds no work. Any other role that lists one cannot start.
+  const frontier = CODER_FRONTIER_LABELS.some((name) => labelKey(name) === labelKey(label.name));
+  const stopped = label.usedBy.filter((user) => !(frontier && user.role === "coder"));
+  const start = stopped.length === 0 ? null : `${loopsText(stopped)} cannot start`;
+  const pick = stopped.length === label.usedBy.length ? null : "Coders cannot pick work by it";
+  return start !== null && pick !== null ? `${start}. ${pick}.` : (start ?? pick);
+}
+
+/** The loops that need a label under their roles, both in the order given. */
+export function loopsByRole(users: readonly LabelUserView[]): { role: LoopRole; loops: string[] }[] {
+  const groups = new Map<LoopRole, string[]>();
+  for (const { role, loop } of users) {
+    const loops = groups.get(role);
+    if (loops === undefined) groups.set(role, [loop]);
+    else loops.push(loop);
+  }
+  return [...groups].map(([role, loops]) => ({ role, loops }));
+}
+
+/**
+ * What an open label is remembered by. GitHub's names are unique whatever
+ * their case, and the spelling may change between two reads.
+ */
+export function labelKey(name: string): string {
+  return name.toLowerCase();
+}
+
+/** The label a key names, or null when it is gone from the view. */
+export function findLabel(view: LabelsView, key: string): ProjectLabelView | null {
+  return view.labels.find((label) => labelKey(label.name) === labelKey(key)) ?? null;
 }
