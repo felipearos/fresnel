@@ -4804,6 +4804,17 @@ scores are a grid of the sheet's width, a line per judge and a column per axis. 
 foot and opens its form at the end of the text above it, where a keyboard leaves it room to scroll. A
 verdict half written, or on its way, is held by the page (`useVerdicts`), so it is still there after Back.
 
+Inbox, Proposals and Suggestions are rows with a sheet each on a phone (#1055): `ui/evals-inbox-phone.tsx`,
+`ui/evals-proposals-phone.tsx` and `ui/evals-suggestions-phone.tsx`. The screen's own file keeps the read, its
+states and the desktop's table or cards. Inbox and Suggestions show 8 rows, then "Show all N". Proposals come by
+what they need (`proposalGroups`, `ui/evals-model.ts`): Ready for a PR and Waiting on you, 5 rows each, then Being
+tested and Settled, closed. The one action is in the foot: `Start` under the expected usage with `Dismiss` apart
+from it, `Open PR` or the way to the tab where the next step waits, and `Add to test set`, which opens the form as
+the sheet's second view. `useListSheet` (`ui/evals-list-parts.tsx`) is what they share: an action that takes its
+record off the list closes the sheet and its answer shows above the list, and a run link closes the sheet before
+the run's own opens, since a sheet never opens on a sheet. A fresh judge or analyst prompt is under Being tested:
+its re-judge is a command on the machine, so nothing waits in the Inbox.
+
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): a
 headline that says how many labels are missing and how many loops that stops,
 the missing labels, then "Could not be read", "On the repository" ("Not checked"

@@ -86,6 +86,35 @@ export function writeNotice(result: Awaited<ReturnType<ReturnType<typeof useComm
   return <span className="text-status-good">{done}</span>;
 }
 
+/** What a case is, over the form that adds one. */
+export const CASE_ADD_INTRO = "A case is one or more merged PRs whose ticket a run replays. It is committed to the set with why it belongs.";
+
+/** The add form's fields alone: `AddCaseCard` frames them on a page, and a phone's sheet (#1055) has its title and its Add in its own places. */
+export function CaseAddFields({ form, onChange }: { form: CaseAddForm; onChange: (form: CaseAddForm) => void }) {
+  const set = (patch: Partial<CaseAddForm>) => onChange({ ...form, ...patch });
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Field label="Repository (owner/name)">
+          <Input value={form.repo} onChange={(event) => set({ repo: event.target.value })} placeholder="acme/app" />
+        </Field>
+        <Field label="Merged PRs">
+          <Input value={form.prs} onChange={(event) => set({ prs: event.target.value })} placeholder="2731, 2740" />
+        </Field>
+        <Field label="Tags (comma-separated)">
+          <Input value={form.tags} onChange={(event) => set({ tags: event.target.value })} placeholder="ui, migration" />
+        </Field>
+      </div>
+      <Field label="Reason">
+        <Input value={form.reason} onChange={(event) => set({ reason: event.target.value })} placeholder="Why this case belongs in the set" />
+      </Field>
+      <Field label="Notes (optional)">
+        <Textarea value={form.notes} onChange={(event) => set({ notes: event.target.value })} rows={2} />
+      </Field>
+    </>
+  );
+}
+
 /**
  * The add form. The Suggestions screen (#858) opens it under a suggestion with
  * `initial` (its repo, PR and a drafted reason) and its own `title` and `done`
@@ -107,7 +136,6 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
   const [notice, setNotice] = useState<React.ReactNode>(null);
   // The add is committed and the screen says so: `done` is drawn, not announced.
   const [quietDone, setQuietDone] = useState(false);
-  const set = (patch: Partial<CaseAddForm>) => setForm({ ...form, ...patch });
   const built = buildCaseAdd(form);
 
   const submit = async (): Promise<void> => {
@@ -128,28 +156,10 @@ export function AddCaseCard({ view, onChanged, onAdded, initial, title = "Add a 
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
         <CardTitle className="text-sm">{title}</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          A case is one or more merged PRs whose ticket a run replays. It is committed to the set with why it belongs.
-        </p>
+        <p className="text-xs text-muted-foreground">{CASE_ADD_INTRO}</p>
       </CardHeader>
       <CardContent className="space-y-4 px-5">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label="Repository (owner/name)">
-            <Input value={form.repo} onChange={(event) => set({ repo: event.target.value })} placeholder="acme/app" />
-          </Field>
-          <Field label="Merged PRs">
-            <Input value={form.prs} onChange={(event) => set({ prs: event.target.value })} placeholder="2731, 2740" />
-          </Field>
-          <Field label="Tags (comma-separated)">
-            <Input value={form.tags} onChange={(event) => set({ tags: event.target.value })} placeholder="ui, migration" />
-          </Field>
-        </div>
-        <Field label="Reason">
-          <Input value={form.reason} onChange={(event) => set({ reason: event.target.value })} placeholder="Why this case belongs in the set" />
-        </Field>
-        <Field label="Notes (optional)">
-          <Textarea value={form.notes} onChange={(event) => set({ notes: event.target.value })} rows={2} />
-        </Field>
+        <CaseAddFields form={form} onChange={setForm} />
         {!built.ok && (form.prs.trim() !== "" || form.reason.trim() !== "") && <p className="text-xs text-status-warn">{built.why}</p>}
         {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
         {quietDone && <div className="text-xs"><span className="text-status-good">{done}</span></div>}

@@ -7,7 +7,8 @@
  * The suggestions are a relayed snapshot and the add is the relayed set-add
  * command, so the remote page does all of it. The order is the server's: the
  * page never re-sorts. Every decision is in `evals-model.ts`
- * and `evals-screen-model.ts`.
+ * and `evals-screen-model.ts`. On a phone they are rows with a sheet each
+ * (`evals-suggestions-phone.tsx`).
  */
 import { CircleAlert } from "lucide-react";
 import { useState } from "react";
@@ -16,13 +17,15 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { usePhone } from "@/hooks/use-mobile";
 import type { EvalSuggestionView } from "../contracts";
 import { AnswerLine } from "./command";
 import { missingLine, suggestionAddForm, suggestionLabel } from "./evals-model";
 import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard } from "./evals-set";
+import { SuggestionsPhone } from "./evals-suggestions-phone";
 import { Quiet } from "./label";
-import { SkeletonCards } from "./loading";
+import { SkeletonCards, SkeletonRows } from "./loading";
 import { PageProse } from "./page-frame";
 import { ReadNote } from "./read-note";
 import { useEvalSuggestions, useTimeFormat } from "./use-reads";
@@ -80,6 +83,7 @@ function SuggestionRow({ suggestion, onChanged, onAdded }: { suggestion: EvalSug
 }
 
 export function EvalSuggestionsScreen() {
+  const phone = usePhone();
   const { read, refresh } = useEvalSuggestions();
   const [added, setAdded] = useState<string | null>(null);
   const screen = evalsScreen(read, (view) => view.suggestions.length, (view) => view.missing.length);
@@ -99,7 +103,7 @@ export function EvalSuggestionsScreen() {
         </Alert>
       )}
       {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
-      {screen.show === "loading" && <SkeletonCards count={3} className="md:grid-cols-1 xl:grid-cols-1" />}
+      {screen.show === "loading" && (phone ? <SkeletonRows count={5} /> : <SkeletonCards count={3} className="md:grid-cols-1 xl:grid-cols-1" />)}
       {added !== null && <AnswerLine className="text-xs text-status-good">{added}</AnswerLine>}
       {missing !== null && <p className="text-xs text-status-warn">{missing}</p>}
       {screen.show === "pending" && <Quiet>Reading the merged PRs and the tracker; the suggestions appear on the next refresh.</Quiet>}
@@ -107,7 +111,8 @@ export function EvalSuggestionsScreen() {
         <Quiet>No merged PR shows the loops struggling, or every one that does is already in the set.</Quiet>
       )}
       {/* Beside a problem too: the first failed refresh on the machine keeps its last good list. */}
-      {screen.view?.suggestions.map((suggestion) => (
+      <SuggestionsPhone phone={phone} rows={screen.show === "loading" ? undefined : (screen.view?.suggestions ?? [])} onChanged={refresh} />
+      {!phone && screen.view?.suggestions.map((suggestion) => (
         <SuggestionRow key={`${suggestion.repo}#${suggestion.pr}`} suggestion={suggestion} onChanged={refresh} onAdded={setAdded} />
       ))}
     </div>
