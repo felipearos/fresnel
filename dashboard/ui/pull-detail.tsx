@@ -14,7 +14,7 @@
  * own chunk (`side-panel.tsx` imports it lazily), since it carries the
  * Markdown renderer.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ComponentType, type ReactNode } from "react";
 import {
   CircleAlert,
   CircleCheck,
@@ -143,7 +143,7 @@ export const MERGE_WORD: Record<string, { word: string; tone: string }> = {
   unknown: { word: "Being checked", tone: "text-muted-foreground" },
 };
 
-const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: string }> = {
+export const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: string }> = {
   added: { icon: FilePlus, tone: "text-status-good", word: "Added" },
   deleted: { icon: FileMinus, tone: "text-status-bad", word: "Deleted" },
   renamed: { icon: FilePen, tone: "text-status-info", word: "Renamed" },
@@ -1050,6 +1050,14 @@ const OPEN_LINES = 400;
 /** One shared list, so a render without threads does not place them again on every file. */
 export const NO_THREADS: readonly PullThreadView[] = [];
 
+/** One file of the patch, however it is drawn. */
+export interface CodeFileProps {
+  file: DiffFile;
+  threads: readonly PullThreadView[];
+  folded: boolean;
+  toggle: () => void;
+}
+
 export function Code({
   project,
   number,
@@ -1057,6 +1065,7 @@ export function Code({
   threads,
   threadsProblem,
   active,
+  PhoneFile,
 }: {
   project: string;
   number: number;
@@ -1065,6 +1074,8 @@ export function Code({
   threads: readonly PullThreadView[] | null;
   threadsProblem: string | null;
   active: boolean;
+  /** Draws a file as a phone does (`pull-code-phone.tsx`): from edge to edge, and every one closed at first. */
+  PhoneFile?: ComponentType<CodeFileProps>;
 }) {
   const { read, refresh } = usePullDiff(project, number, repo, active);
   const patch = read.state === "loading" ? null : read.data;
@@ -1074,11 +1085,12 @@ export function Code({
     return <Quiet>{read.status === NOT_RELAYED ? "The patch is read on the machine's own dashboard." : `The patch could not be read: ${read.message}`}</Quiet>;
   }
   if (files === null) return <BodySkeleton />;
+  const phone = PhoneFile !== undefined;
   const unreadThreads = threads === null && <PartUnread what="The review comments" reason={threadsProblem} />;
   if (files.length === 0) {
     return (
       <>
-        <div className="space-y-3 px-3 pt-3 empty:hidden">
+        <div className={cn("space-y-3 px-3 pt-3 empty:hidden", phone && "px-4")}>
           <ReadNote read={read} />
           {unreadThreads}
         </div>
@@ -1086,23 +1098,23 @@ export function Code({
       </>
     );
   }
-  const isFolded = (file: DiffFile) => folded[file.path] ?? (file.binary || file.additions + file.deletions > OPEN_LINES);
+  const isFolded = (file: DiffFile) => folded[file.path] ?? (phone || file.binary || file.additions + file.deletions > OPEN_LINES);
   const allOpen = files.every((file) => !isFolded(file));
-  return (
-    <div className="min-w-0 space-y-3 p-3">
+  const top = (
+    <>
       <ReadNote read={read} />
       {unreadThreads}
-      <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+      <div className={cn("flex items-center gap-2 px-1 text-xs text-muted-foreground", phone && "px-0")}>
         <span>
           {files.length} file{files.length === 1 ? "" : "s"}
         </span>
         <Diffstat pull={{ additions: files.reduce((sum, file) => sum + file.additions, 0), deletions: files.reduce((sum, file) => sum + file.deletions, 0) }} />
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setFolded(Object.fromEntries(files.map((file) => [file.path, allOpen])))}>
+        <Button variant="ghost" size="sm" className={cn("h-7 text-xs", phone && "h-11")} onClick={() => setFolded(Object.fromEntries(files.map((file) => [file.path, allOpen])))}>
           {allOpen ? "Collapse all" : "Expand all"}
         </Button>
         <Tip content="Read the patch again">
-          <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh the patch" onClick={refresh}>
+          <Button variant="ghost" size="icon" className={cn("size-7", phone && "size-11")} aria-label="Refresh the patch" onClick={refresh}>
             <RotateCw className="size-3.5" />
           </Button>
         </Tip>
@@ -1110,20 +1122,35 @@ export function Code({
       {patch?.truncated && (
         <p className="rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">The patch is large; it was cut, and the last files are missing.</p>
       )}
-      {files.map((file) => (
-        <FileBlock
-          key={file.path}
-          file={file}
-          threads={threads ?? NO_THREADS}
-          folded={isFolded(file)}
-          toggle={() => setFolded((current) => ({ ...current, [file.path]: !isFolded(file) }))}
-        />
-      ))}
+    </>
+  );
+  const FileView = PhoneFile ?? FileBlock;
+  const blocks = files.map((file) => (
+    <FileView
+      key={file.path}
+      file={file}
+      threads={threads ?? NO_THREADS}
+      folded={isFolded(file)}
+      toggle={() => setFolded((current) => ({ ...current, [file.path]: !isFolded(file) }))}
+    />
+  ));
+  if (phone) {
+    return (
+      <div className="min-w-0">
+        <div className="space-y-2 px-4 py-2">{top}</div>
+        <div className="divide-y divide-border border-y">{blocks}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="min-w-0 space-y-3 p-3">
+      {top}
+      {blocks}
     </div>
   );
 }
 
-function FileBlock({ file, threads, folded, toggle }: { file: DiffFile; threads: readonly PullThreadView[]; folded: boolean; toggle: () => void }) {
+function FileBlock({ file, threads, folded, toggle }: CodeFileProps) {
   const { placed, loose } = useMemo(() => threadsByLine(threads, file.path), [threads, file.path]);
   const look = FILE_LOOK[file.status];
   const { dir, name } = splitPath(file.path);

@@ -1,7 +1,7 @@
 /**
  * A pull request on a phone (#1016): what stands between it and `main`, who
  * acts next, which checks need a look, the order of its review threads, the rows
- * of its timeline, and the one line each folded part says.
+ * of its timeline, how a line of its patch is laid out, and the one line each folded part says.
  * `.tsx` has no tests, so these decisions are here. The backlog knows less of a
  * pull request than its full read does, so the sheet says what it can from the
  * row or the per-ticket status until that read arrives.
@@ -10,7 +10,7 @@ import { discountLeftoverRules, isQueueCheck } from "../check-reading";
 import type { PullCheckView, PullCommentView, PullDetailView, PullEventView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import { firstWords } from "./first-words";
-import { checksLine, type CheckTally, displayLogin, tallyChecks, visibleText } from "./pull-detail-model";
+import { checksLine, type CheckTally, type DiffFile, type DiffLine, displayLogin, tallyChecks, visibleText } from "./pull-detail-model";
 import { shortAge, type TicketRow } from "./side-panel-model";
 import { splitComments } from "./ticket-phone-model";
 
@@ -235,6 +235,37 @@ export function excerptOf(body: string): string | null {
   if (text.length <= WHOLE_CHARS && text.split("\n").filter((line) => line.trim() !== "").length <= WHOLE_LINES) return null;
   // No words, such as an image alone: there is nothing to cut.
   return firstWords(body) || null;
+}
+
+/* -------------------------------------------------------------------- code */
+
+/** How many review threads a file has, for a screen reader: the row shows an icon and the number. */
+export const threadsWord = (count: number): string => counted(count, "thread");
+
+/** The one number a line shows: the old file's on a removed line, else the new one's. Null on a note. */
+export const lineNumber = (line: Pick<DiffLine, "kind" | "old" | "new">): number | null => (line.kind === "del" ? line.old : line.new);
+
+/** How many digits the longest number of a file has, so that its column is no wider than that. */
+export function numberDigits({ hunks }: Pick<DiffFile, "hunks">): number {
+  let highest = 0;
+  for (const { lines } of hunks) {
+    for (const line of lines) highest = Math.max(highest, lineNumber(line) ?? 0);
+  }
+  return String(highest).length;
+}
+
+/** Columns from one tab stop to the next. The lines set the same `tab-size`. */
+const TAB = 2;
+/** A line nested deeper than this still wraps here: a phone would have no room left beside its indent. */
+const MAX_HANG = 16;
+
+/** The white space a line starts with, and how many columns in its wrapped rows go on. */
+export function lineHang(text: string): { lead: string; hang: number } {
+  const lead = /^[ \t]*/.exec(text)![0];
+  let column = 0;
+  // A tab goes to the next stop, so after a space it is worth less than a whole one.
+  for (const char of lead) column += char === "\t" ? TAB - (column % TAB) : 1;
+  return { lead, hang: Math.min(column, MAX_HANG) };
 }
 
 /* ----------------------------------------------------------------- details */

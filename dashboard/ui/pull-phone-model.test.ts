@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PullCheckResult, PullCheckView, PullCommentView, PullDetailView, PullEventView, PullReviewerView, PullRowView, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
-import type { CheckTally } from "./pull-detail-model";
+import { type CheckTally, parseDiff } from "./pull-detail-model";
 import {
   checksSummary,
   commentsFold,
@@ -16,6 +16,9 @@ import {
   FIRST_EVENTS,
   inTheWay,
   type KnownPull,
+  lineHang,
+  lineNumber,
+  numberDigits,
   orderThreads,
   pullActor,
   pullAge,
@@ -23,6 +26,7 @@ import {
   repliesWord,
   restWord,
   splitChecks,
+  threadsWord,
   timelineRows,
   type WayRow,
 } from "./pull-phone-model";
@@ -489,6 +493,45 @@ describe("excerptOf", () => {
 
   it("draws an image alone whole, however long its address", () => {
     expect(excerptOf(`![](https://example.org/${"x".repeat(200)}.png)`)).toBeNull();
+  });
+});
+
+describe("the lines of a patch", () => {
+  const fileOf = (...lines: string[]) => parseDiff(["diff --git a/a.ts b/a.ts", ...lines].join("\n"))[0]!;
+
+  it("shows the old number on a removed line, the new one on any other, and none on a note", () => {
+    const file = fileOf("@@ -9,2 +19,2 @@", " same", "-gone", "+here", "\\ No newline at end of file");
+    expect(file.hunks[0]!.lines.map(lineNumber)).toEqual([19, 10, 20, null]);
+  });
+
+  it("makes the number column as wide as the longest number shown", () => {
+    expect(numberDigits(fileOf("@@ -1 +1 @@", "-a", "+b"))).toBe(1);
+    expect(numberDigits(fileOf("@@ -99,2 +9,1 @@", "-a", "-b", "@@ -200 +12 @@", "+c"))).toBe(3);
+    // The old number of a line that stays is not shown, so it takes no room.
+    expect(numberDigits(fileOf("@@ -1000 +10 @@", " same"))).toBe(2);
+    expect(numberDigits(fileOf())).toBe(1);
+  });
+
+  it("hangs a wrapped line under its own first character", () => {
+    expect(lineHang("one two")).toEqual({ lead: "", hang: 0 });
+    expect(lineHang("    one  two")).toEqual({ lead: "    ", hang: 4 });
+    expect(lineHang("")).toEqual({ lead: "", hang: 0 });
+  });
+
+  it("counts a tab to its next stop, two columns apart", () => {
+    expect(lineHang("\t\tone\ttwo")).toEqual({ lead: "\t\t", hang: 4 });
+    expect(lineHang(" \tone").hang).toBe(2);
+    expect(lineHang("\t one").hang).toBe(3);
+  });
+
+  it("keeps room for a deeply nested line", () => {
+    expect(lineHang(`${" ".repeat(16)}one`).hang).toBe(16);
+    expect(lineHang(`${" ".repeat(40)}one`)).toEqual({ lead: " ".repeat(40), hang: 16 });
+  });
+
+  it("counts a file's threads in words", () => {
+    expect(threadsWord(1)).toBe("1 thread");
+    expect(threadsWord(2)).toBe("2 threads");
   });
 });
 

@@ -35,6 +35,7 @@ import { issueRef } from "./issue-link";
 import { SkeletonLines } from "./loading";
 import { OpenBar } from "./open-bar";
 import { NumberButton, Part, PRESS, UnreadNotice } from "./phone-parts";
+import { FilePhone } from "./pull-code-phone";
 import { PullComments } from "./pull-comments-phone";
 import {
   BodySkeleton,
@@ -221,7 +222,7 @@ export function PullPhone({
             </TabsContent>
             {/* `clip`, not `hidden`: that one would make a second scroll of it. */}
             <TabsContent value="code" className="min-w-0 overflow-x-clip">
-              <Code project={project} number={number} repo={repo} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} />
+              <Code project={project} number={number} repo={repo} threads={detail === null ? NO_THREADS : detail.threads} threadsProblem={detail?.problems.threads ?? null} active={tab === "code"} PhoneFile={FilePhone} />
             </TabsContent>
           </Tabs>
         )}
