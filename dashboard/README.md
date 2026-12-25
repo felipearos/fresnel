@@ -4489,3 +4489,11 @@ all of it, and the other views keep their figures, under the tabs. A failed read
 is one amber line that opens to the reasons. A project's tickets are a read of
 their own (`tickets` of `ProjectRead`): while they are unread the page neither
 counts them nor says that nothing waits.
+
+Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
+labels first, then "Could not be read", "On the repository" ("Not checked" when
+the repository's labels could not be read) and "Other labels", all closed. The
+sheet has every loop that needs the label, by role, and one action: "Copy
+command" for a missing label, "Open on GitHub" for any other. It closes when a
+read no longer has its label. The lists and the words are in
+`ui/labels-model.ts`; from `md` up the page keeps its two cards.
