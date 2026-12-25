@@ -34,8 +34,8 @@ import { Fold, useFold } from "./fold";
 import { issueRef } from "./issue-link";
 import { SkeletonLines } from "./loading";
 import { OpenBar } from "./open-bar";
-import { NumberButton, Part, UnreadNotice } from "./phone-parts";
-import { PRESS, PullComments } from "./pull-comments-phone";
+import { NumberButton, Part, PRESS, UnreadNotice } from "./phone-parts";
+import { PullComments } from "./pull-comments-phone";
 import {
   BodySkeleton,
   Code,

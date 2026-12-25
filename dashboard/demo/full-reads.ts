@@ -814,7 +814,7 @@ The widths stay in one browser. Sharing them between devices needs a place on th
         outdated: false,
         comments: [
           reply(9_102_101, 9.4, NOOR, "`setItem` throws when the storage is full or blocked. The drag then ends with an error, and the table stops drawing. Can it keep the width for this visit and go on?"),
-          reply(9_102_102, 8.3, BOT, "Yes. The width is in the component's state already, so a failed save can be ignored here. I will add that and a test with a full storage."),
+          reply(9_102_102, 8.3, BOT, "Yes. The width is in the component's state already, so a failed save can be ignored here:\n\n```ts\ntry {\n  store.setItem(keyOf(tableId), JSON.stringify({ ...saved, [column]: Math.round(width) }));\n} catch {}\n```\n\nI will add a test with a full storage."),
         ],
       },
       {
@@ -909,7 +909,7 @@ Press \`g\`, then \`r\`: the reports open. Type the same letters in a text field
   };
 }
 
-/** #7107: a big deletion, held as a draft until the operator decides. */
+/** #7107: a big deletion, held as a draft until the operator decides, and its review comments could not be read. */
 function dropV1({ at, checks, comment, commit, committed, event, reviewer, said }: Parts): WrittenPull {
   const commits = [commit(1, 88, "Answer 410 on the v1 export endpoint"), commit(2, 74, "Delete the v1 export and its fixture")];
   const held = comment(9_107_001, 48, BOT, "`gus` waits here for a decision.\n\nThis removes a public endpoint two partners still call. Ship it now, or wait for the deprecation window?\n\nThe code is ready and the checks are green. Nothing merges until somebody answers.");

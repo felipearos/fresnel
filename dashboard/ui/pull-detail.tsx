@@ -153,7 +153,7 @@ const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: 
 /* ------------------------------------------------------------ primitives */
 
 /** A person: their GitHub picture when `github` (a tracker or git name is not a GitHub login), else their initials. */
-export function Who({ actor, size = "sm", github = true }: { actor: PullActorView | null; size?: "sm" | "xs"; github?: boolean }) {
+export function Who({ actor, size = "sm", github = true, whole = false }: { actor: PullActorView | null; size?: "sm" | "xs"; github?: boolean; /** On a phone a long name wraps instead of being cut. */ whole?: boolean }) {
   if (actor === null) return <span className="text-muted-foreground">someone</span>;
   const name = displayLogin(actor.login);
   return (
@@ -162,7 +162,7 @@ export function Who({ actor, size = "sm", github = true }: { actor: PullActorVie
         {github && <AvatarImage src={avatarUrl(actor.login)} alt="" />}
         <AvatarFallback className="text-[9px] uppercase">{name.slice(0, 2)}</AvatarFallback>
       </Avatar>
-      <span className="truncate font-medium text-foreground">{name}</span>
+      <span className={cn("truncate font-medium text-foreground", whole && "max-md:[overflow-wrap:anywhere] max-md:whitespace-normal")}>{name}</span>
       {actor.bot && (
         <Badge variant="outline" className="h-4 rounded-sm px-1 text-[9px] font-normal text-muted-foreground">
           bot
@@ -666,10 +666,10 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
 }
 
 /** Null while the review comments are unread: the comments alone would undercount. */
-export const conversationCount = (detail: PullDetailView): number | null => (detail.threads === null ? null : detail.comments.length + detail.threads.length);
+const conversationCount = (detail: PullDetailView): number | null => (detail.threads === null ? null : detail.comments.length + detail.threads.length);
 
 /** Every comment and review thread, each a card. */
-export function Conversation({ detail }: { detail: PullDetailView }) {
+function Conversation({ detail }: { detail: PullDetailView }) {
   if (conversationCount(detail) === 0) return <p className="text-xs text-muted-foreground">No comments yet.</p>;
   return (
     <div className="space-y-3">
@@ -725,10 +725,10 @@ export function CommentCard({ comment, flat = false, github = true }: { comment:
       <header
         className={cn(
           "flex items-center gap-2 text-xs",
-          flat ? "pb-1.5 max-md:flex-wrap max-md:gap-y-0 max-md:[&_.truncate]:[overflow-wrap:anywhere] max-md:[&_.truncate]:whitespace-normal" : "border-b px-3 py-2",
+          flat ? "pb-1.5 max-md:flex-wrap max-md:gap-y-0" : "border-b px-3 py-2",
         )}
       >
-        <Who actor={comment.author} github={github} />
+        <Who actor={comment.author} github={github} whole={flat} />
         {verdict && (
           <Badge variant="outline" className={cn("gap-1 rounded-full font-normal", verdict.tone)}>
             <verdict.icon className="size-3" aria-hidden />

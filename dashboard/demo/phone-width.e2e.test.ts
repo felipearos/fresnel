@@ -3558,8 +3558,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheet.getByText("The review comments could not be read: gh api comments: HTTP 502: Bad Gateway").waitFor();
         expect(await sheet.getByText("No comments yet").count()).toBe(0);
         expect(await sheet.locator("article").count()).toBe(1);
+        // Closed, the line itself warns.
         await comments.tap();
-        expect(await said(comments)).toContain("Review comments could not be read");
+        await expect.poll(() => comments.textContent(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/Warning:\s*Review comments could not be read/);
+        expect(await comments.getAttribute("aria-expanded")).toBe("false");
       });
     });
 

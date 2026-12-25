@@ -1,13 +1,19 @@
 /**
  * What a ticket and a pull request on a phone draw alike (#1015, #1016): a
- * titled part, a number that opens its ticket, and the one notice that stands
- * where the full read is missing.
+ * titled part, a number that opens its ticket, the comments with the newest in
+ * reach, and the one notice that stands where the full read is missing.
  */
 import { CircleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { PullVerdict } from "../contracts";
 import { cn } from "@/lib/utils";
+import { earlierWord, splitComments } from "./ticket-phone-model";
+
+/** A row that is pressed. The ring is inset: a row reaches the edge of the screen, which would cut one drawn outside it. */
+export const PRESS =
+  "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
 
 /** A number in a line of text that opens its ticket. Its underline says so: there is no hover here. */
 export function NumberButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
@@ -24,6 +30,47 @@ export function Part({ title, flush = false, children }: { title: string; /** It
       <h3 className={cn("text-xs font-medium text-muted-foreground", flush ? "px-4" : "pb-1.5")}>{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** The latest comment, then the ones before it behind one tap, newest first. */
+export function CommentList<T extends { body: string; verdict?: PullVerdict | null }>({
+  comments,
+  keyOf,
+  draw,
+  alone = true,
+}: {
+  /** Oldest first. */
+  comments: readonly T[];
+  /** What tells one from another, so a new comment starts folded and takes no other's fold. `place` counts from the oldest. */
+  keyOf: (comment: T, place: number) => string | number;
+  draw: (comment: T) => ReactNode;
+  /** Nothing else stands beside it, so an empty list has to say so. */
+  alone?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const { latest, earlier, markers } = splitComments(comments);
+  if (latest === null && alone) return <p className="text-xs text-muted-foreground">{markers > 0 ? "Only the loops' hidden markers." : "No comments yet."}</p>;
+  if (latest === null && markers === 0) return null;
+  return (
+    <div className="space-y-2">
+      {latest !== null && <div key={keyOf(latest, earlier.length)}>{draw(latest)}</div>}
+      {earlier.length > 0 && (
+        <Button variant="outline" className="h-11 w-full" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {earlierWord(earlier.length, open)}
+        </Button>
+      )}
+      {open && earlier.length > 0 && (
+        <div className="divide-y divide-border">
+          {earlier.map((comment, index) => (
+            <div key={keyOf(comment, earlier.length - 1 - index)} className="py-3 first:pt-1">
+              {draw(comment)}
+            </div>
+          ))}
+        </div>
+      )}
+      {markers > 0 && <p className="text-xs text-muted-foreground">{markers} more from the loops: hidden markers only, nothing to read.</p>}
+    </div>
   );
 }
 

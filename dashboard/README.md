@@ -2140,7 +2140,7 @@ them, and refuses the writes.
   comments could not be read; closed, it names who spoke last and when. It holds
   the latest comment, the earlier ones behind a tap, then a row for each review
   thread, the outdated ones last, which opens in place on its folder, its quoted
-  lines, wrapped, and its replies. Without the full read the same list comes from the
+  lines, wrapped, and its replies. Without the full read **In the way** comes from the
   backlog, which then says "Checks passed", never "Ready to merge". What the
   two share is in `ui/phone-parts.tsx`. A tablet or a narrow window keeps the
   panel's look.
@@ -3060,7 +3060,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   (4102, 4094, 4099) and four of its pull requests (7102, 7103, 7107, 7099) open in
   full, with description, comments, checks, timeline and patch
   (`demo/full-reads.ts`, #1014; its test holds them to the backlog's title, state,
-  branch and size); any other number is refused with its reason — and, in
+  branch and size), but for the review comments of 7107, which could not be read;
+  any other number is refused with its reason — and, in
   `demo/quiet.ts`, `night-batch`, the crew engine's world frozen at the
   moment its operator put it to sleep (loops parked and holding their
   tickets, the rail's moon), and `status-page`, waiting on its setup PR with
@@ -4351,7 +4352,8 @@ with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
 opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
-two for pull requests 7102 and 7096 (#1016). Each passes the same rules at both widths, and
+two for pull requests 7102 and 7096 (#1016), and 7107, whose review comments could
+not be read (#1017). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of

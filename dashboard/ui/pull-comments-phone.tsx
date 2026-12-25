@@ -7,17 +7,13 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 
-import type { PullCommentView, PullDetailView, PullThreadView } from "../contracts";
-import { Button } from "@/components/ui/button";
+import type { PullDetailView, PullThreadView } from "../contracts";
 import { cn } from "@/lib/utils";
+import { firstWords } from "./first-words";
+import { CommentList, PRESS } from "./phone-parts";
 import { CommentCard, PartUnread, quotedLines } from "./pull-detail";
 import { displayLogin, splitPath } from "./pull-detail-model";
-import { firstWords, orderThreads, repliesWord } from "./pull-phone-model";
-import { earlierWord, splitComments } from "./ticket-phone-model";
-
-/** The ring is inset: a row reaches the edge of the screen, which would cut one drawn outside it. */
-export const PRESS =
-  "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
+import { orderThreads, repliesWord } from "./pull-phone-model";
 
 export function PullComments({ detail }: { detail: PullDetailView }) {
   const { comments, threads, problems } = detail;
@@ -26,7 +22,7 @@ export function PullComments({ detail }: { detail: PullDetailView }) {
       {/* With nothing but threads it draws nothing, and its padding must go too. */}
       <div className="space-y-2 px-4 pb-4 empty:hidden">
         {threads === null && <PartUnread what="The review comments" reason={problems.threads} />}
-        <Comments comments={comments} alone={threads !== null && threads.length === 0} />
+        <CommentList comments={comments} keyOf={(comment) => comment.id} draw={(comment) => <CommentCard comment={comment} flat />} alone={threads !== null && threads.length === 0} />
       </div>
       {threads !== null && threads.length > 0 && (
         <ul data-threads className="divide-y divide-border border-t">
@@ -35,34 +31,6 @@ export function PullComments({ detail }: { detail: PullDetailView }) {
           ))}
         </ul>
       )}
-    </>
-  );
-}
-
-/** The latest comment, then the ones before it behind one tap, newest first. `alone`: the fold holds nothing else, so an empty list has to say so. */
-function Comments({ comments, alone }: { comments: readonly PullCommentView[]; alone: boolean }) {
-  const [open, setOpen] = useState(false);
-  const { latest, earlier, markers } = splitComments(comments);
-  if (latest === null && alone) return <p className="text-xs text-muted-foreground">{markers > 0 ? "Only the loops' hidden markers." : "No comments yet."}</p>;
-  return (
-    <>
-      {/* By its id, so a newer one starts folded. */}
-      {latest !== null && <CommentCard key={latest.id} comment={latest} flat />}
-      {earlier.length > 0 && (
-        <Button variant="outline" className="h-11 w-full" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {earlierWord(earlier.length, open)}
-        </Button>
-      )}
-      {open && earlier.length > 0 && (
-        <div className="divide-y divide-border">
-          {earlier.map((comment) => (
-            <div key={comment.id} className="py-3 first:pt-1">
-              <CommentCard comment={comment} flat />
-            </div>
-          ))}
-        </div>
-      )}
-      {markers > 0 && <p className="text-xs text-muted-foreground">{markers} more from the loops: hidden markers only, nothing to read.</p>}
     </>
   );
 }
@@ -97,19 +65,19 @@ function ThreadRow({ thread }: { thread: PullThreadView }) {
         </span>
         <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
       </button>
-      {open && <ThreadBody thread={thread} quote />}
+      {open && <ThreadBody thread={thread} />}
     </li>
   );
 }
 
-/** An open thread. Without `quote` it leaves out where it was left, for a place that shows that already. */
-export function ThreadBody({ thread, quote }: { thread: PullThreadView; quote: boolean }) {
+/** An open thread. Code in its comments wraps as the quoted lines do: nothing here is dragged sideways. */
+function ThreadBody({ thread }: { thread: PullThreadView }) {
   const [root, ...replies] = thread.comments;
   const { dir } = splitPath(thread.path);
-  const lines = quote && thread.hunk ? quotedLines(thread.hunk) : [];
+  const lines = thread.hunk ? quotedLines(thread.hunk) : [];
   return (
     <div className="space-y-3 pt-1 pb-4">
-      {quote && dir !== "" && <p className="px-4 font-mono text-[11px] leading-4 text-muted-foreground [overflow-wrap:anywhere]">{dir}</p>}
+      {dir !== "" && <p className="px-4 font-mono text-[11px] leading-4 text-muted-foreground [overflow-wrap:anywhere]">{dir}</p>}
       {lines.length > 0 && (
         <pre className="border-y font-mono text-[11px] leading-5">
           {lines.map((line, index) => (
@@ -127,7 +95,7 @@ export function ThreadBody({ thread, quote }: { thread: PullThreadView; quote: b
         </pre>
       )}
       {root && (
-        <div className="space-y-3 px-4">
+        <div className="space-y-3 px-4 [&_pre]:[overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap">
           <CommentCard comment={root} flat />
           {replies.length > 0 && (
             <div className="space-y-3 border-l-2 pl-3">

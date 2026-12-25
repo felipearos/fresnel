@@ -8,11 +8,10 @@
  * and when it is missing one notice says so: no row stands in for it.
  */
 import { ChevronRight, CircleCheck, CircleDot, CircleMinus } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import type { PullRowView, PullStatusView, TicketCommentView, TicketDetailView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ActorLine } from "./actor-line";
@@ -24,14 +23,14 @@ import { OpenBar } from "./open-bar";
 import { whereOf } from "./panel-link";
 import { CommentCard, Folding, NOT_RELAYED, Who } from "./pull-detail";
 import { headerTitle } from "./pull-detail-model";
-import { NumberButton, Part, UnreadNotice } from "./phone-parts";
+import { CommentList, NumberButton, Part, UnreadNotice } from "./phone-parts";
 import { ReadNote } from "./read-note";
 import { ticketRead } from "./reads";
 import { RecordRow } from "./record-row";
 import { pullRepo, pullTab, repositories, ticketRepo } from "./repositories";
 import { CHECK_LOOK, GROUP_ICON, ticketNote, useNow } from "./side-panel";
 import { TICKET_GROUP_WORD, tabKey, type PanelTab, type TicketRow } from "./side-panel-model";
-import { closedWord, detailsSummary, earlierWord, linkedPulls, pullFacts, splitComments, type TicketPull } from "./ticket-phone-model";
+import { closedWord, detailsSummary, linkedPulls, pullFacts, type TicketPull } from "./ticket-phone-model";
 import { useReadBusy, useTicketDetail } from "./use-reads";
 
 export function TicketPhone({
@@ -143,7 +142,7 @@ export function TicketPhone({
             )}
           </Part>
         )}
-        {(pending || detail !== null) && <Part title="Comments">{detail === null ? <SkeletonLines /> : <Comments comments={detail.comments} />}</Part>}
+        {(pending || detail !== null) && <Part title="Comments">{detail === null ? <SkeletonLines /> : <CommentList comments={detail.comments} keyOf={(_, place) => place} draw={(comment) => <Comment comment={comment} />} />}</Part>}
         {(detail !== null || row !== null) && (
           <Fold memory={null} title="Details" summary={detailsSummary(detail, row?.loop ?? null)} level={3} className="border-t [&>h3>button]:px-4">
             <div className="px-4 pb-4">
@@ -202,35 +201,6 @@ function PullRecord({ pull, open }: { pull: TicketPull; open: (tab: PanelTab) =>
       value={<ChevronRight className="mt-0.5 size-4" aria-hidden />}
       onOpen={() => open(pullTab(pull.number, pull.repo))}
     />
-  );
-}
-
-/** The latest comment, then the ones before it behind one tap, newest first. */
-function Comments({ comments }: { comments: readonly TicketCommentView[] }) {
-  const [open, setOpen] = useState(false);
-  const { latest, earlier, markers } = splitComments(comments);
-  if (latest === null) return <p className="text-xs text-muted-foreground">{markers > 0 ? "Only the loops' hidden markers." : "No comments yet."}</p>;
-  return (
-    <div className="space-y-2">
-      {/* By how many came before it, so a newer one starts folded. */}
-      <Comment key={earlier.length} comment={latest} />
-      {earlier.length > 0 && (
-        <Button variant="outline" className="h-11 w-full" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {earlierWord(earlier.length, open)}
-        </Button>
-      )}
-      {open && (
-        <div className="divide-y divide-border">
-          {earlier.map((comment, index) => (
-            // From the oldest: a new comment must not hand its place, and its fold, to another.
-            <div key={earlier.length - index} className="py-3 first:pt-1">
-              <Comment comment={comment} />
-            </div>
-          ))}
-        </div>
-      )}
-      {markers > 0 && <p className="text-xs text-muted-foreground">{markers} more from the loops: hidden markers only, nothing to read.</p>}
-    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 /**
  * A pull request on a phone (#1016): what stands between it and `main`, who
- * acts next, which checks need a look, and the one line each folded part says.
+ * acts next, which checks need a look, the order of its review threads, and the
+ * one line each folded part says.
  * `.tsx` has no tests, so these decisions are here. The backlog knows less of a
  * pull request than its full read does, so the sheet says what it can from the
  * row or the per-ticket status until that read arrives.
@@ -8,7 +9,7 @@
 import { discountLeftoverRules, isQueueCheck } from "../check-reading";
 import type { PullCheckView, PullCommentView, PullDetailView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
-import { checksLine, type CheckTally, displayLogin, tallyChecks, visibleText } from "./pull-detail-model";
+import { checksLine, type CheckTally, displayLogin, tallyChecks } from "./pull-detail-model";
 import { shortAge, type TicketRow } from "./side-panel-model";
 import { splitComments } from "./ticket-phone-model";
 
@@ -167,96 +168,6 @@ export function repliesWord(thread: Pick<PullThreadView, "comments">): string {
   const replies = Math.max(0, thread.comments.length - 1);
   if (replies === 0) return "No replies";
   return `${replies} ${replies === 1 ? "reply" : "replies"}`;
-}
-
-/** More than any row shows, and little enough that a huge comment costs nothing. */
-const FIRST_WORDS_CHARS = 1000;
-
-/** Quote and list marks, nested or not, with a task's box. */
-const BLOCK_MARKS = /^(?:\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?(?=\s|$)))+\s*/;
-const RULE = /^([-*_=])(?:[ \t]*\1){2,}[ \t]*$/;
-/** An escaped mark, a code span, or a bare link in angle brackets: what no later rule may read as marks. */
-const LITERAL = /\\([!-/:-@[-`{-~])|(?<!`)(`+)(?!`)([\s\S]*?[^`])\2(?!`)|<(https?:\/\/[^\s<>]+)>/g;
-/** Images and links: the text may hold one pair of brackets, the address one pair of parentheses. */
-const IMAGE = /!\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()]|\([^()]*\))*\)/g;
-const LINK = /\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()]|\([^()]*\))*\)/g;
-
-/**
- * Drops the marks of bold, italic and strike that pair up. Stricter than
- * GitHub on purpose: a mark against a letter or a slash on its outer side
- * (`snake_case_name`, `2*3*4`, a glob) is text, since eating it changes what is said.
- */
-function dropEmphasis(text: string): string {
-  const runs = [...text.matchAll(/\*+|_+|~~+/g)].map((match) => ({ char: match[0][0]!, at: match.index, size: match[0].length, left: match[0].length }));
-  const outside = (char: string): boolean => !/[\p{Script=Latin}\p{N}/]/u.test(char);
-  const inside = (char: string): boolean => /[^\s/]/.test(char);
-  let open: typeof runs = [];
-  for (const run of runs) {
-    const before = text.charAt(run.at - 1);
-    const after = text.charAt(run.at + run.size);
-    if (inside(before) && outside(after)) {
-      while (run.left > 0) {
-        const at = open.map((opener) => opener.char).lastIndexOf(run.char);
-        if (at === -1) break;
-        const opener = open[at]!;
-        const paired = Math.min(opener.left, run.left);
-        opener.left -= paired;
-        run.left -= paired;
-        // Marks opened inside a pair and never closed there are text.
-        open = open.slice(0, opener.left > 0 ? at + 1 : at);
-      }
-    }
-    if (run.left > 0 && outside(before) && inside(after)) open.push(run);
-  }
-  let plain = "";
-  let from = 0;
-  for (const run of runs) {
-    plain += text.slice(from, run.at) + run.char.repeat(run.left);
-    from = run.at + run.size;
-  }
-  return plain + text.slice(from);
-}
-
-/** A comment as one line of plain text, for a row that CSS cuts: its Markdown marks go, their words and all code stay. */
-export function firstWords(body: string): string {
-  // Code waits outside the text, behind two private-use characters, while the marks around it are dropped.
-  const literals: string[] = [];
-  const keep = (literal: string): string => `\uE000${literals.push(literal) - 1}\uE001`;
-
-  const lines: string[] = [];
-  let fence: { mark: string; quoted: boolean } | null = null;
-  // Cut after the hidden markers are gone: one can be longer than the cut and stand before the words.
-  for (const line of visibleText(body).slice(0, FIRST_WORDS_CHARS).replace(/[\uE000\uE001]/g, "").split(/\r?\n/)) {
-    if (fence !== null) {
-      const code: string = fence.quoted ? line.replace(/^[\s>]*>/, "") : line;
-      const mark = code.trim();
-      if (mark.startsWith(fence.mark) && mark === fence.mark.charAt(0).repeat(mark.length)) fence = null;
-      else lines.push("", keep(code), "");
-      continue;
-    }
-    const marks = BLOCK_MARKS.exec(line)?.[0] ?? "";
-    const text = line.slice(marks.length).trim();
-    const opened = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(text);
-    if (opened !== null) fence = { mark: (opened[1] ?? opened[2])!, quoted: marks.includes(">") };
-    else if (!RULE.test(text)) lines.push(/^#{1,6}(?:\s|$)/.test(text) ? text.replace(/^#+\s*/, "").replace(/(?:^|\s)#+$/, "") : text);
-  }
-
-  return lines
-    .join("\n")
-    // A paragraph at a time: a mark never pairs with one in another.
-    .split(/\n{2,}/)
-    .map((paragraph) =>
-      dropEmphasis(
-        paragraph
-          .replace(LITERAL, (_, escaped?: string, _ticks?: string, code?: string, link?: string) => keep(escaped ?? code ?? link ?? ""))
-          .replace(IMAGE, "$1")
-          .replace(LINK, "$1"),
-      ),
-    )
-    .join(" ")
-    .replace(/\uE000(\d+)\uE001/g, (_, at: string) => literals[Number(at)] ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 /** The folded comments: how many, who spoke last, and whether they start open. */
