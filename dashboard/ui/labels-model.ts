@@ -86,8 +86,10 @@ export function neededBy(label: ProjectLabelView): string | null {
 }
 
 /**
- * The loops that do not start while the label is missing. A coder reads the
- * frontier labels to pick work, and its start check does not ask for them.
+ * The loops whose start check asks for the label. A coder reads the frontier
+ * labels to pick work, and its check does not ask for them. The check creates a
+ * few labels itself (`CREATED_LABELS` in `roles/roles.ts`) and refuses a loop
+ * only when it cannot; the count takes those too, as #1059 asks.
  */
 export function cannotStart(label: ProjectLabelView): LabelUserView[] {
   const frontier = CODER_FRONTIER_LABELS.some((name) => labelKey(name) === labelKey(label.name));

@@ -24,6 +24,7 @@ import {
   headline,
   labelHref,
   labelKey,
+  labelsPage,
   labelState,
   loopsByRole,
   neededBy,
@@ -116,7 +117,7 @@ export function LabelsOnPhone({
   commands: DetailSheetControl;
 }) {
   const says = view === null ? null : headline(view);
-  const missing = view === null ? 0 : createCommands(view).length;
+  const missing = view === null ? 0 : labelsPage(view).missing;
   return (
     <div className="space-y-4">
       <div>
@@ -168,17 +169,20 @@ function CommandsBar({ count, commands }: { count: number; commands: DetailSheet
 function StaleLine({ why }: { why: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <div role="status" className="text-xs text-status-warn">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 rounded-sm py-3.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1">Last refresh failed. These are the labels from before.</span>
-        <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-      </button>
+    <div className="text-xs text-status-warn">
+      {/* Without the reason, which the reader has just asked for. */}
+      <div role="status">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-2 rounded-sm py-3.5 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">Last refresh failed. These are the labels from before.</span>
+          <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        </button>
+      </div>
       {open && <p className="pl-5.5 [overflow-wrap:anywhere]">{why}</p>}
     </div>
   );
