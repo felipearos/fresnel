@@ -783,11 +783,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
    * The element's box; a control that is not drawn fails here, by name. It asks
    * again first: a loading shape can give way to the real control between
    * finding it and measuring it, and it then has no box (Add agent, #1067).
+   * Not with `expect.poll`, which fails in a concurrent test once another ends.
    */
   async function boxOf(control: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
-    let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
-    await expect.poll(async () => (box = await control.boundingBox()), { timeout: RENDER_TIMEOUT_MS, message: `${control} is not drawn` }).not.toBeNull();
-    return box!;
+    const deadline = Date.now() + RENDER_TIMEOUT_MS;
+    for (;;) {
+      const box = await control.boundingBox();
+      if (box !== null) return box;
+      if (Date.now() > deadline) throw new Error(`${control} is not drawn`);
+      await control.page().waitForTimeout(50);
+    }
   }
 
   it("has no fault in any view of All projects, each opened from the bottom bar, nor in the menu behind More", async () => {
@@ -3832,7 +3837,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the action bar of a loop's page (#1010)", () => {
+  // Each opens a phone of its own, so they need not wait for one another: one by
+  // one they take a minute of a shard that is close to its job's time limit.
+  describe.concurrent("the action bar of a loop's page (#1010)", () => {
     type Command = (page: Page, sent: () => Promise<number>) => Promise<void>;
     const onLoop = (loop: string, check: Command, screen?: (typeof SCREENS)[number]): Promise<void> =>
       onCommandsAt(ofProject(`/loops/${loop}`), async (page, sent) => {
@@ -3858,6 +3865,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     /** Leaves no sheet behind: the history keeps an open one, and the next screen loads the page with it. */
     async function closeSheet(page: Page): Promise<void> {
+      // It slides in again after an audit, and a tap on a moving button can miss it.
+      await still(page);
       await sheetOn(page).getByRole("button", { name: "Close", exact: true }).tap();
       await sheetOn(page).waitFor({ state: "detached" });
     }
@@ -3884,7 +3893,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     ])("has what the state of $loop asks for in reach as the page opens, 44 px high", async ({ loop, main, deny }) => {
       await onEachScreen(ofProject(`/loops/${loop}`), async (page, width) => {
         const where = `${loop} at ${width}px`;
-        if (main !== null) await expect.poll(() => inBar(page, main).isEnabled(), { timeout: RENDER_TIMEOUT_MS, message: where }).toBe(true);
+        if (main !== null) await inBar(page, main).and(page.locator(":enabled")).waitFor();
         const buttons = actionsOf(page).getByRole("button");
         // Beside two others Controls is its icon alone, and has its name for a screen reader.
         expect(await buttons.allInnerTexts(), where).toEqual([...(deny ? ["Stop loop…"] : []), ...(main === null ? [] : [main]), deny ? "" : "Controls"]);
@@ -4074,7 +4083,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
         await openControls(page);
         const before = await views();
-        await expect.poll(views, { timeout: RENDER_TIMEOUT_MS, message: "no further answer of the controls' read" }).toBeGreaterThan(before);
+        // A further answer of the controls' read.
+        await page.waitForFunction((seen) => (window as unknown as { __views: number }).__views > seen, before, { timeout: RENDER_TIMEOUT_MS });
         await settled(page, SCREENS[0].width);
         expect(await controlsOf(page).isVisible()).toBe(true);
         expect(await sent()).toBe(0);
