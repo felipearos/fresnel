@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
 import { SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
+import { unattributedReason } from "./reconciliation-model";
 import type { TimeFormat } from "./time-format";
 import { compactTokens } from "./usage";
 import { useTimeFormat } from "./use-reads";
@@ -193,7 +194,7 @@ export function unattributedRows(unattributed: Dashboard["unattributed"]): { kin
   return unattributed.map((item) => ({
     kind: "unattributed",
     path: item.worktree,
-    detail: item.owner ? `record owned by ${item.owner}` : item.stateProblem ? `record ${item.stateProblem}` : "owner unknown",
+    detail: unattributedReason(item),
   }));
 }
 

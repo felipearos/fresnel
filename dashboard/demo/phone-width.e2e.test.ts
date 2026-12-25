@@ -709,11 +709,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     }
   }
 
-  /** The element's box; a control that is not drawn fails here, by name. */
+  /**
+   * The element's box; a control that is not drawn fails here, by name. It asks
+   * again first: a loading shape can give way to the real control between
+   * finding it and measuring it, and it then has no box (Add agent, #1067).
+   */
   async function boxOf(control: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
-    const box = await control.boundingBox();
-    if (box === null) throw new Error(`${control} is not drawn`);
-    return box;
+    let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
+    await expect.poll(async () => (box = await control.boundingBox()), { timeout: RENDER_TIMEOUT_MS, message: `${control} is not drawn` }).not.toBeNull();
+    return box!;
   }
 
   it("has no fault in any view of All projects, each opened by a tap on its tab", async () => {
@@ -1375,6 +1379,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   const SIDEWAYS: Insets = { top: 0, right: 47, bottom: 21, left: 47 };
   const NONE: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
+  /** Waits until an open dialog or sheet stands still: it takes 100 ms to reach the size a new screen or inset gives it. */
+  async function panelsStill(page: Page): Promise<void> {
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[data-slot="dialog-content"], [data-slot="sheet-content"]')].every((panel) =>
+          panel.getAnimations().every(({ playState }) => playState === "finished"),
+        ),
+      undefined,
+      { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+    );
+  }
+
   /** Has the browser report `insets` as `env(safe-area-inset-*)`, and waits until the header has made room for them. */
   async function withInsets(page: Page, insets: Insets): Promise<void> {
     const devtools = await page.context().newCDPSession(page);
@@ -1390,6 +1406,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       insets,
       { timeout: RENDER_TIMEOUT_MS },
     );
+    await panelsStill(page);
   }
 
   async function open(page: Page, path: string): Promise<void> {
@@ -1404,6 +1421,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   describe("the frame", () => {
     /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
     async function frameProblems(page: Page, what: string, width: number): Promise<string[]> {
+      await panelsStill(page);
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
       const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
       await withInsets(page, UPRIGHT);
@@ -5542,6 +5560,180 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     }
   });
 
+  describe("Reconciliation (#1067)", () => {
+    const LEFTOVERS = ofProject("/reconciliation");
+    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one";
+    const rowsIn = (at: Page | Locator): Locator => at.locator('button[data-slot="record-row"]');
+    const groupOf = (page: Page, state: string): Locator => page.getByRole("region", { name: new RegExp(`^${state}`, "i") });
+    const words = async (at: Locator): Promise<string> => (await at.innerText()).replace(/\s+/g, " ").trim();
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+
+    /** The page with its read answered as `answer` says; `answerNow` changes it for the polls that follow. */
+    async function openLeftovers(viewport: { width: number; height: number }, answer: Answer, check: (page: Page) => Promise<void>): Promise<void> {
+      const context = viewport.width < 768 ? await phone() : await browser!.newContext({ viewport });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.addInitScript((first) => {
+          const seen = window as Window & { __answer?: string };
+          seen.__answer = first;
+          // The demo puts its own `fetch` in place as it starts, so this one wraps whatever is there.
+          let inner = window.fetch;
+          const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+            const how = seen.__answer;
+            if (how === "as it is" || !pathname.endsWith("/loops")) return inner(input, init);
+            if (how === "hangs") return new Promise<Response>(() => {});
+            if (how === "fails") return Response.json({ message: "the host is away" }, { status: 500 });
+            const data = (await (await inner(input, init)).json()) as object;
+            const prunable = how === "none" ? [] : Array.from({ length: how === "one" ? 1 : 7 }, (_, at) => `/home/demo/worktrees/old-${at + 1}`);
+            return Response.json({ ...data, reconciliation: { orphaned: [], prunable }, unattributed: [] });
+          };
+          Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+        }, answer);
+        await page.setViewportSize(viewport);
+        await page.goto(`${demo!.origin}${LEFTOVERS}`, { timeout: RENDER_TIMEOUT_MS });
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    const answerNow = (page: Page, answer: Answer): Promise<void> =>
+      page.evaluate((next) => {
+        (window as Window & { __answer?: string }).__answer = next;
+      }, answer);
+
+    it.each(SCREENS)("opens on every folder's name, in three groups that say what they are, at $width px", async (screen) => {
+      await openLeftovers(screen, "as it is", async (page) => {
+        await page.getByText("4 leftovers, none is a roster loop", { exact: true }).waitFor();
+        await settled(page, screen.width);
+        const groups = page.locator("[data-page-body] section");
+        const texts = await Promise.all((await groups.all()).map(words));
+        const parent = `/home/demo/worktrees/${SHOWCASE_ID}`;
+        expect(texts.map((text) => text.toLowerCase())).toEqual([
+          `orphaned 1 folder gone, git keeps the entry. nox-loop ${parent}`,
+          `prunable 2 folder gone, safe to clean up. rex-loop ${parent} tmp-bisect ${parent}`,
+          "unattributed 1 a record no roster loop owns. spike-loop record owned by zed",
+        ]);
+        // Whole and in sight: above the bottom bar, and not cut at the end.
+        const floor = (await boxOf(page.getByRole("navigation").filter({ has: page.getByRole("link", { name: /^Backlog/ }) }).last())).y;
+        for (const title of await rowsIn(page).locator(".font-mono").all()) {
+          const box = await boxOf(title);
+          expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
+          expect(box.y + box.height).toBeLessThanOrEqual(floor);
+        }
+        // The header has the title; the page draws no second one.
+        expect(await page.locator("[data-page-body]").getByRole("heading", { name: "Reconciliation" }).count()).toBe(0);
+        expect(await page.evaluate(auditPage)).toEqual([]);
+      });
+    });
+
+    it.each([
+      { name: "nox-loop", state: "Orphaned", more: {}, todo: "Git does not offer to remove it" },
+      { name: "tmp-bisect", state: "Prunable", more: {}, todo: "Clean up in Settings removes only Git's entry." },
+      { name: "spike-loop", state: "Unattributed", more: { Record: "record owned by zed", "Loop status": "Stale" }, todo: "A copied or moved record" },
+    ])("opens $name with its whole path and what to do", async ({ name, state, more, todo }) => {
+      await openLeftovers(SCREENS[0], "as it is", async (page) => {
+        await rowsIn(page).filter({ hasText: name }).tap();
+        const sheet = sheetOf(page);
+        await sheet.waitFor();
+        await still(page);
+        const labels = await sheet.locator("dt").allInnerTexts();
+        const values = await Promise.all((await sheet.locator("dd").all()).map(words));
+        expect(labels).toEqual(["State", "Path", ...(state === "Unattributed" ? ["Record", "Loop status"] : []), "What to do"]);
+        const said = Object.fromEntries(labels.map((label, at) => [label, values[at]!]));
+        expect(said).toMatchObject({ State: state, Path: `/home/demo/worktrees/${SHOWCASE_ID}/${name}`, ...more });
+        expect(said["What to do"]).toContain(todo);
+      });
+    });
+
+    it("copies the whole path, and says so when it cannot", async () => {
+      await openLeftovers(SCREENS[0], "as it is", async (page) => {
+        await page.evaluate(() => {
+          const seen = window as Window & { __copied?: string[]; __refuse?: boolean };
+          seen.__copied = [];
+          const writeText = async (text: string) => {
+            if (seen.__refuse) throw new Error("NotAllowedError");
+            seen.__copied!.push(text);
+          };
+          Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+        });
+        await rowsIn(page).filter({ hasText: "rex-loop" }).tap();
+        const sheet = sheetOf(page);
+        const copy = sheet.getByRole("button", { name: "Copy path" });
+        await copy.waitFor();
+        await still(page);
+        expect((await boxOf(copy)).height).toBeGreaterThanOrEqual(44);
+        // "Copied" goes by itself, so the wait is on before the tap.
+        await Promise.all([sheet.getByText("Copied", { exact: true }).waitFor(), copy.tap()]);
+        expect(await page.evaluate(() => (window as Window & { __copied?: string[] }).__copied)).toEqual([`/home/demo/worktrees/${SHOWCASE_ID}/rex-loop`]);
+        await page.evaluate(() => {
+          (window as Window & { __refuse?: boolean }).__refuse = true;
+        });
+        await copy.tap();
+        await sheet.getByText("Copy failed. Select the text instead.").waitFor();
+      });
+    });
+
+    it("shows 5 rows of a long group until the rest is asked for", async () => {
+      await openLeftovers(SCREENS[0], "seven prunable", async (page) => {
+        const group = groupOf(page, "Prunable");
+        await group.waitFor();
+        expect(await page.locator("[data-page-body] section").count()).toBe(1);
+        expect(await rowsIn(group).count()).toBe(5);
+        await group.getByRole("button", { name: "Show all 7" }).tap();
+        await expect.poll(() => rowsIn(group).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(7);
+      });
+    });
+
+    it("closes an open sheet when its entry goes, also when it was the last", async () => {
+      await openLeftovers(SCREENS[0], "one", async (page) => {
+        await page.getByText("1 leftover, not a roster loop", { exact: true }).waitFor();
+        await rowsIn(page).tap();
+        await sheetOf(page).waitFor();
+        await answerNow(page, "none");
+        await sheetOf(page).waitFor({ state: "detached" });
+        await page.getByText("Nothing to reconcile: every checkout and record belongs to a loop.", { exact: true }).waitFor();
+        expect(await page.locator("[data-page-body] section").count()).toBe(0);
+        expect(new URL(page.url()).pathname).toBe(LEFTOVERS);
+      });
+    });
+
+    it("draws placeholder rows while it loads, and never says there is nothing", async () => {
+      await openLeftovers(SCREENS[0], "hangs", async (page) => {
+        const body = page.locator("[data-page-body]");
+        const loading = body.getByRole("status").filter({ has: page.locator('[data-slot="skeleton"]') });
+        await loading.waitFor();
+        expect(await loading.locator(".rounded-full.size-4").count()).toBe(3);
+        expect(await body.innerText()).not.toMatch(/Nothing to reconcile|leftover/);
+      });
+    });
+
+    it("shows the problem alone when the first read fails", async () => {
+      await openLeftovers(SCREENS[0], "fails", async (page) => {
+        const body = page.locator("[data-page-body]");
+        await body.getByText("The loops could not be read", { exact: true }).waitFor();
+        expect(await body.innerText()).not.toMatch(/Nothing to reconcile|leftover/);
+        expect(await rowsIn(body).count()).toBe(0);
+      });
+    });
+
+    it("leaves a desktop as it was: the table with whole paths, and no phone piece", async () => {
+      await openLeftovers({ width: 1280, height: 900 }, "as it is", async (page) => {
+        const rows = page.locator("[data-page-body] tbody tr");
+        await rows.first().waitFor();
+        expect(await rows.count()).toBe(4);
+        // The gap before the reason is a margin.
+        expect(await words(rows.last())).toBe(`Unattributed /home/demo/worktrees/${SHOWCASE_ID}/spike-loop(record owned by zed)`);
+        expect(await page.getByRole("heading", { name: "Reconciliation", level: 2 }).isVisible()).toBe(true);
+        expect(await page.getByText("Checkouts Git still lists that are gone or prunable").isVisible()).toBe(true);
+        expect(await page.locator('[data-slot="record-row"]').count()).toBe(0);
+      });
+    });
+  });
+
   describe("the sheets", () => {
     type Opener = (page: Page) => Promise<void>;
     const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();
@@ -5675,6 +5867,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The label that every coder needs, so its list of loops is the longest; and the one with the longest name (#1058).
       { sheet: "missing label", path: ofProject("/labels"), open: [press(/migration-applied/)], save: /^Copy command$/, asksNothing: true },
       { sheet: "label on the repository", path: ofProject("/labels"), open: [press(/^Other labels/), press(/customer-reported-and/)], save: null },
+      // A leftover in each state (#1067).
+      { sheet: "orphaned checkout", path: ofProject("/reconciliation"), open: [press(/^nox-loop/)], save: /^Copy path$/, asksNothing: true },
+      { sheet: "prunable checkout", path: ofProject("/reconciliation"), open: [press(/^tmp-bisect/)], save: /^Copy path$/, asksNothing: true },
+      { sheet: "unattributed record", path: ofProject("/reconciliation"), open: [press(/^spike-loop/)], save: /^Copy path$/, asksNothing: true },
     ];
 
     async function openSheet(page: Page, path: string, open: readonly Opener[]): Promise<void> {

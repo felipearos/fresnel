@@ -1,0 +1,118 @@
+/**
+ * The Reconciliation page on a phone (#1067): what is left over in groups, all
+ * open, and the sheet a row opens with the whole path and what to do about it.
+ * What the words say is decided in `reconciliation-model.ts`.
+ */
+import { useEffect, type ReactNode } from "react";
+
+import { Skeleton } from "@/components/ui/skeleton";
+import { CopyFoot } from "./copy-foot";
+import { DetailFields, DetailSheet } from "./detail-sheet";
+import { SkeletonRows } from "./loading";
+import { Toned } from "./loop-parts";
+import {
+  countLine,
+  findLeftover,
+  rowFact,
+  whatToDo,
+  type Leftover,
+  type LeftoverGroup,
+  type ReconciliationView,
+} from "./reconciliation-model";
+import { RecordList, RecordRow } from "./record-row";
+import { Dot, TONE_TEXT, toneOf } from "./shell-parts";
+import type { DetailSheetControl } from "./use-detail-sheet";
+
+/** Every group is open, so each shows few rows at first. */
+const FIRST_IN_GROUP = 5;
+
+/** The page below 768 px. `groups` is null while the first read is out. */
+export function ReconciliationOnPhone({ groups, sheet }: { groups: readonly LeftoverGroup[] | null; sheet: DetailSheetControl }) {
+  if (groups === null) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-5 w-52" />
+        <div data-page-bleed className="border-y">
+          {/* The first and last row get back the padding a list inside a card does without. */}
+          <SkeletonRows count={3} className="[&>div]:px-4 [&>div:first-child]:pt-3 [&>div:last-child]:pb-3" />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-5">
+      <p className="text-sm">{countLine(groups.reduce((sum, group) => sum + group.entries.length, 0))}</p>
+      {groups.map((group) => (
+        <Group key={group.kind} group={group} sheet={sheet} />
+      ))}
+    </div>
+  );
+}
+
+function Group({ group: { kind, line, entries }, sheet }: { group: LeftoverGroup; sheet: DetailSheetControl }) {
+  const headingId = `reconciliation-${kind}`;
+  return (
+    <section aria-labelledby={headingId}>
+      <h2 id={headingId} className="flex items-center gap-1.5 text-sm font-medium">
+        <State word={kind} />{" "}
+        <span className="font-normal text-muted-foreground tabular-nums">{entries.length}</span>
+      </h2>
+      <p className="mt-0.5 text-xs text-muted-foreground">{line}</p>
+      <div data-page-bleed className="mt-2 border-y">
+        <RecordList
+          groups={[{ items: entries }]}
+          first={FIRST_IN_GROUP}
+          itemKey={(entry) => entry.key}
+          render={(entry) => (
+            <RecordRow
+              className="px-4"
+              leading={<Dot tone={toneOf(entry.kind)} />}
+              title={<span className="font-mono">{entry.name}</span>}
+              facts={[rowFact(entry)]}
+              {...sheet.row(entry.key)}
+            />
+          )}
+        />
+      </div>
+    </section>
+  );
+}
+
+/** The sheet of the entry a row opened. `view` is null while the first read is out. */
+export function LeftoverSheet({ view, sheet }: { view: ReconciliationView | null; sheet: DetailSheetControl }) {
+  const { isOpen, record, close } = sheet;
+  const gone = isOpen && view !== null && record !== null && findLeftover(view, record) === null;
+  // An entry that was cleaned up has nothing left to say or to do here.
+  useEffect(() => {
+    if (gone) close();
+  }, [gone, close]);
+
+  return (
+    <DetailSheet sheet={sheet} find={(key) => (view === null ? undefined : findLeftover(view, key))}>
+      {(entry) => ({
+        title: <span className="font-mono">{entry.name}</span>,
+        body: <LeftoverBody entry={entry} />,
+        foot: <CopyFoot text={entry.path} label="Copy path" />,
+      })}
+    </DetailSheet>
+  );
+}
+
+function LeftoverBody({ entry }: { entry: Leftover }) {
+  const fields: { label: string; value: ReactNode }[] = [
+    { label: "State", value: <State word={entry.kind} /> },
+    // Selectable, and with its spaces kept: this is the way out when the copy is refused.
+    { label: "Path", value: <span className="font-mono whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{entry.path}</span> },
+  ];
+  if (entry.kind === "unattributed") {
+    fields.push({ label: "Record", value: entry.reason }, { label: "Loop status", value: <State word={entry.loopStatus} /> });
+  }
+  fields.push({ label: "What to do", value: whatToDo(entry.kind) });
+  return <DetailFields fields={fields} />;
+}
+
+const State = ({ word }: { word: string }) => (
+  <span className={TONE_TEXT[toneOf(word)]}>
+    <Toned word={word} />
+  </span>
+);

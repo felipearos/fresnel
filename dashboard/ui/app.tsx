@@ -107,6 +107,9 @@ import { ClaimsList, JournalList, Ownership, RunnerFailure, TokenUsage, unattrib
 import { LoopUsage, UsageLoading, UsageOverview } from "./usage";
 import { Loading, SkeletonCard, SkeletonLines, SkeletonRows, SkeletonStats, SkeletonTable } from "./loading";
 import { compactTokens, usd } from "./usage-format";
+import { leftoverGroups } from "./reconciliation-model";
+import { LeftoverSheet, ReconciliationOnPhone } from "./reconciliation-phone";
+import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
@@ -762,19 +765,46 @@ function Summary({ data }: { data: DashboardOverview }) {
   );
 }
 
-/**
- * `null` is the dashboard still on its first read: the heading and the
- * table's columns draw at once with placeholder rows. "Nothing to reconcile"
- * waits for the read, since only the read can say there is nothing.
- */
+/** `null` is the dashboard still on its first read. "Nothing to reconcile" waits for it, since only the read can say there is nothing. */
 function Reconciliation({ data }: { data: DashboardOverview | null }) {
+  const phone = usePhone();
+  const sheet = useDetailSheet("reconciliation");
+  return (
+    <>
+      {phone ? <ReconciliationPhonePage data={data} sheet={sheet} /> : <ReconciliationTable data={data} />}
+      {/* Beside both, so a phone turned on its side keeps the entry it has open, and one that was the last still closes. */}
+      <LeftoverSheet view={data} sheet={sheet} />
+    </>
+  );
+}
+
+const RECONCILED = <p className="text-sm text-muted-foreground">Nothing to reconcile: every checkout and record belongs to a loop.</p>;
+
+const RECONCILIATION_PROSE = (
+  <PageProse
+    className="text-sm text-muted-foreground"
+    text="Checkouts Git still lists that are gone or prunable, and loop records no roster loop owns. They are not loops."
+  />
+);
+
+function ReconciliationPhonePage({ data, sheet }: { data: DashboardOverview | null; sheet: DetailSheetControl }) {
+  const groups = data === null ? null : leftoverGroups(data);
+  if (groups?.length === 0) return RECONCILED;
+  return (
+    <>
+      {/* Mounted here too: the header's help button shows its text. */}
+      {RECONCILIATION_PROSE}
+      <ReconciliationOnPhone groups={groups} sheet={sheet} />
+    </>
+  );
+}
+
+/** Before the first read the heading and the table's columns draw at once, with placeholder rows. */
+function ReconciliationTable({ data }: { data: DashboardOverview | null }) {
   const intro = (
-    <div className="max-md:contents">
-      <h2 className="text-sm font-medium max-md:sr-only">Reconciliation</h2>
-      <PageProse
-        className="text-sm text-muted-foreground"
-        text="Checkouts Git still lists that are gone or prunable, and loop records no roster loop owns. They are not loops."
-      />
+    <div>
+      <h2 className="text-sm font-medium">Reconciliation</h2>
+      {RECONCILIATION_PROSE}
     </div>
   );
   if (data === null) {
@@ -791,7 +821,7 @@ function Reconciliation({ data }: { data: DashboardOverview | null }) {
     ...unattributedRows(data.unattributed),
   ];
   if (rows.length === 0) {
-    return <p className="text-sm text-muted-foreground">Nothing to reconcile: every checkout and record belongs to a loop.</p>;
+    return RECONCILED;
   }
   return (
     <section className="space-y-3">

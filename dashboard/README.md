@@ -4559,6 +4559,16 @@ command" for a missing label, "Open on GitHub" for any other. It closes when a
 read no longer has its label. The lists and the words are in
 `ui/labels-model.ts`; from `md` up the page keeps its two cards.
 
+Reconciliation (`ui/reconciliation-phone.tsx`) uses the rows and the sheet
+(#1067): how many leftovers there are, then Orphaned, Prunable and Unattributed,
+each with a line that says what it means, all open and 5 rows long until "Show
+all". A row is named by its folder, with the parent folder, or why no loop owns
+the record, under it. The sheet has the whole path, what to do about that state, and "Copy
+path"; nothing is removed from here. It closes when a read no longer has its
+entry. The groups and the words are in `ui/reconciliation-model.ts`; from `md`
+up the page keeps its table. The copy button is `ui/copy-foot.tsx`, which the
+Labels sheet uses too.
+
 ### The Agents page on a phone
 
 `ui/agents-phone.tsx` draws the page under 768 px (#996); wider, it is the cards
