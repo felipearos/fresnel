@@ -3,7 +3,7 @@
  * tickets each tab holds, what the filters offer and keep, and how numbers
  * read. Spanish throughout: the page is the team's, as the canvas is.
  */
-import { chileDate, chileDateTime, chileTime } from "./chile-time";
+import { chileDate, chileDateTime, chileDayMonth, chileTime } from "./chile-time";
 import type { CommandError } from "./command-model";
 import { workflowState } from "./intake-signal-model";
 import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeSessionView, IntakeTicketView, IntakeView } from "../contracts";
@@ -42,6 +42,14 @@ export interface TicketNumber {
 
 const repoName = (repo: string): string => repo.split("/").pop() ?? repo;
 
+/** The team's own ticket, once the report has moved there; null before, and while a move is held. */
+function teamNumber(ticket: IntakeTicketView): TicketNumber | null {
+  const team = ticket.trail.find((step) => step.kind === "team" && step.key !== null);
+  const found = team?.kind === "team" ? team : null;
+  const label = ticket.movedTo ?? found?.key ?? null;
+  return label === null ? null : { label, href: ticket.movedToUrl ?? found?.url ?? null };
+}
+
 /**
  * Every number a ticket goes by, intake key first. A team names the OA key or
  * the PR, never the OAI one, so the page lists them all and the search finds
@@ -49,15 +57,48 @@ const repoName = (repo: string): string => repo.split("/").pop() ?? repo;
  */
 export function ticketNumbers(ticket: IntakeTicketView): TicketNumber[] {
   const numbers: TicketNumber[] = [{ label: ticket.key, href: ticket.url }];
-  const team = ticket.trail.find((step) => step.kind === "team" && step.key !== null);
-  const teamKey = ticket.movedTo ?? (team?.kind === "team" ? team.key : null);
-  if (teamKey !== null) numbers.push({ label: teamKey, href: ticket.movedToUrl ?? (team?.kind === "team" ? team.url : null) });
+  const team = teamNumber(ticket);
+  if (team !== null) numbers.push(team);
   for (const step of ticket.trail) {
     if (step.kind !== "pr") continue;
     const label = `PR #${step.number} (${repoName(step.repo)})`;
     if (!numbers.some((number) => number.label === label)) numbers.push({ label, href: step.url });
   }
   return numbers;
+}
+
+/** The one number a phone's row has room for: the team's key, which is the one the team uses, else the intake key. */
+export const rowNumber = (ticket: IntakeTicketView): string => teamNumber(ticket)?.label ?? ticket.key;
+
+/**
+ * The date of a phone's row, "24-12": when it was reported, or in Historial
+ * when it was closed. Null when nothing says, and the row leaves it out: the
+ * other date in its place would be read as this one.
+ */
+export function rowDate(ticket: IntakeTicketView, tab: IntakeTab): string | null {
+  const day = chileDayMonth(tab === "historial" ? ticket.closedAt : ticket.created);
+  if (day === "-") return null;
+  return tab === "historial" ? `Cerrado ${day}` : day;
+}
+
+export const ticketCount = (count: number): string => `${count} ${count === 1 ? "ticket" : "tickets"}`;
+
+export const ownershipLabel = (assignee: IntakeAssignee | null): string | null =>
+  assignee === null ? null : `Asignado a ${assignee === "agente" ? "un agente" : "una persona"}`;
+
+/** Every field of a ticket but its summary, its trail and its numbers, as its detail sheet lists them; a missing one is a dash. */
+export function ticketFields(ticket: IntakeTicketView): { label: string; value: string }[] {
+  return [
+    { label: "App", value: ticket.app ?? "-" },
+    { label: "Tipo", value: ticket.type ?? "-" },
+    { label: "Prioridad", value: priorityLabel(ticket.priority) },
+    { label: "Dificultad", value: difficultyLabel(ticket.difficulty) },
+    { label: "Puntos", value: String(ticket.storyPoints ?? "-") },
+    { label: "Asignado a", value: assigneeLabel(ticket.assignee) },
+    { label: "Reportado por", value: ticket.reporter ?? "-" },
+    { label: "Reportado", value: chileDateTime(ticket.created) },
+    { label: "Cerrado", value: chileDate(ticket.closedAt) },
+  ];
 }
 
 /** "Todos" in every filter: no value of the field is excluded. */
@@ -193,9 +234,15 @@ export const valuableRate = (row: IntakeMetricsRow): string => percent(row.repor
  * (felipearos/ralph#443). Empty for live.
  */
 export function modeNotice(mode: IntakeView["mode"]): string {
-  if (mode === "shadow") return " · modo shadow: estos tickets no existen todavía";
-  if (mode === "quiet") return " · modo quiet: tickets reales en el tablero de intake, sin avisos en Slack";
-  return "";
+  const note = modeNote(mode);
+  return note === null ? "" : ` · ${note}`;
+}
+
+/** The same on a line of its own; null for live. */
+export function modeNote(mode: IntakeView["mode"]): string | null {
+  if (mode === "shadow") return "modo shadow: estos tickets no existen todavía";
+  if (mode === "quiet") return "modo quiet: tickets reales en el tablero de intake, sin avisos en Slack";
+  return null;
 }
 
 /**

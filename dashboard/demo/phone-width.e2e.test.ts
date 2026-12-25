@@ -44,6 +44,10 @@ import type { FrontierRead } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
+import type { IntakeTicketView, IntakeView } from "../contracts";
+import { rowDate, rowNumber, ticketFields, ticketNumbers } from "../ui/intake-model";
+import { intakeSignal } from "../ui/intake-signal-model";
+import { trailEntries } from "../ui/intake-trail";
 import { createRouterFor, type RoutePages } from "../ui/route-tree";
 import { FACTORY_SECTIONS, PROJECT_SECTIONS } from "../ui/settings-sections";
 import { TOAST_MS } from "../ui/toast-model";
@@ -107,11 +111,15 @@ const PHONE_PAGES: readonly string[] = [
     "/ownership",
     "/reconciliation",
     "/labels",
+    "/intake",
     ...PROJECT_SECTIONS.map(({ id }) => `/settings/${id}`),
   ].map(ofProject),
   "/factory",
   ...FACTORY_SECTIONS.map(({ id }) => `/settings/${id}`),
 ];
+
+/** The page that stands alone, for the team that reports: it has no notice about the harness. */
+const INTAKE = ofProject("/intake");
 
 /** The routes the suite leaves out, and why. */
 const NOT_AUDITED: Readonly<Record<string, string>> = {
@@ -123,7 +131,6 @@ const NOT_AUDITED: Readonly<Record<string, string>> = {
   "/p/$project/connectors": "redirects to the project's Connectors settings",
   "/p/$project/factory": "redirects to /factory",
   "/p/$project/settings": "redirects to the project's General settings",
-  "/p/$project/intake": "stands alone, in a frame of its own",
   "/p/$project/states": "the gallery of every state; the pieces of the phone pages in it have tests of their own",
 };
 
@@ -181,6 +188,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/settings/connectors": 2.5,
   "/settings/prompts": 1,
   "/settings/danger": 1,
+  "/intake": 1.5,
   "factory:/factory": 1.5,
   "factory:/settings/general": 1,
   "factory:/settings/accounts": 2,
@@ -483,7 +491,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await settled(page, screen.width);
         if (screen === SCREENS[0]) frame.push(...(await lengthOf(page, budgetLine(path))));
         findings.push(...(await page.evaluate(auditPage)).map((finding) => ({ ...finding, width: screen.width })));
-        const limits = { firstLine: FIRST_LINE_MAX, gutter: GUTTER };
+        const limits = { firstLine: FIRST_LINE_MAX, gutter: GUTTER, notice: path !== INTAKE };
         frame.push(...(await page.evaluate(auditPageFrame, limits)).map((fault) => `${path} at ${screen.width}px: ${fault}`));
       }
     } catch (error) {
@@ -1847,7 +1855,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await open(page, ofProject("/backlog"));
         await withInsets(page, UPRIGHT);
         // The notch pushes the page down by its own height, and by nothing else.
-        expect(await page.evaluate(auditPageFrame, { firstLine: FIRST_LINE_MAX + UPRIGHT.top, gutter: GUTTER })).toEqual([]);
+        expect(await page.evaluate(auditPageFrame, { firstLine: FIRST_LINE_MAX + UPRIGHT.top, gutter: GUTTER, notice: true })).toEqual([]);
         expect((await boxOf(page.locator("[data-harness-notice]"))).y).toBe(48 + UPRIGHT.top);
       } finally {
         await context.close();
@@ -1933,11 +1941,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
           // The tickets stay mounted behind the other section, which has a help of its own.
           await page.getByRole("tab", { name: /^Recientes/ }).tap();
-          // No second gutter: the table's first heading is in line with the page's own.
-          expect(Math.round((await boxOf(page.locator("th button").first())).x)).toBe(GUTTER);
+          // No second gutter: the first row reaches the screen's edges, and its title is in line with the page's own text.
+          expect(Math.round((await boxOf(page.locator('[data-slot="record-row"] .line-clamp-2').first())).x)).toBe(GUTTER);
           await page.locator('[data-sidebar="trigger"]').click();
           await page.getByRole("button", { name: /Métricas/ }).click();
-          await page.getByRole("heading", { name: "Métricas", exact: true }).waitFor();
+          // The header's: the page's own title is a wide screen's.
+          await page.getByRole("heading", { level: 1, name: "Métricas", exact: true }).waitFor();
           await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
           await button.tap();
           expect(await said.innerText()).not.toContain(ofRecent);
@@ -2252,7 +2261,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("leaves the end of every page in sight, with a home bar and without", async () => {
       const deadline = Date.now() + WALK_DEADLINE_MS;
       const problems: string[] = [];
-      const waiting = PHONE_PAGES.filter((path) => path !== "/factory");
+      // The two that have no bar.
+      const waiting = PHONE_PAGES.filter((path) => path !== "/factory" && path !== INTAKE);
       const measure = async (page: Page, path: string): Promise<void> => {
         await page.setViewportSize(SCREENS[0]);
         await open(page, path);
@@ -5289,13 +5299,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await rendered(page)).toBe(true);
         await settled(page, screen.width);
 
-        // What only a ticket's row has: the table draws its "no tickets" as a row too.
-        const summaries = page.getByRole("tabpanel").getByRole("button", { name: /^Leer resumen completo/ });
+        const rows = page.getByRole("tabpanel").locator('[data-slot="record-row"]');
         const tickets = page.getByRole("tablist");
         expect((await placeOf(tickets, "Recientes")).whole).toBe(true);
         for (const name of ["Historial", "Todos"]) {
           await reach(page, tickets, name, -200);
-          await expect.poll(() => summaries.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+          await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
         }
         // Shorter counts and then longer ones move the tabs under a strip that stays as wide.
         const todos = tickets.getByRole("tab", { name: "Todos" });
@@ -5325,6 +5334,311 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+  });
+
+  describe("the Intake tickets on a phone (#1070)", () => {
+    /** What the page's read of the tickets meets: the demo's answer, a failure, or none until this changes. */
+    type Answer = "real" | "fail" | "hold";
+    type IntakeWindow = Window & { __intake: { answer: Answer; given: IntakeView | null; over: Partial<IntakeView> } };
+
+    /**
+     * Stands between the page and the demo's answer, from before the first
+     * read: the demo assigns `window.fetch` as it starts, so what is assigned
+     * is wrapped. The first good answer is given again to every later read:
+     * the demo counts its dates back from the moment it is asked, and the rows
+     * are compared with one answer.
+     */
+    function betweenReads({ answer, over }: { answer: Answer; over: Partial<IntakeView> }): void {
+      const state: IntakeWindow["__intake"] = { answer, given: null, over };
+      (window as unknown as IntakeWindow).__intake = state;
+      let kept: Response | null = null;
+      const wrap = (fn: typeof window.fetch): typeof window.fetch =>
+        (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const { pathname } = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+          if (!/^\/api\/p\/[^/]+\/intake$/.test(pathname)) return fn(input, init);
+          while (state.answer === "hold") await new Promise((next) => requestAnimationFrame(next));
+          if (state.answer === "fail") return Response.json({ message: "the host is away" }, { status: 500 });
+          if (kept === null) {
+            state.given = { ...((await (await fn(input, init)).json()) as IntakeView), ...state.over };
+            kept = Response.json(state.given);
+          }
+          return kept.clone();
+        }) as typeof window.fetch;
+      let current = wrap(window.fetch);
+      Object.defineProperty(window, "fetch", {
+        configurable: true,
+        get: () => current,
+        set: (fn: typeof window.fetch) => {
+          current = wrap(fn);
+        },
+      });
+    }
+
+    const setAnswer = (page: Page, answer: Answer): Promise<void> =>
+      page.evaluate((next) => {
+        (window as unknown as IntakeWindow).__intake.answer = next;
+      }, answer);
+
+    /** Runs `check` on the Intake page as `screen` draws it; `first` is what its first read meets. */
+    async function onIntake(
+      screen: { width: number; height: number },
+      check: (page: Page) => Promise<void>,
+      // `over`: what the demo's answer never says.
+      { first = "real", over = {} }: { first?: Answer; over?: Partial<IntakeView> } = {},
+    ): Promise<void> {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.addInitScript(betweenReads, { answer: first, over });
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${INTAKE}`, { timeout: RENDER_TIMEOUT_MS });
+        if (first !== "hold") {
+          expect(await rendered(page)).toBe(true);
+          await settled(page, screen.width);
+        }
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    const rowsOf = (page: Page): Locator => page.locator('[data-slot="record-row"]');
+    const sheetOf = (page: Page): Locator => page.locator('[data-slot="sheet-content"]');
+    const countOf = (rows: Locator, count: number): Promise<void> => expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(count);
+
+    /** The tickets the page was answered with. */
+    async function ticketsGiven(page: Page): Promise<IntakeTicketView[]> {
+      const view = await page.evaluate(() => (window as unknown as IntakeWindow).__intake.given);
+      expect(view, "the page read its tickets").not.toBeNull();
+      return view!.tickets;
+    }
+
+    /** Opens Todos to its end; returns its tickets, in the order of its rows. */
+    async function showAll(page: Page): Promise<IntakeTicketView[]> {
+      const tickets = await ticketsGiven(page);
+      await page.getByRole("tab", { name: /^Todos/ }).tap();
+      await countOf(rowsOf(page), 15);
+      await page.getByRole("button", { name: `Mostrar todos (${tickets.length})`, exact: true }).tap();
+      await countOf(rowsOf(page), tickets.length);
+      return tickets;
+    }
+
+    /** That all of `control` is on the screen as it is scrolled now. */
+    async function onScreen(page: Page, control: Locator): Promise<void> {
+      await control.waitFor();
+      const { x, y, width, height } = await boxOf(control);
+      const screen = page.viewportSize()!;
+      expect([x >= 0, y >= 0, x + width <= screen.width, y + height <= screen.height], `${control} at ${x}, ${y}`).toEqual([true, true, true, true]);
+    }
+
+    it.each(SCREENS)("show the summary, state, number and date of every row at $width px", async (screen) => {
+      await onIntake(screen, async (page) => {
+        const tickets = await showAll(page);
+        await settled(page, screen.width);
+        const wanted = tickets.map((ticket) => ({
+          summary: ticket.summary,
+          state: intakeSignal(ticket).label,
+          number: rowNumber(ticket),
+          date: rowDate(ticket, "todos"),
+          reporter: ticket.reporter,
+        }));
+        const problems = await rowsOf(page).evaluateAll((rows, expected) => {
+          const bad: string[] = [];
+          rows.forEach((row, at) => {
+            const { summary, state, number, date, reporter } = expected[at]!;
+            const report = (what: string): void => void bad.push(`${number}: ${what}`);
+            const title = row.querySelector<HTMLElement>(".line-clamp-2")!;
+            if (title.textContent !== summary) report(`the title is "${title.textContent}"`);
+            const parts = [...title.parentElement!.nextElementSibling!.querySelectorAll<HTMLElement>("span:not([aria-hidden])")];
+            /** The part that says `text`, the innermost; a dot before it is only for the eye. */
+            const partOf = (text: string): HTMLElement | undefined => parts.filter((part) => (part.textContent ?? "").replace(/^· /, "") === text).at(-1);
+            const shown: [string, HTMLElement | undefined][] = [["summary", title], ["state", partOf(state)], ["number", partOf(number)]];
+            if (date !== null) shown.push(["date", partOf(date)]);
+            for (const [what, part] of shown) {
+              if (part === undefined) {
+                report(`no ${what}`);
+                continue;
+              }
+              const box = part.getBoundingClientRect();
+              if (box.width === 0 || box.height === 0 || box.left < 0 || box.right > window.innerWidth) report(`the ${what} runs from ${box.left} to ${box.right}px`);
+              if (part.scrollWidth > part.clientWidth) report(`the ${what} is cut to ${part.clientWidth} of ${part.scrollWidth}px`);
+            }
+            const cut = parts.filter((part) => part.scrollWidth > part.clientWidth && (part.textContent ?? "").replace(/^· /, "") !== reporter);
+            for (const part of cut) report(`"${part.textContent}" is cut`);
+            if (row.scrollWidth > row.clientWidth) report("scrolls sideways");
+          });
+          return bad;
+        }, wanted);
+        expect(problems, problems.join("\n")).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), "the page scrolls sideways").toBe(0);
+      });
+    });
+
+    it.each(SCREENS)("say everything about a ticket in its sheet at $width px, and give the focus back to its row", async (screen) => {
+      await onIntake(screen, async (page) => {
+        const tickets = await showAll(page);
+        const linkless = (ticket: IntakeTicketView): boolean => trailEntries(ticket.trail).some(({ href }) => href === null);
+        const longest = (of: IntakeTicketView[]): IntakeTicketView => [...of].sort((a, b) => b.trail.length - a.trail.length)[0]!;
+        const cases = [
+          longest(tickets.filter(linkless)),
+          longest(tickets),
+          // The summary a row cuts by most.
+          [...tickets].sort((a, b) => b.summary.length - a.summary.length)[0]!,
+          tickets.find(({ trail }) => trail.length === 0)!,
+        ];
+        expect(cases.map(({ trail }) => trail.length), "the demo still has these tickets").toEqual([3, 4, 3, 0]);
+        for (const ticket of cases) {
+          const row = rowsOf(page).nth(tickets.indexOf(ticket));
+          await row.tap();
+          const sheet = sheetOf(page);
+          await sheet.getByRole("heading", { name: `Reporte ${rowNumber(ticket)}`, exact: true }).waitFor();
+          await still(page);
+
+          const stages = await sheet.locator('section[aria-label="Seguimiento"] li').evaluateAll((items) =>
+            items.map((item) => {
+              const link = item.querySelector("a");
+              return { text: item.textContent ?? "", href: link?.getAttribute("href") ?? null, height: (link ?? item).getBoundingClientRect().height };
+            }),
+          );
+          const entries = trailEntries(ticket.trail);
+          expect(stages.map(({ href }) => href), ticket.key).toEqual(entries.map(({ href }) => href));
+          for (const [at, { title, status, when, href }] of entries.entries()) {
+            const stage = stages[at]!;
+            for (const words of [title, status ?? "", when === "-" ? "" : when]) expect(stage.text, ticket.key).toContain(words);
+            if (href !== null) expect(stage.height, `${ticket.key}: ${title}`).toBeGreaterThanOrEqual(44);
+          }
+          expect(await sheet.getByText("Seguimiento", { exact: true }).count(), ticket.key).toBe(entries.length === 0 ? 0 : 1);
+
+          expect(await sheet.locator("p").allTextContents(), ticket.key).toContain(ticket.summary);
+          const fields = await sheet.locator("dl > div").evaluateAll((all) => all.map((field) => ({ label: field.querySelector("dt")!.textContent!, value: field.querySelector("dd")!.textContent! })));
+          expect(fields.map(({ label }) => label)).toEqual(["Tickets", ...ticketFields(ticket).map(({ label }) => label)]);
+          expect(fields.slice(1), ticket.key).toEqual(ticketFields(ticket));
+          const numbers = await sheet
+            .locator("dl > div")
+            .first()
+            .locator("dd > span > *")
+            .evaluateAll((all) => all.map((number) => ({ label: number.textContent!, href: number.getAttribute("href") })));
+          expect(numbers, ticket.key).toEqual(ticketNumbers(ticket));
+
+          const open = sheet.getByRole("link", { name: "Abrir ticket" });
+          await onScreen(page, open);
+          expect(await open.getAttribute("href")).toBe(ticket.url);
+
+          await sheet.getByRole("button", { name: "Cerrar", exact: true }).tap();
+          await sheet.waitFor({ state: "detached" });
+          await expect.poll(() => row.evaluate((element) => element === document.activeElement), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        }
+      });
+    });
+
+    it.each(SCREENS)("say when a search finds none at $width px, and one tap brings them back", async (screen) => {
+      await onIntake(screen, async (page) => {
+        const search = page.getByRole("textbox", { name: "Buscar" });
+        await search.fill("nadie reportó esto");
+        await onScreen(page, page.getByText("Ningún ticket coincide.", { exact: true }));
+        const clear = page.getByRole("button", { name: "Limpiar búsqueda y filtros", exact: true });
+        await onScreen(page, clear);
+        expect(await rowsOf(page).count()).toBe(0);
+        await clear.tap();
+        await countOf(rowsOf(page), 15);
+        expect(await search.inputValue()).toBe("");
+      });
+    });
+
+    it("hold the place of the rows while the first read is out", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        const places = page.locator("[data-placeholder-row]");
+        await countOf(places, 8);
+        expect(await rowsOf(page).count()).toBe(0);
+        await setAnswer(page, "real");
+        await rowsOf(page).first().waitFor();
+        expect(await places.count()).toBe(0);
+      }, { first: "hold" });
+    });
+
+    it("offer another try when the first read fails", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        const again = page.getByRole("button", { name: "Reintentar", exact: true });
+        await onScreen(page, again);
+        await page.getByText("No se pudieron cargar los tickets").waitFor();
+        expect(await rowsOf(page).count()).toBe(0);
+        await setAnswer(page, "real");
+        await again.tap();
+        await rowsOf(page).first().waitFor();
+        expect(await again.count()).toBe(0);
+      }, { first: "fail" });
+    });
+
+    it("keep the rows when a refresh fails, and say so", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        const titles = (): Promise<string[]> => rowsOf(page).locator(".line-clamp-2").allTextContents();
+        const before = await titles();
+        expect(before.length).toBeGreaterThan(0);
+        await setAnswer(page, "fail");
+        // Left and come back to, the page reads at once: its own poll is a minute away.
+        await page.evaluate(() => {
+          for (const state of ["hidden", "visible"]) {
+            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+            document.dispatchEvent(new Event("visibilitychange"));
+          }
+        });
+        await page.getByText(/^No se pudo actualizar/).waitFor();
+        expect(await titles()).toEqual(before);
+      });
+    });
+
+    it.each(SCREENS)("scroll with the page under a header that stays, at $width px", async (screen) => {
+      await onIntake(screen, async (page) => {
+        await showAll(page);
+        await rowsOf(page).last().evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));
+        const seen = await page.evaluate(() => ({
+          scrolled: window.scrollY,
+          header: document.querySelector("[data-frame-header]")!.getBoundingClientRect().top,
+          // Up and down only: the row of tabs scrolls sideways by itself.
+          boxes: [...document.querySelectorAll("#root *")]
+            .filter((box) => ["auto", "scroll", "hidden"].includes(getComputedStyle(box).overflowY) && box.scrollTop > 0)
+            .map((box) => box.className),
+        }));
+        expect(seen.scrolled).toBeGreaterThan(screen.height);
+        expect(seen.header).toBe(0);
+        expect(seen.boxes).toEqual([]);
+        // Drawn over the rows, and not only placed there.
+        expect(await page.evaluate(() => document.elementFromPoint(window.innerWidth / 2, 10)?.closest("[data-frame-header]") !== null)).toBe(true);
+      });
+    });
+
+    it("say under the count that the clerk's tickets are a trial", async () => {
+      await onIntake(SCREENS[1], async (page) => {
+        await onScreen(page, page.getByText("modo quiet: tickets reales en el tablero de intake, sin avisos en Slack", { exact: true }));
+      }, { over: { mode: "quiet" } });
+    });
+
+    it("come back with a sheet that the browser's Forward opens again from Métricas", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        await rowsOf(page).first().tap();
+        await sheetOf(page).waitFor();
+        await still(page);
+        await sheetOf(page).getByRole("button", { name: "Cerrar", exact: true }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await page.getByRole("button", { name: "Mostrar u ocultar menú" }).tap();
+        await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("button", { name: /^Métricas/ }).tap();
+        await page.getByRole("heading", { level: 1, name: "Métricas", exact: true }).waitFor();
+        await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
+        await page.evaluate(() => history.forward());
+        await page.locator("[data-detail-sheet]").waitFor();
+        await page.locator("[data-detail-sheet]").getByRole("button", { name: "Cerrar", exact: true }).tap();
+        await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
+        await rowsOf(page).first().waitFor();
+      });
+    });
+
+    it("are a table on a wide screen", async () => {
+      await onIntake({ width: 1280, height: 900 }, async (page) => {
+        await page.getByRole("table").getByRole("button", { name: /^Leer resumen completo/ }).first().waitFor();
+        expect(await rowsOf(page).count()).toBe(0);
+      });
     });
   });
 
@@ -6556,6 +6870,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The threads in the patch come with the other read, so they are waited for too.
       { sheet: "pull request, Code", path: ofProject("/backlog?pull=7102"), open: [tab(/^Code/), full("section", 4, "Reset column widths"), full("article", 9, /^The print page used/)], save: null },
       // The alert with the most to open: a pull request, a ticket and its loop.
+      { sheet: "intake ticket", path: INTAKE, open: [(page) => page.locator('[data-slot="record-row"]').first().click()], save: null },
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "alert filters", path: ofProject("/notifications"), open: [press("Filter")], save: /^Show 45$/ },
       // The longest project, and a reason's tickets behind "Show all" (#1024).
@@ -7094,6 +7409,23 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       ],
     ])("is not seen in %s", async (_what, body) => {
       expect(await problemsOf(body)).toEqual([]);
+    });
+
+    it("of a first line is seen in a field too, and of the notice only where one is due, as on the Intake page", async () => {
+      const limits = { firstLine: FIRST_LINE_MAX, gutter: GUTTER, notice: false };
+      const framed = (top: number, attributes: string): string =>
+        `<header data-frame-header style="height:48px"><h1 style="margin:0">Intake</h1></header>
+         <main data-page-body><input ${attributes} style="${FIELD};margin-top:${top}px"><p style="margin:200px 0 0">Rows</p></main>`;
+      const faultsOf = async (body: string, notice = false): Promise<string[]> => {
+        await plant(body);
+        return page.evaluate(auditPageFrame, { ...limits, notice });
+      };
+      expect(await faultsOf(framed(10, 'placeholder="Search"'))).toEqual([]);
+      expect(await faultsOf(framed(10, 'value="INT-148"'))).toEqual([]);
+      expect(await faultsOf(framed(100, 'placeholder="Search"'))).toEqual(['the first line, "Search", starts at 148px']);
+      // An empty field says nothing: the first line is the text far under it.
+      expect(await faultsOf(framed(10, ""))).toEqual([expect.stringContaining('the first line, "Rows"')]);
+      expect(await faultsOf(framed(10, 'placeholder="Search"'), true)).toEqual([expect.stringContaining("the harness notice is not shown")]);
     });
 
     it("in the page's header fails even when the page's line is listed", async () => {

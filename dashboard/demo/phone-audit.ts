@@ -592,9 +592,10 @@ export const GUTTER = 16;
  * What the page puts between the frame and its content that the frame already
  * says or gives (#990): a late first line, a second gutter, a title drawn
  * twice, an intro still on the page. Sent as source text like `auditPage`, so
- * everything it needs is inside it or in `limits`.
+ * everything it needs is inside it or in `limits`. `notice`: whether the page
+ * shows the harness notice, which pushes its first line down.
  */
-export function auditPageFrame(limits: { firstLine: number; gutter: number }): string[] {
+export function auditPageFrame(limits: { firstLine: number; gutter: number; notice: boolean }): string[] {
   const faults: string[] = [];
   const width = document.documentElement.clientWidth;
   const body = document.querySelector("[data-page-body]");
@@ -619,10 +620,17 @@ export function auditPageFrame(limits: { firstLine: number; gutter: number }): s
   };
 
   const notice = document.querySelector("[data-harness-notice]");
-  if (notice === null) faults.push("the harness notice is not shown, so the first line proves nothing");
-  else if (notice.getBoundingClientRect().height > 32) faults.push(`the harness notice is ${notice.getBoundingClientRect().height}px high`);
+  if (notice === null && limits.notice) faults.push("the harness notice is not shown, so the first line proves nothing");
+  else if (notice !== null && notice.getBoundingClientRect().height > 32) faults.push(`the harness notice is ${notice.getBoundingClientRect().height}px high`);
 
-  const first = texts(body).sort((a, b) => a.box.top - b.box.top)[0];
+  // A page may open with a field, whose words are no text node: they start where its box does.
+  const fields = [...body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].flatMap((field) => {
+    const box = field.getBoundingClientRect();
+    const text = (field.value || field.placeholder).trim();
+    const seen = box.width > 1 && box.height > 1 && field.checkVisibility({ visibilityProperty: true }) && field.closest(".sr-only, [aria-hidden='true']") === null;
+    return seen && text !== "" ? [{ text: text.slice(0, 40), box }] : [];
+  });
+  const first = [...texts(body), ...fields].sort((a, b) => a.box.top - b.box.top)[0];
   const scrolled = window.scrollY;
   if (first === undefined) faults.push("the page has no text");
   else if (first.box.top + scrolled > limits.firstLine) faults.push(`the first line, "${first.text}", starts at ${Math.round(first.box.top + scrolled)}px`);

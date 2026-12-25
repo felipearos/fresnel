@@ -707,6 +707,13 @@ stands alone, with its own shadcn navbar and collapsible sidebar, in Spanish. Th
 line once `clerk.dashboardUrl` is set. Each table pages its rows (10, 25, 50 or 100, 25 by default); a
 filter change goes back to the first page, the minute's refresh does not.
 
+- **On a phone** Tickets is no table but a list of record rows
+  (`ui/intake-phone.tsx`, #1070) in a page that scrolls as one: the summary, then
+  the state, the team's key (else the intake key), who reported it and the date
+  (in Historial, when it was closed). The first 15 show, and **Mostrar todos**
+  opens the rest. A tap opens a sheet with every stage of the trail, every
+  field and **Abrir ticket**. A first read that failed offers **Reintentar**.
+  Métricas still draws its tables there.
 - The navbar, filters and tabs remain visible while each table scrolls; its
   column headers stay pinned. The navbar offers **Claro**, **Oscuro** and
   **Sistema**, saving the choice in the browser and following system changes
@@ -4324,8 +4331,9 @@ strip (#1008); the top of the Backlog
 1280 px page without them); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), and its
-sections, search and filters, with the page loading, failing and empty (#1021); and
-the Intake page's tab rows, swiped with touch events (#1075).
+sections, search and filters, with the page loading, failing and empty (#1021);
+the Intake page's tab rows, swiped with touch events (#1075); and its tickets'
+rows, their sheet, an empty search and each state of the read (#1070).
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
@@ -4430,7 +4438,7 @@ loses its box and side padding. The exceptions say so with a mark:
 when the first line of content is more than 110 px from the top, when a notice
 is over 32 px high, when a title is cut or drawn twice, when an intro is left
 on the page, or when page-level text starts more than 16 px from the edge.
-The walk runs with the harness notice shown.
+The walk runs with the harness notice shown, but on the intake page, which has none.
 
 #### The bottom bar
 
@@ -4479,7 +4487,8 @@ measures and drives them there.
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
   button, at least 44 px high, that opens a sheet; with `href` it is a link to a
-  page. A row whose text may be cut must have one of them: there is no `CutText`
+  page. `second` is a line two the page lays out itself, as the intake's rows do.
+  A row whose text may be cut must have one of them: there is no `CutText`
   in a row, the sheet or the page shows the whole. `strong` is for a title
   that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
   after it stay whole, and `factLines={2}` gives line two a second line; `"all"` never cuts
