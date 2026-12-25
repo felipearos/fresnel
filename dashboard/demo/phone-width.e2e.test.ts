@@ -2229,6 +2229,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const byAddress = (a: { href: string }, b: { href: string }): number => a.href.localeCompare(b.href);
           expect(drawn.map(({ href, name }) => ({ href, name })).sort(byAddress)).toEqual(known.map(({ id, name }) => ({ href: `/p/${id}/`, name })).sort(byAddress));
           expect(drawn.filter(({ cut }) => cut), `cut at ${width}px`).toEqual([]);
+          expect(drawn.filter(({ text }) => text.includes("Not set up")).map(({ href }) => href)).toContain("/p/status-page/");
           expect(drawn.filter(({ text }) => text.includes("Asleep")).map(({ href }) => href)).toEqual(["/p/night-batch/"]);
 
           await menuOf(page).locator('a[href="/p/storefront/"]').tap();
@@ -2253,6 +2254,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.setViewportSize({ width: width - 20, height: 700 });
           await settled(page, width - 20);
           expect(await field.inputValue()).toBe("~/code/acme-shop");
+          // Turned on its side a large phone is wide enough for the desktop's page, which has no such menu.
+          await page.setViewportSize({ width: 900, height: 430 });
+          await settled(page, 900);
+          expect(await field.inputValue()).toBe("~/code/acme-shop");
+          await page.setViewportSize({ width, height: 700 });
+          await settled(page, width);
 
           await page.keyboard.press("Escape");
           await dialog.waitFor({ state: "detached" });
@@ -2281,6 +2288,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         expect(await page.getByRole("tablist", { name: "View the factory" }).getByRole("tab").allTextContents()).toEqual(FACTORY_WIDE_VIEWS);
+        // The sidebar is the rail alone: its tiles, by their letters, and not the phone's menu of names.
+        const rail = page.locator('[data-slot="sidebar"]').getByRole("navigation", { name: "Projects" });
+        expect((await boxOf(rail)).width).toBeLessThan(80);
+        expect(await rail.locator("li").count()).toBe(0);
+        expect(await rail.locator('a[href^="/p/"]').count()).toBe(10);
         await page.getByText("10 projects · 56 agents", { exact: true }).waitFor();
         // The figures stand over the tabs, each a number and its label.
         const figures = page.locator("[data-page-body] .text-2xl + span");

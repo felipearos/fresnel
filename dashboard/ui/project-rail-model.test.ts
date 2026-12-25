@@ -215,4 +215,22 @@ describe("the project rail", () => {
     const tile = rail.dormant.find((entry) => entry.id === "fresh");
     expect(tile).toMatchObject({ tone: "neutral", lines: ["fresh", "Not a Ralph project yet: it has no .ralph/config.json"] });
   });
+
+  it("says of a failed read why it counts no agents, and nothing of one still to come", () => {
+    const failed = (project: string, problemKind: "not-set-up" | "missing") => {
+      const { agents: _agents, ...view } = health(project, [], { health: "unknown", loops: 0, problem: "gone", problemKind });
+      return view;
+    };
+    const rail = railView({
+      projects,
+      selected: "loggd",
+      rest: "/",
+      health: [failed("acme", "missing"), failed("fresh", "not-set-up")],
+      selectedLoops: [loop({})],
+      onFloor: true,
+      formatInstant,
+    });
+    const unread = Object.fromEntries([...rail.live, ...rail.dormant].map((tile) => [tile.id, tile.unread]));
+    expect(unread).toEqual({ acme: "Not read", fresh: "Not set up", loggd: null, dormant: null });
+  });
 });

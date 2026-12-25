@@ -33,9 +33,11 @@ function ProjectRow({ tile, onClose }: { tile: RailTile; onClose: () => void }) 
       <InAppLink href={pagePath(tile.id, "/")} className={TAP} onClick={(event) => isPlainClick(event) && onClose()}>
         <Mark tile={tile} />
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{tile.name}</span>
-        {(stopped > 0 || tile.asleep !== null) && (
+        {(stopped > 0 || tile.unread !== null || tile.asleep !== null) && (
           <span className="flex shrink-0 flex-col items-end text-xs">
             {stopped > 0 && <span className="font-medium text-status-bad tabular-nums">{stopped} stopped</span>}
+            {/* Or its silence would read as calm. */}
+            {tile.unread !== null && <span className={tile.unread === "Not read" ? "text-status-warn" : "text-muted-foreground"}>{tile.unread}</span>}
             {tile.asleep !== null && (
               <span className="flex items-center gap-1 text-status-info">
                 <Moon aria-hidden className="size-3" />

@@ -534,8 +534,8 @@ Both this redirect and `/`'s keep the query, so `/?ticket=5` opens that ticket.
 `/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
-the projects in the rail, the floor's header button, or the `a` key — opens a
-dialog with two tabs:
+the projects in the rail, the floor's header button, More on All projects on a phone, or the `a` key —
+opens a dialog with two tabs:
 
 - **Local** lists the git checkouts found on this host (a bounded scan of
   `~`, `~/Projects` and the folders registered projects sit in, three levels
@@ -644,7 +644,7 @@ opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
 Worktrees, Agents (which account each agent runs on, tagged Factory default,
 Project default or Override), Connectors, Prompts and the Danger zone. The
 sidebar footer's **Settings** opens the project's General page, and the gear in
-the header of All projects opens the Factory's; with no
+the header of All projects opens the Factory's, as More does there on a phone; with no
 project registered yet the Factory pages draw in a bare shell. On a phone both
 show the list of sections right away, and on a Settings page a tap on the title
 opens it again. `/settings`,
@@ -4715,7 +4715,8 @@ rows, and none before the projects are read.
 
 **More** opens the sidebar's sheet with a menu of its own (`ui/floor-menu.tsx`):
 All projects, every project by its full name, Add project and Settings. A project
-says in words how many of its agents are stopped, and whether it is asleep. A tap
+says in words how many of its agents are stopped, whether it is asleep, and when it
+could not be read or is not set up. A tap
 on one opens its Agents page, with the usual five places in the bar. Settings
 keeps the sheet open and turns it into the Settings menu. Add project closes the
 sheet and opens its dialog. `AppSidebar` (`ui/app.tsx`) holds that dialog beside
