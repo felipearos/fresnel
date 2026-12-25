@@ -2200,11 +2200,12 @@ them, and refuses the writes.
   filter that hides it. While the search has text, the folds with a match are
   open.
   By state is folds of the same rows (#1005, `ui/backlog-state-phone.tsx`, from
-  `stateRows`): Ready now, In flight, Occupied, Blocked, and Specs and stuck, all
-  closed, each with its count and ten rows before "Show all". A ready group keeps
+  `stateRows`): Ready now, In flight, Occupied, Blocked, and Specs and stuck
+  when there are any, all closed, each with its count and ten rows before "Show
+  all". A ready group keeps
   its spec's heading, a row in flight says who works on the ticket and where its
   pull request stands (`inFlightFact`), and the tickets that gate others end
-  Blocked. The strip's ready, in flight, blocked and occupied open their fold and
+  Blocked under a heading of their own, with a triangle in place of their mark. The strip's ready, in flight, blocked and occupied open their fold and
   go to it, from either view.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,

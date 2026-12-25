@@ -702,22 +702,27 @@ export function rowFact(ticket: RowTicket, { actors, prs, blockers, foreign, now
 }
 
 /**
- * The fact of a row in flight, where who works on the ticket and how its pull
- * request stands are both news: `rowFact`, with the half it leaves out. What
- * the operator has to do still stands alone.
+ * The fact of a row in flight: who works on the ticket and where its pull
+ * request stands, before what blocks it, which its sheet says. `rowFact` when
+ * nobody has claimed it. What the operator has to do still stands alone.
  */
 export function inFlightFact(ticket: RowTicket, sources: RowSources): string | null {
   const fact = rowFact(ticket, sources);
   const actor = sources.actors.get(ticket.number)?.actor ?? null;
-  const open = pullStanding(sources.prs?.get(ticket.number));
   // A closed ticket's fact is how it ended: a PR still open on it is no news.
-  if (fact === null || open === null || ticket.state === "done" || actor?.who === "you") return fact;
+  if (ticket.state === "done" || actor?.who === "you") return fact;
+
+  // Whoever holds a claim, a medic too: one that only may take the PR does not work on it.
+  const worker = actor?.because === "claim" ? actor : null;
+  const working = worker && `${actorName(worker)} ${worker.line}`;
+  const open = pullStanding(sources.prs?.get(ticket.number));
+  if (open === null) return working ?? fact;
 
   const standing = `${open.pr} ${open.word}`;
-  // Whoever holds a claim, a medic too: one that only may take the PR does not work on it.
-  const working = actor?.because === "claim" ? `${actorName(actor)} ${actor.line}` : null;
-  const said = fact === standing ? working : fact;
-  if (said === null) return standing;
+  // The name alone: the line is cut at its end, where the standing is.
+  if (worker?.line === "works on it") return `${actorName(worker)}, ${standing}`;
+  const said = working ?? fact;
+  if (said === null || said === standing) return standing;
   // Only a whole number names the PR: "PR #51" says nothing of PR #5.
   const named = new RegExp(`${open.pr}(?!\\d)`).test(said);
   return `${said}, ${named ? open.word : standing}`;
@@ -799,11 +804,12 @@ export function stateRows(view: FrontierView): StateRows {
 
   const ready: StateRowGroup[] = [];
   let afterStandalone = false;
-  for (const { spec, waiting, tickets } of view.ready) {
+  for (const { spec, staffingGroup, waiting, tickets } of view.ready) {
     const items = tickets.map((ticket) => row(ticket, "ready", { frees: ticket.frees, stuck: ticket.stuck }));
     const last = ready.at(-1);
     if (spec !== null) {
-      ready.push({ heading: `${spec.title} · ${issueRef(spec.number)}${waiting > 0 ? ` · ${waiting} behind this one` : ""}`, items });
+      const heading = [spec.title, issueRef(spec.number), staffingGroup, waiting > 0 && `${waiting} behind this one`].filter(Boolean).join(" · ");
+      ready.push({ heading, items });
     } else if (last !== undefined && afterStandalone) {
       last.items.push(...items);
     } else {
@@ -815,7 +821,11 @@ export function stateRows(view: FrontierView): StateRows {
 
   return {
     ready,
-    inFlight: view.inFlight.map((ticket) => row(ticket, "in-flight", { detail: ticket.claim })),
+    // The list decides here: the tree's word on a spec that another repository builds can miss its claim.
+    inFlight: view.inFlight.map((claimed) => {
+      const { ticket, ...rest } = row(claimed, "in-flight", { detail: claimed.claim });
+      return { ...rest, ticket: { ...ticket, state: "in-flight" } };
+    }),
     occupied: view.occupied.map((ticket) => row(ticket, "occupied", { heldBy: ticket.heldBy })),
     blocked: view.blocked.map((ticket) => row(ticket, "blocked", { stuck: ticket.stuck })),
     gates: view.gates.map((ticket) => row(ticket, "open")),
