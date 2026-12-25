@@ -1221,7 +1221,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the eval runs (#1053)", () => {
+  /** What the tests of the eval runs and of their cases share. */
+  function evalRuns() {
     const EVALS = ofProject("/evals");
     const rows = (page: Page): Locator => page.locator('[data-record^="evals-run:"]');
     const rowOf = (page: Page, dir: string): Locator => page.locator(`[data-record="evals-run:${dir}"]`);
@@ -1232,12 +1233,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const showAll = (page: Page): Locator => page.locator("[data-page-body]").getByRole("button", { name: /^Show all \d+$/ });
     const said = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-    async function onRuns(screen: { width: number; height: number }, check: (page: Page) => Promise<void>): Promise<void> {
+    /** `before` runs ahead of the page's own code. */
+    async function onRuns(screen: { width: number; height: number }, check: (page: Page) => Promise<void>, before?: (page: Page) => Promise<void>): Promise<void> {
       const context = await stillPhone();
       try {
         const page = await context.newPage();
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.setViewportSize(screen);
+        await before?.(page);
         await page.goto(`${demo!.origin}${EVALS}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         // The demo's own bar covers the foot of a sheet; no phone has it.
@@ -1261,28 +1264,39 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await sheetOf(page).waitFor({ state: "detached" });
     }
 
+    /** The scroll box of the view in sight: the run's stays under a case's, hidden. */
+    const boxIn = (page: Page): Locator => sheetOf(page).locator("[data-scroll-restoration-id]:not([hidden])");
     /** What reaches past the side of the sheet's own box, which scrolls up and down only. */
-    const sideways = (page: Page): Promise<number> =>
-      sheetOf(page).locator("[data-scroll-restoration-id]").evaluate((box) => box.scrollWidth - box.clientWidth);
+    const sideways = (page: Page): Promise<number> => boxIn(page).evaluate((box) => box.scrollWidth - box.clientWidth);
 
     /** Answers one of the page's writes, which the demo refuses, and keeps what was sent. */
-    async function answerWrite(page: Page, path: string, answer: unknown): Promise<void> {
+    async function answerWrite(page: Page, path: string, answer: unknown, held = false): Promise<void> {
       await page.evaluate(
-        ([end, given]) => {
-          const seen = window as Window & { __sent?: unknown[] };
+        ([end, given, waits]) => {
+          const seen = window as Window & { __sent?: unknown[]; __answer?: () => void };
           seen.__sent = [];
+          const asked = waits ? new Promise<void>((resolve) => (seen.__answer = resolve)) : null;
           const real = window.fetch;
           window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
             if (!pathname.endsWith(end)) return real(input, init);
             seen.__sent!.push(JSON.parse(String(init?.body)));
+            await asked;
             return Response.json(given);
           }) as typeof window.fetch;
         },
-        [path, answer] as const,
+        [path, answer, held] as const,
       );
     }
+    /** Lets a `held` answer go. */
+    const letAnswer = (page: Page): Promise<void> => page.evaluate(() => (window as Window & { __answer?: () => void }).__answer!());
     const sent = (page: Page): Promise<unknown[]> => page.evaluate(() => (window as Window & { __sent?: unknown[] }).__sent ?? []);
+
+    return { EVALS, rows, rowOf, sheetOf, footOf, foldOf, headerOf, showAll, said, onRuns, openRun, closeRun, boxIn, sideways, answerWrite, letAnswer, sent };
+  }
+
+  describe("the eval runs (#1053)", () => {
+    const { EVALS, rows, rowOf, sheetOf, footOf, foldOf, headerOf, showAll, said, onRuns, openRun, closeRun, sideways, answerWrite, sent } = evalRuns();
 
     it.each(SCREENS)("open on what is going, then the last five that ended with who won, at $width px", async (screen) => {
       await onRuns(screen, async (page) => {
@@ -1327,15 +1341,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
         const conditions = (await foldOf(page, "Guardrails").locator("li").allInnerTexts()).map((text) => text.slice(0, 4));
         expect(conditions[0]).toBe("fail");
-        // A case opens in place, under its row; the contested ones come first.
+        // The contested ones come first.
         const cases = foldOf(page, "Cases").locator('[data-slot="record-list"] > ul > li');
         expect(await cases.count()).toBe(5);
         const marks = (await cases.allInnerTexts()).map((text) => text.includes("Contested"));
         expect(marks).toEqual([...marks].sort((x, y) => Number(y) - Number(x)));
         expect(marks[0]).toBe(true);
-        await cases.first().getByRole("button").first().tap();
-        await cases.first().getByRole("button", { name: "I disagree" }).waitFor();
-        expect(await sideways(page)).toBeLessThanOrEqual(0);
       });
     });
 
@@ -1482,9 +1493,293 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await card.getByRole("button", { name: /^Test set/ }).click();
         expect((await card.locator("table").first().locator("thead th").allInnerTexts()).slice(0, 4)).toEqual(["Arm", "Runs", "Green", "Panel wins"]);
         await page.locator('[id="eval-run-eval-59"]').getByRole("button", { name: "Stop (resumable)" }).waitFor();
+        // A case is a table in the card, with its action under it.
+        await card.getByRole("button", { name: /^Cases/ }).click();
+        await card.getByRole("columnheader", { name: "Outcome" }).first().waitFor();
+        await card.getByRole("button", { name: "I disagree" }).first().waitFor();
+        expect(await sheetOf(page).count()).toBe(0);
       } finally {
         await context.close();
       }
+    });
+  });
+
+  describe("a case of an eval run (#1054)", () => {
+    const { sheetOf, foldOf, headerOf, said, onRuns, openRun, closeRun, boxIn, sideways, answerWrite, letAnswer, sent } = evalRuns();
+    /** The foot of the view in sight: the run's own stays in the document under a case. */
+    const footOf = (page: Page): Locator => sheetOf(page).locator("[data-sheet-foot]:not([hidden])");
+    const titleOf = (page: Page): Locator => sheetOf(page).locator('[data-slot="sheet-title"]');
+    const caseRows = (page: Page): Locator => foldOf(page, "Cases").locator('[data-slot="record-row"]');
+    const caseRow = (page: Page, title: string): Locator => caseRows(page).filter({ hasText: title });
+    const contestedOf = (page: Page): Locator => boxIn(page).getByText(/^Contested by /);
+    const armFolds = (page: Page): Locator => boxIn(page).locator("h3 > button");
+    const disagree = (page: Page): Locator => footOf(page).getByRole("button", { name: "I disagree", exact: true });
+    const record = (page: Page): Locator => footOf(page).getByRole("button", { name: "Record verdict", exact: true });
+    const formOf = (page: Page): Locator => boxIn(page).locator("[data-case-form]");
+    const why = (page: Page): Locator => formOf(page).getByRole("textbox", { name: "Why" });
+    const chip = (page: Page, group: string, arm: string): Locator => formOf(page).getByRole("group", { name: group }).getByRole("button", { name: arm, exact: true });
+    const back = (page: Page): Locator => sheetOf(page).getByRole("button", { name: "Back", exact: true });
+
+    /** Contested in eval-56, and the first of its cases. */
+    const FIRST_CASE = { id: "invite-email-case", title: "Match an invite to its account whatever the email's case" };
+    /** Contested on three axes, one of them with the reference in it. */
+    const RATE_LIMIT = "Answer a rate-limited request with the headers that say when to retry";
+    /** Graded by held-out tests. */
+    const DIGEST = "Send the daily digest at the reader's morning, not the server's";
+    const RECORDED = "Recorded. It shows on the case in the Test set.";
+
+    async function openCase(page: Page, row: Locator): Promise<void> {
+      await row.tap();
+      await back(page).waitFor();
+      await still(page);
+    }
+
+    /** Changes what the page reads from its first read on: the demo puts its `fetch` on the window as it boots, so that one is wrapped. */
+    async function steerReads(page: Page, how: "two arms" | "no test set"): Promise<void> {
+      await page.addInitScript((wanted) => {
+        interface Cut { dir: string; cases: { arms: { arm: string }[]; contested: { arms: string[] }[] }[] }
+        let current = window.fetch;
+        Object.defineProperty(window, "fetch", {
+          configurable: true,
+          get: () => current,
+          set: (answered: typeof window.fetch) => {
+            current = (async (input: RequestInfo | URL, init?: RequestInit) => {
+              const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+              if (wanted === "no test set" && /^\/api\/(.*\/)?evals\/set$/.test(pathname)) return Response.json({ error: "The set could not be read." }, { status: 500 });
+              const answer = await answered(input, init);
+              if (wanted !== "two arms" || !/^\/api\/(.*\/)?evals$/.test(pathname)) return answer;
+              const view = (await answer.json()) as { runs: Cut[] };
+              for (const entry of view.runs.find((run) => run.dir === "eval-56")!.cases) {
+                entry.arms = entry.arms.slice(0, 2);
+                const left = entry.arms.map(({ arm }) => arm);
+                entry.contested = entry.contested
+                  .map((contested) => ({ ...contested, arms: contested.arms.filter((arm) => left.includes(arm)) }))
+                  .filter(({ arms }) => arms.length > 0);
+              }
+              return Response.json(view, { status: answer.status, headers: { "content-type": "application/json" } });
+            }) as typeof window.fetch;
+          },
+        });
+      }, how);
+    }
+
+    it("is a row of its run, the contested ones first, with the rest behind Show all", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await openRun(page, "eval-56");
+        expect(await caseRows(page).count()).toBe(5);
+        expect(said(await caseRows(page).first().innerText())).toMatch(/^Match an invite to its account .* Contested #179 · \S+ won/);
+        await foldOf(page, "Cases").getByRole("button", { name: "Show all 10", exact: true }).tap();
+        await expect.poll(() => caseRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(10);
+        const marks = (await caseRows(page).allInnerTexts()).map((text) => /\bContested\b/.test(text));
+        expect(marks).toEqual([...marks].sort((x, y) => Number(y) - Number(x)));
+        expect(new Set(marks).size, "the run has cases of both kinds").toBe(2);
+      });
+    });
+
+    it.each(SCREENS)("opens over its run in the same sheet, and Back finds the run where it was, at $width px", async (screen) => {
+      await onRuns(screen, async (page) => {
+        await openRun(page, "eval-56");
+        const sheet = await sheetOf(page).elementHandle();
+        const runTitle = await titleOf(page).innerText();
+        const row = caseRow(page, RATE_LIMIT);
+        await row.evaluate((button) => button.scrollIntoView({ block: "center", behavior: "instant" }));
+        const place = await boxIn(page).evaluate((box) => box.scrollTop);
+        expect(place).toBeGreaterThan(0);
+
+        await openCase(page, row);
+        expect(await sheetOf(page).count()).toBe(1);
+        expect(await sheetOf(page).evaluate((now, before) => now === before, sheet)).toBe(true);
+        expect(await titleOf(page).innerText()).toBe(RATE_LIMIT);
+        const line = await boxOf(contestedOf(page));
+        expect(line.y + line.height).toBeLessThanOrEqual((await boxOf(armFolds(page).first())).y);
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+
+        await back(page).tap();
+        await back(page).waitFor({ state: "detached" });
+        expect(await titleOf(page).innerText()).toBe(runTitle);
+        expect(await boxIn(page).evaluate((box) => box.scrollTop)).toBe(place);
+        expect(await row.evaluate((button) => button === document.activeElement)).toBe(true);
+      });
+    });
+
+    it("has the arms the panel contested open, and the others closed to a line", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await openRun(page, "eval-56");
+        for (const { title, heldOut } of [{ title: RATE_LIMIT, heldOut: false }, { title: DIGEST, heldOut: true }]) {
+          await openCase(page, caseRow(page, title));
+          const named = (await contestedOf(page).innerText()).split("read the diffs:")[1]!;
+          const arms = await armFolds(page).evaluateAll((all) => all.map((fold) => ({ text: (fold as HTMLElement).innerText, open: fold.getAttribute("aria-expanded") })));
+          expect(arms).toHaveLength(7);
+          for (const { text, open } of arms) {
+            const [arm, ...facts] = text.split("\n").map((line) => line.trim()).filter(Boolean);
+            expect(open, `${title}: ${arm}`).toBe(String(named.includes(arm!)));
+            expect(facts.join(" "), `${title}: ${arm}`).toMatch(
+              heldOut ? /^(merged|green-pr|failed|timed-out) · gates \d\/6 · held-out \d\/\d · score \d\.\d\d$/ : /^(merged|green-pr|failed|timed-out) · gates \d\/6 · score \d\.\d\d$/,
+            );
+          }
+          expect(new Set(arms.map(({ open }) => open)).size, `${title} has arms of both kinds`).toBe(2);
+          // The score is last on the line, so a cut takes it first.
+          expect(await armFolds(page).evaluateAll((all) => all.flatMap((fold) => [...fold.querySelectorAll<HTMLElement>(".truncate")]).filter((line) => line.scrollWidth > line.clientWidth).map((line) => line.innerText))).toEqual([]);
+          await back(page).tap();
+          await back(page).waitFor({ state: "detached" });
+        }
+      });
+    });
+
+    it.each(SCREENS)("has each judge's scores in a table that fits, with what is contested marked, at $width px", async (screen) => {
+      await onRuns(screen, async (page) => {
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, RATE_LIMIT));
+        const tables = boxIn(page).locator("[data-case-scores]");
+        expect(await tables.count()).toBeGreaterThan(0);
+        for (const table of await tables.all()) {
+          expect(await table.locator("thead th").allInnerTexts()).toEqual(["Judge", "Correct", "Scope", "Tests", "Fit", "Review"]);
+          expect(await table.locator("tbody th").allInnerTexts()).toEqual(["opus", "luna"]);
+          expect(await table.locator("tbody td").count()).toBe(10);
+          expect(await table.getByRole("img", { name: "contested", exact: true }).count()).toBeGreaterThan(0);
+          const past = await table.evaluate((drawn) => {
+            const edge = drawn.closest("[data-scroll-restoration-id]")!.getBoundingClientRect().right;
+            // A word wider than its cell runs into the next one, and the cell's own edge does not say so.
+            return [...drawn.querySelectorAll<HTMLElement>("th, td")].filter((cell) => cell.getBoundingClientRect().right > edge || cell.scrollWidth > cell.clientWidth + 1).map((cell) => cell.innerText);
+          });
+          expect(past).toEqual([]);
+          const better = table.locator("xpath=following-sibling::p").first();
+          expect(await better.innerText()).toMatch(/^Did better, by (opus|luna): \S/);
+        }
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+      });
+    });
+
+    it.each(SCREENS)("takes a verdict on any two of its arms, at $width px", async (screen) => {
+      await onRuns(screen, async (page) => {
+        await answerWrite(page, "/evals/set/calibrate", { ok: true, id: FIRST_CASE.id, sha: "0000000" });
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        expect((await boxOf(disagree(page))).height).toBeGreaterThanOrEqual(44);
+        await disagree(page).tap();
+        await why(page).waitFor();
+        expect(await record(page).isDisabled()).toBe(true);
+        for (const control of [formOf(page).getByRole("combobox", { name: "Axis" }), chip(page, "Better arm", "proposal")]) expect((await boxOf(control)).height).toBeGreaterThanOrEqual(44);
+        // It opens on the axis the panel contested, with two other arms picked.
+        await chip(page, "Better arm", "proposal").tap();
+        await chip(page, "Compared with", "fast-coder").tap();
+        expect(await chip(page, "Better arm", "proposal").getAttribute("aria-pressed")).toBe("true");
+        expect(await chip(page, "Compared with", "proposal").count()).toBe(0);
+        await why(page).fill("It kept the index.");
+        await record(page).tap();
+        await footOf(page).getByText(RECORDED, { exact: true }).waitFor();
+        expect(await formOf(page).count()).toBe(0);
+        expect(await sent(page)).toEqual([
+          { case: FIRST_CASE.id, arms: ["proposal", "fast-coder"], axis: "review", preferred: "proposal", reason: "It kept the index." },
+        ]);
+      });
+    });
+
+    it("asks only which was better where there are two arms", async () => {
+      await onRuns(
+        SCREENS[1],
+        async (page) => {
+          await answerWrite(page, "/evals/set/calibrate", { ok: true, id: FIRST_CASE.id, sha: "0000000" });
+          await openRun(page, "eval-56");
+          await openCase(page, caseRow(page, FIRST_CASE.title));
+          expect(await armFolds(page).count()).toBe(2);
+          await disagree(page).tap();
+          await chip(page, "Better arm", "reference (loop)").tap();
+          expect(await formOf(page).getByRole("group", { name: "Compared with" }).count()).toBe(0);
+          await why(page).fill("It is the shorter one.");
+          await record(page).tap();
+          await footOf(page).getByText(RECORDED, { exact: true }).waitFor();
+          expect(await formOf(page).count()).toBe(0);
+          expect(await sent(page)).toEqual([
+            { case: FIRST_CASE.id, arms: ["a", "current"], axis: "review", preferred: "a", reason: "It is the shorter one." },
+          ]);
+        },
+        (page) => steerReads(page, "two arms"),
+      );
+    });
+
+    it("keeps a refused verdict with its text, over Back too", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await answerWrite(page, "/evals/set/calibrate", { ok: false, why: "The set is being changed." });
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        await disagree(page).tap();
+        await why(page).fill("It kept the index.");
+        await record(page).tap();
+        await footOf(page).getByText("Not recorded: The set is being changed.", { exact: true }).waitFor();
+        expect(await why(page).inputValue()).toBe("It kept the index.");
+        await back(page).tap();
+        await back(page).waitFor({ state: "detached" });
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        expect(await why(page).inputValue()).toBe("It kept the index.");
+        await footOf(page).getByText("Not recorded: The set is being changed.", { exact: true }).waitFor();
+        expect(await sent(page)).toHaveLength(1);
+      });
+    });
+
+    it("locks a verdict on its way, and has its answer after the sheet was closed", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await answerWrite(page, "/evals/set/calibrate", { ok: true, id: FIRST_CASE.id, sha: "0000000" }, true);
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        await disagree(page).tap();
+        await why(page).fill("It kept the index.");
+        await record(page).tap();
+        await footOf(page).getByRole("button", { name: "Recording…" }).waitFor();
+        expect(await why(page).isDisabled()).toBe(true);
+        expect(await chip(page, "Better arm", "proposal").isDisabled()).toBe(true);
+        await closeRun(page);
+        await letAnswer(page);
+        await openRun(page, "eval-56");
+        await openCase(page, caseRow(page, FIRST_CASE.title));
+        await footOf(page).getByText(RECORDED, { exact: true }).waitFor();
+        expect(await formOf(page).count()).toBe(0);
+        expect(await sent(page)).toHaveLength(1);
+      });
+    });
+
+    it("offers to add a case the test set does not hold", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await openRun(page, "eval-55");
+        await openCase(page, caseRows(page).first());
+        await footOf(page).getByText(/this one is not in the set\.$/).waitFor();
+        expect(await disagree(page).count()).toBe(0);
+        const add = footOf(page).getByRole("button", { name: "Add this case to the test set", exact: true });
+        expect((await boxOf(add)).height).toBeGreaterThanOrEqual(44);
+        await add.tap();
+        expect(await formOf(page).getByPlaceholder("2731, 2740").inputValue()).toBe("877, 881");
+        expect(await formOf(page).getByPlaceholder("acme/app").inputValue()).toMatch(/^[\w-]+\/[\w-]+$/);
+      });
+    });
+
+    it("says so when the test set was not read", async () => {
+      await onRuns(
+        SCREENS[1],
+        async (page) => {
+          await openRun(page, "eval-55");
+          await openCase(page, caseRows(page).first());
+          const unread = footOf(page).getByRole("button", { name: "Test set not read", exact: true });
+          await unread.waitFor();
+          expect(await unread.isDisabled()).toBe(true);
+          expect(await footOf(page).getByRole("button").count()).toBe(1);
+        },
+        (page) => steerReads(page, "no test set"),
+      );
+    });
+
+    it("links the patch of a trial and none of the reference, and names a judge that abstained", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await openRun(page, "backtest-12");
+        await openCase(page, caseRow(page, "Skip archived projects in the weekly summary"));
+        await boxIn(page).getByText("flash abstained: timed out after 600s", { exact: true }).waitFor();
+        // Contested, so it is open already.
+        expect(await headerOf(page, "current").getAttribute("aria-expanded")).toBe("true");
+        const patch = foldOf(page, "current").getByRole("link", { name: "Patch", exact: true });
+        expect((await boxOf(patch)).height).toBeGreaterThanOrEqual(44);
+        await headerOf(page, "reference").tap();
+        await foldOf(page, "reference").getByText("Open to merge", { exact: true }).waitFor();
+        expect(await foldOf(page, "reference").getByRole("link").count()).toBe(0);
+      });
     });
   });
 
@@ -9551,6 +9846,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     };
     const tab = (name: RegExp): Opener => (page) => page.locator("[data-panel-sheet]").getByRole("tab", { name }).click();
 
+    /** The first case of a finished eval run, once `words` of it are drawn. */
+    const evalCase = (run: string, words: RegExp): readonly Opener[] => [
+      (page) => page.locator(`[data-record="evals-run:${run}"]`).click(),
+      (page) => page.locator("[data-detail-sheet] [data-slot=record-list] li button").first().click(),
+      (page) => page.locator("[data-detail-sheet]").getByText(words).first().waitFor(),
+    ];
+
     /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
@@ -9559,7 +9861,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "running eval run, asked to stop", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click(), press("Stop (resumable)")], save: /^Stop run$/, asksNothing: true },
       { sheet: "finished eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-56"]').click()], save: null },
       {
-        // The one with the most in it: every fold open, an arm and a case too.
+        // The one with the most in it: every fold open, and an arm too.
         sheet: "finished eval run, all of it open",
         path: ofProject("/evals"),
         open: [
@@ -9569,10 +9871,21 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             for (const fold of document.querySelectorAll<HTMLElement>('[data-detail-sheet] h3 > button[aria-expanded="false"]')) fold.click();
           }),
           (page) => page.locator("[data-detail-sheet] li > [data-slot=collapsible] > button").first().click(),
-          (page) => page.locator("[data-detail-sheet] [data-slot=record-list] li button").first().click(),
-          (page) => page.locator("[data-detail-sheet]").getByRole("button", { name: "I disagree" }).waitFor(),
         ],
         save: null,
+      },
+      { sheet: "eval case, contested", path: ofProject("/evals"), open: evalCase("eval-56", /^Contested by /), save: /^I disagree$/, asksNothing: true },
+      {
+        sheet: "eval case, disagreeing",
+        path: ofProject("/evals"),
+        open: [...evalCase("eval-56", /^Contested by /), press("I disagree"), (page) => page.locator("[data-case-form]").getByRole("textbox", { name: "Why" }).waitFor()],
+        save: /^Record verdict$/,
+      },
+      {
+        sheet: "eval case, not in the test set",
+        path: ofProject("/evals"),
+        open: [...evalCase("eval-55", /this one is not in the set\.$/), press("Add this case to the test set"), (page) => page.locator("[data-case-form]").getByPlaceholder("2731, 2740").waitFor()],
+        save: /^Add$/,
       },
       { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
       { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },

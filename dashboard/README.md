@@ -4447,7 +4447,8 @@ open (#1018). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. The New run sheet of Evals
 is held to them too (#1052), and so are a run that is going, one asked to stop, and two that ended, one with
-every fold open (#1053). A new sheet gets a row in
+every fold open (#1053), and a case of a run: a contested one, one with the `I disagree` form open, and one
+with the form that adds it to the test set (#1054). A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 
@@ -4705,13 +4706,21 @@ The runs under that button are rows (`ui/evals-runs-phone.tsx`, #1053): every ru
 going, then the last 5 that ended and "Show all N". An ended row's title is the short answer
 (`runAnswer`) and its one mark says whether to trust it (`runMark`); both word the same
 `runDecision` as the desktop's sentence, and a failed guardrail always comes before a win. The
-sheet has every section of the desktop's card, as blocks and folds. A case still opens as the
-desktop draws it, from `ui/evals-run-parts.tsx`, which the card shares. The plot has a drawing of
+sheet has every section of the desktop's card, as blocks and folds. What the sheet
+and the card draw alike is in `ui/evals-run-parts.tsx`. The plot has a drawing of
 its own (`PhoneQualityCostChart`), one unit to a pixel, where each mark has a number and a list says
 the rest; `ui/evals-plot-model.ts` keeps the numbers clear of each other. A run link and a fresh start open the
 sheet once the list has the run, wait 15 seconds for it, and then the page says that it is not in
 the list yet; another tab, a run's row or the New run form calls that off. A stop asks once, and its
-answer, like the improver's, is held by the page until the sheet that showed it is closed.
+answer, like the improver's, is held by the page until the sheet that showed it is closed
+(`ui/use-run-sends.tsx`).
+
+A case of the run is the sheet's second view (`ui/evals-case-phone.tsx`, #1054), so Back finds the
+run where it was left. It has the contested line, then a fold per arm: the arms the panel contested
+are open, and a closed one says its outcome, gates, held-out and mean score (`caseArmFacts`). The
+scores are a grid of the sheet's width, a line per judge and a column per axis. `I disagree` is in the
+foot and opens its form at the end of the text above it, where a keyboard leaves it room to scroll. A
+verdict half written, or on its way, is held by the page (`useVerdicts`), so it is still there after Back.
 
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
 labels first, then "Could not be read", "On the repository" ("Not checked" when
