@@ -46,7 +46,7 @@ export function readCheck(entry: Record<string, unknown>): CheckReading {
 /** Mergify's check for one of its queue rules, `Rule: <name> (queue)`. */
 const QUEUE_RULE = /^Rule: .+ \(queue\)$/;
 /** Mergify's check for the queue itself: running while the pull request is in it. */
-const MERGE_QUEUE = "Mergify Merge Queue";
+export const MERGE_QUEUE = "Mergify Merge Queue";
 
 export interface StandingCheck {
   name: string;
