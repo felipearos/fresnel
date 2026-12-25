@@ -11,7 +11,8 @@
  * set `relayEvalPatches`. Every decision is in `evals-model.ts`
  * and `evals-screen-model.ts`.
  */
-import { ChevronRight, CircleAlert, Flag } from "lucide-react";
+import { ChevronRight, CircleAlert } from "lucide-react";
+import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,15 +21,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { EVAL_AXES, type EvalCaseView, type EvalRepeatView, type EvalRunView, type EvalSetRowView, type EvalSetView, type EvalSetWriteResult, type EvalImproveResult, type EvalStopResult } from "../contracts";
-import { isRemote } from "./api";
-import { AnswerLine, CommandNotice, useCommand } from "./command";
+import { EVAL_AXES, type EvalRepeatView, type EvalRunView, type EvalSetRowView, type EvalSetView, type EvalImproveResult, type EvalStopResult } from "../contracts";
+import { AnswerLine, useCommand } from "./command";
 import {
   accuracyAxisLines,
   attentionCount,
@@ -37,32 +35,19 @@ import {
   armGapLabel,
   goalVerdictLabel,
   guardrailConditionLabel,
-  armLabel,
-  calibrationBody,
-  calibrationCaseId,
-  calibrationDefaults,
-  caseHasGrade,
-  contestedFor,
   costLabel,
   durationLabel,
   armResolutionFor,
   EVAL_AXIS_LABELS,
   firstTrialLabel,
   floorRunLabel,
-  graderLabel,
-  judgeScoreLabel,
   judgeTotalLabel,
   NO_NOISE_FLOOR,
   modelsLabel,
   noiseStatusLabel,
-  objectiveLabel,
   objectiveTotalLabel,
   openablePrCount,
-  patchOpens,
-  pickAgainst,
-  pickBetter,
   qualityCostPlot,
-  rankingLabel,
   runConfigLabel,
   runHasGrades,
   runHeadline,
@@ -72,23 +57,25 @@ import {
   sourceLabel,
   spreadLabel,
   tokensLabel,
-  type CalibrationForm,
   type EvalsTab,
+  repoSlug,
 } from "./evals-model";
+import { sheetEntry } from "./detail-sheet-model";
 import { QualityCostChart } from "./evals-plot";
 import { EvalInboxScreen } from "./evals-inbox";
 import { EvalProposalsScreen } from "./evals-proposals";
-import { Field } from "./evals-run-form";
 import { NewRun, NewRunWaiting } from "./evals-run-sheet";
+import { CaseBlock, ProposeImprovement, StopWords, type ProposeAnswer, type ProposeGoal, type StopAnswer } from "./evals-run-parts";
+import { PhoneRuns, RunSheet } from "./evals-runs-phone";
 import { evalsScreen } from "./evals-screen-model";
-import { AddCaseCard, EvalSetScreen, writeNotice } from "./evals-set";
+import { EvalSetScreen } from "./evals-set";
 import { EvalSuggestionsScreen } from "./evals-suggestions";
 import { Quiet } from "./label";
-import { SkeletonCard, SkeletonCards, SkeletonFields } from "./loading";
+import { SkeletonCard, SkeletonCards, SkeletonFields, SkeletonRows } from "./loading";
 import { ReadNote } from "./read-note";
-import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
 import { scrollToPlace } from "./scroll-to-place";
+import { useDetailSheet } from "./use-detail-sheet";
 import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -98,217 +85,6 @@ const TONE: Record<ReturnType<typeof runStatus>["tone"], string> = {
   warn: "text-status-warn",
   muted: "text-muted-foreground",
 };
-
-/**
- * "I disagree" on a Results case (#876): the operator's verdict on which of
- * two arms was better on one axis, stored on the test-set case so the panel
- * can be calibrated against it. It reads as one sentence: on an axis, the
- * better arm was one of the chips (and, with 3+ arms, than which). A case the
- * set does not hold has nowhere to store it, so it offers to add the case to
- * the set instead. `undefined` means the set was not read (loading or
- * failed): "not in the test set" would then be a guess, so it says so.
- */
-function DisagreeAction({ entry, caseId, onSetChanged }: { entry: EvalCaseView; caseId: string | null | undefined; onSetChanged: () => void }) {
-  const calibrate = useCommand("/api/evals/set/calibrate");
-  const [form, setForm] = useState<CalibrationForm | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [notice, setNotice] = useState<React.ReactNode>(null);
-  // Held here, above the branches: the set refresh that holds the new case swaps the add form out for I disagree.
-  const [added, setAdded] = useState<string | null>(null);
-  if (caseId === undefined) {
-    return <Button size="sm" variant="outline" disabled>Test set not read</Button>;
-  }
-  if (caseId === null) {
-    return (
-      <div className="space-y-2">
-        <p className="text-xs text-muted-foreground">
-          Disagree with the panel? A verdict is stored on a test-set case, and this one is not in the set ·{" "}
-          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add this case to the test set"}</button>
-        </p>
-        {adding && (
-          <AddCaseCard
-            view={null}
-            onChanged={onSetChanged}
-            onAdded={(id) => setAdded(`Added as case ${id}. I disagree records verdicts on it now.`)}
-            initial={{ repo: entry.repo, prs: entry.prs.join(", ") }}
-            title="Add this case to the test set"
-            done="Added. Its I disagree records verdicts once the set refreshes."
-          />
-        )}
-      </div>
-    );
-  }
-  const built = form === null ? null : calibrationBody(caseId, form);
-  const arms = entry.arms.map((arm) => arm.arm);
-
-  const submit = async (): Promise<void> => {
-    if (built === null || !built.ok) return;
-    setNotice(null);
-    const result = await calibrate.send<EvalSetWriteResult>(built.body);
-    const value = result.ok ? (result.value as EvalSetWriteResult | null) : null;
-    if (result.ok && (value === null || value.ok)) setForm(null);
-    setNotice(writeNotice(result, "Not recorded", "Recorded. It shows on the case in the Test set."));
-  };
-
-  if (form === null) {
-    return (
-      <div className="space-y-1">
-        {/* A plain p: the add form already announced it. */}
-        {added !== null && <p className="text-xs text-status-good">{added}</p>}
-        <Button size="sm" variant="outline" onClick={() => { setNotice(null); setAdded(null); setForm(calibrationDefaults(entry)); }}>I disagree</Button>
-        {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
-      </div>
-    );
-  }
-  const chip = (arm: string, on: boolean, onClick: () => void) => (
-    <Button key={arm} size="xs" variant={on ? "default" : "outline"} aria-pressed={on} onClick={onClick}>{armLabel(arm, entry)}</Button>
-  );
-  return (
-    <div className="space-y-2 rounded-md border p-3">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span>On</span>
-        <Select value={form.axis} onValueChange={(axis) => setForm({ ...form, axis: axis as CalibrationForm["axis"] })}>
-          <SelectTrigger size="sm" aria-label="Axis" className="w-36"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {EVAL_AXES.map((axis) => <SelectItem key={axis} value={axis}>{EVAL_AXIS_LABELS[axis]}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <span>the better one was</span>
-        <span className="flex flex-wrap gap-1" role="group" aria-label="Better arm">
-          {arms.map((arm) => chip(arm, form.preferred === arm, () => setForm(pickBetter(form, arm, arms))))}
-        </span>
-      </div>
-      {/* Two arms leave nothing to choose: the other one is the comparison. */}
-      {arms.length > 2 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>than</span>
-          <span className="flex flex-wrap gap-1" role="group" aria-label="Compared with">
-            {arms.filter((arm) => arm !== form.preferred).map((arm) => chip(arm, form.armB === arm, () => setForm(pickAgainst(form, arm))))}
-          </span>
-        </div>
-      )}
-      <Field label="Why">
-        <Textarea rows={2} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} />
-      </Field>
-      {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
-      <div className="flex items-center gap-2">
-        <DisabledTip why={calibrate.why ?? (built !== null && !built.ok ? built.why : undefined)} disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending}>
-          <Button size="sm" disabled={built === null || !built.ok || calibrate.disabled || calibrate.pending} onClick={() => void submit()}>
-            {calibrate.queued ? "Waiting for the machine…" : calibrate.pending ? "Recording…" : "Record verdict"}
-          </Button>
-        </DisabledTip>
-        <Button size="sm" variant="ghost" disabled={calibrate.pending} onClick={() => { setForm(null); setNotice(null); }}>Cancel</Button>
-        {built !== null && !built.ok && <span className="text-xs text-muted-foreground">{built.why}</span>}
-      </div>
-    </div>
-  );
-}
-
-function CaseBlock({ run, entry, project, relayPatches, setRows, onSetChanged }: { run: EvalRunView; entry: EvalCaseView; project: string | null; relayPatches: boolean; setRows: readonly EvalSetRowView[] | null; onSetChanged: () => void }) {
-  const ranking = rankingLabel(entry);
-  const patch = patchOpens(isRemote(), relayPatches);
-  const scored = entry.arms.flatMap((arm) => arm.axes.map((axes) => ({ arm: arm.arm, ...axes })));
-  const grader = graderLabel(entry.grade);
-  const graded = caseHasGrade(entry);
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <span className="font-medium">{entry.title}</span>
-        <span className="font-mono text-xs text-muted-foreground">{entry.key} · {entry.prs.map((pr) => `#${pr}`).join(", ")}</span>
-        {ranking !== null && <span className="text-xs">Panel: {ranking}</span>}
-        {grader !== null && <span className="text-xs text-muted-foreground">Grader: {grader}</span>}
-      </div>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Arm</TableHead>
-            <TableHead>Outcome</TableHead>
-            <TableHead>Gates</TableHead>
-            <TableHead>Held-out</TableHead>
-            <TableHead>Findings</TableHead>
-            <TableHead>Rounds</TableHead>
-            <TableHead>Time</TableHead>
-            <TableHead>Tokens</TableHead>
-            <TableHead>Cost</TableHead>
-            {graded && <TableHead>Objective</TableHead>}
-            {graded && <TableHead>Judge score</TableHead>}
-            {patch && <TableHead />}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {entry.arms.map((arm) => (
-            <TableRow key={arm.arm}>
-              <Tip content={modelsLabel(armResolutionFor(run, arm.arm))}>
-                <TableCell className="font-medium">{armLabel(arm.arm, entry)}</TableCell>
-              </Tip>
-              <TableCell>{arm.outcome ?? "merged"}</TableCell>
-              <TableCell className="tabular-nums">{arm.gates ?? "—"}</TableCell>
-              <TableCell className="tabular-nums">{arm.heldOut ?? "—"}</TableCell>
-              <TableCell className="tabular-nums">{arm.findings === null ? "—" : `P1 ${arm.findings.P1} · P2 ${arm.findings.P2} · P3 ${arm.findings.P3}`}</TableCell>
-              <TableCell className="tabular-nums">{arm.rounds ?? "—"}</TableCell>
-              <Tip content={arm.arm === "a" ? "open to merge" : "trial run time"}>
-                <TableCell className="tabular-nums">{durationLabel(arm.wallSeconds)}</TableCell>
-              </Tip>
-              <TableCell className="tabular-nums">{tokensLabel(arm.tokens)}</TableCell>
-              <TableCell className="tabular-nums">{arm.arm === "a" ? "—" : costLabel(arm.costUsd)}</TableCell>
-              {graded && <TableCell>{objectiveLabel(arm.objective)}</TableCell>}
-              {graded && <TableCell className="tabular-nums">{judgeScoreLabel(arm.judge)}</TableCell>}
-              {patch && (
-                <TableCell>
-                  {arm.arm !== "a" && (
-                    <a className="text-xs underline-offset-4 hover:underline" href={evalPatchUrl(project, run.dir, entry.key, arm.arm)} target="_blank" rel="noreferrer">
-                      Patch
-                    </a>
-                  )}
-                </TableCell>
-              )}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      {scored.length > 0 && (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Arm</TableHead>
-              <TableHead>Judge</TableHead>
-              {EVAL_AXES.map((axis) => <TableHead key={axis}>{EVAL_AXIS_LABELS[axis]}</TableHead>)}
-              <TableHead>Did better</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {scored.map((row) => (
-              <TableRow key={`${row.arm}-${row.judge}`}>
-                <TableCell className="font-medium">{armLabel(row.arm, entry)}</TableCell>
-                <TableCell>{row.judge}</TableCell>
-                {EVAL_AXES.map((axis) => (
-                  <TableCell key={axis} className="tabular-nums">
-                    {row.scores[axis] ?? "—"}
-                    {contestedFor(entry, row.arm, axis) && <Flag aria-label="contested" className="ml-1 inline size-3 text-status-warn" />}
-                  </TableCell>
-                ))}
-                <TableCell className="max-w-md text-xs">{row.better}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      {entry.contested.length === 0 && entry.contestedRule !== null && (
-        <p className="text-xs text-muted-foreground">Nothing contested by {entry.contestedRule}.</p>
-      )}
-      {entry.contested.length > 0 && (
-        <p className="text-xs text-status-warn">
-          Contested by {entry.contestedRule} — read the diffs:{" "}
-          {entry.contested.map((contested) => `${EVAL_AXIS_LABELS[contested.axis]} (${contested.arms.map((arm) => armLabel(arm, entry)).join(" vs ")})`).join("; ")}
-        </p>
-      )}
-      {entry.judges.filter((judge) => judge.status === "unavailable").map((judge) => (
-        <p key={judge.name} className="text-xs text-muted-foreground">{judge.name} abstained: {judge.reason}</p>
-      ))}
-      {entry.arms.length >= 2 && <DisagreeAction entry={entry} caseId={run.source.kind !== "set" && setRows === null ? undefined : calibrationCaseId(run, entry, setRows ?? [])} onSetChanged={onSetChanged} />}
-    </div>
-  );
-}
 
 /**
  * One folded section of a run card: a header that says the section's status
@@ -346,7 +122,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
 }) {
   const tf = useTimeFormat();
   const stop = useCommand("/api/evals/stop");
-  const [notice, setNotice] = useState<React.ReactNode>(null);
+  const [answer, setAnswer] = useState<StopAnswer | null>(null);
   const status = runStatus(run);
   const configLabel = runConfigLabel(run);
   const plot = qualityCostPlot(run);
@@ -360,10 +136,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
   const stopRun = async (): Promise<void> => {
     const result = await stop.send<EvalStopResult>({ run: run.dir });
     onChanged();
-    if (!result.ok) setNotice(<CommandNotice error={result.error} />);
-    else if (result.value === null) setNotice(<span>Sent. The run stops once the machine takes it.</span>);
-    else if (!result.value.stopped) setNotice(<span>{result.value.why ?? "Not stopped."}</span>);
-    else setNotice(<span>Stopped. Starting the same plan again resumes it.</span>);
+    setAnswer(result);
   };
   return (
     // The anchor a proposal's run link and a fresh start scroll to (#874): runs are named by id.
@@ -408,7 +181,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
               )}
             </div>
           )}
-          {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
+          {answer !== null && <AnswerLine answer={answer} className="text-xs"><StopWords answer={answer} /></AnswerLine>}
         </CardHeader>
         <CollapsibleContent>
           <CardContent className="space-y-4 px-5">
@@ -581,7 +354,7 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
                       </ul>
                     )}
                     <p className="text-xs text-muted-foreground">The analyst knew which arm ran what; the judges did not.</p>
-                    {!run.running && run.analysis.improvements.length > 0 && <ProposeImprovement run={run.dir} onSet={run.source.kind === "set"} onOpenTab={onOpenTab} />}
+                    {!run.running && run.analysis.improvements.length > 0 && <CardProposal run={run} onOpenTab={onOpenTab} />}
                   </div>
                 )}
               </Fold>
@@ -593,54 +366,25 @@ function RunCard({ run, project, relayPatches, setRows, onChanged, onSetChanged,
   );
 }
 
-/**
- * Propose improvement (#873): the improver reads this run's allowed material
- * and puts one proposal's recommended run in the Inbox. The goal is the verb:
- * Improve quality or Cut cost. It runs in the background, so the answer here
- * is only that it started, with the Inbox one click away. The improver works
- * from a test-set run's cases, so any other run says so instead of hiding it.
- */
-function ProposeImprovement({ run, onSet, onOpenTab }: { run: string; onSet: boolean; onOpenTab: (tab: EvalsTab) => void }) {
+/** The improver's actions on a card, which holds their answer as long as the section is open. */
+function CardProposal({ run, onOpenTab }: { run: EvalRunView; onOpenTab: (tab: EvalsTab) => void }) {
   const propose = useCommand("/api/evals/improve/propose");
-  const [notice, setNotice] = useState<React.ReactNode>(null);
-  const send = async (goal: "quality" | "cost"): Promise<void> => {
-    const result = await propose.send<EvalImproveResult>({ run, goal });
-    if (!result.ok) setNotice(<CommandNotice error={result.error} />);
-    else if (result.value === null) setNotice(<span>Waiting for the machine…</span>);
-    else if (!result.value.ok) setNotice(<span className="text-status-warn">{result.value.why}</span>);
-    else {
-      setNotice(
-        <span className="text-status-good">
-          The improver started. Its proposed run will wait in the{" "}
-          <button type="button" className="underline underline-offset-2" onClick={() => onOpenTab("inbox")}>Inbox</button>; nothing runs until you start it.
-        </span>,
-      );
-    }
-  };
-  const disabled = !onSet || propose.disabled || propose.pending;
-  const title = !onSet ? "The improver proposes from a test-set run's cases" : propose.why ?? undefined;
+  const [answer, setAnswer] = useState<ProposeAnswer | null>(null);
+  const send = async (goal: ProposeGoal): Promise<void> => setAnswer(await propose.send<EvalImproveResult>({ run: run.dir, goal }));
   return (
-    <div className="space-y-1 pt-1">
-      <p className="text-xs text-muted-foreground">Let the improver turn these into one change and a run that tests it:</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <DisabledTip why={title} disabled={disabled}>
-          <Button variant="outline" size="xs" disabled={disabled} onClick={() => void send("quality")}>
-            {propose.pending ? "Starting…" : "Improve quality"}
-          </Button>
-        </DisabledTip>
-        <DisabledTip why={title} disabled={disabled}>
-          <Button variant="outline" size="xs" disabled={disabled} onClick={() => void send("cost")}>
-            {propose.pending ? "Starting…" : "Cut cost"}
-          </Button>
-        </DisabledTip>
-        {!onSet && <span className="text-xs text-muted-foreground">Needs a test-set run: start one with these arms from New run, Source Test set.</span>}
-      </div>
-      {notice !== null && <AnswerLine answer={notice} className="text-xs">{notice}</AnswerLine>}
-    </div>
+    <ProposeImprovement
+      onSet={run.source.kind === "set"}
+      disabled={propose.disabled}
+      why={propose.why}
+      pending={propose.pending}
+      answer={answer}
+      onSend={(goal) => void send(goal)}
+      onOpenInbox={() => onOpenTab("inbox")}
+    />
   );
 }
 
-/** How long a run link waits for the Runs screen to read and draw the run's card: a fresh start needs a refresh first. */
+/** How long a run link waits for the Runs screen to list the run, whose card it then scrolls to or, on a phone, whose sheet it opens: a fresh start needs a refresh first. */
 const OPEN_RUN_WAIT_MS = 15_000;
 const OPEN_RUN_POLL_MS = 150;
 /** How long the opened card stays outlined, so the eye finds it after the scroll. */
@@ -658,10 +402,13 @@ const TABS: readonly EvalsTab[] = ["runs", "set", "suggestions", "inbox", "propo
 const PHONE_TABS: readonly EvalsTab[] = ["runs", "inbox", "proposals", "set", "suggestions"];
 
 /** The Evals tab: Runs (the default), the Test set they sample (#856), the merged PRs suggested for it (#858), the recommended runs waiting in the Inbox (#872), and the improver's Proposals (#874). */
-export function EvalsPage() {
+export function EvalsPage({ repoUrls }: { repoUrls: Record<string, string | null> }) {
   // Controlled, so a proposal's run link can switch to Runs (#874).
   const [tab, setTab] = useState<EvalsTab>("runs");
   const [highlight, setHighlight] = useState<string | null>(null);
+  // On a phone a run opens in its sheet: the one asked for and not in the list yet, and the one that never came.
+  const [wanted, setWanted] = useState<string | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   // The pending look-up and outline timers, so a second run link cancels the first's and nothing fires after unmount.
   const timers = useRef<number[]>([]);
   const clearTimers = (): void => {
@@ -701,10 +448,32 @@ export function EvalsPage() {
     resized.observe(list);
     return () => resized.disconnect();
   }, [tab, inboxCount, setCount, prCount]);
+  // A run link switches the tab with the focus still on the old one. A sheet gives the focus back
+  // to where it was, and a tab that gets it is chosen: closing the run would leave Runs.
+  useEffect(() => {
+    const list = strip.current;
+    if (list === null || document.activeElement?.getAttribute("role") !== "tab" || !list.contains(document.activeElement)) return;
+    list.querySelector<HTMLElement>('[data-state="active"]')?.focus({ preventScroll: true });
+  }, [tab]);
   const later = (fn: () => void, ms: number): void => { timers.current.push(window.setTimeout(fn, ms)); };
+  /** The operator went on to something else, so a run that comes late must not open over it. */
+  const forgetRun = (): void => {
+    clearTimers();
+    setWanted(null);
+    setMissing(null);
+  };
   const openRun = (id: string): void => {
     clearTimers();
     setTab("runs");
+    setMissing(null);
+    if (phone) {
+      setWanted(id);
+      later(() => {
+        setWanted(null);
+        setMissing(id);
+      }, OPEN_RUN_WAIT_MS);
+      return;
+    }
     setHighlight(id);
     // The Runs screen mounts on the switch and its read may still be loading
     // (a fresh start is not in it until the refresh), so look for the card
@@ -713,9 +482,7 @@ export function EvalsPage() {
     const look = (): void => {
       const card = document.getElementById(`eval-run-${id}`);
       if (card !== null) {
-        // A phone's header sticks to the top, and would lie over the card's title.
-        if (phone) scrollToPlace(card);
-        else card.scrollIntoView({ behavior: "smooth", block: "start" });
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
         later(() => setHighlight(null), HIGHLIGHT_MS);
       } else if (Date.now() < until) later(look, OPEN_RUN_POLL_MS);
       else setHighlight(null);
@@ -723,7 +490,7 @@ export function EvalsPage() {
     later(look, 0);
   };
   return (
-    <Tabs value={tab} onValueChange={(value) => setTab(value as EvalsTab)} className="gap-4">
+    <Tabs value={tab} onValueChange={(value) => { if (phone) forgetRun(); setTab(value as EvalsTab); }} className="gap-4">
       <TabsList ref={strip} data-tab-strip variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Evals screen">
         {(phone ? PHONE_TABS : TABS).map((value) => (
           <TabsTrigger key={value} value={value} className="h-7 flex-none px-2.5">
@@ -733,7 +500,7 @@ export function EvalsPage() {
         ))}
       </TabsList>
       <TabsContent value="runs">
-        <RunsScreen onOpenRun={openRun} onOpenTab={setTab} highlight={highlight} />
+        <RunsScreen ownRepo={repoSlug(Object.values(repoUrls).find((url) => url !== null))} onOpenRun={openRun} onOpenTab={setTab} highlight={highlight} wanted={wanted} missing={missing} onForgetRun={forgetRun} />
       </TabsContent>
       <TabsContent value="set">
         <EvalSetScreen onOpenRun={openRun} />
@@ -751,7 +518,15 @@ export function EvalsPage() {
   );
 }
 
-function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void; highlight: string | null }) {
+function RunsScreen({ ownRepo, onOpenRun, onOpenTab, highlight, wanted, missing, onForgetRun }: {
+  ownRepo: string | null;
+  onOpenRun: (id: string) => void;
+  onOpenTab: (tab: EvalsTab) => void;
+  highlight: string | null;
+  wanted: string | null;
+  missing: string | null;
+  onForgetRun: () => void;
+}) {
   const { read, refresh } = useEvals();
   const { read: setRead, refresh: refreshSet } = useEvalSet();
   const project = screenProject();
@@ -762,6 +537,26 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
     : setRead.data ?? { version: null, details: false, cases: [], noiseFloor: NO_NOISE_FLOOR, calibrationSuggestions: [], problem: setRead.state === "error" ? setRead.message : null };
   const screen = evalsScreen(read, (view) => view.runs.length);
   const phone = usePhone();
+  const sheet = useDetailSheet("evals-run");
+  const runs = screen.view?.runs ?? [];
+  const setRows = setView !== null && setView.problem === null ? setView.cases : null;
+  const found = wanted === null ? undefined : runs.find((run) => run.id === wanted)?.dir;
+  const { open } = sheet;
+  /** Off the history: the form's sheet, or another run's. */
+  const reading = useRouterState({ select: (at) => sheetEntry(at.location.state) !== null });
+  useEffect(() => {
+    if (found === undefined) return;
+    onForgetRun();
+    // A start that was answered late: what the operator has open since stays, and the run is in the list.
+    if (!reading) open(found);
+    // No list of dependencies: `open` and `onForgetRun` are new on every render, and `found` alone decides.
+  });
+  const lost = missing !== null && !runs.some((run) => run.id === missing);
+  const lostLine = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // Under a sheet opened since, the page stays where it is.
+    if (lost && !reading && lostLine.current !== null) scrollToPlace(lostLine.current);
+  }, [lost]);
   return (
     <div className="space-y-4">
       {screen.stale && <ReadNote read={read} />}
@@ -779,18 +574,46 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
       {screen.show === "loading" ? (
         <RunsPlaceholder phone={phone} />
       ) : (
-        <NewRun key={screen.view === null ? "empty" : "read"} phone={phone} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
+        <NewRun key={screen.view === null ? "empty" : "read"} phone={phone} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} onOpenForm={onForgetRun} />
       )}
       {screen.show === "empty" && (
         <Quiet>{phone ? "No eval run yet. Start one with New run, or build a test set first." : "No eval run yet. Name a merged PR above and Start, or build a test set first."}</Quiet>
       )}
-      {screen.view?.runs.map((run) => (
+      {/* Always there, so the line is announced when it comes. */}
+      {phone && (
+        <div role="status" className="empty:hidden">
+          {lost && <p ref={lostLine} className="text-sm outline-none">The run is not in the list yet.</p>}
+        </div>
+      )}
+      {phone && (
+        <PhoneRuns
+          runs={runs}
+          ownRepo={ownRepo}
+          row={(dir) => {
+            const { onOpen, record } = sheet.row(dir);
+            return { record, onOpen: () => { onForgetRun(); onOpen(); } };
+          }}
+        />
+      )}
+      {/* At any width, so a phone turned on its side keeps its open sheet and a stop on its way. */}
+      <RunSheet
+        sheet={sheet}
+        runs={screen.show === "loading" ? undefined : runs}
+        ownRepo={ownRepo}
+        project={project}
+        relayPatches={screen.view?.relayPatches ?? false}
+        setRows={setRows}
+        onChanged={refresh}
+        onSetChanged={refreshSet}
+        onOpenInbox={() => onOpenTab("inbox")}
+      />
+      {!phone && screen.view?.runs.map((run) => (
         <RunCard
           key={run.dir}
           run={run}
           project={project}
           relayPatches={screen.view.relayPatches}
-          setRows={setView !== null && setView.problem === null ? setView.cases : null}
+          setRows={setRows}
           onChanged={refresh}
           onSetChanged={refreshSet}
           onOpenTab={onOpenTab}
@@ -801,7 +624,7 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
   );
 }
 
-/** The Runs screen while its first read is out: the New run card's fields (on a phone its button, not on yet), then run cards one under another. */
+/** The Runs screen while its first read is out: the New run card's fields (on a phone its button, not on yet), then run cards one under another, or a phone's rows. */
 function RunsPlaceholder({ phone }: { phone: boolean }) {
   return (
     <>
@@ -812,7 +635,7 @@ function RunsPlaceholder({ phone }: { phone: boolean }) {
           <SkeletonFields count={3} />
         </SkeletonCard>
       )}
-      <SkeletonCards count={2} className="md:grid-cols-1 xl:grid-cols-1" />
+      {phone ? <SkeletonRows count={5} /> : <SkeletonCards count={2} className="md:grid-cols-1 xl:grid-cols-1" />}
     </>
   );
 }

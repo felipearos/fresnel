@@ -44,14 +44,16 @@ export const NewRunWaiting = () => <NewRunBar />;
  * sheet. The form, its sends and their answer are here, over both, so a phone
  * turned on its side keeps an open sheet, and the answer of a send on its way.
  */
-export function NewRun({ phone, view, setView, project, onStarted, onOpenRun }: {
+export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, onOpenForm }: {
   phone: boolean;
   view: EvalsView | null;
   setView: EvalSetView | null;
   project: string | null;
   onStarted: () => void;
-  /** Scrolls to a run's card once the refreshed list draws it. */
+  /** Opens a run once the refreshed list has it: its card, or on a phone its sheet. */
   onOpenRun: (id: string) => void;
+  /** The sheet of the form is about to open. */
+  onOpenForm: () => void;
 }) {
   const run = useRunForm({ view, setView, project });
   const sheet = useDetailSheet("evals-new-run");
@@ -116,6 +118,7 @@ export function NewRun({ phone, view, setView, project, onStarted, onOpenRun }: 
   const open = (): void => {
     // Left open, the reason's field would take focus and bring the keyboard up over the form.
     if (!run.add.pending) run.setInboxOpen(false);
+    onOpenForm();
     onOpen();
   };
 

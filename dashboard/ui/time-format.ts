@@ -22,6 +22,8 @@ export interface TimeFormat {
   stamp(i: Instant): string;
   /** "Nov 4, 08:00": short month, day, hour and minute. */
   dayTime(i: Instant): string;
+  /** "Nov 4": the short month and day, for a row with no room for the year. */
+  day(i: Instant): string;
   /** The date alone. */
   date(i: Instant): string;
   /** Hour and minute. */
@@ -70,6 +72,7 @@ export function timeFormat(zone: string, locale?: string): TimeFormat {
     timeZoneName: "short",
   });
   const dayTimeFormat = make({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const dayFormat = make({ month: "short", day: "numeric" });
   const dateFormat = make({ year: "numeric", month: "numeric", day: "numeric" });
   const timeOnlyFormat = make({ hour: "2-digit", minute: "2-digit" });
   const timeSecondsFormat = make({ hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -91,6 +94,7 @@ export function timeFormat(zone: string, locale?: string): TimeFormat {
     zone: used,
     stamp: formatWith(stampFormat),
     dayTime: formatWith(dayTimeFormat),
+    day: formatWith(dayFormat),
     date: formatWith(dateFormat),
     time: formatWith(timeOnlyFormat),
     timeSeconds: formatWith(timeSecondsFormat),
