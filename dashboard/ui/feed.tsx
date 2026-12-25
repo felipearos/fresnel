@@ -8,36 +8,48 @@
  * fails after a good one keeps the last data, under a line saying why it
  * failed and when the data is from (`read-note.tsx`).
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Bell, CheckCheck, History, LoaderCircle, Rocket, TriangleAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile, usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { Liveness, NotificationFeed, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
   deliveryLine,
   deliveryTone,
   ALERTS_PER_PAGE,
+  alertFacet,
   alertKey,
   alertListView,
   alertMark,
   alertPageQuery,
   alertPullPage,
+  alertSections,
   emptyFeed,
+  everyAlert,
   FEED_ONLY,
+  filterAlerts,
+  filterOn,
   findAlert,
+  FIRST_ALERT_PAGE,
+  FLAT_FIRST,
   historyNotes,
   NO_ALERT_FILTER,
   type AlertFilter,
+  type AlertSection,
+  moreOf,
   newestAt,
   notDelivered,
   outcomeTone,
   refusalLine,
   runOutcome,
+  SECTION_FIRST,
   SOURCE_WORD,
   markAllLabel,
   markAllQuestion,
@@ -50,6 +62,9 @@ import { AnswerLine, CommandNotice, useCommand, type Command } from "./command";
 import type { CommandError } from "./command-model";
 import { readAnswer, settleResult } from "./form-draft-session";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
+import { FilterSheet } from "./filter-sheet";
+import type { FilterGroup } from "./filter-sheet-model";
+import { Fold } from "./fold";
 import { issueHref, issueRef } from "./issue-link";
 import { RELAY_QUEUED } from "./remote-model";
 import { IssueLink } from "./label";
@@ -160,10 +175,15 @@ function useMarkRead(onDone: () => void) {
   return { busy, queued, failed, command, send };
 }
 
-/** A mark-read button with the last failure and the queued line beside it. */
-function MarkReadRow({ failed, queued, children }: Pick<ReturnType<typeof useMarkRead>, "failed" | "queued"> & { children: ReactNode }) {
+/** A mark-read button with the last failure and the queued line beside it, or above it when `wide`. */
+function MarkReadRow({
+  failed,
+  queued,
+  wide = false,
+  children,
+}: Pick<ReturnType<typeof useMarkRead>, "failed" | "queued"> & { wide?: boolean; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className={cn("flex gap-2", wide ? "flex-col" : "items-center")}>
       {failed !== null && (
         <AnswerLine answer={failed} className="text-xs text-status-bad">{typeof failed.error === "string" ? failed.error : <CommandNotice error={failed.error} />}</AnswerLine>
       )}
@@ -190,7 +210,16 @@ function MarkReadButton({ marks, onDone }: { marks: ReadMarks; onDone: () => voi
 }
 
 /** Every loop's alerts, marked read after a confirmation: one tap would clear alerts nobody has seen, for good. */
-function MarkAllReadButton({ feeds, onDone }: { feeds: NotificationFeed[]; onDone: () => void }) {
+function MarkAllReadButton({
+  feeds,
+  onDone,
+  wide = false,
+}: {
+  feeds: NotificationFeed[];
+  onDone: () => void;
+  /** As wide as the page and as high as a thumb needs, for a phone. */
+  wide?: boolean;
+}) {
   const { busy, queued, failed, command, send } = useMarkRead(onDone);
   const [open, setOpen] = useState(false);
   // Taken at the first tap: the feed polls under the dialog, and an alert the
@@ -209,10 +238,10 @@ function MarkAllReadButton({ feeds, onDone }: { feeds: NotificationFeed[]; onDon
     >
       {/* Only the button goes when nothing is unread: a poll must not take an open dialog with it. */}
       {marks.length > 0 && (
-        <MarkReadRow failed={failed} queued={queued}>
-          <DisabledTip why={command.why} disabled={busy || command.disabled}>
+        <MarkReadRow failed={failed} queued={queued} wide={wide}>
+          <DisabledTip why={command.why} disabled={busy || command.disabled} className={wide ? "w-full" : undefined}>
             <DialogTrigger asChild>
-              <Button variant="outline" size="sm" disabled={busy || command.disabled}>
+              <Button variant="outline" size="sm" className={wide ? "h-11 w-full" : undefined} disabled={busy || command.disabled}>
                 {busy ? <LoaderCircle className="animate-spin" /> : <CheckCheck />}
                 {markAllLabel(counts.total)}
               </Button>
@@ -573,109 +602,350 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
   );
 }
 
+/** How many rows each of the phone's lists draws: its sections, and the flat one a filter leaves. */
+type ShownRows = Record<AlertSection["id"] | "flat", number>;
+
+const FIRST_ROWS: ShownRows = { high: SECTION_FIRST, other: SECTION_FIRST, read: SECTION_FIRST, flat: FLAT_FIRST };
+
+/**
+ * The first `shown` alerts as a phone's rows, and the button that draws more.
+ * Not a `RecordList`: that one keeps to itself how much it shows, and Back from
+ * a loop's page has to find the list as long as it was.
+ */
+function AlertRecords({
+  alerts,
+  shown,
+  onShown,
+  sheet,
+}: {
+  alerts: readonly NotificationView[];
+  shown: number;
+  onShown: (shown: number) => void;
+  sheet: DetailSheetControl;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const more = moreOf(alerts.length, shown);
+  const showMore = (next: number) => {
+    // Drawn at once, so there is a new row to focus: the button may be gone, and the focus with it.
+    flushSync(() => onShown(next));
+    list.current?.children[shown]?.querySelector("button")?.focus({ preventScroll: true });
+  };
+  return (
+    <>
+      <ul ref={list} className="divide-y">
+        {alerts.slice(0, shown).map((alert) => (
+          <AlertRecord key={alertKey(alert)} alert={alert} sheet={sheet} showLoop />
+        ))}
+      </ul>
+      {more !== null && (
+        <Button type="button" variant="link" className="h-11 w-full" onClick={() => showMore(more.next)}>
+          {more.label}
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** The choice of a filter group that hides nothing. */
+const EVERY = "all";
+/** Before each loop's or kind's name, so one called "all" is not taken for `EVERY`. */
+const NAMED = "is:";
+
+/** The loops or the kinds as a group of the filter sheet, each with its count over every alert. */
+function facetGroup(
+  field: "loop" | "kind",
+  words: { label: string; every: string },
+  alerts: readonly NotificationView[],
+  chosen: string | null,
+  onChoose: (value: string | null) => void,
+): FilterGroup {
+  const facets = alertFacet(alerts, field);
+  // Its last alert can leave the feed while it is chosen: it still filters, so it stays, under its own name.
+  if (chosen !== null && !facets.some(({ value }) => value === chosen)) facets.push({ value: chosen, count: 0 });
+  return {
+    id: field,
+    label: words.label,
+    kind: "one",
+    rest: EVERY,
+    value: chosen === null ? EVERY : NAMED + chosen,
+    choices: [
+      { value: EVERY, label: words.every, count: alerts.length },
+      ...facets.map(({ value, count }) => ({ value: NAMED + value, label: value, count })),
+    ],
+    onChange: (value) => onChoose(value === EVERY ? null : value.slice(NAMED.length)),
+  };
+}
+
+/** Every loop's alerts on a phone: in sections, the most pressing first, or as one list under a filter. */
+function PhoneAlerts({
+  project,
+  data,
+  error,
+  reload,
+  note,
+  filter,
+  onFilter,
+  shown,
+  onShown,
+  sheet,
+}: {
+  project: string;
+  data: NotificationsView | null;
+  error: string | null;
+  reload: () => void;
+  /** The line over data that is old. */
+  note: ReactNode;
+  filter: AlertFilter;
+  onFilter: (filter: AlertFilter) => void;
+  shown: ShownRows;
+  onShown: (list: keyof ShownRows, rows: number) => void;
+  sheet: DetailSheetControl;
+}) {
+  const controls = useRef<HTMLDivElement>(null);
+  // The loops' whole feeds, not the server's page: a filter then needs no read.
+  const alerts = useMemo(() => everyAlert(data?.loops ?? []), [data]);
+  const loading = data === null && error === null;
+  const filtered = alerts.length > 0 && filterOn(filter);
+  const matching = filterAlerts(alerts, filter);
+  const sections = filtered ? [] : alertSections(alerts, Date.now());
+  const change = (next: Partial<AlertFilter>) => onFilter({ ...filter, ...next });
+  const clear = () => onFilter(NO_ALERT_FILTER);
+  const groups: FilterGroup[] = [
+    {
+      id: "read",
+      label: "Read state",
+      kind: "one",
+      rest: EVERY,
+      value: filter.unreadOnly ? "unread" : EVERY,
+      choices: [
+        { value: EVERY, label: "All", count: alerts.length },
+        { value: "unread", label: "Unread", count: alerts.filter((alert) => !alert.read).length },
+      ],
+      onChange: (value) => change({ unreadOnly: value === "unread" }),
+    },
+    facetGroup("loop", { label: "Loop", every: "All loops" }, alerts, filter.loop, (loop) => change({ loop })),
+    facetGroup("kind", { label: "Kind", every: "All kinds" }, alerts, filter.kind, (kind) => change({ kind })),
+  ];
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <PageProse text="The newest alerts across every loop." />
+      {note}
+      {/* The same row before and after the read, so the search keeps its focus and its text. */}
+      {(loading || alerts.length > 0) && (
+        <div ref={controls} className="flex items-center gap-2">
+          <SearchBox
+            value={filter.query}
+            onChange={(query) => change({ query })}
+            placeholder="Search alerts"
+            label="Search alerts"
+            className="min-w-0 flex-1 [&_input]:h-11"
+          />
+          {loading ? (
+            <Skeleton className="h-11 w-20 shrink-0" />
+          ) : (
+            <FilterSheet id="alerts-filters" groups={groups} count={matching.length} onClear={clear} texts={{ clear: "Clear filters" }} />
+          )}
+        </div>
+      )}
+      {alerts.length > 0 && (
+        <div className={cn("flex items-center justify-between gap-2", !filtered && "sr-only")}>
+          {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
+          <p role="status" className="min-w-0 text-sm text-muted-foreground tabular-nums">
+            {filtered && `${matching.length} of ${alerts.length} ${alerts.length === 1 ? "alert" : "alerts"}`}
+          </p>
+          {filtered && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="-mr-2.5 h-11"
+              onClick={() => {
+                clear();
+                // This button goes with the filter. Not to the search box: that would open the keyboard.
+                controls.current?.querySelector<HTMLElement>('[data-slot="filter-button"]')?.focus({ preventScroll: true });
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+      )}
+      {loading ? (
+        <div data-page-bleed>
+          {/* The first and last row get back the padding a list inside a card does without. */}
+          <SkeletonRows count={6} className="[&>div]:px-4 [&>div:first-child]:pt-3 [&>div:last-child]:pb-3" />
+        </div>
+      ) : data === null ? (
+        <>
+          <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
+          <Button type="button" variant="outline" className="h-11 w-full" onClick={reload}>
+            Try again
+          </Button>
+        </>
+      ) : alerts.length === 0 ? (
+        <Quiet>No loop has raised an alert yet.</Quiet>
+      ) : filtered ? (
+        matching.length === 0 ? (
+          <Quiet>No alert matches.</Quiet>
+        ) : (
+          <div data-page-bleed>
+            <AlertRecords alerts={matching} shown={shown.flat} onShown={(rows) => onShown("flat", rows)} sheet={sheet} />
+          </div>
+        )
+      ) : (
+        <>
+          {sections[0]?.id === "read" && <Quiet>All alerts are read.</Quiet>}
+          {/* A header's text starts where a row's does. */}
+          <div data-page-bleed className="divide-y [&_[data-slot=collapsible-trigger]]:px-4">
+            {sections.map(({ id, title, alerts: held, summary, startsOpen }) => (
+              <Fold
+                key={id}
+                memory={`${project}-alerts-${id}`}
+                title={title}
+                count={held.length}
+                summary={summary}
+                startsOpen={startsOpen}
+                // A new urgent alert opens the section again, also after the operator closed it over the ones they had seen.
+                needs={id === "high" ? held.map(alertKey) : undefined}
+              >
+                <AlertRecords alerts={held} shown={shown[id]} onShown={(rows) => onShown(id, rows)} sheet={sheet} />
+              </Fold>
+            ))}
+          </div>
+        </>
+      )}
+      {/* It marks every alert, not only those a filter leaves. Hidden and not gone, so a mark in flight keeps its answer. */}
+      <div hidden={filtered} className="empty:hidden">
+        <MarkAllReadButton feeds={data?.loops ?? []} onDone={reload} wide />
+      </div>
+      <UnreadableFeeds data={data} />
+    </div>
+  );
+}
+
+/** A line for each loop whose feed could not be read. */
+function UnreadableFeeds({ data }: { data: NotificationsView | null }) {
+  const unreadable = data?.loops.filter((feed) => feed.problem?.kind === "unreadable") ?? [];
+  return unreadable.map((feed) => (
+    <Quiet key={feed.loop} tone="warn">
+      {feed.loop}: {emptyFeed(feed.problem).text}
+    </Quiet>
+  ));
+}
+
 /**
  * The list an alert's sheet was left from for its loop's page. Back lands on
  * the entry with the sheet still open, but the overview is mounted anew, and
  * the reader would close the sheet on an unfiltered first page.
  */
-let leftFrom: { record: string; filter: AlertFilter; at: number } | null = null;
+let leftFrom: { record: string; filter: AlertFilter; at: number; shown: ShownRows } | null = null;
 
 /** Every loop's newest alerts, on the overview. */
 export function NotificationsOverview({
+  project,
   repoUrls,
   navigate,
 }: {
+  project: string;
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
 }) {
-  // Read here, not in a row: its first answer is always false.
-  const phone = useIsMobile();
+  const phone = usePhone();
   const sheet = useDetailSheet("alerts");
   // Only for the sheet it was left from: a fresh visit starts unfiltered, on page one.
   const [start] = useState(() => (sheet.isOpen && sheet.record === leftFrom?.record ? leftFrom : null));
   const [filter, setFilter] = useState<AlertFilter>(start?.filter ?? NO_ALERT_FILTER);
   const [at, setAt] = useState(start?.at ?? 0);
+  const [shown, setShown] = useState<ShownRows>(start?.shown ?? FIRST_ROWS);
   const openLoop = (loop: string) => navigate(`/loops/${encodeURIComponent(loop)}`);
-  const { read, data: fresh, error, reload } = recordOf(useNotifications(alertPageQuery(filter, at)));
+  // A phone filters the whole feeds itself, so it stays on the one page the live stream refreshes.
+  const { read, data: fresh, error, reload } = recordOf(useNotifications(phone ? FIRST_ALERT_PAGE : alertPageQuery(filter, at)));
   // A new filter or page is a new URL, which starts out loading: keep drawing
   // the last answer until it lands, so the list does not blink back to placeholders.
   // The whole read, not only its data, so its stale line stays with it.
   const last = useRef<Read<NotificationsView> | null>(null);
   if (fresh !== null) last.current = read;
   const data = last.current === null ? null : dataOf(last.current);
-  const unreadable = data?.loops.filter((feed) => feed.problem?.kind === "unreadable") ?? [];
-  const marks = data === null ? [] : unreadMarks(data.loops);
-  // Nothing to count or mark: a phone, whose header has the title, would keep an empty box.
-  const bare = marks.length === 0 && (data === null || data.unread === 0);
+  const note = <ReadNote read={read} last={last.current} />;
 
   return (
-    <Card className="gap-4 py-5 shadow-none">
-      <CardHeader className={cn("px-5", bare && "max-md:contents max-md:*:contents")}>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <span className="max-md:sr-only md:contents">
-            <Bell className="size-4" />
-            Notifications
-          </span>
-          {data !== null && data.unread > 0 && (
-            <Badge variant="outline" className={TONE_TINT.info}>
-              {data.unread} unread
-            </Badge>
-          )}
-        </CardTitle>
-        <CardDescription className="text-xs max-md:contents">
-          <PageProse text="The newest alerts across every loop." />
-        </CardDescription>
-        <CardAction>
-          <MarkAllReadButton feeds={data?.loops ?? []} onDone={reload} />
-        </CardAction>
-      </CardHeader>
-      <CardContent className="space-y-3 px-5">
-        <ReadNote read={read} last={last.current} />
-        {data === null ? (
-          error === null ? (
-            <SkeletonRows count={3} />
-          ) : (
-            <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
-          )
-        ) : (data.page?.all ?? data.recent.length) === 0 ? (
-          <Quiet>No loop has raised an alert yet.</Quiet>
-        ) : (
-          <AlertList
-            alerts={data.recent}
-            server={data.page ?? null}
-            filter={filter}
-            onFilter={setFilter}
-            at={at}
-            onAt={setAt}
-            showLoop
-            phone={phone}
-            row={(alert) =>
-              phone ? (
-                <AlertRecord key={alertKey(alert)} alert={alert} sheet={sheet} showLoop />
+    <>
+      {phone ? (
+        <PhoneAlerts
+          project={project}
+          data={data}
+          error={error}
+          reload={reload}
+          note={note}
+          filter={filter}
+          onFilter={(next) => {
+            setFilter(next);
+            // Another list now: from its start, here and on the wide page a turned phone may show.
+            setAt(0);
+            setShown((rows) => ({ ...rows, flat: FLAT_FIRST }));
+          }}
+          shown={shown}
+          onShown={(list, rows) => setShown((now) => ({ ...now, [list]: rows }))}
+          sheet={sheet}
+        />
+      ) : (
+        <Card className="gap-4 py-5 shadow-none">
+          <CardHeader className="px-5">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <Bell className="size-4" />
+              Notifications
+              {data !== null && data.unread > 0 && (
+                <Badge variant="outline" className={TONE_TINT.info}>
+                  {data.unread} unread
+                </Badge>
+              )}
+            </CardTitle>
+            <CardDescription className="text-xs">
+              <PageProse text="The newest alerts across every loop." />
+            </CardDescription>
+            <CardAction>
+              <MarkAllReadButton feeds={data?.loops ?? []} onDone={reload} />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-3 px-5">
+            {note}
+            {data === null ? (
+              error === null ? (
+                <SkeletonRows count={3} />
               ) : (
-                <AlertRow key={alertKey(alert)} alert={alert} repoUrl={repoUrls[alert.loop] ?? null} onLoop={openLoop} />
+                <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
               )
-            }
-          />
-        )}
-        {unreadable.map((feed) => (
-          <Quiet key={feed.loop} tone="warn">
-            {feed.loop}: {emptyFeed(feed.problem).text}
-          </Quiet>
-        ))}
-      </CardContent>
-      {/* Outside the list, which a filter can empty under an open sheet. */}
+            ) : (data.page?.all ?? data.recent.length) === 0 ? (
+              <Quiet>No loop has raised an alert yet.</Quiet>
+            ) : (
+              <AlertList
+                alerts={data.recent}
+                server={data.page ?? null}
+                filter={filter}
+                onFilter={setFilter}
+                at={at}
+                onAt={setAt}
+                showLoop
+                phone={false}
+                row={(alert) => <AlertRow key={alertKey(alert)} alert={alert} repoUrl={repoUrls[alert.loop] ?? null} onLoop={openLoop} />}
+              />
+            )}
+            <UnreadableFeeds data={data} />
+          </CardContent>
+        </Card>
+      )}
+      {/* Outside both views and their lists, which a filter can empty or a turned phone swap under an open sheet. */}
       <AlertSheet
         sheet={sheet}
         error={error}
         find={(record) => (data === null ? undefined : findAlert(record, data.loops, data.recent))}
         repoUrlOf={(alert) => repoUrls[alert.loop] ?? null}
         onLoop={(alert) => {
-          leftFrom = { record: alertKey(alert), filter, at };
+          leftFrom = { record: alertKey(alert), filter, at, shown };
           openLoop(alert.loop);
         }}
       />
-    </Card>
+    </>
   );
 }
 

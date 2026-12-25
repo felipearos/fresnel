@@ -10,15 +10,19 @@ import {
   alertMark,
   alertPull,
   alertPullPage,
+  alertSections,
   deliveryLine,
   deliveryTone,
   emptyFeed,
+  everyAlert,
   FEED_ONLY,
   filterAlerts,
+  filterOn,
   findAlert,
   historyNotes,
   markAllLabel,
   markAllQuestion,
+  moreOf,
   newestAt,
   NO_ALERT_FILTER,
   notDelivered,
@@ -285,5 +289,98 @@ describe("the list's view", () => {
     const view = alertListView(many.slice(0, 15), NO_ALERT_FILTER, 1, server);
     expect(view.page).toMatchObject({ page: 1, pages: 3, from: 16, to: 30, total: 40 });
     expect(view).toMatchObject({ all: 700, unread: 600, narrowed: true });
+  });
+});
+
+describe("the phone's sections", () => {
+  const NOW = Date.parse("2026-12-24T12:00:00Z");
+  const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
+  const normal = (id: string, at: string, read = false): NotificationView => ({ ...alert(id, at, read), priority: "normal", subject: `${id} is slow` });
+  const ids = (list: readonly NotificationView[]): string[] => list.map((entry) => entry.id);
+  const shape = (alerts: NotificationView[]) => alertSections(alerts, NOW).map(({ id, startsOpen }) => ({ id, startsOpen }));
+
+  it("split every loop's alerts by priority and read mark, each newest first", () => {
+    const alerts = everyAlert([
+      feed("ralph", [alert("high-old", ago(30)), normal("other-old", ago(40)), alert("read-high", ago(5), true)]),
+      feed("rafa", [normal("other-new", ago(1)), alert("high-new", ago(20)), normal("read-normal", ago(2), true)]),
+    ]);
+    expect(alertSections(alerts, NOW).map((section) => [section.id, section.title, ids(section.alerts)])).toEqual([
+      ["high", "High priority", ["high-new", "high-old"]],
+      ["other", "Other alerts", ["other-new", "other-old"]],
+      ["read", "Read", ["read-normal", "read-high"]],
+    ]);
+  });
+
+  it("keep the order given for equal times, and put unreadable times last", () => {
+    const feeds = [
+      feed("ralph", [normal("bad-1", "not a time"), normal("same-1", ago(5)), normal("old", ago(9))]),
+      feed("rafa", [normal("bad-2", ""), normal("same-2", ago(5)), normal("new", ago(1))]),
+    ];
+    expect(ids(everyAlert(feeds))).toEqual(["new", "same-1", "same-2", "old", "bad-1", "bad-2"]);
+    // The feeds are the page's own state: merging must not reorder them.
+    expect(ids(feeds[0]!.notifications)).toEqual(["bad-1", "same-1", "old"]);
+  });
+
+  it("leave out the empty ones, and start only the first open", () => {
+    const high = alert("h", ago(1));
+    const other = normal("o", ago(2));
+    const read = normal("r", ago(3), true);
+    expect(shape([high, other, read])).toEqual([
+      { id: "high", startsOpen: true },
+      { id: "other", startsOpen: false },
+      { id: "read", startsOpen: false },
+    ]);
+    expect(shape([high, read])).toEqual([
+      { id: "high", startsOpen: true },
+      { id: "read", startsOpen: false },
+    ]);
+    expect(shape([other, read])).toEqual([
+      { id: "other", startsOpen: true },
+      { id: "read", startsOpen: false },
+    ]);
+    expect(shape([read])).toEqual([{ id: "read", startsOpen: true }]);
+    expect(shape([])).toEqual([]);
+  });
+
+  it("sum up the newest alert, but not of the high priority ones", () => {
+    const [high, other, read] = alertSections([alert("h", ago(0)), normal("ori", ago(1)), normal("older", ago(9)), normal("rosa", ago(180), true)], NOW);
+    expect(high).not.toHaveProperty("summary");
+    expect(other?.summary).toBe("1m: ori is slow");
+    expect(read?.summary).toBe("3h: rosa is slow");
+  });
+
+  it("sum up with the subject alone when the time cannot be read", () => {
+    expect(alertSections([normal("ori", "not a time")], NOW)[0]?.summary).toBe("ori is slow");
+  });
+});
+
+describe("whether a filter is on", () => {
+  it("is on for each field alone, and off for a blank search", () => {
+    expect(filterOn(NO_ALERT_FILTER)).toBe(false);
+    expect(filterOn({ ...NO_ALERT_FILTER, query: "  " })).toBe(false);
+    expect(filterOn({ ...NO_ALERT_FILTER, unreadOnly: true })).toBe(true);
+    expect(filterOn({ ...NO_ALERT_FILTER, loop: "remo" })).toBe(true);
+    expect(filterOn({ ...NO_ALERT_FILTER, kind: "pr-merged" })).toBe(true);
+    expect(filterOn({ ...NO_ALERT_FILTER, query: "gate" })).toBe(true);
+  });
+});
+
+describe("showing more alerts", () => {
+  it("is not offered when all are shown", () => {
+    expect(moreOf(0, 8)).toBeNull();
+    expect(moreOf(5, 8)).toBeNull();
+    expect(moreOf(8, 8)).toBeNull();
+  });
+
+  it("shows the rest when at most 50 are left, else 50 more", () => {
+    expect(moreOf(9, 8)).toEqual({ label: "Show all 9", next: 9 });
+    expect(moreOf(58, 8)).toEqual({ label: "Show all 58", next: 58 });
+    expect(moreOf(59, 8)).toEqual({ label: "Show 50 more of 59", next: 58 });
+  });
+
+  it("steps through to the end", () => {
+    const steps: number[] = [];
+    for (let more = moreOf(130, 8); more !== null; more = moreOf(130, more.next)) steps.push(more.next);
+    expect(steps).toEqual([58, 108, 130]);
   });
 });
