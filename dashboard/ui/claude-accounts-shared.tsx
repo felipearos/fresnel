@@ -1,8 +1,9 @@
 /**
- * What the two drawings of the Claude accounts share (#1043): the command that
+ * What the drawings of the Claude accounts share (#1043): the command that
  * sends a change, the line its answer leaves, and the state of one
- * assignment. The table (`claude-accounts.tsx`) and the phone's rows and sheet
- * (`agent-accounts-phone.tsx`) each draw it their own way.
+ * assignment. The tables (`claude-accounts.tsx`) and the phone's rows and
+ * sheets (`agent-accounts-phone.tsx`, `claude-accounts-phone.tsx`) each draw it
+ * their own way.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link as RouterLink } from "@tanstack/react-router";
