@@ -933,6 +933,8 @@ function Overview({
   // The other pages draw a read of their own, and say themselves when it is old.
   useOldData(FEED_PAGES.has(page) && data !== null ? oldDataOf(feed) : null);
   const phone = usePhone();
+  /** Where a phone's page has room for the agents being set up. */
+  const [settingUpAt, setSettingUpAt] = useState<HTMLElement | null>(null);
 
   switch (page) {
     case "agents":
@@ -944,13 +946,16 @@ function Overview({
           <>
             {[
               problem !== null ? (
-                <Fragment key="problem">{problem}</Fragment>
+                <Fragment key="problem">
+                  {problem}
+                  <div ref={setSettingUpAt} className="empty:hidden" />
+                </Fragment>
               ) : data ? (
-                <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} navigate={navigate} onSent={refresh} />
+                <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} settingUpAt={setSettingUpAt} navigate={navigate} onSent={refresh} />
               ) : (
                 <PhoneAgentsLoading key="loading" />
               ),
-              <AgentsAdmin key="admin" onChanged={refresh} wide={data?.loops.length === 0 ? "main" : "quiet"} />,
+              <AgentsAdmin key="admin" onChanged={refresh} wide={data?.loops.length === 0 ? "main" : "quiet"} rowsAt={settingUpAt} />,
             ]}
             <ModelUpdatesPanel />
             {data && <TriagePanel data={data} repoUrls={repoUrls} />}
