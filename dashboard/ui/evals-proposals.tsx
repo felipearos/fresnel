@@ -8,7 +8,8 @@
  * rationale and the analyst's answers arrive only from a project that relays
  * eval patches, so a row without them says nothing about them. The order is
  * the server's (newest first): the page never re-sorts. Labels are in
- * `evals-model.ts`.
+ * `evals-model.ts`. On a phone they are grouped rows with a sheet each
+ * (`evals-proposals-phone.tsx`).
  *
  * A passed proposal has one action, Open PR (#875): a command request that
  * opens a PR against ralph with the change and its evidence. A person merges
@@ -22,13 +23,16 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { EvalOpenPrResult, EvalProposalRowView } from "../contracts";
-import { AnswerLine, CommandNotice, useCommand } from "./command";
+import { AnswerLine, useCommand } from "./command";
+import { openPrNotice } from "./evals-list-parts";
 import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
+import { ProposalsPhone } from "./evals-proposals-phone";
 import { evalsScreen } from "./evals-screen-model";
 import { Quiet } from "./label";
-import { SkeletonTable } from "./loading";
+import { SkeletonRows, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
 import { ReadNote } from "./read-note";
 import { useEvalProposals, useTimeFormat } from "./use-reads";
@@ -59,19 +63,7 @@ function OpenPr({ proposal }: { proposal: string }) {
   const [notice, setNotice] = useState<React.ReactNode>(null);
   const send = async (): Promise<void> => {
     const result = await open.send<EvalOpenPrResult>({ proposal });
-    if (!result.ok) setNotice(<CommandNotice error={result.error} />);
-    else if (result.value === null) setNotice(<span>Waiting for the machine…</span>);
-    else if (!result.value.ok) setNotice(<span className="text-status-warn">{result.value.why}</span>);
-    else {
-      const pr = result.value;
-      setNotice(
-        <span>
-          {pr.kind === "opened" ? "Opened " : "Already open: "}
-          <a href={pr.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">PR #{pr.number}</a>
-          {" — a person merges it."}
-        </span>,
-      );
-    }
+    setNotice(openPrNotice(result));
   };
   return (
     <div className="space-y-1">
@@ -157,6 +149,7 @@ function ProposalRow({ row, onOpenRun, onOpenTab }: { row: EvalProposalRowView; 
 const PROPOSAL_COLUMNS = ["Proposal", "Status", "Why and verdict", "Runs"] as const;
 
 export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: string) => void; onOpenTab: (tab: EvalsTab) => void }) {
+  const phone = usePhone();
   const { read } = useEvalProposals();
   const screen = evalsScreen(read, (view) => view.proposals.length, (view) => view.problems.length);
   return (
@@ -171,11 +164,12 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
         </Alert>
       )}
       {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
-      {screen.show === "loading" && <SkeletonTable columns={PROPOSAL_COLUMNS} rows={3} className="rounded-none border-0" />}
+      {screen.show === "loading" && (phone ? <SkeletonRows count={5} /> : <SkeletonTable columns={PROPOSAL_COLUMNS} rows={3} className="rounded-none border-0" />)}
       {screen.show === "empty" && (
         <Quiet>No proposals yet: Improve quality or Cut cost under a finished test-set run's Analyst starts one.</Quiet>
       )}
-      {screen.show === "rows" && (
+      <ProposalsPhone phone={phone} rows={screen.show === "loading" ? undefined : screen.show === "rows" ? screen.view.proposals : []} onOpenRun={onOpenRun} onOpenTab={onOpenTab} />
+      {!phone && screen.show === "rows" && (
         <Table>
           <TableHeader>
             <TableRow>
