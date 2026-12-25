@@ -4583,7 +4583,9 @@ measures and drives them there.
   the chosen one, so it can be cleared), and an empty strip is not drawn. A
   `value` stands in for the number, after the word ("Retries 6/6"). A
   counter has an `href` (another page), an `onJump` (a place on this one) or is a
-  `filter`: one can be `chosen`, and a second tap clears it.
+  `filter`: one can be `chosen`, and a second tap clears it. A filter with `rest`
+  is the counter of the whole list, chosen while no other is: it has no mark to
+  clear it, and the strip does not scroll to it.
 - `Fold` (`ui/fold.tsx`): a section closed to one 48 px line with its title, count
   and summary, which can carry a `warn` or `bad` tone while closed.
 - `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
@@ -4595,7 +4597,7 @@ measures and drives them there.
   in a row, the sheet or the page shows the whole. `strong` is for a title
   that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
   after it stay whole, and `factLines={2}` gives line two a second line; `"all"` never cuts
-  it, for a row with no sheet that shows the rest.
+  it, for a row with no sheet that shows the rest; `wholeTitle` does the same for the title.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
   state with `all` and `onAll`, and a group's `id` is on its heading, to jump to.
@@ -4681,7 +4683,12 @@ address: closing the sheet is a step back in the history, to the address from
 before the picks. The words are set with `texts`, together with the sheet's own.
 What counts as on is in `ui/filter-sheet-model.ts`.
 
-Learnings (`ui/learnings-phone.tsx`) uses the rows and the sheet (#1061): a row per open entry, 10
+Learnings (`ui/learnings-phone.tsx`) opens on a summary strip (#1062): each counter keeps the
+entries it counts, `open` is the whole list, and `fixed` opens the Fixed fold, where each problem
+shows in full. `phoneCounters` and `standingFilter` in `ui/learnings-model.ts` decide the counts and
+when a filter that a refresh emptied goes back to `open`. Loading, nothing learned, none open and
+learnings that could not be read each have a shape or a sentence of their own. It
+uses the rows and the sheet (#1061): a row per open entry, 10
 and then "Show all N", and a sheet with the whole entry and its one action. What
 the row says and which action the sheet offers are `phoneRow` and `sheetAction`
 in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the

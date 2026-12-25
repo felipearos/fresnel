@@ -10,8 +10,8 @@
  * "File now" inside an entry already queued — which asks the harness to
  * file the entry now (`POST /api/learnings/file`); the files themselves are
  * only ever edited by the journal publisher. Every decision is in
- * `learnings-model.ts`; this file only draws. On a phone the entries are rows
- * that open in a sheet (`learnings-phone.tsx`).
+ * `learnings-model.ts`; this file only draws. Below `md` the page is another
+ * one, `learnings-phone.tsx`.
  */
 import { useState } from "react";
 import { Check, ChevronRight, Hourglass } from "lucide-react";
@@ -30,16 +30,17 @@ import {
   learningsSummary,
   listedFixed,
   listedItems,
+  NOTHING_LEARNED,
   nothingLearned,
   type FixIcon,
   type LearningItem,
   type LearningsFilter,
   type LearningsPanelView,
 } from "./learnings-model";
-import { LearningSheet, PhoneEntries, useFilings, type Filings } from "./learnings-phone";
+import { LearningSheet, PhoneLearnings, PhoneLearningsLoading, useFilings, type Filings } from "./learnings-phone";
 import { Inline, LINK } from "./learnings-shared";
 import { Tip } from "./tip";
-import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
+import { useDetailSheet } from "./use-detail-sheet";
 
 /** One entry's File ticket, shared by the row's cell and the open entry's "File now". */
 function filingOf(item: LearningItem, filings: Filings) {
@@ -196,25 +197,20 @@ const TABS: { value: LearningsFilter; label: string }[] = [
 interface BodyProps {
   panel: LearningsPanelView;
   filter: LearningsFilter;
-  sheet: DetailSheetControl;
   filings: Filings;
 }
 
-function Body({ panel, filter, sheet, filings }: BodyProps) {
+function Body({ panel, filter, filings }: BodyProps) {
   const items = listedItems(panel, filter);
   const fixed = listedFixed(panel, filter);
   return (
     <>
       {items.length > 0 && (
-        <>
-          <div className="max-md:hidden">
-            {items.map((item) => (
-              <Entry key={item.key} item={item} filings={filings} />
-            ))}
-          </div>
-          {/* By filter: another tab starts again at its first few. */}
-          <PhoneEntries key={filter} items={items} sheet={sheet} filings={filings} />
-        </>
+        <div>
+          {items.map((item) => (
+            <Entry key={item.key} item={item} filings={filings} />
+          ))}
+        </div>
       )}
       {fixed.length > 0 && (
         <Collapsible className="group border-t pt-2">
@@ -250,22 +246,25 @@ const TITLE_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-5/12", "w-7/12"] as const;
  */
 export function LearningsLoading() {
   return (
-    <Card className="gap-3 py-5 shadow-none">
-      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 max-md:contents">
-        <CardTitle className="text-sm max-md:sr-only">Learnings</CardTitle>
-      </CardHeader>
-      <CardContent className="px-5">
-        <Loading label="Loading learnings…">
-          {TITLE_WIDTHS.map((width) => (
-            <div key={width} className="flex items-center gap-3 border-t py-2.5">
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/50" />
-              <Skeleton className={cn("h-3.5", width)} />
-              <Skeleton className="ml-auto h-3.5 w-14 shrink-0" />
-            </div>
-          ))}
-        </Loading>
-      </CardContent>
-    </Card>
+    <>
+      <PhoneLearningsLoading />
+      <Card className="gap-3 py-5 shadow-none max-md:hidden">
+        <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5">
+          <CardTitle className="text-sm">Learnings</CardTitle>
+        </CardHeader>
+        <CardContent className="px-5">
+          <Loading label="Loading learnings…">
+            {TITLE_WIDTHS.map((width) => (
+              <div key={width} className="flex items-center gap-3 border-t py-2.5">
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/50" />
+                <Skeleton className={cn("h-3.5", width)} />
+                <Skeleton className="ml-auto h-3.5 w-14 shrink-0" />
+              </div>
+            ))}
+          </Loading>
+        </CardContent>
+      </Card>
+    </>
   );
 }
 
@@ -274,24 +273,25 @@ export function LearningsPanel({ data, refresh }: { data: Dashboard; refresh: ()
   const panel = learningsPanel(data);
   const sheet = useDetailSheet("learnings");
   const filings = useFilings(refresh);
-  // The sheet stands beside the card, not in it: a refresh that brings no panel must not close it or lose a filing.
+  // The sheet stands beside the lists, not in one: a refresh that brings no panel must not close it or lose a filing.
   return (
     <>
-      {panel !== null && <PanelCard panel={panel} filter={filter} setFilter={setFilter} sheet={sheet} filings={filings} />}
+      <PhoneLearnings panel={panel} sheet={sheet} filings={filings} />
+      {panel !== null && <PanelCard panel={panel} filter={filter} setFilter={setFilter} filings={filings} />}
       <LearningSheet panel={panel} sheet={sheet} filings={filings} />
     </>
   );
 }
 
-function PanelCard({ panel, filter, setFilter, sheet, filings }: BodyProps & { setFilter: (filter: LearningsFilter) => void }) {
+function PanelCard({ panel, filter, setFilter, filings }: BodyProps & { setFilter: (filter: LearningsFilter) => void }) {
   const empty = nothingLearned(panel);
   const summary = learningsSummary(panel, filter);
   const counts = (value: LearningsFilter) => learningsSummary(panel, value).open;
   const tabs = TABS.filter((tab) => tab.value === "all" || panel.rows.some((row) => row.scope === tab.value));
   return (
-    <Card className="gap-3 py-5 shadow-none">
-      <CardHeader className={cn("flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5", empty && "max-md:contents")}>
-        <CardTitle className="text-sm max-md:sr-only">Learnings</CardTitle>
+    <Card className="gap-3 py-5 shadow-none max-md:hidden">
+      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5">
+        <CardTitle className="text-sm">Learnings</CardTitle>
         {!empty && (
           <span className="text-xs text-muted-foreground">
             {summary.open} open · {summary.fixed} fixed
@@ -319,9 +319,9 @@ function PanelCard({ panel, filter, setFilter, sheet, filings }: BodyProps & { s
       </CardHeader>
       <CardContent className="px-5">
         {empty ? (
-          <Quiet>Nothing has been learned yet. Loops write here when a block has a systemic cause.</Quiet>
+          <Quiet>{NOTHING_LEARNED}</Quiet>
         ) : (
-          <Body panel={panel} filter={filter} sheet={sheet} filings={filings} />
+          <Body panel={panel} filter={filter} filings={filings} />
         )}
       </CardContent>
     </Card>

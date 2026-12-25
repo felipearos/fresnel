@@ -21,7 +21,14 @@ export type Counter = {
   /** What stands in for the number, after the word: `Retries 6/6`. */
   value?: string;
   tone?: Tone;
-} & ({ href: string } | { onJump: () => void } | { filter: true });
+} & (
+  | { href: string }
+  | { onJump: () => void }
+  /** `rest` is the counter of the whole list: chosen while no other is, so it draws no way to clear it and the strip does not scroll to it. */
+  | { filter: true; rest?: boolean }
+);
+
+const isRest = (counter: Counter): boolean => "filter" in counter && counter.rest === true;
 
 export interface SummaryStripProps {
   /** Names the row for a screen reader. */
@@ -56,7 +63,7 @@ function CounterItem({ counter, chosen, onTap }: { counter: Counter; chosen: boo
     <>
       {/* Inline inside, so the space between the two is a real one. */}
       <span>{counter.value === undefined ? <>{figure} {word}</> : <>{word} {figure}</>}</span>
-      {chosen && <X className="size-3.5 shrink-0" aria-hidden />}
+      {chosen && !isRest(counter) && <X className="size-3.5 shrink-0" aria-hidden />}
     </>
   );
   if ("href" in counter) {
@@ -122,7 +129,7 @@ function StripRow({ label, counters, chosen, onChoose, className }: SummaryStrip
       {counters.map((counter) => {
         const isChosen = "filter" in counter && counter.id === chosen;
         return (
-          <li key={counter.id} data-chosen={isChosen ? "" : undefined} className="flex h-full shrink-0">
+          <li key={counter.id} data-chosen={isChosen && !isRest(counter) ? "" : undefined} className="flex h-full shrink-0">
             <CounterItem
               counter={counter}
               chosen={isChosen}

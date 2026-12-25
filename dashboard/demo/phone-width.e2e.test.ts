@@ -8661,6 +8661,166 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(11);
       });
     });
+
+    const stripOf = (page: Page): Locator => page.getByRole("list", { name: "Learnings", exact: true });
+    const counter = (page: Page, name: string): Locator => stripOf(page).getByRole("button", { name, exact: true });
+    const fixedHead = (page: Page): Locator => page.getByRole("button", { name: /^Fixed \d/ });
+    const fixedRows = (page: Page): Locator => page.locator('[data-slot="fold"] [data-slot="record-row"]');
+    const pressed = (page: Page): Promise<string[]> => stripOf(page).locator('[aria-pressed="true"]').allInnerTexts();
+
+    /** From here on every answer's learnings are as `change` says; `never` keeps the reads waiting. */
+    async function answerWith(page: Page, change: "none" | "unread" | "nothing" | "no harness" | "none queued" | "never"): Promise<void> {
+      await page.evaluate((wanted) => {
+        interface Source {
+          scope: string;
+          present: boolean;
+          entries: { fixPending: boolean }[];
+          fixed: unknown[];
+        }
+        const answered = window.fetch;
+        window.fetch = (async (...asked: Parameters<typeof window.fetch>) => {
+          const response = await answered(...asked);
+          const text = await response.clone().text();
+          if (!/"learnings":\s*\{/.test(text)) return response;
+          if (wanted === "never") return new Promise<Response>(() => {});
+          const body = JSON.parse(text, (key, value: { sources: Source[] } | null) => {
+            if (key !== "learnings" || !Array.isArray(value?.sources)) return value;
+            if (wanted === "unread") return null;
+            const sources = value.sources.map((source) => {
+              if (wanted === "nothing") return { ...source, present: false, entries: [], fixed: [] };
+              if (wanted === "none" || (wanted === "no harness" && source.scope === "harness")) return { ...source, entries: [] };
+              return wanted === "none queued" ? { ...source, entries: source.entries.filter((entry) => !entry.fixPending) } : source;
+            });
+            return { ...value, sources };
+          });
+          return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+        }) as typeof window.fetch;
+      }, change);
+    }
+
+    it.each(SCREENS)("opens on the counts, the four rows and the closed Fixed fold, all on one screen at $width px (#1062)", async (screen) => {
+      await openLearnings(SHOWCASE_ID, screen, async (page) => {
+        expect(await stripOf(page).getByRole("button").allInnerTexts()).toEqual(["1 recurring", "1 no ticket", "2 queued", "4 open", "3 project", "1 harness", "3 fixed"]);
+        expect(await pressed(page)).toEqual(["4 open"]);
+        // The chosen one is past the first few, and the strip still starts at its start.
+        expect(await stripOf(page).evaluate((strip) => strip.scrollLeft)).toBe(0);
+        expect(await rowsOf(page).count()).toBe(4);
+        expect(await fixedHead(page).getAttribute("aria-expanded")).toBe("false");
+        expect((await fixedHead(page).innerText()).replace(/\s+/g, " ")).toBe("Fixed 3 The lint gate ignored .tsx files");
+        const head = (await fixedHead(page).boundingBox())!;
+        // One screen is the budget's, 390 by 844.
+        if (screen.height === SCREENS[0].height) expect(head.y + head.height).toBeLessThanOrEqual((await page.locator("[data-bottom-bar]").boundingBox())!.y);
+        expect(await page.locator('[data-page-body] [data-slot="card"]').filter({ visible: true }).count()).toBe(0);
+        expect(await page.locator("[data-page-body]").getByText("Learnings", { exact: true }).filter({ visible: true }).count()).toBe(0);
+      });
+    });
+
+    it("keeps what a counter counts, one at a time, until it or the open one is tapped", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        const kept: [name: string, rows: RegExp[], fixed: number][] = [
+          ["1 recurring", [/import test/], 3],
+          ["1 no ticket", [/staging database/], 3],
+          ["2 queued", [/correctness reviewer/, /migration PR/], 3],
+          ["3 project", [/import test/, /staging database/, /migration PR/], 2],
+          ["1 harness", [/correctness reviewer/], 1],
+        ];
+        for (const [name, rows, fixed] of kept) {
+          await counter(page, name).tap();
+          await expect.poll(() => pressed(page), { timeout: RENDER_TIMEOUT_MS }).toEqual([name]);
+          const texts = await rowsOf(page).allInnerTexts();
+          expect(texts, name).toHaveLength(rows.length);
+          rows.forEach((words, index) => expect(texts[index], name).toMatch(words));
+          expect(await fixedHead(page).innerText(), name).toMatch(new RegExp(`^Fixed\\s+${fixed}\\b`));
+        }
+        await counter(page, "1 harness").tap();
+        await expect.poll(() => pressed(page), { timeout: RENDER_TIMEOUT_MS }).toEqual(["4 open"]);
+        await counter(page, "2 queued").tap();
+        await counter(page, "4 open").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(4);
+        await counter(page, "4 open").tap();
+        expect(await pressed(page)).toEqual(["4 open"]);
+      });
+    });
+
+    it.each(SCREENS)("opens the Fixed fold from its row and from the strip, with no text cut, at $width px", async (screen) => {
+      await openLearnings(SHOWCASE_ID, screen, async (page) => {
+        await fixedHead(page).tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(3);
+        const lines = (await fixedRows(page).allInnerTexts()).map((text) => text.replace(/\s+/g, " "));
+        expect(lines).toEqual([
+          "The lint gate ignored .tsx files Fixed by #4002",
+          "bun install ran out of disk in a fresh worktree Fixed by #3990",
+          "A parked ticket woke on a check of the wrong name Fixed by #141 · Harness",
+        ]);
+        await fixedHead(page).tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await counter(page, "1 no ticket").tap();
+        await counter(page, "3 fixed").tap();
+        await expect.poll(() => fixedRows(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(3);
+        // It goes there and filters nothing.
+        expect(await fixedHead(page).evaluate((head) => head === document.activeElement)).toBe(true);
+        expect(await pressed(page)).toEqual(["1 no ticket"]);
+        await settled(page, screen.width);
+        // A counter chosen and the fold open: the page's own rules hold.
+        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
+        // A long problem, in the place of the first one.
+        const cut = await fixedRows(page).first().evaluate((row) => {
+          const title = [...row.querySelectorAll<HTMLElement>("span")].find((part) => part.childElementCount === 0 && part.textContent !== "")!;
+          title.textContent = "A long problem that says all there is to say about it. ".repeat(8);
+          return [...row.querySelectorAll<HTMLElement>("span")].some((part) => getComputedStyle(part).overflow === "hidden" && (part.scrollHeight > part.clientHeight + 1 || part.scrollWidth > part.clientWidth + 1));
+        });
+        expect(cut).toBe(false);
+      });
+    });
+
+    it("goes back to every open entry when a refresh empties the chosen counter", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        await counter(page, "2 queued").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(2);
+        await answerWith(page, "none queued");
+        await counter(page, "2 open").waitFor();
+        expect(await pressed(page)).toEqual(["2 open"]);
+        expect(await rowsOf(page).allInnerTexts()).toEqual([expect.stringMatching(/import test/), expect.stringMatching(/staging database/)]);
+      });
+    });
+
+    it("tells the files apart only while both have open entries", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        await answerWith(page, "no harness");
+        await counter(page, "3 open").waitFor();
+        expect(await stripOf(page).getByRole("button").allInnerTexts()).toEqual(["1 recurring", "1 no ticket", "1 queued", "3 open", "3 fixed"]);
+      });
+    });
+
+    it("says that none is open, that nothing was learned and that the learnings could not be read", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        await answerWith(page, "none");
+        await page.getByText("No open learnings.", { exact: true }).waitFor();
+        expect(await stripOf(page).getByRole("button").allInnerTexts()).toEqual(["3 fixed"]);
+        expect(await fixedHead(page).count()).toBe(1);
+        await answerWith(page, "nothing");
+        await page.getByText("Nothing has been learned yet. Loops write here when a block has a systemic cause.").filter({ visible: true }).waitFor();
+        expect(await stripOf(page).count() + (await fixedHead(page).count())).toBe(0);
+        await answerWith(page, "unread");
+        await page.getByText("The learnings could not be read.", { exact: true }).waitFor();
+      });
+    });
+
+    it("draws a strip and four rows in grey while it loads", async () => {
+      await openLearnings(SHOWCASE_ID, SCREENS[0], async (page) => {
+        await page.goto(`${demo!.origin}${ofProject("/labels")}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await answerWith(page, "never");
+        await page.locator("[data-bottom-bar]").getByRole("button", { name: /^More/ }).tap();
+        await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: /^Learnings/ }).tap();
+        const loading = page.getByRole("status").filter({ hasText: "Loading learnings…", visible: true });
+        await loading.waitFor();
+        expect(await loading.count()).toBe(1);
+        // The strip's four, and two lines for each row.
+        expect(await loading.locator('[data-slot="skeleton"]').count()).toBe(12);
+        expect(await page.locator('[data-page-body] [data-slot="card"]').filter({ visible: true }).count()).toBe(0);
+      });
+    });
   });
 
   describe("a project's agents and their accounts (#1043)", () => {
