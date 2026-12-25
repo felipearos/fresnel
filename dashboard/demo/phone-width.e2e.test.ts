@@ -5637,10 +5637,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     /**
      * Has one of the demo's own answers replaced: the backlog's read by an
-     * unread one, by none at all, or by one with nothing for the operator; or
+     * unread one, by none at all, by one with nothing for the operator, or by
+     * one with a blocker in another repository than its ticket; or
      * the refusal of a ticket's repository by a machine that takes it.
      */
-    async function withFrontier(page: Page, answer: "unread" | "held" | "nothing for you" | "routed"): Promise<void> {
+    async function withFrontier(page: Page, answer: "unread" | "held" | "nothing for you" | "blocker in web" | "routed"): Promise<void> {
       await page.addInitScript((how) => {
         // The demo puts its `fetch` in place before the page's first read, so this waits for that one and wraps it.
         let current = window.fetch;
@@ -5660,6 +5661,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
               if (how === "nothing for you") {
                 // What only a loop can move on is left: the groups that are ready.
                 return Response.json({ ...read, prs: [], view: { ...read.view!, human: [], stuck: [], stuckReasons: [], blocked: [], inFlight: [], tree: [] } } satisfies FrontierRead);
+              }
+              if (how === "blocker in web") {
+                // 4094 holds 4123, an `api` ticket: the showcase itself has no blocker that a repository filter hides.
+                const view = JSON.parse(JSON.stringify(read.view), (_key, value: { number?: number } | null) => (value?.number === 4094 ? { ...value, repo: "web" } : value)) as FrontierRead["view"];
+                return Response.json({ ...read, view } satisfies FrontierRead);
               }
               return Response.json({ ...read, view: null, problem: "gh: the host is away" });
             }) as typeof window.fetch;
@@ -6227,6 +6233,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await openAlert(page, rowIn(fold, 4118));
           await jumpTo(page, 4115, SCHEDULING);
           expect(await pressed()).toEqual(["web"]);
+        });
+      });
+
+      it("goes from a blocker to its row that the repository filter had hidden, and clears the filter", async () => {
+        await onFrontier("blocker in web", async (page) => {
+          const choice = (name: string): Locator => page.getByRole("group", { name: "Show the tickets of" }).getByRole("button", { name, exact: true });
+          await choice("api").tap();
+          await expect.poll(() => choice("api").getAttribute("aria-pressed"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+          await openAlert(page, rowIn(await openFold(page, ROLES), 4123));
+          await jumpTo(page, 4094, "Standalone");
+          expect(await choice("All repositories").getAttribute("aria-pressed")).toBe("true");
         });
       });
 

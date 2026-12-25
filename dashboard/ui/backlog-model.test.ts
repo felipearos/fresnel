@@ -965,5 +965,11 @@ describe("the rows of By spec on a phone (#1004)", () => {
     it("says when a spec has no tickets yet", () => {
       expect(treeProgress([], 0, new Set())).toBe("no tickets yet");
     });
+
+    it("names the sub-specs only of a spec with no ticket of its own", () => {
+      expect(treeProgress([], 0, new Set(), 2)).toBe("2 sub-specs");
+      expect(treeProgress([], 0, new Set(), 1)).toBe("1 sub-spec");
+      expect(treeProgress([node(1)], 1, new Set(), 2)).toBe("1 open");
+    });
   });
 });

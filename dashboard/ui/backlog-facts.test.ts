@@ -277,6 +277,10 @@ describe("closedFacts", () => {
     expect(closed(10, [group({ state: null }, [])])).toMatchObject({ title: "The spec", state: "done", pull: null, spec: null });
   });
 
+  it("does not say that a spec has closed when the read only has its number", () => {
+    expect(closed(10, [group({ state: null, title: null }, [node(1)])])).toMatchObject({ number: 10, title: "", state: null });
+  });
+
   it("is null for an open one, and for one the tree does not have", () => {
     expect(closed(1, [group({}, [node(1)])])).toBeNull();
     expect(closed(10, [group({ state: "open" }, [])])).toBeNull();

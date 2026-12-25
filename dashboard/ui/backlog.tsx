@@ -69,6 +69,7 @@ import { blockingLoop } from "./chat-model";
 import {
   type BacklogLoop,
   type BacklogNote,
+  countNodes,
   type DrawnNode,
   type ForYouGroup,
   backlogNotes,
@@ -78,6 +79,7 @@ import {
   inRepository,
   NO_REPO,
   PULL_LOOK,
+  type RowSources,
   repoChoices,
   repositoryNotes,
   droppedByNumber,
@@ -122,9 +124,8 @@ import { FilterChips, Pager, SearchBox } from "./pager";
 /** A row on a phone: its number, chips and note wrap over the first lines, and its `RowTitle` goes below them. */
 const PHONE_ROW = "max-md:flex-wrap max-md:gap-y-0";
 
-/** The note at a row's right-hand end; on a phone it wraps, since one long reference is wider than the screen. */
-const ROW_NOTE =
-  "ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground max-md:min-w-0 max-md:shrink max-md:pl-0 max-md:break-words max-md:whitespace-normal";
+/** The note at the right-hand end of a row of the tree. */
+const ROW_NOTE = "ml-auto shrink-0 pl-3 text-xs whitespace-nowrap text-muted-foreground";
 
 /** A row's title: one line and its hover text, or on a phone two full-width lines that a tap opens. */
 function RowTitle({ title, className, children = title }: { title: string; className?: string; children?: React.ReactNode }) {
@@ -1270,9 +1271,6 @@ function TreeRow({
   );
 }
 
-const countNodes = (nodes: FrontierTreeNode[]): number =>
-  nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
-
 function TreeGroupView({
   group,
   whole = group,
@@ -1361,8 +1359,8 @@ interface PhoneFolds {
   jump: TreeJump;
   sheet: DetailSheetControl;
   named: boolean;
-  /** Each ticket's blockers, off the whole backlog as in its sheet: a filter must not free a ticket. */
-  blockers: ReadonlyMap<number, readonly number[]>;
+  /** Off the whole backlog, as a ticket's sheet is: the repository filter keeps a blocker of another repository, but not what is known of it. */
+  sources: RowSources;
 }
 
 function Tree({
@@ -1394,7 +1392,7 @@ function Tree({
   const dropped = droppedByNumber(view);
   const [finishedAt, setFinishedAt] = useState(0);
   const open = view.tree.filter((group) => !group.complete);
-  const { actors, running, prs, foreign = new Map(), nowMs } = useContext(Clock);
+  const { actors } = useContext(Clock);
   const mine = new Set(yours(actors).map((ticket) => ticket.number));
   const shown = filterTree(open, query, show, mine);
   const live = shown.filter((group) => group.spec !== null);
@@ -1467,14 +1465,13 @@ function Tree({
       {phone !== null ? (
         <PhoneTree
           {...phone}
-          sources={{ actors, running, prs: trackerKind() === "github" ? prs : null, blockers: phone.blockers, foreign, nowMs }}
           project={screenProject() ?? ""}
           live={live}
           whole={whole}
           standalone={standalone}
           wholeStandalone={standaloneRoots(open)}
           finished={finished}
-          mine={mine}
+          mine={new Set(yours(phone.sources.actors).map((ticket) => ticket.number))}
           searching={query.trim() !== ""}
           nothing={nothing}
         />
@@ -1746,6 +1743,22 @@ export function Backlog({
     });
     treeJump.to(issue);
   };
+  const phoneFolds: PhoneFolds | null =
+    phone && whole !== null
+      ? {
+          jump: treeJump,
+          sheet,
+          named: repo === EVERY_REPO,
+          sources: {
+            actors: everyActor,
+            running: runningTickets(whole, loops),
+            prs: trackerKind() === "github" ? clock.prs : null,
+            blockers: openBlockers(whole),
+            foreign: foreignByNumber(whole),
+            nowMs,
+          },
+        }
+      : null;
   clock.showIssue = phone ? showOnPhone : (issue) => {
     if (mode !== "tree") choose("tree");
     if (view !== null) {
@@ -1903,7 +1916,7 @@ export function Backlog({
                   onQuery={setQuery}
                   standaloneAt={standaloneAt}
                   onStandaloneAt={setStandaloneAt}
-                  phone={phone && whole !== null ? { jump: treeJump, sheet, named: repo === EVERY_REPO, blockers: openBlockers(whole) } : null}
+                  phone={phoneFolds}
                 />
               ) : (
                 <div className="space-y-3">
@@ -2009,7 +2022,8 @@ export function Backlog({
           loops={loops}
           repoUrl={repoUrl}
           drawn={everyDrawn}
-          onShow={showOnPhone}
+          // Not always the phone's: a sheet stays open when a phone is turned and the page becomes the wide one.
+          onShow={(issue) => clock.showIssue?.(issue)}
         />
       </section>
     </Clock.Provider>

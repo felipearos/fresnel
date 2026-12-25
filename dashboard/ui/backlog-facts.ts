@@ -12,7 +12,7 @@ import type {
   PullStatusView,
   TreeState,
 } from "../contracts";
-import { type BacklogLoop, droppedByNumber, foreignByNumber, holdingForeign, HUMAN_TITLE, inFlightTip, openBlockers, since, withoutBlocked } from "./backlog-model";
+import { type BacklogLoop, droppedByNumber, foreignByNumber, holdingForeign, HUMAN_TITLE, inFlightTip, openBlockers, since, unreadSpec, withoutBlocked } from "./backlog-model";
 import { type NextActor, parkText, personEnds, type TicketActor } from "./blocked-model";
 import { trackerKind } from "./issue-link";
 import { awayRepo } from "./repositories";
@@ -30,7 +30,8 @@ export interface TicketFacts {
   title: string;
   repo: string | undefined;
   actor: NextActor | null;
-  state: TreeState;
+  /** Null for a spec that tickets name and the read does not have. */
+  state: TreeState | null;
   /** The long why of a ticket that waits on a person who never blocked it. */
   why: string | null;
   /** The block's own words, when the actor's line does not hold them. */
@@ -159,21 +160,21 @@ export function ticketFacts(issue: number, { view, actors, loops, prs, nowMs }: 
 
 /**
  * What the read still knows of a ticket or spec that has closed, for a row
- * that shows it: where it was, and the PR that closed it. Null for one that is
+ * that shows it: where it was, and the PR that closed it. Of a spec the read
+ * only knows by number (`unreadSpec`) it says no state. Null for one that is
  * open, or that the tree does not have.
  */
 export function closedFacts(issue: number, { view, prs }: Pick<FactSources, "view" | "prs">): TicketFacts | null {
   const { heading, node, spec } = placeOf(issue, view);
   // The read has no state of a spec that has closed.
-  const state = heading === null ? node?.state : (heading.state ?? "done");
-  if (state !== "done") return null;
+  if ((heading === null ? node?.state : (heading.state ?? "done")) !== "done") return null;
   const closing = trackerKind() === "github" ? prs?.find((pull) => pull.issue === issue) : undefined;
   return {
     number: issue,
     title: heading?.title ?? node?.title ?? "",
     repo: node?.repo,
     actor: null,
-    state: "done",
+    state: heading !== null && unreadSpec(heading) ? null : "done",
     why: null,
     reason: null,
     stuckFor: null,

@@ -10,7 +10,7 @@ import { Ban, Check, Circle, CircleDot, GitMerge, Loader2, type LucideIcon, Paus
 
 import type { FrontierTreeGroup, FrontierTreeNode } from "../contracts";
 import { cn } from "@/lib/utils";
-import { type DrawnNode, nestHeld, rowFact, type RowSources, type RowTicket, type TicketMark, ticketMark, treeProgress } from "./backlog-model";
+import { countNodes, type DrawnNode, nestHeld, rowFact, type RowSources, type RowTicket, type TicketMark, ticketMark, treeProgress, unreadSpec } from "./backlog-model";
 import { closedRecord } from "./backlog-phone";
 import { flashRow } from "./flash-row";
 import { Fold, useFold } from "./fold";
@@ -99,6 +99,8 @@ interface Row {
   ticket: RowTicket;
   title: string;
   repo?: string;
+  /** Not in the open backlog, so its sheet has less to say. */
+  away: boolean;
   /** How deep it hangs in its fold. */
   level: number;
   /** Said when the ticket has no fact of its own. */
@@ -107,21 +109,23 @@ interface Row {
 
 /** A ticket and what hangs under it, in the order they are drawn. */
 function rowsOf(node: DrawnNode, level: number): Row[] {
-  return [{ ticket: node, title: node.title, repo: node.repo, level }, ...node.children.flatMap((child) => rowsOf(child, level + 1))];
+  return [{ ticket: node, title: node.title, repo: node.repo, away: node.state === "done", level }, ...node.children.flatMap((child) => rowsOf(child, level + 1))];
 }
 
 type TreeSpec = NonNullable<FrontierTreeGroup["spec"]>;
 
 const specTitle = (spec: TreeSpec): string => spec.title ?? issueRef(spec.number);
 
-/** The spec as a row of its own. A spec the read has no state of has closed. */
+/** The spec as a row of its own. The read has no state of one that has closed. */
 function specRow(spec: TreeSpec, under: number | null): Row {
   const { number, stuck, detail, state } = spec;
+  const unread = unreadSpec(spec);
   return {
-    ticket: { number, stuck, detail, state: state ?? "done", heldBy: null, frees: 0 },
+    ticket: { number, stuck, detail, state: state ?? (unread ? "open" : "done"), heldBy: null, frees: 0 },
     title: specTitle(spec),
+    away: state === null || state === "done",
     level: 0,
-    ...(under !== null && { otherwise: `under ${issueRef(under)}` }),
+    ...(unread ? { otherwise: "not in this read" } : under !== null && { otherwise: `under ${issueRef(under)}` }),
   };
 }
 
@@ -129,7 +133,7 @@ function specRow(spec: TreeSpec, under: number | null): Row {
 const indentOf = (level: number): number => Math.min(level, 2) * 0.75;
 
 function TicketRow({ row, context: { sources, sheet, named } }: { row: Row; context: RowContext }) {
-  const { ticket, title, repo, level, otherwise } = row;
+  const { ticket, title, repo, away, level, otherwise } = row;
   return (
     // What a jump goes to: the row itself is a button, and its id is not the page's to set.
     <div id={rowId(ticket.number)} className="outline-none">
@@ -143,7 +147,7 @@ function TicketRow({ row, context: { sources, sheet, named } }: { row: Row; cont
           </span>
         }
         indent={indentOf(level)}
-        {...sheet.row(ticket.state === "done" ? closedRecord(ticket.number) : String(ticket.number))}
+        {...sheet.row(away ? closedRecord(ticket.number) : String(ticket.number))}
       />
     </div>
   );
@@ -228,14 +232,12 @@ export interface PhoneTreeProps extends RowContext {
   nothing: ReactNode;
 }
 
-const countNodes = (nodes: readonly FrontierTreeNode[]): number => nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
-
 export function PhoneTree({ jump, project, live, whole, standalone, wholeStandalone, finished, mine, searching, nothing, ...context }: PhoneTreeProps) {
   const memory = (fold: string): string | null => (searching ? null : `${project}-backlog-${fold}`);
   const specFold = (group: FrontierTreeGroup, level: 2 | 3) => {
-    const { spec, roots, under, specStillOpen } = group;
+    const { spec, roots, under, subSpecs, specStillOpen } = group;
     const uncut = spec === null ? group : (whole.get(spec.number) ?? group);
-    const progress = [spec && issueRef(spec.number), treeProgress(uncut.roots, uncut.total, mine), group.complete && specStillOpen && "spec still open"];
+    const progress = [spec && issueRef(spec.number), treeProgress(uncut.roots, uncut.total, mine, subSpecs.length), group.complete && specStillOpen && "spec still open"];
     const number = spec?.number ?? roots[0]!.number;
     return (
       <TicketFold
@@ -246,7 +248,7 @@ export function PhoneTree({ jump, project, live, whole, standalone, wholeStandal
         summary={progress.filter(Boolean).join(" · ")}
         memory={memory(`spec-${number}`)}
         level={level}
-        blocks={[...(spec === null ? [] : [[specRow(spec, under)]]), ...nestHeld([...roots]).map((node) => rowsOf(node, spec === null ? 0 : 1))]}
+        blocks={[...(spec === null ? [] : [[specRow(spec, under)]]), ...nestHeld(roots).map((node) => rowsOf(node, spec === null ? 0 : 1))]}
       />
     );
   };
@@ -264,7 +266,7 @@ export function PhoneTree({ jump, project, live, whole, standalone, wholeStandal
               title="Standalone"
               summary={treeProgress(wholeStandalone, countNodes(wholeStandalone), mine)}
               memory={memory("standalone")}
-              blocks={nestHeld([...standalone]).map((node) => rowsOf(node, 0))}
+              blocks={nestHeld(standalone).map((node) => rowsOf(node, 0))}
               first={FIRST}
             />
           )}

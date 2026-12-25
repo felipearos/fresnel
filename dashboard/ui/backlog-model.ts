@@ -564,6 +564,12 @@ export function rootIndexOf<N extends { number: number; children: readonly N[] }
   return roots.findIndex(holds);
 }
 
+/** A ticket where the page draws it; `held` when it hangs under the ticket holding its group, not under a blocker. */
+export type DrawnNode = Omit<FrontierTreeNode, "children"> & { held: boolean; children: DrawnNode[] };
+
+/** A list of tickets and all that hang under them. */
+export const countNodes = (nodes: readonly FrontierTreeNode[]): number => nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
+
 /**
  * Hang each occupied ticket under the ticket holding its staffing group,
  * when that holder is a root of the same spec. The script nests by
@@ -571,9 +577,7 @@ export function rootIndexOf<N extends { number: number; children: readonly N[] }
  * as eight repeated notes. The relation is carried on the node (`held`), so
  * the row can draw it differently from a blocking edge.
  */
-export type DrawnNode = Omit<FrontierTreeNode, "children"> & { held: boolean; children: DrawnNode[] };
-
-export function nestHeld(roots: FrontierTreeNode[]): DrawnNode[] {
+export function nestHeld(roots: readonly FrontierTreeNode[]): DrawnNode[] {
   const drawn = new Map<number, DrawnNode>();
   const asDrawn = (node: FrontierTreeNode): DrawnNode => {
     const copy: DrawnNode = { ...node, held: false, children: node.children.map(asDrawn) };
@@ -629,6 +633,9 @@ export function openBlockers(view: FrontierView): Map<number, number[]> {
     }),
   );
 }
+
+/** Whether tickets name a spec that is in neither the open nor the closed tickets read: then nobody knows how it stands. */
+export const unreadSpec = ({ state, title }: Pick<NonNullable<FrontierTreeGroup["spec"]>, "state" | "title">): boolean => state === null && title === null;
 
 /** What a row reads of its ticket: a tree node is one, and the page can make one of a spec. */
 export type RowTicket = Pick<FrontierTreeNode, "number" | "stuck" | "heldBy" | "frees" | "detail"> & { state: TreeState };
@@ -692,9 +699,10 @@ export function rowFact(ticket: RowTicket, { actors, prs, blockers, foreign, now
 /**
  * How far a spec's tickets are, in the one line of its fold. `total` counts
  * closed tickets the tree no longer draws, so done is what is left of it. The
- * operator's tickets count as theirs alone, not as blocked or ready too.
+ * operator's tickets count as theirs alone, not as blocked or ready too. A spec
+ * whose work is all in its sub-specs says that.
  */
-export function treeProgress(roots: readonly FrontierTreeNode[], total: number, mine: ReadonlySet<number>): string {
+export function treeProgress(roots: readonly FrontierTreeNode[], total: number, mine: ReadonlySet<number>, subSpecs = 0): string {
   let open = 0;
   let forYou = 0;
   let blocked = 0;
@@ -718,5 +726,6 @@ export function treeProgress(roots: readonly FrontierTreeNode[], total: number, 
     [ready, "ready"],
   ];
   const said = parts.filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`);
-  return said.length === 0 ? "no tickets yet" : said.join(" · ");
+  if (said.length > 0) return said.join(" · ");
+  return subSpecs === 0 ? "no tickets yet" : `${subSpecs} ${subSpecs === 1 ? "sub-spec" : "sub-specs"}`;
 }

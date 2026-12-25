@@ -30,7 +30,7 @@ import { pullHref, pullTab, repositories, ticketRepo } from "./repositories";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
 /**
- * The record of a row that shows a closed ticket. Its sheet may say so, while
+ * The record of a row that shows a ticket the open backlog does not have. Its sheet may say so, while
  * the sheet of a ticket that closes under it says that it left the backlog.
  */
 export const closedRecord = (issue: number): string => `closed-${issue}`;
@@ -268,7 +268,7 @@ function TicketBody({ facts, repoUrl, drawn, onBlocker }: TicketBodyProps) {
     if (value !== null) fields.push({ label, value });
   };
   add("Ticket", [issueRef(facts.number), repo].filter(Boolean).join(" · "));
-  add("State", STATE_WORD[facts.state]);
+  add("State", facts.state && STATE_WORD[facts.state]);
   add(
     "Next",
     actor && (
