@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ChevronDown, RotateCw, TriangleAlert } from "lucide-react";
 
 import type {
@@ -23,8 +24,10 @@ import { cn } from "@/lib/utils";
 import { ago, compactTokens, newestAcross, unreadSentence, usagebarSentence, usd } from "./usage-format";
 import { providerBrand } from "./usagebar-brand";
 import { localDay, providerOf, spendOverview, totalTokens, type SpendRange } from "./spend-model";
+import { scrollToPlace } from "./scroll-to-place";
 import { DayBreakdown, ModelBreakdown, ShareBar, SpendPanel } from "./spend-panel";
 import { limitRows, rangeLabel, spendKpis, type LimitRow, type LimitWindow } from "./usage-limits-model";
+import { PhoneSpend, PhoneSpendLoading, type SpendScope, type SpendScopeOption } from "./spend-phone";
 import { PhoneLimits, PhoneLimitsLoading, PhoneLimitsSheet } from "./usage-limits-phone";
 import { HarnessReading, LimitBar, ProviderMark, Segmented, Tile, TONE_ICON } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
@@ -627,22 +630,17 @@ const MACHINE_NOTE =
 
 /* --------------------------------------------------------------- overview */
 
-export type SpendScope = "project" | "all" | "machine";
-
-function ScopeSwitch({
-  scope,
-  onScope,
+/** The scopes the server can read, this project first. */
+function scopeOptions({
   projects,
   machine,
 }: {
-  scope: SpendScope;
-  onScope: (scope: SpendScope) => void;
   /** Whether the server reads every project, so All projects means something. */
   projects: boolean;
   /** Whether the server has a UsageBar cost reader. */
   machine: boolean;
-}) {
-  const options: { value: SpendScope; label: string; title?: string }[] = [{ value: "project", label: "This project" }];
+}): SpendScopeOption[] {
+  const options: SpendScopeOption[] = [{ value: "project", label: "This project" }];
   if (projects) options.push({ value: "all", label: "All projects" });
   if (machine) {
     options.push({
@@ -651,31 +649,35 @@ function ScopeSwitch({
       title: "Every Claude and Codex session on this host, as UsageBar's cost view reads it",
     });
   }
-  return <Segmented label="Spend scope" options={options} value={scope} onChange={onScope} />;
+  return options;
 }
 
 /**
  * The machine scope before UsageBar's cost view lands: its first read scans
- * every session log and takes minutes, so the card says so rather than
+ * every session log and takes minutes, so the page says so rather than
  * showing an empty chart.
  */
+function MachineSpendSays({ view }: { view: Exclude<MachineSpendView, { state: "read" }> }) {
+  return view.state === "reading" ? (
+    <>
+      Reading this machine's spend with <span className="font-mono">codexbar cost</span>. It scans every session
+      log, which takes a couple of minutes; this card fills in on its own when it's done.
+    </>
+  ) : (
+    <span className="inline-flex items-start gap-1.5 text-status-warn">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+      This machine's spend could not be read: {view.why}
+    </span>
+  );
+}
+
 function MachineSpendPending({ view }: { view: Exclude<MachineSpendView, { state: "read" }> }) {
   return (
     <Card className="gap-3 py-5 shadow-none">
       <CardHeader className="px-5">
         <CardTitle className="text-sm">Spend</CardTitle>
         <CardDescription>
-          {view.state === "reading" ? (
-            <>
-              Reading this machine's spend with <span className="font-mono">codexbar cost</span>. It scans every session
-              log, which takes a couple of minutes; this card fills in on its own when it's done.
-            </>
-          ) : (
-            <span className="inline-flex items-start gap-1.5 text-status-warn">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-              This machine's spend could not be read: {view.why}
-            </span>
-          )}
+          <MachineSpendSays view={view} />
         </CardDescription>
       </CardHeader>
     </Card>
@@ -691,19 +693,24 @@ type BreakdownTab = "tasks" | "loops" | "projects" | "models" | "days";
  */
 function Breakdown({
   tabs,
+  chosen,
+  onChoose,
   captions,
   children,
+  ref,
 }: {
   tabs: { value: BreakdownTab; label: string; count?: number }[];
+  chosen: BreakdownTab;
+  onChoose: (tab: BreakdownTab) => void;
   captions: Partial<Record<BreakdownTab, string>>;
   children: Partial<Record<BreakdownTab, React.ReactNode>>;
+  ref?: React.Ref<HTMLDivElement>;
 }) {
-  const [chosen, setChosen] = useState<BreakdownTab>(tabs[0]!.value);
   // A scope switch can drop the chosen tab: fall back to the first.
   const tab = tabs.some((entry) => entry.value === chosen) ? chosen : tabs[0]!.value;
   return (
-    <Card className="gap-0 py-5 shadow-none">
-      <Tabs value={tab} onValueChange={(value) => setChosen(value as BreakdownTab)} className="gap-4">
+    <Card ref={ref} className="gap-0 py-5 shadow-none">
+      <Tabs value={tab} onValueChange={(value) => onChoose(value as BreakdownTab)} className="gap-4">
         <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-0">
           <TabsList>
             {tabs.map((entry) => (
@@ -744,20 +751,24 @@ export function UsageOverview({
   const nowMs = Date.parse(report.generatedAt);
   const [scope, setScope] = useState<SpendScope>("project");
   const [range, setRange] = useState<SpendRange>(30);
+  const [tab, setTab] = useState<BreakdownTab>("tasks");
+  const tables = useRef<HTMLDivElement>(null);
   const phone = usePhone();
   const rows = reportLimitRows(report, nowMs);
   const sheet = useDetailSheet("usage-limits");
   const account = report.account;
-  const scopes = account !== undefined || report.machineSpend !== undefined;
   const all = scope === "all" && account !== undefined;
   const machineSpend = report.machineSpend;
   const machine = scope === "machine" && machineSpend !== undefined;
+  const scopes = scopeOptions({ projects: account !== undefined, machine: machineSpend !== undefined });
   const daily = machine ? (machineSpend.state === "read" ? machineSpend.daily : []) : all ? account.daily : (report.daily ?? []);
   const today = localDay(report.generatedAt);
   const ov = useMemo(() => spendOverview(daily, range, today), [daily, range, today]);
-  const kpis = spendKpis(ov, machine ? null : all ? account.spend : report.spend, machine);
+  const windows = machine ? null : all ? account.spend : report.spend;
+  const pending = machine && machineSpend.state !== "read" ? machineSpend : null;
+  const readAgo = machine && machineSpend.state === "read" ? ` · read ${ago(machineSpend.readAt, nowMs)}` : "";
   const scopeLabel = machine
-    ? `Every session on this machine${machineSpend.state === "read" ? ` · read ${ago(machineSpend.readAt, nowMs)}` : ""} · * at full API rates`
+    ? `Every session on this machine${readAgo} · * at full API rates`
     : all
       ? `Every project's loops · ${account.projectSpend.length} project${account.projectSpend.length === 1 ? "" : "s"}`
       : `This project's loops · ${report.sources.results} runs in ${report.sources.files} files`;
@@ -773,15 +784,21 @@ export function UsageOverview({
         ];
   tabs.push({ value: "models", label: "Models", count: ov.models.length }, { value: "days", label: "Days", count: ov.activeDays.length });
 
+  const spendNote = machine ? MACHINE_NOTE : COST_NOTE;
+  const showDays = () => {
+    // The tab has to be drawn as chosen before there is a place to go to.
+    flushSync(() => setTab("days"));
+    const days = tables.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (days) scrollToPlace(days);
+  };
+
   return (
     <section className="space-y-4" aria-label="Usage">
       {/* Hidden, not unmounted: on a phone the intro in it is the header's help, and an empty row would still leave its gap. */}
-      <div className={cn("flex flex-wrap items-center gap-3", phone && !scopes && "hidden")}>
+      <div className={cn("flex flex-wrap items-center gap-3", phone && "hidden")}>
         <PageProse className="text-sm text-muted-foreground" text={INTRO} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {scopes && (
-            <ScopeSwitch scope={scope} onScope={setScope} projects={account !== undefined} machine={machineSpend !== undefined} />
-          )}
+          {scopes.length > 1 && <Segmented label="Spend scope" options={scopes} value={scope} onChange={setScope} />}
           {onRefresh !== undefined && !phone && (
             <Button size="sm" variant="outline" onClick={onRefresh}>
               <RotateCw className="size-3.5" />
@@ -799,30 +816,48 @@ export function UsageOverview({
       {/* On a wide page too, so a phone turned on its side keeps the sheet it had open. */}
       <PhoneLimitsSheet report={report} rows={rows} sheet={sheet} nowMs={nowMs} />
 
-      {machine && machineSpend.state !== "read" ? (
-        <MachineSpendPending view={machineSpend} />
+      {phone ? (
+        <PhoneSpend
+          ov={ov}
+          windows={windows}
+          scopes={scopes}
+          scope={machine ? "machine" : all ? "all" : "project"}
+          onScope={setScope}
+          range={range}
+          onRange={setRange}
+          onDays={showDays}
+          estimate={machine ? `* at full API rates${readAgo}` : null}
+          read={machine ? "Every session on this machine" : scopeLabel}
+          note={spendNote}
+          pending={pending !== null && <MachineSpendSays view={pending} />}
+        />
+      ) : pending !== null ? (
+        <MachineSpendPending view={pending} />
       ) : (
-        <>
-          <SpendPanel ov={ov} kpis={kpis} range={range} onRange={setRange} scopeLabel={scopeLabel} note={machine ? MACHINE_NOTE : COST_NOTE} />
-          <Breakdown
-            tabs={tabs}
-            captions={{
-              tasks: TASKS_CAPTION,
-              loops: "Each loop's reported cost · all logs",
-              projects: "Each project's reported cost, from its own loops' logs",
-              models: rangeCaption,
-              days: rangeCaption,
-            }}
-          >
-            {{
-              tasks: <TaskTable tasks={report.tasks} repoUrls={repoUrls} showLoop nowMs={nowMs} />,
-              loops: <LoopSpendTable loops={report.loops} navigate={navigate} />,
-              ...(account === undefined ? {} : { projects: <ProjectSpendTable account={account} /> }),
-              models: <ModelBreakdown ov={ov} />,
-              days: <DayBreakdown ov={ov} />,
-            }}
-          </Breakdown>
-        </>
+        <SpendPanel ov={ov} kpis={spendKpis(ov, windows, machine)} range={range} onRange={setRange} scopeLabel={scopeLabel} note={spendNote} />
+      )}
+      {pending === null && (
+        <Breakdown
+          ref={tables}
+          tabs={tabs}
+          chosen={tab}
+          onChoose={setTab}
+          captions={{
+            tasks: TASKS_CAPTION,
+            loops: "Each loop's reported cost · all logs",
+            projects: "Each project's reported cost, from its own loops' logs",
+            models: rangeCaption,
+            days: rangeCaption,
+          }}
+        >
+          {{
+            tasks: <TaskTable tasks={report.tasks} repoUrls={repoUrls} showLoop nowMs={nowMs} />,
+            loops: <LoopSpendTable loops={report.loops} navigate={navigate} />,
+            ...(account === undefined ? {} : { projects: <ProjectSpendTable account={account} /> }),
+            models: <ModelBreakdown ov={ov} />,
+            days: <DayBreakdown ov={ov} />,
+          }}
+        </Breakdown>
       )}
     </section>
   );
@@ -893,39 +928,43 @@ export function UsageLoading() {
         </Card>
       )}
 
-      <Card className="gap-5 py-5 shadow-none">
-        <CardHeader className="px-5">
-          <CardTitle className="text-sm">Spend</CardTitle>
-          <CardDescription>This project's loops</CardDescription>
-          <CardAction>
-            <Skeleton className="h-8 w-56 rounded-md" />
-          </CardAction>
-        </CardHeader>
-        <CardContent className="space-y-5 px-5">
-          <Loading label="Loading spend…" className="space-y-5">
-            <div className="grid grid-cols-2 overflow-hidden rounded-lg border md:grid-cols-[1.4fr_1fr_1fr_1fr]">
-              {KPI_LABELS.map((label, index) => (
-                <div
-                  key={label}
-                  className={cn(
-                    "min-w-0 px-4 py-3",
-                    index % 2 === 1 && "border-l",
-                    index >= 2 && "border-t md:border-t-0",
-                    index >= 1 && "md:border-l",
-                  )}
-                >
-                  <div className="text-xs text-muted-foreground">{label}</div>
-                  <Skeleton className={cn("mt-1.5", index === 0 ? "h-7 w-24" : "h-6 w-20")} />
-                </div>
-              ))}
-            </div>
-            <div className="space-y-3">
-              <h3 className="text-xs font-medium text-muted-foreground">Daily cost</h3>
-              <Skeleton className="h-40 w-full" />
-            </div>
-          </Loading>
-        </CardContent>
-      </Card>
+      {phone ? (
+        <PhoneSpendLoading />
+      ) : (
+        <Card className="gap-5 py-5 shadow-none">
+          <CardHeader className="px-5">
+            <CardTitle className="text-sm">Spend</CardTitle>
+            <CardDescription>This project's loops</CardDescription>
+            <CardAction>
+              <Skeleton className="h-8 w-56 rounded-md" />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-5 px-5">
+            <Loading label="Loading spend…" className="space-y-5">
+              <div className="grid grid-cols-2 overflow-hidden rounded-lg border md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+                {KPI_LABELS.map((label, index) => (
+                  <div
+                    key={label}
+                    className={cn(
+                      "min-w-0 px-4 py-3",
+                      index % 2 === 1 && "border-l",
+                      index >= 2 && "border-t md:border-t-0",
+                      index >= 1 && "md:border-l",
+                    )}
+                  >
+                    <div className="text-xs text-muted-foreground">{label}</div>
+                    <Skeleton className={cn("mt-1.5", index === 0 ? "h-7 w-24" : "h-6 w-20")} />
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-3">
+                <h3 className="text-xs font-medium text-muted-foreground">Daily cost</h3>
+                <Skeleton className="h-40 w-full" />
+              </div>
+            </Loading>
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="gap-0 py-5 shadow-none">
         {/* The tabs this project's breakdown opens with; they switch once there are rows to switch between. */}
