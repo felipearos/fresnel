@@ -7,6 +7,8 @@
  * Factory's Settings: the accounts this machine has, registered and found,
  * adding, logging in, retrying and removing them.
  *
+ * On a phone the Agents half is rows and a sheet (`agent-accounts-phone.tsx`).
+ *
  * Every change goes through `POST /api/claude-accounts`, which runs the
  * harness's `runners/claude-account.ts`; the agents pick a change up before their
  * next iteration, with no commit and no restart.
@@ -14,15 +16,12 @@
  * Local only, like the route: the accounts live on this machine.
  */
 import { useEffect, useRef, useState } from "react";
-import { Link as RouterLink } from "@tanstack/react-router";
 import { Bot, Clock, Copy, KeyRound, Layers, LoaderCircle, Pencil, Plus, RotateCcw, SquareTerminal, Undo2 } from "lucide-react";
 
 import {
   CLAUDE_ACCOUNT_NAME_PATTERN,
   CLAUDE_ACCOUNTS_PROJECT_TARGET,
   type ClaudeAccountDetectedView,
-  type ClaudeAccountsAnswer,
-  type ClaudeAccountsRequest,
   type ClaudeAccountsTargetView,
   type ClaudeAccountsView,
   type ClaudeAccountView,
@@ -31,13 +30,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { AgentAccountsPhone } from "./agent-accounts-phone";
 import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
-import { AnswerLine, LocalOnlyNote, useCommand, useCommandAvailability } from "./command";
-import { noticeText } from "./command-model";
+import { LocalOnlyNote, useCommandAvailability } from "./command";
 import { copyText } from "./copy-text";
-import { settleWrite } from "./form-draft-session";
 import {
   ALL_AGENTS,
   accountOptions,
@@ -45,8 +44,6 @@ import {
   choiceLine,
   defaultDir,
   formAfterAccountPick,
-  formChanged,
-  formFromTarget,
   foundWho,
   inheritedPolicyLine,
   isLimited,
@@ -55,18 +52,15 @@ import {
   loginCommand,
   normalizeName,
   removalImpact,
-  requestFromForm,
-  restoreRequest,
-  savedLine,
   sourceTag,
   spentAlerts,
   timeLeft,
   unregistered,
   waitingOn,
-  type RowForm,
   type SourceTag,
   type SpentAlert,
 } from "./claude-accounts-model";
+import { AccountsLink, PATH, type Said, SaidLine, SAVED_MS, useAccountsCommand, useAssignment } from "./claude-accounts-shared";
 import { SkeletonTable } from "./loading";
 import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
@@ -75,69 +69,14 @@ import { Dot, TONE_TEXT } from "./shell-parts";
 import { useClaudeAccounts, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
-const PATH = "/api/claude-accounts";
-/** How long a "Saved" line and its Undo stay on a row. */
-const SAVED_MS = 8_000;
-
-/** The route's answer when it carries what a line needs; else null, an unreadable answer. */
-function readAccountsAnswer(value: unknown): ClaudeAccountsAnswer | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { ok, message } = value as { ok?: unknown; message?: unknown };
-  return typeof ok === "boolean" && typeof message === "string" ? (value as ClaudeAccountsAnswer) : null;
-}
-
-type Said = { ok: boolean; text: string } | null;
 /** Which half a page shows: a project's agents, or the machine's accounts. */
 type Show = "agents" | "accounts";
-
-/** Send one change and settle it to a line to show; the read is refreshed whatever the answer. */
-function useAccountsCommand(project: string, refresh: () => void) {
-  const command = useCommand(PATH);
-  const run = async (request: ClaudeAccountsRequest): Promise<Said> => {
-    const result = await command.send<ClaudeAccountsAnswer>(request, { project });
-    // The shared settle step (#336): a cancel shows nothing, an empty answer says so in the command module's words.
-    const settled = settleWrite(result, readAccountsAnswer, refresh);
-    if (settled === null) return null;
-    if (!settled.ok) return { ok: false, text: noticeText(settled.error) };
-    return { ok: settled.answer.ok, text: settled.answer.message };
-  };
-  /** Several changes in order, stopping at the first refusal: "Register all", "Switch them". */
-  const runAll = async (requests: readonly ClaudeAccountsRequest[]): Promise<Said> => {
-    let last: Said = null;
-    for (const [index, request] of requests.entries()) {
-      last = await run(request);
-      if (last === null || !last.ok) {
-        // Say what already took effect: the ones before the refusal are not rolled back.
-        if (last === null || index === 0) return last;
-        return { ok: false, text: `${index} of ${requests.length} done, then stopped: ${last.text}` };
-      }
-    }
-    return last;
-  };
-  return { ...command, run, runAll };
-}
-
-function SaidLine({ said }: { said: Said }) {
-  if (said === null) return null;
-  // `inline`, so a line that sits in a plain div or a table cell keeps that box's line height.
-  return <AnswerLine answer={said} className={cn("inline text-xs whitespace-pre-line", said.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.text}</AnswerLine>;
-}
-
-/** The Factory's Accounts page, where an account is registered: what "add one" leads to from a project. */
-function AccountsLink({ children }: { children: React.ReactNode }) {
-  return (
-    <Button size="sm" variant="outline" asChild>
-      <RouterLink to="/settings/$section" params={{ section: "accounts" }}>
-        {children}
-      </RouterLink>
-    </Button>
-  );
-}
 
 export function ClaudeAccounts({ project, show, className }: { project: string; show: Show; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
   // A 404 draws nothing, so there is no old data on the screen either.
   useOldData(read.state === "error" && read.status === 404 ? null : oldDataOf(read));
+  const phone = usePhone();
   // The route is local only, so its lock says whether this is the remote page.
   const remote = useCommandAvailability(PATH).why === LOCAL_ONLY;
   // The remote page (which reads nothing, so stays loading), or a server without the route.
@@ -147,7 +86,7 @@ export function ClaudeAccounts({ project, show, className }: { project: string; 
   const view: ClaudeAccountsView | null = read.state === "loading" ? null : read.data;
   const now = Date.now();
   const agents = show === "agents";
-  return (
+  const section = (
     <FormSection
       className={className}
       title={agents ? "Accounts per agent" : "Registered accounts"}
@@ -190,6 +129,23 @@ export function ClaudeAccounts({ project, show, className }: { project: string; 
         )}
       </div>
     </FormSection>
+  );
+  if (!agents) return section;
+  return (
+    <>
+      {!phone && section}
+      {/* At every width: it holds the sheet, and a phone turned on its side keeps an open one. */}
+      <AgentAccountsPhone
+        key={project}
+        project={project}
+        phone={phone}
+        view={view}
+        error={read.state === "error" ? read.message : null}
+        now={now}
+        refresh={refresh}
+        className={className}
+      />
+    </>
   );
 }
 
@@ -332,61 +288,7 @@ function AssignmentRow({
 }) {
   const tf = useTimeFormat();
   const accounts = view.accounts;
-  const initial = formFromTarget(state, loop, own, accounts);
-  const [form, setForm] = useState<RowForm>(initial);
-  const [said, setSaid] = useState<Said>(null);
-  /** The request that restores the rule as it was before the last saved change, for Undo while the "Saved" line shows. */
-  const [undo, setUndo] = useState<ClaudeAccountsRequest | null>(null);
-  /**
-   * The last change this row saved, until a read reflects it: the next pick
-   * compares with it and Undo restores it, so two quick picks before the
-   * poll catches up never fall back to the stale read.
-   */
-  const [confirmed, setConfirmed] = useState<{ form: RowForm; request: ClaudeAccountsRequest } | null>(null);
-  const command = useAccountsCommand(project, refresh);
-  const key = `${initial.account}|${initial.onLimit}`;
-  /**
-   * The read the pick was made over. A new one replaces the pick and what was
-   * confirmed, adjusted during render rather than in an effect (#337), so the
-   * row never draws one frame of the stale pick over a changed read.
-   */
-  const [over, setOver] = useState(key);
-  if (over !== key) {
-    setOver(key);
-    setForm(initial);
-    setConfirmed(null);
-  }
-  // A success line fades; a refusal stays until the next change.
-  useEffect(() => {
-    if (said === null || !said.ok) return;
-    const timer = setTimeout(() => {
-      setSaid(null);
-      setUndo(null);
-    }, SAVED_MS);
-    return () => clearTimeout(timer);
-  }, [said]);
-
-  const save = async (next: RowForm) => {
-    setForm(next);
-    if (!formChanged(confirmed?.form ?? initial, next)) return;
-    const restore = confirmed?.request ?? restoreRequest(target, state, loop, own);
-    const request = requestFromForm(target, next, accounts);
-    setSaid(null);
-    setUndo(null);
-    const answer = await command.run(request);
-    setSaid(answer !== null && answer.ok ? { ok: true, text: savedLine(target, next, view.project) } : answer);
-    if (answer !== null && answer.ok) {
-      setUndo(restore);
-      setConfirmed({ form: next, request });
-    }
-  };
-  const undoLast = async (request: ClaudeAccountsRequest) => {
-    setUndo(null);
-    // Until the next read, nothing local is known to be saved: compare the next pick with the read again.
-    setConfirmed(null);
-    const answer = await command.run(request);
-    setSaid(answer !== null && answer.ok ? { ok: true, text: "Undone" } : answer);
-  };
+  const { command, form, said, undo, save, undoLast } = useAssignment({ project, target, loop, own, state, view, refresh });
   const picked = isPicked(form);
   // A short time in the global zone: the full one is the line's title, and the Accounts tab says how long is left.
   const current = state === null ? null : choiceLine(state.choice, (iso) => tf.time(iso));

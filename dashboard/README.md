@@ -696,6 +696,17 @@ A repository's sheet has its folder, what is wrong, its setup form, and
 **Remove from project**, which shows the plan first. What a row says is in
 `ui/general-phone-model.ts`; what both widths do is in `ui/project-repos-shared.tsx`.
 
+On a phone a project's Agents section (`ui/agent-accounts-phone.tsx`, #1043)
+opens on a card per spent account, with who waits, **Switch them** and **Try
+again now**; its answer stays there after the alert is gone. Then come the
+registry's problems, a row for **All agents**, a strip that filters by state,
+and a row per agent: stopped, waiting, then the rest. The order is set when the
+page opens and when the filter changes, so a poll moves no row. A row's sheet
+has the state in full and both choices as lists; a pick saves at once and leaves
+**Undo**. The order, the counts and the words are in
+`ui/claude-accounts-model.ts`; saving and undoing, which the desktop's table
+does too, is in `ui/claude-accounts-shared.tsx`.
+
 Every absolute time a page shows (loop panes, trails, notifications,
 settings, gate runs, the project rail and the rest) goes through one
 formatter, `ui/time-format.ts`, bound to that zone by `useTimeFormat()`, so a
@@ -4424,7 +4435,8 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, the settings PRs (#1039), a setting of General, its agents without
-a worktree and a repository with its removal (#1040), and the automation editor, new and existing,
+a worktree and a repository with its removal (#1040), the account
+of an agent and of all agents (#1043), and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
