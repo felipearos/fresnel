@@ -3572,7 +3572,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   whatever the answer; `settleAnswer` sits on `settleResult`. The project
   sleep toggle and dialog, the Claude accounts rows, the loop controls (a
   cancelled send is a `cancelled` event that keeps the last answer), the
-  Agents page's actions (`saidOf` in `ui/agents.tsx`), the doctor, the feed's
+  Agents page's actions (`saidOf` in `ui/agent-setup.tsx`), the doctor, the feed's
   mark-read, filing a learning, and the settings page's gate run and stop,
   worktrees folder, worktree cleanup and restarts all use it, and keep their
   own checks on a real answer. A cancelled request shows nothing on any of
