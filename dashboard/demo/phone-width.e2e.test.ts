@@ -40,7 +40,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type TestContext } from "vitest";
 
-import type { FrontierRead } from "../contracts";
+import type { FrontierRead, ProjectReposResult } from "../contracts";
 import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
@@ -172,7 +172,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 2.5,
   "/loops/ada": 1.5,
   "/notifications": 1.3,
-  "/backlog": 8.5,
+  "/backlog": 5,
   "/ci": 2.5,
   "/usage": 4.5,
   "/learnings": 1,
@@ -1778,6 +1778,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
       const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
       await withInsets(page, UPRIGHT);
+      // `auditPage` stops every animation, so an open dialog grows in again after it, and is moving to its place between the insets.
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll('[data-slot="sheet-content"], [data-slot="dialog-content"]')].every((box) =>
+            box.getAnimations().every(({ playState }) => playState === "finished"),
+          ),
+        undefined,
+        { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+      );
       for (const name of await page.evaluate(controlsUnderInsets, UPRIGHT)) problems.push(`${what} at ${width}px: under the notch or the home bar: ${name}`);
       await withInsets(page, NONE);
       return problems;
@@ -1806,6 +1815,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).click();
         const toast = page.locator('ol[aria-label="Notifications"] li').first();
         await toast.waitFor();
+        // The press can leave the button's tooltip open, over the sleep banner: that is the tooltip's place, not a fault of the frame.
+        await page.mouse.move(0, screen.height - 1);
+        await page.keyboard.press("Escape");
+        await page.locator('[data-slot="tooltip-content"]').waitFor({ state: "detached" });
         problems.push(...(await frameProblems(page, "toast", screen.width)));
         expect(await toast.isVisible(), "the toast left before it was measured").toBe(true);
 
@@ -4944,35 +4957,51 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    it("show 30 characters of a backlog title beside its chip and button, and the rest on a tap", async () => {
-      await onPhone("/backlog", SCREENS[0], async (page) => {
-        const LONG = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
-        const seen = await page.evaluate((long) => {
-          const rows = [...document.querySelectorAll("[data-row-title]")].map((title) => {
-            title.textContent = long;
-            const bottom = title.getBoundingClientRect().bottom;
-            const range = document.createRange();
-            let shown = 0;
-            // The clamp hides whole lines, so a character is seen when its line ends inside the box.
-            for (; shown < long.length; shown += 1) {
-              range.setStart(title.firstChild!, shown);
-              range.setEnd(title.firstChild!, shown + 1);
-              if (range.getBoundingClientRect().top >= bottom - 1) break;
-            }
-            return { shown, extras: title.parentElement!.querySelectorAll("a[data-chip], [data-talk]").length };
-          });
-          return { fewest: Math.min(...rows.map(({ shown }) => shown)), both: rows.filter(({ extras }) => extras === 2).length };
-        }, LONG);
-        expect(seen.fewest).toBeGreaterThanOrEqual(30);
-        expect(seen.both, "rows with a chip and an Ask button").toBeGreaterThan(0);
+    /** For you on a phone's Backlog: a fold, its header and its rows. */
+    const forYouFold = (page: Page): Locator => page.locator('[data-slot="fold"]').filter({ has: page.locator('[data-slot="collapsible-trigger"]', { hasText: /^For you/ }) });
+    const headerOf = (fold: Locator): Locator => fold.locator('[data-slot="collapsible-trigger"]');
+    const ticketRows = (within: Page | Locator): Locator => within.locator('[data-slot="record-row"][data-record^="backlog-ticket:"]');
+
+    /** Has For you show every row, and returns how many its header counts. */
+    async function showAllForYou(page: Page): Promise<number> {
+      const count = await numberIn(headerOf(forYouFold(page)));
+      await forYouFold(page).getByRole("button", { name: `Show all ${count}`, exact: true }).tap();
+      await page.waitForFunction((wanted) => document.querySelectorAll('[data-slot="fold"] [data-record^="backlog-ticket:"]').length === wanted, count);
+      return count;
+    }
+
+    /**
+     * Whether each element is whole on the screen. Asked of the screen too,
+     * which knows what the header, a bar at the bottom or the demo's banner
+     * lies over. Handed to `evaluateAll`, so self-contained.
+     */
+    function inSight(elements: Element[]): boolean[] {
+      const top = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
+      return elements.map((element) => {
+        const box = element.getBoundingClientRect();
+        if (box.height === 0 || box.top < top || box.bottom > window.innerHeight) return false;
+        return [box.top + 2, box.top + box.height / 2, box.bottom - 2].every((y) => {
+          const hit = document.elementFromPoint(box.left + Math.min(box.width / 2, 20), y);
+          return hit !== null && element.contains(hit);
+        });
+      });
+    }
+
+    it.each(SCREENS)("keep a long title in For you to two lines, in a row that is one button, at $width px", async (screen) => {
+      await onPhone("/backlog", screen, async (page) => {
+        const count = await showAllForYou(page);
+        const rows = await ticketRows(forYouFold(page)).evaluateAll((all) =>
+          all.map((row) => {
+            const title = row.querySelector(".line-clamp-2")!;
+            title.textContent = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
+            const lines = (element: Element) => Math.round(element.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(element).lineHeight));
+            return { controls: row.querySelectorAll("a, button, [role=button], [role=link]").length, title: lines(title), facts: lines(title.parentElement!.nextElementSibling!) };
+          }),
+        );
+        expect(rows).toEqual(Array.from({ length: count }, () => ({ controls: 0, title: 2, facts: 1 })));
+        await settled(page, screen.width);
         // With titles this long, nothing else in a row may have been pushed out or covered.
         expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
-
-        const title = page.locator("[data-row-title]").first();
-        const cut = () => title.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
-        expect(await cut()).toBe(true);
-        await title.tap();
-        await expect.poll(cut, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
       });
     });
 
@@ -4991,25 +5020,98 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("show 30 characters of a title in By spec beside its chip, and the rest on a tap", async () => {
+      await onPhone("/backlog", SCREENS[0], async (page) => {
+        const LONG = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
+        const seen = await page.evaluate((long) => {
+          const rows = [...document.querySelectorAll("[data-row-title]")].map((title) => {
+            title.textContent = long;
+            const bottom = title.getBoundingClientRect().bottom;
+            const range = document.createRange();
+            let shown = 0;
+            // The clamp hides whole lines, so a character is seen when its line ends inside the box.
+            for (; shown < long.length; shown += 1) {
+              range.setStart(title.firstChild!, shown);
+              range.setEnd(title.firstChild!, shown + 1);
+              if (range.getBoundingClientRect().top >= bottom - 1) break;
+            }
+            return { shown, chip: title.parentElement!.querySelector("a[data-chip]") !== null };
+          });
+          return { fewest: Math.min(...rows.map(({ shown }) => shown)), chips: rows.filter(({ chip }) => chip).length };
+        }, LONG);
+        expect(seen.fewest).toBeGreaterThanOrEqual(30);
+        expect(seen.chips, "rows with a chip").toBeGreaterThan(0);
+        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
+
+        const title = page.locator("[data-row-title]").first();
+        const cut = () => title.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
+        expect(await cut()).toBe(true);
+        await title.tap();
+        await expect.poll(cut, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
+      });
+    });
+
+    /**
+     * Has one of the demo's own answers replaced: the backlog's read by an
+     * unread one, by none at all, or by one with nothing for the operator; or
+     * the refusal of a ticket's repository by a machine that takes it.
+     */
+    async function withFrontier(page: Page, answer: "unread" | "held" | "nothing for you" | "routed"): Promise<void> {
+      await page.addInitScript((how) => {
+        // The demo puts its `fetch` in place before the page's first read, so this waits for that one and wraps it.
+        let current = window.fetch;
+        Object.defineProperty(window, "fetch", {
+          configurable: true,
+          get: () => current,
+          set: (demo: typeof window.fetch) => {
+            current = (async (input: RequestInfo | URL, init?: RequestInit) => {
+              const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.href);
+              const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+              if (how === "routed" && method === "POST" && /^\/api\/.*\brepos$/.test(pathname)) {
+                return Response.json({ dryRun: false, steps: [], notes: [], repos: [] } satisfies ProjectReposResult);
+              }
+              if (how === "routed" || !/^\/api\/.*\bfrontier$/.test(pathname)) return demo(input, init);
+              if (how === "held") return new Promise<Response>(() => {});
+              const read = (await (await demo(input, init)).json()) as FrontierRead;
+              if (how === "nothing for you") {
+                // What only a loop can move on is left: the groups that are ready.
+                return Response.json({ ...read, prs: [], view: { ...read.view!, human: [], stuck: [], stuckReasons: [], blocked: [], inFlight: [], tree: [] } } satisfies FrontierRead);
+              }
+              return Response.json({ ...read, view: null, problem: "gh: the host is away" });
+            }) as typeof window.fetch;
+          },
+        });
+      }, answer);
+    }
+
+    const pageBody = (page: Page): Locator => page.locator("[data-page-body]");
+
+    /** The Backlog on a phone, with one of the demo's answers replaced. */
+    async function onFrontier(answer: Parameters<typeof withFrontier>[1], check: (page: Page) => Promise<void>): Promise<void> {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await withFrontier(page, answer);
+        await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
     describe("the top of the Backlog (#1001)", () => {
       const PROSE = "The frontier as the loops read it";
       /** Every counter of the strip, in its order. */
       const COUNTERS = ["for you", "stuck", "need a migration", "ready", "in flight", "blocked", "occupied"];
-      /** The section each counter leads to, by the end of its id, and whether that section is only in the By state view. */
-      const PLACES: Readonly<Record<string, { id: string; bucket: boolean }>> = {
-        "for you": { id: "for-you", bucket: false },
-        stuck: { id: "other", bucket: false },
-        "need a migration": { id: "migration", bucket: false },
-        ready: { id: "ready", bucket: true },
-        "in flight": { id: "in-flight", bucket: true },
-        blocked: { id: "blocked", bucket: true },
-        occupied: { id: "occupied", bucket: true },
-      };
+      /** The groups of For you that a counter leads to; "for you" itself leads to the fold's header. */
+      const GROUPS: Readonly<Record<string, string>> = { stuck: "stuck", "need a migration": "migration" };
+      /** The section of the By state view each other counter leads to, by the end of its id. */
+      const BUCKETS: Readonly<Record<string, string>> = { ready: "ready", "in flight": "in-flight", blocked: "blocked", occupied: "occupied" };
 
-      const pageBody = (page: Page): Locator => page.locator("[data-page-body]");
       const strip = (page: Page): Locator => page.locator('[data-slot="summary-strip"]');
       const notesLine = (page: Page): Locator => page.locator("[data-notes-line]");
-      const placeOf = (page: Page, label: string): Locator => pageBody(page).locator(`[id$="-${PLACES[label]!.id}"]`);
+      const placeOf = (page: Page, label: string): Locator => (label in BUCKETS ? pageBody(page).locator(`[id$="-${BUCKETS[label]!}"]`) : forYouFold(page));
       const pageFaults = async (page: Page): Promise<string[]> =>
         (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`);
 
@@ -5028,46 +5130,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
       /** Waits until the section `label` leads to is open, with its heading and its first ticket in sight. */
       async function arrived(page: Page, label: string): Promise<void> {
-        const look = () =>
-          placeOf(page, label).evaluateAll(([place]) => {
-            if (place === undefined) return "not drawn";
-            const top = document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
-            // Asked of the screen too, which knows what the header or a bar at the bottom lies over.
-            const inSight = (element: Element | null): boolean => {
-              if (element === null) return false;
-              const box = element.getBoundingClientRect();
-              const hit = document.elementFromPoint(box.left + Math.min(box.width / 2, 20), box.top + box.height / 2);
-              return box.height > 0 && box.top >= top && box.bottom <= window.innerHeight && hit !== null && element.contains(hit);
-            };
-            return {
-              // The two panels of stuck tickets do not fold.
-              open: place.getAttribute("data-state") !== "closed",
-              heading: inSight(place.firstElementChild),
-              ticket: inSight(place.querySelector("[data-row-title]")),
-            };
-          });
+        const place = placeOf(page, label);
+        const group = GROUPS[label] === undefined ? null : `#backlog-for-you-${GROUPS[label]}`;
+        const [heading, ticket] =
+          label in BUCKETS
+            ? [place.locator("> *"), place.locator("[data-row-title]")]
+            : group === null
+              ? [headerOf(place), ticketRows(place)]
+              : [place.locator(group), ticketRows(place.locator(`${group} + ul`))];
+        const look = async () => ({
+          open: await place.evaluateAll(([section]) => section?.getAttribute("data-state") === "open"),
+          heading: (await heading.first().evaluateAll(inSight))[0] ?? false,
+          ticket: (await ticket.first().evaluateAll(inSight))[0] ?? false,
+        });
         await expect.poll(look, { timeout: RENDER_TIMEOUT_MS, message: `after a tap on "${label}"` }).toEqual({ open: true, heading: true, ticket: true });
-      }
-
-      /** Has the demo's own answer to the backlog's read replaced by an unread one, or never given. */
-      async function withFrontier(page: Page, answer: "unread" | "held"): Promise<void> {
-        await page.addInitScript((how) => {
-          // The demo puts its `fetch` in place before the page's first read, so this waits for that one and wraps it.
-          let current = window.fetch;
-          Object.defineProperty(window, "fetch", {
-            configurable: true,
-            get: () => current,
-            set: (demo: typeof window.fetch) => {
-              current = (async (input: RequestInfo | URL, init?: RequestInit) => {
-                const { pathname } = new URL(input instanceof Request ? input.url : input, window.location.href);
-                if (!/^\/api\/.*\bfrontier$/.test(pathname)) return demo(input, init);
-                if (how === "held") return new Promise<Response>(() => {});
-                const read = (await (await demo(input, init)).json()) as FrontierRead;
-                return Response.json({ ...read, view: null, problem: "gh: the host is away" });
-              }) as typeof window.fetch;
-            },
-          });
-        }, answer);
       }
 
       it.each(SCREENS)("says its warnings in one line at $width px, and a tap shows each one whole", async (screen) => {
@@ -5121,7 +5197,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
           const view = (name: string): Locator => pageBody(page).getByRole("button", { name, exact: true });
           for (const label of labels) {
-            if (PLACES[label]!.bucket) {
+            if (label in BUCKETS) {
               // Where the page starts: the section is not drawn until the tap switches the view.
               await view("By spec").tap();
               await placeOf(page, label).waitFor({ state: "detached" });
@@ -5143,7 +5219,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
           // One the operator had shut opens again.
           const forYou = placeOf(page, "for you");
-          await forYou.locator('[data-slot="collapsible-trigger"]').tap();
+          await headerOf(forYou).tap();
           await expect.poll(() => forYou.getAttribute("data-state"), { timeout: RENDER_TIMEOUT_MS }).toBe("closed");
           await tapCounter(page, "for you");
           await arrived(page, "for you");
@@ -5229,6 +5305,185 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             tops.push((await boxOf(body.getByRole("button", { name: new RegExp(`^\\d+ ?${label}$`) }))).y);
           }
           expect(new Set(tops).size).toBe(1);
+        } finally {
+          await context.close();
+        }
+      });
+    });
+
+    describe("the tickets that wait for you (#1002)", () => {
+      const waitingFold = (page: Page): Locator => page.locator('[data-slot="fold"]').filter({ has: page.locator('[data-slot="collapsible-trigger"]', { hasText: /^Waiting, not on you/ }) });
+      const ticketRow = (page: Page, issue: number): Locator => page.locator(`[data-record="backlog-ticket:${issue}"]`);
+      const ticketsIn = (within: Page | Locator): Promise<number[]> =>
+        ticketRows(within).evaluateAll((rows) => rows.map((row) => Number(row.getAttribute("data-record")!.split(":")[1])));
+
+      it("are on the first screen: the header and four of them, and the rest on a tap", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          expect(await scrollOf(page)).toBe(0);
+          expect(await headerOf(forYouFold(page)).evaluateAll(inSight)).toEqual([true]);
+          const seen = await ticketRows(forYouFold(page)).evaluateAll(inSight);
+          expect(seen).toHaveLength(5);
+          expect(seen.filter(Boolean).length).toBeGreaterThanOrEqual(4);
+
+          expect(await showAllForYou(page)).toBe(17);
+          expect(new Set(await ticketsIn(forYouFold(page))).size).toBe(17);
+        });
+      });
+
+      it("are each listed once, with those that wait for somebody else in a closed fold", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const waiting = waitingFold(page);
+          const header = headerOf(waiting);
+          expect(await header.getAttribute("data-state")).toBe("closed");
+          const count = await numberIn(header);
+          expect(await header.innerText()).toMatch(/\n\d+ parked, 1 with the ci-doctor$/);
+          expect(await ticketRows(waiting).count()).toBe(0);
+
+          const yours = await showAllForYou(page);
+          await header.tap();
+          await expect.poll(() => ticketRows(waiting).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(count);
+          const listed = await ticketsIn(page);
+          expect(listed).toHaveLength(yours + count);
+          expect(new Set(listed).size).toBe(listed.length);
+          // Every ticket the showcase has under a block, whoever moves it on.
+          expect(listed).toEqual(expect.arrayContaining([4094, 4095, 4096, 4097, 4130, 4135, 4138, 4152, 4160, 4161, 4166]));
+        });
+      });
+
+      it.each(SCREENS)("open from anywhere on their row, with all there is to know of one, at $width px", async (screen) => {
+        await onPhone("/backlog", screen, async (page) => {
+          const row = ticketRow(page, 4160);
+          await row.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
+          const box = await boxOf(row);
+          for (const x of [4, screen.width / 2, screen.width - 4]) {
+            await page.touchscreen.tap(x, box.y + box.height / 2);
+            await sheetOpen(page, "Store the streaming region per member");
+            const fields = await fieldsOf(page);
+            expect(Object.values(fields).join("\n")).toContain("needs-migration: draft PR #7160 ready; apply migrations/0043_streaming_region.sql (additive column) before merging");
+            expect(fields).toMatchObject({
+              "Migration to apply": "migrations/0043_streaming_region.sql",
+              "Pull request": "PR #7160, draft: failing, a check failed",
+              "Stuck for": expect.stringMatching(/^1\dh( \d+m)?$/),
+            });
+            // The text is in the document even where a line is cut, as a row's is: here nothing may be.
+            const cut = await alertSheet(page).locator("dd, dd *").evaluateAll((all) => all.filter((element) => element.clientWidth > 0 && element.scrollWidth > element.clientWidth).map((element) => element.textContent));
+            expect(cut).toEqual([]);
+            await page.goBack();
+            await alertSheet(page).waitFor({ state: "detached" });
+          }
+        });
+      });
+
+      it("return to the list as it was from a ticket or a pull request opened in the sheet, by Close and by Back", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await showAllForYou(page);
+          const panel = page.locator("[data-panel-sheet]");
+          for (const [name, query] of [["Open ticket", "?ticket=4162"], ["Open PR #7162", "?pull=7162"]] as const) {
+            for (const way of ["Close", "Back"] as const) {
+              const { at } = await openAlert(page, ticketRow(page, 4162));
+              expect(at).toBeGreaterThan(0);
+              await alertSheet(page).getByRole("link", { name, exact: true }).tap();
+              await panel.waitFor();
+              expect(new URL(page.url()).search).toBe(query);
+              if (way === "Close") await panel.getByRole("button", { name: "Close" }).tap();
+              else await page.goBack();
+              await panel.waitFor({ state: "detached" });
+              await alertSheet(page).waitFor({ state: "detached" });
+              await expect.poll(() => scrollOf(page), { timeout: RENDER_TIMEOUT_MS, message: `${name}, then ${way}` }).toBe(at);
+              const { pathname, search } = new URL(page.url());
+              expect(pathname + search).toBe(ofProject("/backlog"));
+              expect(await ticketRows(forYouFold(page)).count()).toBe(17);
+            }
+          }
+        });
+      });
+
+      it("ask the loop that gave up, in its chat", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await openAlert(page, ticketRow(page, 4094));
+          expect(await alertSheet(page).locator("[data-sheet-foot] :is(a, button)").allInnerTexts()).toEqual(["Open ticket", "Open PR #7094", "Ask hal"]);
+          await alertSheet(page).getByRole("button", { name: "Ask hal", exact: true }).tap();
+          const chat = page.locator("[data-chat-panel]");
+          await chat.waitFor();
+          const talk = alertSheet(page).locator("[data-talk]");
+          const started = () => talk.evaluateAll((all) => all.map((button) => button.getAttribute("data-talk-state") !== "none"));
+          await page.keyboard.press("Escape");
+          await chat.waitFor({ state: "detached" });
+          await expect.poll(started, { timeout: RENDER_TIMEOUT_MS }).toEqual([true]);
+
+          // It goes on without the ticket's sheet: the button still knows of it when the sheet is back.
+          await page.goBack();
+          await alertSheet(page).waitFor({ state: "detached" });
+          await openAlert(page, ticketRow(page, 4094));
+          expect(await started()).toEqual([true]);
+        });
+      });
+
+      /** Sends 4153 to the repository `api` from its sheet, and gives the sheet's status line. */
+      async function sendToApi(page: Page): Promise<Locator> {
+        await showAllForYou(page);
+        await openAlert(page, ticketRow(page, 4153));
+        const foot = alertSheet(page).locator("[data-sheet-foot]");
+        expect(await foot.locator(":is(a, button)").allInnerTexts()).toEqual(["Send to api", "Send to web", "Send to docs", "Open ticket"]);
+        await foot.getByRole("button", { name: "Send to api", exact: true }).tap();
+        return foot.getByRole("status");
+      }
+
+      it("say in the sheet why a ticket could not be sent to a repository", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          const status = await sendToApi(page);
+          await status.getByText("the demo has neither").waitFor();
+          expect(await alertSheet(page).count()).toBe(1);
+          // It can be tried again.
+          expect(await alertSheet(page).getByRole("button", { name: "Send to api", exact: true }).isEnabled()).toBe(true);
+        });
+      });
+
+      it("say in the sheet that a ticket was sent to a repository, and offer it no other", async () => {
+        await onFrontier("routed", async (page) => {
+          const status = await sendToApi(page);
+          await status.getByText("Sent to api", { exact: true }).waitFor();
+          expect(await alertSheet(page).getByRole("button", { name: /^Send to / }).count()).toBe(0);
+        });
+      });
+
+      it("offer no repository to send a ticket to where the page cannot send it, as on the remote page", async () => {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.route(`**${ofProject("/backlog")}`, async (route) => {
+            const answer = await route.fetch();
+            await route.fulfill({ response: answer, body: (await answer.text()).replace("<head>", '<head><meta name="ralph-remote" content="1">') });
+          });
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          await showAllForYou(page);
+          await openAlert(page, ticketRow(page, 4153));
+          expect(await alertSheet(page).locator("[data-sheet-foot] :is(a, button)").allInnerTexts()).toEqual(["Open ticket"]);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("say so when there are none", async () => {
+        await onFrontier("nothing for you", async (page) => {
+          await pageBody(page).getByText("Nothing waits for you.", { exact: true }).waitFor();
+          expect(await forYouFold(page).count()).toBe(0);
+          expect(await ticketRows(page).count()).toBe(0);
+        });
+      });
+
+      it("stay in their panels on a desktop", async () => {
+        const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          expect(await rendered(page)).toBe(true);
+          const body = pageBody(page);
+          for (const panel of ["Needs a migration", "Stuck for another reason"]) expect(await body.getByText(panel, { exact: true }).isVisible(), panel).toBe(true);
+          expect(await body.locator('[id$="-for-you"]').getByText("no loop will start or finish these; they wait on you").isVisible()).toBe(true);
+          expect(await page.locator('[data-record^="backlog-ticket"]').count()).toBe(0);
         } finally {
           await context.close();
         }
@@ -6869,6 +7124,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "pull request, Timeline", path: ofProject("/backlog?pull=7102"), open: [tab(/^Timeline/), full('[role="tabpanel"] > ol > li', 10, /has this pull request now/)], save: null },
       // The threads in the patch come with the other read, so they are waited for too.
       { sheet: "pull request, Code", path: ofProject("/backlog?pull=7102"), open: [tab(/^Code/), full("section", 4, "Reset column widths"), full("article", 9, /^The print page used/)], save: null },
+      // A ticket with a reason, a migration and a pull request, and one that no loop takes until it is sent somewhere (#1002).
+      { sheet: "waiting ticket", path: ofProject("/backlog"), open: [(page) => page.locator('[data-record="backlog-ticket:4160"]').click()], save: null },
+      { sheet: "ticket without a repository", path: ofProject("/backlog"), open: [press(/^Show all \d+$/), (page) => page.locator('[data-record="backlog-ticket:4153"]').click()], save: /^Send to web$/, asksNothing: true },
       // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "intake ticket", path: INTAKE, open: [(page) => page.locator('[data-slot="record-row"]').first().click()], save: null },
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },

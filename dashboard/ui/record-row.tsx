@@ -227,11 +227,11 @@ export function RecordList<T>({ groups, render, itemKey, first, texts, all: give
   return (
     <div data-slot="record-list" className="min-w-0">
       {shown.groups.map((group, index) => {
-        const headingId = group.heading ? `${id}-${index}` : undefined;
+        const headingId = group.heading ? (group.id ?? `${id}-${index}`) : undefined;
         return (
           <Fragment key={index}>
             {group.heading && (
-              <p id={headingId} className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+              <p id={headingId} className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground outline-none">
                 {group.heading}
               </p>
             )}
