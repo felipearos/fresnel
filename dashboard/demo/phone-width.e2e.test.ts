@@ -170,7 +170,7 @@ const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline
  */
 const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/": 2.5,
-  "/loops/ada": 1.5,
+  "/loops/ada": 1.4,
   "/notifications": 1.3,
   "/backlog": 1.6,
   "/ci": 2.5,
@@ -2223,7 +2223,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(rows.map(({ title }) => title)).toEqual(LOOP_ROWS);
         expect(rows.filter(({ open }) => open)).toEqual([]);
 
-        const now = await boxOf(page.locator('[data-slot="card"]').filter({ hasText: "Phase 2/5" }));
+        const now = await boxOf(page.locator("[data-loop-now]").filter({ hasText: "Implement, phase 2 of 5" }));
         const counters = await boxOf(strip(page));
         const first = await boxOf(rowHead(page, LOOP_ROWS[0]));
         expect(now.y + now.height, `now over the strip at ${width}px`).toBeLessThanOrEqual(counters.y);
@@ -2357,7 +2357,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await afresh(ofProject(`/loops/${loop}`), async (page, width) => {
         expect((await loopRows(page)).map(({ title }) => title)).toEqual(rows);
         expect((await loopRows(page)).filter(({ summary }) => summary === "")).toEqual([]);
-        expect(await page.getByText(/^Phase \d/).count()).toBe(0);
+        expect(await page.locator("[data-loop-phases]").count()).toBe(0);
         for (const name of rows) await openRow(page, name);
         expect(await rendered(page)).toBe(true);
         const bodies = await page.locator('[data-slot="fold"] > [data-slot="collapsible-content"]').evaluateAll((all) => all.map((body) => (body as HTMLElement).innerText.trim()));
@@ -2384,6 +2384,116 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       } finally {
         await context.close();
       }
+    });
+  });
+
+  describe("the first screen of a loop's page (#1009)", () => {
+    const SCREEN = SCREENS[0].height;
+    const noticeOf = (page: Page): Locator => page.locator("[data-loop-notice]");
+    const linesOf = (page: Page): Locator => page.locator("[data-loop-notices] [data-record]");
+    const nowOf = (page: Page): Locator => page.locator("[data-loop-now]");
+    const sheetOn = (page: Page): Locator => page.locator("[data-detail-sheet]");
+
+    it.each([
+      { loop: "ada", status: "running", reason: null, now: "Implement, phase 2 of 5" },
+      { loop: "gus", status: "blocked", reason: "this removes a public endpoint two partners still call", now: "Finish, phase 5 of 5" },
+      { loop: "fay", status: "blocked", reason: "hold until the design review on Thursday", now: "Review, phase" },
+      { loop: "ivy", status: "failed", reason: "the executor exited 1 three times running", now: "Implement, phase 2 of 5" },
+      { loop: "lux", status: "interrupted", reason: "Stop now from the dashboard", now: "Implement, phase 2 of 5" },
+      { loop: "hal", status: "blocked", reason: "every ready ticket is blocked", now: "Waiting" },
+    ])("has the state, the reason and what it does of $loop", async ({ loop, status, reason, now }) => {
+      await onEachScreen(ofProject(`/loops/${loop}`), async (page, width) => {
+        const head = page.locator("[data-loop-head]");
+        await head.getByText(status, { exact: true }).waitFor();
+        const shown = [head, nowOf(page).getByText(now).first()];
+        if (reason === null) expect(await noticeOf(page).count()).toBe(0);
+        else {
+          await noticeOf(page).waitFor();
+          shown.push(noticeOf(page).getByText(reason));
+        }
+        for (const part of shown) {
+          const { y, height } = await boxOf(part);
+          expect(y + height, `${loop} at ${width}px`).toBeLessThanOrEqual(SCREEN);
+        }
+        expect(await nowOf(page).locator("h2").textContent()).toBe(loop === "ada" ? "Now" : "Last seen");
+        const findings = await page.evaluate(auditPage);
+        expect(findings.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+      });
+    });
+
+    /** Leaves no sheet behind: the history keeps an open one, and the next screen loads the page with it. */
+    const closeSheet = async (page: Page): Promise<void> => {
+      await sheetOn(page).getByRole("button", { name: "Close", exact: true }).tap();
+      await sheetOn(page).waitFor({ state: "detached" });
+    };
+
+    it("tells a failure once, with the runner's own words behind a tap", async () => {
+      await onEachScreen(ofProject("/loops/ivy"), async (page) => {
+        await noticeOf(page).waitFor();
+        const said = await page.locator("[data-page-body]").innerText();
+        expect(said.match(/529/g)).toHaveLength(1);
+        expect(said).toMatch(/Retrying, attempt 2 of 5, next at \S+/);
+        await noticeOf(page).getByRole("button", { name: "What the runner said" }).tap();
+        await sheetOn(page).getByText("retry 3 of 3 in 40s").waitFor();
+        await sheetOn(page).getByRole("button", { name: "Retry & start", exact: true }).waitFor();
+        await closeSheet(page);
+      });
+    });
+
+    it("counts what an interrupted loop left, and lists it in the sheet", async () => {
+      await onEachScreen(ofProject("/loops/lux"), async (page) => {
+        await noticeOf(page).getByRole("button", { name: /^\d+ uncommitted changes?/ }).tap();
+        await sheetOn(page).getByText(/^Branch/).waitFor();
+        await sheetOn(page).getByText(/^\d+ uncommitted changes?$/).waitFor();
+        // A button that asks first closes the sheet, so nothing lies between the question and the page.
+        await sheetOn(page).getByRole("button", { name: /^Give #4109 back/ }).tap();
+        await sheetOn(page).waitFor({ state: "detached" });
+        await page.locator('[data-slot="dialog-content"]').waitFor();
+      });
+    });
+
+    it("shows the first of several notices in full and a line for each other, which opens its text and buttons", async () => {
+      await onEachScreen(ofProject("/loops/senti"), async (page, width) => {
+        await noticeOf(page).waitFor();
+        expect(await noticeOf(page).locator("h2").textContent()).toBe("Control channel degraded");
+        expect(await linesOf(page).count()).toBe(1);
+        expect((await boxOf(linesOf(page).first())).height, `one line at ${width}px`).toBeLessThanOrEqual(48);
+        await linesOf(page).first().tap();
+        await sheetOn(page).getByText("fix the inbox's permissions and send it again").waitFor();
+        await closeSheet(page);
+      });
+    });
+
+    it("opens a line's buttons, and keeps a question through a turn of the phone", async () => {
+      await onEachScreen(ofProject("/loops/ivy"), async (page, width) => {
+        await linesOf(page).filter({ hasText: "Tickets stuck on this loop" }).tap();
+        await sheetOn(page).getByRole("button", { name: "Give back…" }).first().tap();
+        await sheetOn(page).waitFor({ state: "detached" });
+        const dialog = page.locator('[data-slot="dialog-content"]');
+        await dialog.getByRole("textbox").fill("not this one");
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.locator("[data-loop-head]").waitFor({ state: "detached" });
+        expect(await dialog.getByRole("textbox").inputValue()).toBe("not this one");
+        await page.setViewportSize({ width, height: SCREEN });
+        await page.locator("[data-loop-head]").waitFor({ state: "attached" });
+        expect(await dialog.getByRole("textbox").inputValue()).toBe("not this one");
+      });
+    });
+
+    it("says its own words for a loop with no phases, with no reading, and that does not exist", async () => {
+      await onEachScreen(ofProject("/loops/clara"), async (page) => {
+        expect(await nowOf(page).innerText()).not.toMatch(/phase/i);
+        expect((await nowOf(page).locator("p").allInnerTexts()).filter((text) => text.trim() === "")).toEqual([]);
+        await page.locator("[data-loop-head]").getByText("No ticket right now").waitFor();
+      });
+      await onEachScreen(ofProject("/loops/pia"), async (page) => {
+        expect((await nowOf(page).innerText()).trim()).toBe("The observer could not read this loop");
+      });
+      await onEachScreen(ofProject("/loops/nobody"), async (page) => {
+        await page.getByText("No loop named “nobody”").waitFor();
+        expect(await nowOf(page).count()).toBe(0);
+        expect((await boxOf(page.getByRole("link", { name: "All loops" }))).height).toBeGreaterThanOrEqual(44);
+      });
     });
   });
 

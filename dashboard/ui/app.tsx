@@ -100,7 +100,7 @@ import { ConfigOffNote } from "./agent-switch";
 import { AgentsMenu } from "./agents-menu";
 import { capHeld, capParts } from "./cap-model";
 import { missingCheckouts, supervisorLines } from "./crew-model";
-import { IssueLink, LabelText, RepoChip } from "./label";
+import { CutText, IssueLink, LabelText, RepoChip } from "./label";
 import { PluginDoctor, type PluginDoctorState, usePluginDoctor } from "./doctor";
 import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE } from "./loop-folds";
 import { activitySummary, CONTROL_LINE, controlSummary, costSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
@@ -119,6 +119,7 @@ import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
+import { LoopHead, LoopNow } from "./loop-phone";
 import { CardStopReason, Fact, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
 import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
@@ -194,7 +195,7 @@ import {
   Reading,
   ageOf,
 } from "./shell-parts";
-import { Controls, LoopHeader, OUTCOME_TONE } from "./controls";
+import { Controls, LoopHeader, OUTCOME_TONE, useControlsMemories } from "./controls";
 import { Tip } from "./tip";
 
 // The heavier screens load on demand, each its own chunk, so the first load
@@ -1357,8 +1358,8 @@ const LOOP_BODIES_LOADING: Record<LoopFoldId, React.ReactNode> = {
 function LoopDetailLoading({ project, name, phone }: { project: string; name: string; phone: boolean }) {
   return (
     <>
-      <header className="flex min-w-0 max-w-full items-center gap-4">
-        <Blobatar name={name} className="size-20" />
+      <header className="flex min-w-0 max-w-full items-center gap-4 max-md:gap-3">
+        <Blobatar name={name} className="size-20 max-md:size-10" />
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight max-md:sr-only">{name}</h1>
@@ -1373,11 +1374,7 @@ function LoopDetailLoading({ project, name, phone }: { project: string; name: st
 
       {phone ? (
         <>
-          <Card className="gap-4 py-5">
-            <CardContent className="px-5">
-              <SkeletonLines count={3} />
-            </CardContent>
-          </Card>
+          <SkeletonLines count={3} />
           <LoopFoldsLoading project={project} loop={name} bodies={LOOP_BODIES_LOADING} />
         </>
       ) : (
@@ -1701,8 +1698,9 @@ function LoopRun({ entry, nowMs, onDone }: { entry: OverviewLoop; nowMs: number;
 /**
  * The page of a present loop from its plugins down. Each section's body is
  * made once and drawn in one of two forms: cards and Details rows, or on a
- * phone (#1008) what it is doing now, a strip of counters and closed rows. An
- * element that is not placed mounts nothing, so making them all costs nothing.
+ * phone (#1008) a strip of counters and closed rows, under the first screen
+ * that `loop-phone.tsx` draws (#1009). An element that is not placed mounts
+ * nothing, so making them all costs nothing.
  */
 function LoopSections({
   project,
@@ -1788,7 +1786,6 @@ function LoopSections({
     const pluginsRow = pluginsSummary(doctor.read);
     return (
       <>
-        {now}
         <LoopFolds
           project={project}
           loop={entry.loop}
@@ -1931,21 +1928,28 @@ function LoopDetail({
   const nowMs = feed.state === "ready" ? feed.at.getTime() : Date.now();
   const usage = useUsage().read;
   const phone = useIsMobile();
+  // Above both forms of the page: a phone on its side is as wide as a desktop, and turning it must not lose a command that is out.
+  const controlsMemory = useControlsMemories()(name);
   // Held here, above both forms of the page, so a visit asks the doctor once.
   const doctor = usePluginDoctor({
     loop: name,
     plugins: dashboard.state === "loading" ? null : (dashboard.data?.plugins ?? null),
     wanted: entry?.present === true,
   });
-  useOldData(oldest([oldDataOf(feed), oldDataOf(panel)]));
+  // On a phone the frame's line is the only word of it, the controls' read included.
+  useOldData(oldest([oldDataOf(feed), oldDataOf(panel), phone ? oldDataOf(control) : null]));
 
   const back = (
-    <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" asChild>
+    <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground max-md:h-11" asChild>
       <Link to="/" navigate={navigate}>
         <ArrowLeft />
         All loops
       </Link>
     </Button>
+  );
+
+  const createCheckout = entry && (
+    <CreateAgentCheckout loop={entry.loop} missing={entry.supervisors === undefined ? null : missingCheckouts(entry)} onCreated={refresh} />
   );
 
   if (view.kind === "missing") {
@@ -1976,53 +1980,74 @@ function LoopDetail({
         <LoopDetailLoading project={project} name={name} phone={phone} />
       ) : (
         <>
-          {/* The page below still draws the overview's capped rows (#67). */}
-          {view.kind === "data" && view.problem !== null && (
-            <>
-              {back}
-              <FullListError title="The loop's full activity could not be read" message={view.problem} />
-            </>
-          )}
-          <header>
-            <LoopHeader entry={entry} status={controlStatus} onSent={refresh} />
-          </header>
-          {/* The header's buttons and the control record still draw the last control read. */}
-          <ReadNote read={control} />
-
-          {/* Create checkout lives in this alert, not in the Worktree section
-              below, because every section under it is gated on `present`. */}
-          {!entry.present && (
-            <Alert className="bg-transparent">
-              <CircleSlash className={TONE_TEXT.neutral} />
-              <AlertTitle>No checkout is attributed to this loop</AlertTitle>
-              <AlertDescription className="space-y-3">
-                <p>
-                  It is on the roster, but no registered worktree carries its record or name. Nothing about it is
-                  known.
+          {phone ? (
+            <Controls
+              entry={entry}
+              status={controlStatus}
+              onSent={refresh}
+              part="page"
+              memory={controlsMemory}
+              now={entry.present && <LoopNow entry={entry} nowMs={nowMs} />}
+              create={createCheckout}
+            >
+              <LoopHead entry={entry} status={controlStatus} />
+              {/* The page below still draws the overview's capped rows (#67). */}
+              {view.kind === "data" && view.problem !== null && (
+                <p className="text-xs text-status-warn">
+                  <CutText cut="max-md:line-clamp-1">The loop's full activity could not be read: {view.problem}</CutText>
                 </p>
-                <CreateAgentCheckout loop={entry.loop} missing={entry.supervisors === undefined ? null : missingCheckouts(entry)} onCreated={refresh} />
-              </AlertDescription>
-            </Alert>
-          )}
-          {/* On a phone it is one of the rows below. */}
-          {!phone && entry.present && entry.supervisors !== undefined && <LoopRepositories entry={entry} onChanged={refresh} />}
-          {entry.stateProblem && <StateProblem problem={entry.stateProblem} />}
-          {entry.stopReason && <StopReason reason={entry.stopReason} />}
-          {entry.retry && <RetryState retry={entry.retry} />}
-          {entry.runnerFailure.state === "failed" && (
-            <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} />
-          )}
+              )}
+            </Controls>
+          ) : (
+            <>
+              {/* The page below still draws the overview's capped rows (#67). */}
+              {view.kind === "data" && view.problem !== null && (
+                <>
+                  {back}
+                  <FullListError title="The loop's full activity could not be read" message={view.problem} />
+                </>
+              )}
+              <header>
+                <LoopHeader entry={entry} status={controlStatus} onSent={refresh} memory={controlsMemory} />
+              </header>
+              {/* The header's buttons and the control record still draw the last control read. */}
+              <ReadNote read={control} />
 
-          {entry.present && !entry.presence && (
-            <Alert className="bg-transparent">
-              <CircleSlash className={TONE_TEXT.warn} />
-              <AlertTitle>Agents unknown</AlertTitle>
-              <AlertDescription>
-                {entry.presenceProblem === "unattributed"
-                  ? "The observer read this worktree but did not attribute it to this loop, so its agents are not shown."
-                  : "The observer could not read this worktree, so only the durable record is shown."}
-              </AlertDescription>
-            </Alert>
+              {/* Create checkout lives in this alert, not in the Worktree section
+                  below, because every section under it is gated on `present`. */}
+              {!entry.present && (
+                <Alert className="bg-transparent">
+                  <CircleSlash className={TONE_TEXT.neutral} />
+                  <AlertTitle>No checkout is attributed to this loop</AlertTitle>
+                  <AlertDescription className="space-y-3">
+                    <p>
+                      It is on the roster, but no registered worktree carries its record or name. Nothing about it is
+                      known.
+                    </p>
+                    {createCheckout}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {entry.present && entry.supervisors !== undefined && <LoopRepositories entry={entry} onChanged={refresh} />}
+              {entry.stateProblem && <StateProblem problem={entry.stateProblem} />}
+              {entry.stopReason && <StopReason reason={entry.stopReason} />}
+              {entry.retry && <RetryState retry={entry.retry} />}
+              {entry.runnerFailure.state === "failed" && (
+                <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} />
+              )}
+
+              {entry.present && !entry.presence && (
+                <Alert className="bg-transparent">
+                  <CircleSlash className={TONE_TEXT.warn} />
+                  <AlertTitle>Agents unknown</AlertTitle>
+                  <AlertDescription>
+                    {entry.presenceProblem === "unattributed"
+                      ? "The observer read this worktree but did not attribute it to this loop, so its agents are not shown."
+                      : "The observer could not read this worktree, so only the durable record is shown."}
+                  </AlertDescription>
+                </Alert>
+              )}
+            </>
           )}
 
           {entry.present && (
