@@ -708,11 +708,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     }
   }
 
-  /** The element's box; a control that is not drawn fails here, by name. */
+  /**
+   * The element's box; a control that is not drawn fails here, by name. It asks
+   * again first: a loading shape can give way to the real control between
+   * finding it and measuring it, and it then has no box (Add agent, #1067).
+   */
   async function boxOf(control: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
-    const box = await control.boundingBox();
-    if (box === null) throw new Error(`${control} is not drawn`);
-    return box;
+    let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
+    await expect.poll(async () => (box = await control.boundingBox()), { timeout: RENDER_TIMEOUT_MS, message: `${control} is not drawn` }).not.toBeNull();
+    return box!;
   }
 
   it("has no fault in any view of All projects, each opened by a tap on its tab", async () => {
@@ -1505,6 +1509,18 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   const SIDEWAYS: Insets = { top: 0, right: 47, bottom: 21, left: 47 };
   const NONE: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
+  /** Waits until an open dialog or sheet stands still: it takes 100 ms to reach the size a new screen or inset gives it. */
+  async function panelsStill(page: Page): Promise<void> {
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[data-slot="dialog-content"], [data-slot="sheet-content"]')].every((panel) =>
+          panel.getAnimations().every(({ playState }) => playState === "finished"),
+        ),
+      undefined,
+      { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+    );
+  }
+
   /** Has the browser report `insets` as `env(safe-area-inset-*)`, and waits until the header has made room for them. */
   async function withInsets(page: Page, insets: Insets): Promise<void> {
     const devtools = await page.context().newCDPSession(page);
@@ -1520,6 +1536,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       insets,
       { timeout: RENDER_TIMEOUT_MS },
     );
+    await panelsStill(page);
   }
 
   async function open(page: Page, path: string): Promise<void> {
@@ -1534,6 +1551,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   describe("the frame", () => {
     /** What is wrong with the frame as it stands: the seven rules, then its controls under a notch. */
     async function frameProblems(page: Page, what: string, width: number): Promise<string[]> {
+      await panelsStill(page);
       const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "frame");
       const problems = faults.map(({ rule, element, detail }) => `${what} at ${width}px: ${rule}: ${element} (${detail})`);
       await withInsets(page, UPRIGHT);
