@@ -21,7 +21,6 @@ import type {
   FrontierForeignBlocker,
   FrontierView,
   HumanReason,
-  PullState,
   PullStatusView,
   StuckReason,
   TreeState,
@@ -71,8 +70,11 @@ import {
   type BacklogNote,
   backlogNotes,
   EVERY_REPO,
+  HUMAN_TITLE,
+  HUMAN_WORD,
   inRepository,
   NO_REPO,
+  PULL_LOOK,
   repoChoices,
   repositoryNotes,
   droppedByNumber,
@@ -85,6 +87,7 @@ import {
   matchCount,
   rootIndexOf,
   STANDALONE_PER_PAGE,
+  STATE_WORD,
   standaloneRoots,
   forYouRows,
   inFlightTip,
@@ -218,28 +221,6 @@ function RowActor({ issue, named, className }: { issue: number; named?: readonly
   );
 }
 
-/**
- * A PR's standing in the colours a reader already knows from GitHub and CI:
- * purple merged, green ready (or merging), yellow still being tested, red
- * failing. The word says it too, so the colour is never the only signal.
- */
-const PULL_LOOK: Record<PullState, { word: string; why: string; tone: string }> = {
-  merged: { word: "merged", why: "merged", tone: "border-status-done/40 bg-status-done/10 text-status-done" },
-  queued: {
-    word: "merging",
-    why: "green and in the merge queue",
-    tone: "border-status-good/40 bg-status-good/10 text-status-good",
-  },
-  green: {
-    word: "ready to merge",
-    why: "every check passed",
-    tone: "border-status-good/40 bg-status-good/10 text-status-good",
-  },
-  testing: { word: "testing", why: "checks are still running", tone: "border-status-warn/40 bg-status-warn/10 text-status-warn" },
-  failing: { word: "failing", why: "a check failed", tone: "border-status-bad/40 bg-status-bad/10 text-status-bad" },
-  open: { word: "no checks", why: "no check has reported yet", tone: "border-border text-muted-foreground" },
-};
-
 function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | null }) {
   const look = PULL_LOOK[pull.state];
   const Icon = pull.state === "merged" ? GitMerge : pull.draft ? GitPullRequestDraft : GitPullRequest;
@@ -283,27 +264,6 @@ function TicketPull({ ticket, repoUrl }: { ticket: number; repoUrl: string | nul
   const pull = useContext(Clock).prs?.get(ticket);
   return pull === undefined ? null : <PullChip pull={pull} repoUrl={repoUrl} />;
 }
-
-/**
- * A ticket that waits on the operator rather than a loop. One neutral, strong
- * chip for every reason — the point is to separate "mine" from "theirs" at a
- * glance — with the reason in the word and the longer why on hover.
- */
-const HUMAN_WORD: Record<HumanReason, string> = {
-  "ready-for-human": "for you",
-  "needs-info": "needs info",
-  held: "held by plan",
-  untriaged: "to triage",
-  "no-repository": "no repository",
-};
-
-const HUMAN_TITLE: Record<HumanReason, string> = {
-  "ready-for-human": "Labelled ready-for-human: a person's job, not a loop's.",
-  "needs-info": "Labelled needs-info: waiting on an answer before anyone can start.",
-  held: "Listed under Out of scope in plan.md: every loop skips it until the hold is lifted.",
-  untriaged: "No triage label yet, and no triager runs: label it ready-for-agent or ready-for-human.",
-  "no-repository": "No loop takes this until exactly one repository label says where it is built.",
-};
 
 function HumanChip({ reason, detail }: { reason: HumanReason; detail?: string | null }) {
   return (
@@ -977,15 +937,6 @@ const STATE_TEXT: Record<TreeState, string> = {
   occupied: "text-muted-foreground",
   blocked: "text-status-bad font-bold",
   open: "text-muted-foreground",
-};
-
-const STATE_WORD: Record<TreeState, string> = {
-  done: "done",
-  ready: "ready",
-  "in-flight": "in flight",
-  occupied: "occupied",
-  blocked: "blocked",
-  open: "open",
 };
 
 /** The key to the tree's marks: a line above the tree, and on a phone part of the page's help. */
