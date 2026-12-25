@@ -212,7 +212,8 @@ export function AutomationsOnPhone({
                 chosen={chosen.runs}
                 onChoose={(id) => onShow({ chosen: { ...chosen, runs: id as RunCounterId | null } })}
               />
-              {count === 0 ? <NothingMatches onClear={clear} /> : <RunRows runs={keptRuns} sheet={sheets.run} />}
+              {/* By counter: a list opened to its end under one starts cut again under the next. */}
+              {count === 0 ? <NothingMatches onClear={clear} /> : <RunRows key={chosen.runs} runs={keptRuns} sheet={sheets.run} />}
             </>
           )}
         </TabsContent>
