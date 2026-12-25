@@ -374,6 +374,56 @@ export function attentionCount(accounts: readonly ClaudeAccountView[], now: numb
   return accounts.filter((account) => !account.loggedIn || isLimited(account, now)).length;
 }
 
+/** What the phone's list says about an account at a glance. */
+export type AccountState = "limited" | "logged-out" | "available";
+
+/**
+ * An account's one state. Logged out wins over a limit mark still in force,
+ * as on the wide page: the reset alone would not make it usable.
+ */
+export function accountState(account: ClaudeAccountView, now: number): AccountState {
+  if (!account.loggedIn) return "logged-out";
+  return isLimited(account, now) ? "limited" : "available";
+}
+
+/** The accounts with the ones that need the operator first, since a phone shows only the top of the list; the order given inside each state. */
+export function accountsByNeed(accounts: readonly ClaudeAccountView[], now: number): ClaudeAccountView[] {
+  const order: AccountState[] = ["limited", "logged-out", "available"];
+  return order.flatMap((state) => accounts.filter((account) => accountState(account, now) === state));
+}
+
+/** An account's state as a short mark. Minutes read "min" here: with no words around it, a bare "m" could be months or metres. */
+export function accountMark(account: ClaudeAccountView, now: number): { tone: "good" | "warn"; label: string } {
+  switch (accountState(account, now)) {
+    case "limited":
+      return { tone: "warn", label: `Resets in ${timeLeft(account.limitedUntil!, now).replace(/ m$/, " min")}` };
+    case "logged-out":
+      return { tone: "warn", label: "Not logged in" };
+    case "available":
+      return { tone: "good", label: "Available" };
+  }
+}
+
+/** Who an account is; a login whose profile names nobody is still a login, so it never reads as logged out. */
+export function accountWho(account: Pick<ClaudeAccountView, "email" | "loggedIn">): string {
+  if (account.email !== null) return account.email;
+  return account.loggedIn ? "Logged in, address unknown" : "No login yet";
+}
+
+export interface AccountCounts {
+  /** The names out of usage, and the names not logged in: together, the accounts `attentionCount` counts. */
+  limited: string[];
+  loggedOut: string[];
+  /** How many directories found on the host are not registered yet. */
+  found: number;
+}
+
+/** What the phone's summary counts, with the names, so a count of one can say which. */
+export function accountCounts(view: Pick<ClaudeAccountsView, "accounts" | "detected">, now: number): AccountCounts {
+  const named = (state: AccountState): string[] => view.accounts.filter((account) => accountState(account, now) === state).map((account) => account.name);
+  return { limited: named("limited"), loggedOut: named("logged-out"), found: unregistered(view.detected).length };
+}
+
 /** The loops waiting on (or stopped by) `name` right now. */
 export function waitingOn(view: Pick<ClaudeAccountsView, "loops">, name: string): string[] {
   return view.loops.filter((loop) => heldBy(loop.choice, name)).map((loop) => loop.loop);
@@ -430,15 +480,32 @@ export function spentAlerts(view: ClaudeAccountsView, now: number): SpentAlert[]
 export const switchedLine = ({ loops, switchTo }: Pick<SpentAlert, "loops" | "switchTo">): string =>
   loops.length === 1 ? `Saved · ${loops[0]} moves to ${switchTo} from its next iteration` : `Saved · ${loops.length} agents move to ${switchTo} from their next iteration`;
 
-export interface RemovalImpact {
-  /** "All agents" (with the loops that follow it) or a loop's name. */
-  who: string;
+/** Where an agent lands when an account in its rule is removed. */
+interface RemovalOutcome {
   /** What it runs on once the account is gone: another account in its rule, or the machine login. */
   fallsTo: string;
   /** True when nothing in its rule is left and it lands on the machine login. */
   toMachine: boolean;
   /** True when the account was only a fallback: the agent keeps running on `fallsTo`, its first account. */
   keeps: boolean;
+}
+
+export interface RemovalImpact extends RemovalOutcome {
+  /** "All agents" (with the loops that follow it) or a loop's name. */
+  who: string;
+}
+
+/** Whether a loop takes the project's rule: it has none of its own, here or in the committed config. */
+const isFollower = (loop: ClaudeAccountsLoopView): boolean => !loop.own && loop.source !== "config-loop";
+
+/** What removing `name` does to a target, or null when its rule does not name it. */
+function removalOutcome(accounts: readonly ClaudeAccountView[], target: ClaudeAccountsTargetView | null, name: string): RemovalOutcome | null {
+  const rule = target?.rule ?? null;
+  if (target === null || rule === null || !rule.use.includes(name)) return null;
+  const next = rule.use.find((use) => use !== name && accounts.some((account) => account.name === use));
+  if (next === undefined) return { fallsTo: MACHINE_LOGIN.toLowerCase(), toMachine: true, keeps: false };
+  // Only a fallback it is not running on right now: an agent switched onto it (its first account spent) moves.
+  return { fallsTo: next, toMachine: false, keeps: rule.use[0] !== name && target.choice.account !== name };
 }
 
 /**
@@ -448,20 +515,53 @@ export interface RemovalImpact {
  * the project are covered by its "All agents" line.
  */
 export function removalImpact(view: Pick<ClaudeAccountsView, "accounts" | "project" | "loops">, name: string): RemovalImpact[] {
-  const registered = new Set(view.accounts.map((account) => account.name).filter((account) => account !== name));
-  const impact = (who: string, target: ClaudeAccountsTargetView): RemovalImpact | null => {
-    const rule = target.rule;
-    if (rule === null || !rule.use.includes(name)) return null;
-    const next = rule.use.find((account) => account !== name && registered.has(account));
-    if (next === undefined) return { who, fallsTo: MACHINE_LOGIN.toLowerCase(), toMachine: true, keeps: false };
-    // Only a fallback it is not running on right now: an agent switched onto it (its first account spent) moves.
-    return { who, fallsTo: next, toMachine: false, keeps: rule.use[0] !== name && target.choice.account !== name };
+  const impact = (who: string, target: ClaudeAccountsTargetView | null): RemovalImpact | null => {
+    const outcome = removalOutcome(view.accounts, target, name);
+    return outcome === null ? null : { who, ...outcome };
   };
-  const followers = view.loops.filter((loop) => !loop.own && loop.source !== "config-loop").map((loop) => loop.loop);
+  const followers = view.loops.filter(isFollower).map((loop) => loop.loop);
   const projectWho = followers.length === 0 ? ALL_AGENTS : `${ALL_AGENTS} (${followers.join(", ")})`;
-  const project = view.project === null ? null : impact(projectWho, view.project);
-  const loops = view.loops.filter((loop) => loop.own || loop.source === "config-loop").map((loop) => impact(loop.loop, loop));
-  return [project, ...loops].filter((entry): entry is RemovalImpact => entry !== null);
+  const loops = view.loops.filter((loop) => !isFollower(loop)).map((loop) => impact(loop.loop, loop));
+  return [impact(projectWho, view.project), ...loops].filter((entry): entry is RemovalImpact => entry !== null);
+}
+
+export interface RemovalGroup extends RemovalOutcome {
+  /** The loops that land here, in the page's order; the project's followers are named one by one. */
+  agents: string[];
+  /** True when the project's rule lands here and no loop follows it, so no agent speaks for the change of default. */
+  project: boolean;
+}
+
+/**
+ * The facts of `removalImpact` with one group per outcome, so a phone can say
+ * them in a line each. The moves to the machine login come first (the outcome
+ * an operator least expects), then the other moves, then who keeps running.
+ */
+export function removalGroups(view: Pick<ClaudeAccountsView, "accounts" | "project" | "loops">, name: string): RemovalGroup[] {
+  const groups: RemovalGroup[] = [];
+  const groupOf = (outcome: RemovalOutcome): RemovalGroup => {
+    const known = groups.find((group) => group.fallsTo === outcome.fallsTo && group.toMachine === outcome.toMachine && group.keeps === outcome.keeps);
+    if (known !== undefined) return known;
+    const group = { ...outcome, agents: [], project: false };
+    groups.push(group);
+    return group;
+  };
+  const project = removalOutcome(view.accounts, view.project, name);
+  if (project !== null && !view.loops.some(isFollower)) groupOf(project).project = true;
+  for (const loop of view.loops) {
+    const outcome = isFollower(loop) ? project : removalOutcome(view.accounts, loop, name);
+    if (outcome !== null) groupOf(outcome).agents.push(loop.loop);
+  }
+  const rank = (group: RemovalGroup): number => (group.toMachine ? 0 : group.keeps ? 2 : 1);
+  return groups.sort((a, b) => rank(a) - rank(b));
+}
+
+/** A group in a line: "9 agents move to machine login", "1 agent keeps acme-a". */
+export function removalLine(group: RemovalGroup): string {
+  const count = group.agents.length;
+  const who = count === 0 ? "The project's default" : count === 1 ? "1 agent" : `${count} agents`;
+  const verb = group.keeps ? "keep" : "move";
+  return `${who} ${verb}${count > 1 ? "" : "s"} ${group.keeps ? "" : "to "}${group.fallsTo}`;
 }
 
 /** What an agent asks of the operator now: stopped and waiting ones need a hand, a running one does not. */
