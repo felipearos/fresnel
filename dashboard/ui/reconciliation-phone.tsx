@@ -53,10 +53,10 @@ function Group({ group: { kind, line, entries }, sheet }: { group: LeftoverGroup
   const headingId = `reconciliation-${kind}`;
   return (
     <section aria-labelledby={headingId}>
-      <h3 id={headingId} className="flex items-center gap-1.5 text-sm font-medium">
+      <h2 id={headingId} className="flex items-center gap-1.5 text-sm font-medium">
         <State word={kind} />{" "}
         <span className="font-normal text-muted-foreground tabular-nums">{entries.length}</span>
-      </h3>
+      </h2>
       <p className="mt-0.5 text-xs text-muted-foreground">{line}</p>
       <div data-page-bleed className="mt-2 border-y">
         <RecordList

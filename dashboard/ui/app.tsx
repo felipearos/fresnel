@@ -765,11 +765,7 @@ function Summary({ data }: { data: DashboardOverview }) {
   );
 }
 
-/**
- * `null` is the dashboard still on its first read: the heading and the
- * table's columns draw at once with placeholder rows. "Nothing to reconcile"
- * waits for the read, since only the read can say there is nothing.
- */
+/** `null` is the dashboard still on its first read. "Nothing to reconcile" waits for it, since only the read can say there is nothing. */
 function Reconciliation({ data }: { data: DashboardOverview | null }) {
   const phone = usePhone();
   const sheet = useDetailSheet("reconciliation");
@@ -803,6 +799,7 @@ function ReconciliationPhonePage({ data, sheet }: { data: DashboardOverview | nu
   );
 }
 
+/** Before the first read the heading and the table's columns draw at once, with placeholder rows. */
 function ReconciliationTable({ data }: { data: DashboardOverview | null }) {
   const intro = (
     <div>

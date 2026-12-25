@@ -4994,7 +4994,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it.each([
       { name: "nox-loop", state: "Orphaned", more: {}, todo: "Git does not offer to remove it" },
       { name: "tmp-bisect", state: "Prunable", more: {}, todo: "Clean up in Settings removes only Git's entry." },
-      { name: "spike-loop", state: "Unattributed", more: { Record: "record owned by zed" }, todo: "A copied or moved record" },
+      { name: "spike-loop", state: "Unattributed", more: { Record: "record owned by zed", "Loop status": "Stale" }, todo: "A copied or moved record" },
     ])("opens $name with its whole path and what to do", async ({ name, state, more, todo }) => {
       await openLeftovers(SCREENS[0], "as it is", async (page) => {
         await rowsIn(page).filter({ hasText: name }).tap();
@@ -5075,7 +5075,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("shows the problem alone when the first read fails", async () => {
       await openLeftovers(SCREENS[0], "fails", async (page) => {
         const body = page.locator("[data-page-body]");
-        await body.getByText(/the host is away|could not be read|unavailable/i).first().waitFor();
+        await body.getByText("The loops could not be read", { exact: true }).waitFor();
         expect(await body.innerText()).not.toMatch(/Nothing to reconcile|leftover/);
         expect(await rowsIn(body).count()).toBe(0);
       });
