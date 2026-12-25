@@ -170,7 +170,8 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/reconciliation": 1,
   "/labels": 1.2,
   "/settings/general": 2.1,
-  "/settings/gates": 2.9,
+  // Its Run all ends another way every three minutes: 2.8 screens as most, 3.6 with a failed or timed out gate's output open.
+  "/settings/gates": 3.7,
   "/settings/worktrees": 4,
   "/settings/agents": 5,
   "/settings/connectors": 2.5,
