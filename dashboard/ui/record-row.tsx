@@ -82,10 +82,12 @@ function RowBar({ value, label, inControl }: { value: number; label: string; inC
 interface RecordRowBase {
   /** Text and inline marks only: the row is a button or a link. */
   title: ReactNode;
-  /** The title in medium weight, for a record nobody has looked at yet. */
+  /** The title in medium weight: a record nobody has looked at yet, or a title that is a name. */
   strong?: boolean;
   /** Line two, cut to one line; empty entries are left out. */
   facts?: readonly ReactNode[];
+  /** Line two may take two lines before it is cut, for a text that says too little in one. */
+  factLines?: 1 | 2;
   /** The first fact is the one cut when line two is too long; those after it stay whole, so keep them short. */
   firstGives?: boolean;
   status?: RecordStatus;
@@ -113,7 +115,7 @@ type RecordRowPress =
 
 export type RecordRowProps = RecordRowBase & RecordRowPress;
 
-export function RecordRow({ title, strong = false, facts, firstGives = false, status, value, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
+export function RecordRow({ title, strong = false, facts, factLines = 1, firstGives = false, status, value, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
   const shownFacts = presentFacts(facts);
   const dotted = shownFacts.map((fact, index) => (
     <Fragment key={index}>
@@ -147,7 +149,7 @@ export function RecordRow({ title, strong = false, facts, firstGives = false, st
                 <span className="shrink-0 whitespace-pre">{dotted.slice(1)}</span>
               </span>
             ) : (
-              dotted.length > 0 && <span className="min-w-0 flex-1 truncate">{dotted}</span>
+              dotted.length > 0 && <span className={cn("min-w-0 flex-1", factLines === 2 ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate")}>{dotted}</span>
             )}
           </span>
         )}

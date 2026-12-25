@@ -1457,9 +1457,11 @@ function StartedToast({ project, name, onDismiss }: { project: string; name: str
 /**
  * The agents page's Add agent button, and a card for each agent its roster
  * does not list yet. The button opens the Add agent dialog fresh; a card's
- * Open setup opens it at the step its agent has reached.
+ * Open setup opens it at the step its agent has reached. `wide` draws the
+ * button as a phone does, as wide as the page (#996): the page's main button,
+ * or a quiet one after the agents.
  */
-export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
+export function AgentsAdmin({ onChanged, wide }: { onChanged: () => void; wide?: "main" | "quiet" }) {
   const agents = useAgents();
   // A failed read keeps the last roster on screen, and says it is stale.
   const view = agents.read.state === "loading" ? null : agents.read.data;
@@ -1480,11 +1482,13 @@ export function AgentsAdmin({ onChanged }: { onChanged: () => void }) {
   return (
     <section className="space-y-3" aria-label="Add and set up agents">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="flex items-center gap-2">
+        <span className={cn("flex items-center gap-2", wide && "w-full flex-col items-stretch")}>
           <LocalOnlyNote route="/api/agents" />
           <DisabledTip why={adding.why} disabled={adding.disabled}>
             <Button
               size="sm"
+              variant={wide === "quiet" ? "outline" : "default"}
+              className={wide && "h-11 w-full"}
               disabled={adding.disabled}
               onClick={() => setFlow({ kind: "new" })}
             >

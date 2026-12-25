@@ -199,10 +199,13 @@ function reading(presence: PresenceView): { label: string; tone: Tone; text: str
 export function Reading({
   presence,
   compact = false,
+  whole = false,
   showPhase = true,
 }: {
   presence: PresenceView;
   compact?: boolean;
+  /** Every word of it, for a sheet, where nothing else shows the rest; no alert either, for the reason below. */
+  whole?: boolean;
   /** False for a role whose iteration does not run in phases; its phase reads 1/1 and means nothing. */
   showPhase?: boolean;
 }) {
@@ -211,7 +214,7 @@ export function Reading({
   return (
     // minmax(0,1fr): a plain 1fr column grows to its content, so a compact reading's truncate never kicks in.
     // On a card it is no alert: it changes on every poll of every loop, and a screen reader would read each one out (#617).
-    <Alert role={compact ? undefined : "alert"} variant={now.tone === "bad" ? "destructive" : "default"} className={cn(compact && "px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]")}>
+    <Alert role={compact || whole ? undefined : "alert"} variant={now.tone === "bad" ? "destructive" : "default"} className={cn(compact && "px-3 py-2 has-[>svg]:grid-cols-[auto_minmax(0,1fr)]")}>
       <Icon className={TONE_TEXT[now.tone]} />
       <AlertTitle className="line-clamp-none">
         {/* Compact (a card) keeps this to one line, so every card's reading is the same height. */}
@@ -234,7 +237,7 @@ export function Reading({
       <AlertDescription className="text-foreground">
         <div className={cn("flex w-full min-w-0 items-baseline gap-2", compact ? "overflow-hidden" : "flex-wrap")}>
           {now.stage && <span className="shrink-0 font-mono text-xs text-status-info">{now.stage}</span>}
-          <span className={cn("min-w-0 truncate", now.tone === "bad" && TONE_TEXT.bad)}>
+          <span className={cn("min-w-0", whole ? "[overflow-wrap:anywhere]" : "truncate", now.tone === "bad" && TONE_TEXT.bad)}>
             <LabelText text={now.text} compact={compact} />
           </span>
         </div>
