@@ -191,8 +191,9 @@ export function demoAutomations(projectIds: readonly string[], nowMs: number): A
     ["deploy-pause", 188, "failed", "ada's control inbox could not be written: paused 1 of 2 loops"],
     ["deploy-resume", 19, "done", "Resumed 2 loops"],
     ["deploy-resume", 187, "done", "Resumed 1 loop; ada was not held"],
-    ["monday-wake", 83, "done", `Woke ${projectIds.length} projects`],
-    ["monday-wake", 251, "missed", "The host was off at 07:00 and the 3 h grace had passed"],
+    // The one whose last run was missed.
+    ["monday-wake", 83, "missed", "The host was off at 07:00 and the 3 h grace had passed"],
+    ["monday-wake", 251, "done", `Woke ${projectIds.length} projects`],
     ["architecture-review", 2, "failed", "claude exited 1: the weekly usage limit is spent", true, "manual"],
     ["nightly-stop", 19.5, "done", "Asked 3 loops to stop at their next boundary"],
     ["change-review", 9, "done", "2 findings: a missing null check in the cart total, no test for the empty basket", false],
