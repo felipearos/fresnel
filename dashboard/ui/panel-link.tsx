@@ -18,7 +18,12 @@ import { trackerKind } from "./issue-link";
 import type { AddressTab } from "./panel-address";
 
 /** Opens a ticket or PR in the side panel or the sheet; null where the page carries neither. */
-export const PanelOpenerContext = createContext<((tab: AddressTab) => void) | null>(null);
+export const PanelOpenerContext = createContext<((tab: AddressTab, how?: OpenHow) => void) | null>(null);
+
+export interface OpenHow {
+  /** Closes the detail sheet the number was in, so that closing the ticket shows the page's list. */
+  leavesSheet?: boolean;
+}
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -35,6 +40,7 @@ const ITEM = "py-1.5 text-[13px] tracking-normal normal-case";
 export function PanelLink({
   href,
   tab,
+  leavesSheet,
   className,
   onClick,
   children,
@@ -44,7 +50,7 @@ export function PanelLink({
   href: string;
   tab: AddressTab;
   children: ReactNode;
-}) {
+} & OpenHow) {
   // The rest (a ref and the hover props) come from a tooltip's trigger wrapping this link.
   const openInPanel = useContext(PanelOpenerContext);
   if (openInPanel === null) {
@@ -71,14 +77,14 @@ export function PanelLink({
             if (!isPlainClick(event)) return;
             event.preventDefault();
             event.stopPropagation();
-            openInPanel(tab);
+            openInPanel(tab, { leavesSheet });
           }}
         >
           {children}
         </a>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-52 p-1">
-        <ContextMenuItem className={ITEM} onSelect={() => openInPanel(tab)}>
+        <ContextMenuItem className={ITEM} onSelect={() => openInPanel(tab, { leavesSheet })}>
           <PanelRight />
           Open here
           <Shortcut />

@@ -21,7 +21,6 @@ import type {
   FrontierForeignBlocker,
   FrontierView,
   HumanReason,
-  PullState,
   PullStatusView,
   StuckReason,
   TreeState,
@@ -47,7 +46,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
@@ -69,10 +68,14 @@ import { blockingLoop } from "./chat-model";
 import {
   type BacklogLoop,
   type BacklogNote,
+  type ForYouGroup,
   backlogNotes,
   EVERY_REPO,
+  HUMAN_TITLE,
+  HUMAN_WORD,
   inRepository,
   NO_REPO,
+  PULL_LOOK,
   repoChoices,
   repositoryNotes,
   droppedByNumber,
@@ -85,7 +88,9 @@ import {
   matchCount,
   rootIndexOf,
   STANDALONE_PER_PAGE,
+  STATE_WORD,
   standaloneRoots,
+  forYouGroups,
   forYouRows,
   inFlightTip,
   runningTickets,
@@ -95,7 +100,13 @@ import {
   treeNumbers,
   TREE_SHOWS,
   type TreeShow,
+  waitingRows,
+  withoutBlocked,
 } from "./backlog-model";
+import { ticketFacts } from "./backlog-facts";
+import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
+import { useDetailSheet } from "./use-detail-sheet";
+import { screenProject } from "./screen-project";
 import { matchesQuery, pageOf, paginate } from "./pager-model";
 import { capNote } from "./cap-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
@@ -218,28 +229,6 @@ function RowActor({ issue, named, className }: { issue: number; named?: readonly
   );
 }
 
-/**
- * A PR's standing in the colours a reader already knows from GitHub and CI:
- * purple merged, green ready (or merging), yellow still being tested, red
- * failing. The word says it too, so the colour is never the only signal.
- */
-const PULL_LOOK: Record<PullState, { word: string; why: string; tone: string }> = {
-  merged: { word: "merged", why: "merged", tone: "border-status-done/40 bg-status-done/10 text-status-done" },
-  queued: {
-    word: "merging",
-    why: "green and in the merge queue",
-    tone: "border-status-good/40 bg-status-good/10 text-status-good",
-  },
-  green: {
-    word: "ready to merge",
-    why: "every check passed",
-    tone: "border-status-good/40 bg-status-good/10 text-status-good",
-  },
-  testing: { word: "testing", why: "checks are still running", tone: "border-status-warn/40 bg-status-warn/10 text-status-warn" },
-  failing: { word: "failing", why: "a check failed", tone: "border-status-bad/40 bg-status-bad/10 text-status-bad" },
-  open: { word: "no checks", why: "no check has reported yet", tone: "border-border text-muted-foreground" },
-};
-
 function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | null }) {
   const look = PULL_LOOK[pull.state];
   const Icon = pull.state === "merged" ? GitMerge : pull.draft ? GitPullRequestDraft : GitPullRequest;
@@ -283,27 +272,6 @@ function TicketPull({ ticket, repoUrl }: { ticket: number; repoUrl: string | nul
   const pull = useContext(Clock).prs?.get(ticket);
   return pull === undefined ? null : <PullChip pull={pull} repoUrl={repoUrl} />;
 }
-
-/**
- * A ticket that waits on the operator rather than a loop. One neutral, strong
- * chip for every reason — the point is to separate "mine" from "theirs" at a
- * glance — with the reason in the word and the longer why on hover.
- */
-const HUMAN_WORD: Record<HumanReason, string> = {
-  "ready-for-human": "for you",
-  "needs-info": "needs info",
-  held: "held by plan",
-  untriaged: "to triage",
-  "no-repository": "no repository",
-};
-
-const HUMAN_TITLE: Record<HumanReason, string> = {
-  "ready-for-human": "Labelled ready-for-human: a person's job, not a loop's.",
-  "needs-info": "Labelled needs-info: waiting on an answer before anyone can start.",
-  held: "Listed under Out of scope in plan.md: every loop skips it until the hold is lifted.",
-  untriaged: "No triage label yet, and no triager runs: label it ready-for-agent or ready-for-human.",
-  "no-repository": "No loop takes this until exactly one repository label says where it is built.",
-};
 
 function HumanChip({ reason, detail }: { reason: HumanReason; detail?: string | null }) {
   return (
@@ -437,7 +405,7 @@ function SendToRepository({ issue }: { issue: number }) {
       )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs max-md:h-8" disabled={command.pending} aria-label={`Send ${issueRef(issue)} to a repository`}>
+          <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={command.pending} aria-label={`Send ${issueRef(issue)} to a repository`}>
             {command.pending ? "Sending…" : "Send to…"}
           </Button>
         </DropdownMenuTrigger>
@@ -507,7 +475,7 @@ function Count({
 
 /**
  * A phone's counters, what waits for the operator first. `at` is where a tap
- * goes: a panel above the lists, or a bucket of the By state view.
+ * goes: For you, above the lists, or a bucket of the By state view.
  */
 const STRIP = [
   { id: "for-you", label: "for you", at: "panel" },
@@ -518,6 +486,9 @@ const STRIP = [
   { id: "blocked", label: "blocked", tone: "bad", at: "bucket" },
   { id: "occupied", label: "occupied", tone: "neutral", at: "bucket" },
 ] as const satisfies readonly (Pick<Counter, "id" | "label" | "tone"> & { at: "panel" | "bucket" })[];
+
+/** The group of For you a counter goes to; "for you" itself goes to the whole list. */
+const FOR_YOU_GROUP: Partial<Record<(typeof STRIP)[number]["id"], ForYouGroup["id"]>> = { other: "stuck", migration: "migration" };
 
 function Section({
   id,
@@ -850,7 +821,7 @@ function Stuck({
     <ul className="divide-y">
       {reasons.map((reason) => (
         <li key={reason.number} className="space-y-0.5 px-4 py-2 text-sm">
-          <p className={cn("flex items-baseline gap-2", PHONE_ROW)}>
+          <p className="flex items-baseline gap-2">
             <span className={cn("font-mono text-xs", NUMBER_TONE[tone])}>
               <IssueLink repoUrl={repoUrl} issue={reason.number} />
             </span>
@@ -900,7 +871,7 @@ function Stuck({
                 {reason.reason === null ? (
                   <span className="text-muted-foreground">No block reason found on the ticket.</span>
                 ) : (
-                  reason.reason.replace(/^blocked:\s*/i, "")
+                  withoutBlocked(reason.reason)
                 )}
               </p>
             </Tip>
@@ -915,7 +886,7 @@ function Stuck({
   return (
     <div className={cn("grid grid-cols-1 gap-3", shown >= 2 && "md:grid-cols-2", shown >= 3 && "xl:grid-cols-3")}>
       {groups.migration.length > 0 && (
-        <div data-page-bleed id={anchor("migration")} className="scroll-mt-4 rounded-xl border border-status-info/30">
+        <div id={anchor("migration")} className="scroll-mt-4 rounded-xl border border-status-info/30">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Needs a migration</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.migration.length}</span>
@@ -925,7 +896,7 @@ function Stuck({
         </div>
       )}
       {groups.parked.length > 0 && (
-        <div data-page-bleed className="rounded-xl border">
+        <div className="rounded-xl border">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Parked on a wake condition</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.parked.length}</span>
@@ -935,7 +906,7 @@ function Stuck({
         </div>
       )}
       {groups.doctor.length > 0 && (
-        <div data-page-bleed className="rounded-xl border">
+        <div className="rounded-xl border">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Waiting on the ci-doctor</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.doctor.length}</span>
@@ -945,7 +916,7 @@ function Stuck({
         </div>
       )}
       {groups.other.length > 0 && (
-        <div data-page-bleed id={anchor("other")} className="scroll-mt-4 rounded-xl border border-status-warn/30">
+        <div id={anchor("other")} className="scroll-mt-4 rounded-xl border border-status-warn/30">
           <p className="flex items-baseline gap-3 border-b px-4 py-3">
             <span className="text-sm font-medium">Stuck for another reason</span>
             <span className="text-xs tabular-nums text-muted-foreground">{groups.other.length}</span>
@@ -977,15 +948,6 @@ const STATE_TEXT: Record<TreeState, string> = {
   occupied: "text-muted-foreground",
   blocked: "text-status-bad font-bold",
   open: "text-muted-foreground",
-};
-
-const STATE_WORD: Record<TreeState, string> = {
-  done: "done",
-  ready: "ready",
-  "in-flight": "in flight",
-  occupied: "occupied",
-  blocked: "blocked",
-  open: "open",
 };
 
 /** The key to the tree's marks: a line above the tree, and on a phone part of the page's help. */
@@ -1674,12 +1636,18 @@ export function Backlog({
   const readyCount = view === null ? 0 : view.ready.reduce((sum, group) => sum + group.tickets.length, 0);
   const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
   // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
-  const actors =
-    view === null ? new Map<number, TicketActor>() : ticketActors(view, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs);
+  const actorsOf = (of: FrontierView | null): ReadonlyMap<number, TicketActor> =>
+    of === null ? new Map() : ticketActors(of, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs);
+  const actors = actorsOf(view);
+  const everyActor = view === whole ? actors : actorsOf(whole);
   const running = view === null ? new Set<number>() : runningTickets(view, loops);
   const reasons = view === null ? new Map<number, StuckReason>() : stuckReasonsByNumber(view);
   const droppedRefs = view === null ? new Map<number, FrontierDroppedReference[]>() : droppedByNumber(view);
   const forYou = view === null ? [] : forYouRows(actors);
+  const groups = forYouGroups(actors);
+  const waiting = waitingRows(actors);
+  const forYouJump = useForYouJump();
+  const sheet = useDetailSheet("backlog-ticket");
   const clock: BacklogClock = {
     nowMs,
     loops,
@@ -1694,7 +1662,7 @@ export function Backlog({
   const ids = useId();
   const anchor = (target: string) => `${ids}-${target}`;
   const [jump, setJump] = useState<string | null>(null);
-  const phone = useIsMobile();
+  const phone = usePhone();
   const tf = useTimeFormat();
   clock.jump = jump === null ? null : anchor(jump);
   useEffect(() => {
@@ -1725,10 +1693,11 @@ export function Backlog({
     setJump(target);
   };
   const toPanel = (target: string) => () => setJump(target);
+  const inGroup = (id: ForYouGroup["id"]): number => groups.find((group) => group.id === id)?.items.length ?? 0;
   const counts: Record<(typeof STRIP)[number]["id"], number> = {
     "for-you": forYou.length,
-    other: stuck.other.length,
-    migration: stuck.migration.length,
+    other: inGroup("stuck"),
+    migration: inGroup("migration"),
     ready: readyCount,
     "in-flight": view?.inFlight.length ?? 0,
     blocked: view?.blocked.length ?? 0,
@@ -1737,7 +1706,7 @@ export function Backlog({
   const counters = STRIP.map(({ at, ...counter }): Counter => ({
     ...counter,
     count: counts[counter.id],
-    onJump: at === "panel" ? toPanel(counter.id) : toBucket(counter.id),
+    onJump: at === "panel" ? () => forYouJump.to(FOR_YOU_GROUP[counter.id]) : toBucket(counter.id),
   }));
   const [firstNote, ...moreNotes] = frontier === null ? [] : backlogNotes(frontier, (iso) => tf.time(iso));
   // What the By spec tree draws: closed tickets hidden by default, since they
@@ -1861,44 +1830,50 @@ export function Backlog({
               <Count label="for you" value={forYou.length} tone="neutral" onJump={toPanel("for-you")} />
             </div>
 
-            <Stuck groups={stuck} repoUrl={repoUrl} view={view} loops={loops} anchor={anchor} />
+            {phone ? (
+              <PhoneWaits groups={groups} waiting={waiting} jump={forYouJump} sheet={sheet} named={repo === EVERY_REPO} project={screenProject() ?? ""} />
+            ) : (
+              <>
+                <Stuck groups={stuck} repoUrl={repoUrl} view={view} loops={loops} anchor={anchor} />
 
-            {forYou.length > 0 && (
-              <Section
-                id={anchor("for-you")}
-                title="For you"
-                detail="no loop will start or finish these; they wait on you"
-                count={forYou.length}
-                open
-              >
-                <ul className="divide-y">
-                  {forYou.map((row) => (
-                    <li key={row.number} className="px-4 py-2 text-sm">
-                      <div className={cn("flex items-baseline gap-2", PHONE_ROW)}>
-                        <span className="w-3 shrink-0 self-center">
-                          <YouMark />
-                        </span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          <IssueLink repoUrl={repoUrl} issue={row.number} />
-                        </span>
-                        <RepoChip repo={ticketRepo(row.repo)} />
-                        <RowTitle title={row.title} />
-                        {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
-                        {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (
-                          <span className="ml-auto inline-flex shrink-0 items-baseline gap-2 max-md:min-w-0 max-md:shrink max-md:flex-wrap max-md:justify-end max-md:gap-y-0">
-                            <HumanChip reason={row.human} detail={row.detail} />
-                            {row.human === "no-repository" && <SendToRepository issue={row.number} />}
-                          </span>
-                        )}
-                      </div>
-                      {/* No chip: the section already says whose they are. */}
-                      <UnderTitle issue={row.number} mark>
-                        <span className="block text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">{row.actor.line}</span>
-                      </UnderTitle>
-                    </li>
-                  ))}
-                </ul>
-              </Section>
+                {forYou.length > 0 && (
+                  <Section
+                    id={anchor("for-you")}
+                    title="For you"
+                    detail="no loop will start or finish these; they wait on you"
+                    count={forYou.length}
+                    open
+                  >
+                    <ul className="divide-y">
+                      {forYou.map((row) => (
+                        <li key={row.number} className="px-4 py-2 text-sm">
+                          <div className="flex items-baseline gap-2">
+                            <span className="w-3 shrink-0 self-center">
+                              <YouMark />
+                            </span>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              <IssueLink repoUrl={repoUrl} issue={row.number} />
+                            </span>
+                            <RepoChip repo={ticketRepo(row.repo)} />
+                            <RowTitle title={row.title} />
+                            {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
+                            {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (
+                              <span className="ml-auto inline-flex shrink-0 items-baseline gap-2">
+                                <HumanChip reason={row.human} detail={row.detail} />
+                                {row.human === "no-repository" && <SendToRepository issue={row.number} />}
+                              </span>
+                            )}
+                          </div>
+                          {/* No chip: the section already says whose they are. */}
+                          <UnderTitle issue={row.number} mark>
+                            <span className="block text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">{row.actor.line}</span>
+                          </UnderTitle>
+                        </li>
+                      ))}
+                    </ul>
+                  </Section>
+                )}
+              </>
             )}
 
             {/* One block, so that the phone's last line is not the section's
@@ -2012,6 +1987,14 @@ export function Backlog({
             </div>
           </>
         )}
+        <TicketSheet
+          sheet={sheet}
+          find={(issue) => (whole === null ? undefined : ticketFacts(issue, { view: whole, actors: everyActor, loops, prs: frontier?.prs ?? null, nowMs }))}
+          view={whole}
+          actors={everyActor}
+          loops={loops}
+          repoUrl={repoUrl}
+        />
       </section>
     </Clock.Provider>
   );
