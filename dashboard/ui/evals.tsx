@@ -88,6 +88,7 @@ import { SkeletonCard, SkeletonCards, SkeletonFields } from "./loading";
 import { ReadNote } from "./read-note";
 import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
+import { scrollToPlace } from "./scroll-to-place";
 import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -712,7 +713,9 @@ export function EvalsPage() {
     const look = (): void => {
       const card = document.getElementById(`eval-run-${id}`);
       if (card !== null) {
-        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        // A phone's header sticks to the top, and would lie over the card's title.
+        if (phone) scrollToPlace(card);
+        else card.scrollIntoView({ behavior: "smooth", block: "start" });
         later(() => setHighlight(null), HIGHLIGHT_MS);
       } else if (Date.now() < until) later(look, OPEN_RUN_POLL_MS);
       else setHighlight(null);

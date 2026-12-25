@@ -20,6 +20,7 @@ import { DetailSheet } from "./detail-sheet";
 import { armLine, hasFieldProblems, judgingSummary, MAX_ARMS } from "./evals-model";
 import { ArmFields, JudgingFields, nextArm, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
 import { HelpTip } from "./help-tip";
+import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
 
 /** The sheet's one record: there is one form. */
@@ -54,8 +55,9 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
   const { isOpen, close } = sheet;
   /** `late`: it came after the operator closed the sheet, so the page has to say it. */
   const [answer, setAnswer] = useState<(RunAnswer & { late: boolean }) | null>(null);
-  /** The started run to go to once the sheet is closed. */
-  const [goTo, setGoTo] = useState<string | null>(null);
+  /** Where to go once the sheet is closed: a started run, or the answer itself, which is above a list that may be scrolled. */
+  const [goTo, setGoTo] = useState<{ run: string } | "answer" | null>(null);
+  const said = useRef<HTMLDivElement>(null);
 
   // An answer comes long after the render that sent it.
   const openNow = useRef(isOpen);
@@ -70,12 +72,19 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
   useEffect(() => {
     if (goTo === null || isOpen) return;
     setGoTo(null);
-    onOpenRun(goTo);
+    if (goTo !== "answer") onOpenRun(goTo.run);
+    // A turn later, as `onOpenRun` looks for its card: the router's own scroll comes after this effect.
+    else window.setTimeout(() => said.current !== null && scrollToPlace(said.current), 0);
   }, [goTo, isOpen, onOpenRun]);
 
   const settle = (next: RunAnswer): void => {
-    setAnswer({ ...next, late: !openNow.current });
-    if (next.ok) close();
+    const late = !openNow.current;
+    setAnswer({ ...next, late });
+    if (!next.ok) return;
+    if (next.run !== undefined) setGoTo({ run: next.run });
+    // Late, the operator is reading something else by now.
+    else if (!late) setGoTo("answer");
+    close();
   };
   const submit = async (): Promise<void> => {
     setAnswer(null);
@@ -83,7 +92,6 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
     if (next === null) return;
     onStarted();
     settle(next);
-    if (next.run !== undefined) setGoTo(next.run);
   };
   const addToInbox = async (): Promise<void> => {
     setAnswer(null);
@@ -100,7 +108,11 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
 
   return (
     <>
-      {answer !== null && !isOpen && (answer.ok || answer.late) && <AnswerLine className="text-sm [overflow-wrap:anywhere]">{answer.notice}</AnswerLine>}
+      {answer !== null && !isOpen && (answer.ok || answer.late) && (
+        <div ref={said} className="outline-none">
+          <AnswerLine className="text-sm [overflow-wrap:anywhere]">{answer.notice}</AnswerLine>
+        </div>
+      )}
       <NewRunBar opens={{ onOpen: open, record }} />
       <DetailSheet sheet={sheet} find={(name) => (name === FORM ? run : null)}>
         {() => ({
