@@ -3511,6 +3511,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    /** What in the threads has to be dragged sideways to be read. */
+    const draggable = (sheet: Locator): Promise<string[]> =>
+      sheet.locator("[data-threads]").evaluate((list) =>
+        [list, ...list.querySelectorAll("*")].filter((part) => part.scrollWidth > part.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(part).overflowX)).map((part) => part.outerHTML.slice(0, 120)),
+      );
+
     it.each(SCREENS)("opens a review thread in place, with its folder, wrapped lines and replies, at $width px", async (screen) => {
       await onPull(7102, screen, async (page, sheet) => {
         const rows = sheet.locator("[data-threads] > li");
@@ -3532,8 +3538,16 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         }
         // No second sheet, and nothing in them to drag sideways.
         expect(await page.locator('[data-slot="sheet-content"], [data-slot="dialog-content"]').count()).toBe(1);
-        const wide = await sheet.locator("[data-threads]").evaluate((list) => [list, ...list.querySelectorAll("*")].filter((part) => part.scrollWidth > part.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(part).overflowX)).map((part) => part.outerHTML.slice(0, 120)));
-        expect(wide).toEqual([]);
+        expect(await draggable(sheet)).toEqual([]);
+      });
+    });
+
+    it("wraps the code in a thread's reply too", async () => {
+      await onPull(7103, SCREENS[1], async (_page, sheet) => {
+        await sheet.getByRole("button", { name: /^Comments/ }).tap();
+        await sheet.locator("[data-threads] button").first().tap();
+        await sheet.locator("[data-threads] article pre").getByText("Command palette").waitFor();
+        expect(await draggable(sheet)).toEqual([]);
       });
     });
 

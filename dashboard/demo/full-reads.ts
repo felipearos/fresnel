@@ -814,7 +814,7 @@ The widths stay in one browser. Sharing them between devices needs a place on th
         outdated: false,
         comments: [
           reply(9_102_101, 9.4, NOOR, "`setItem` throws when the storage is full or blocked. The drag then ends with an error, and the table stops drawing. Can it keep the width for this visit and go on?"),
-          reply(9_102_102, 8.3, BOT, "Yes. The width is in the component's state already, so a failed save can be ignored here:\n\n```ts\ntry {\n  store.setItem(keyOf(tableId), JSON.stringify({ ...saved, [column]: Math.round(width) }));\n} catch {}\n```\n\nI will add a test with a full storage."),
+          reply(9_102_102, 8.3, BOT, "Yes. The width is in the component's state already, so a failed save can be ignored here. I will add that and a test with a full storage."),
         ],
       },
       {
@@ -902,7 +902,7 @@ Press \`g\`, then \`r\`: the reports open. Type the same letters in a text field
         id: "9103101",
         ...anchorOn(PALETTE_SHORTCUTS, "web/command-palette.tsx", "if (isTyping(event.target)) return;"),
         outdated: false,
-        comments: [reply(9_103_101, 12, NOOR, "Does `esc` still close the palette while the search field has the focus?"), reply(9_103_102, 10, BOT, "Yes: the dialog closes itself on `esc`, before this runs.")],
+        comments: [reply(9_103_101, 12, NOOR, "Does `esc` still close the palette while the search field has the focus?"), reply(9_103_102, 10, BOT, "Yes: the dialog closes itself on `esc`, before this runs:\n\n```tsx\n<Dialog open={open} onOpenChange={(next) => (next ? show() : close())} aria-label=\"Command palette\">\n```")],
       },
     ],
     timeline: [...commits.map(committed), event("review-requested", 20, BOT, { subject: NOOR.login }), said(review), labeled("merge-handoff", 3.5), said(queued)],
