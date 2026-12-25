@@ -8,8 +8,12 @@ import { describe, expect, it } from "vitest";
 
 import type { LabelsView, LabelUserView, LoopRole, ProjectLabelView } from "../contracts";
 import {
+  cannotStart,
+  commandsWords,
   createCommand,
+  createCommands,
   findLabel,
+  headline,
   labelHref,
   labelKey,
   labelsPage,
@@ -19,6 +23,7 @@ import {
   neededBy,
   phoneLabels,
   rowFact,
+  stopsText,
   swatch,
 } from "./labels-model";
 
@@ -131,6 +136,123 @@ describe("neededBy", () => {
   it("says nothing for a label no loop needs", () => {
     expect(neededBy(label("bug", { usedBy: [] }))).toBeNull();
     expect(loopsText([])).toBe("");
+  });
+});
+
+describe("cannotStart", () => {
+  const mixed = [...users(["ada"]), ...users(["tria"], "triager"), ...users(["doc"], "ci-doctor")];
+
+  it("gives every loop that needs the label", () => {
+    expect(cannotStart(label("ada-wip", { usedBy: mixed }))).toEqual(mixed);
+  });
+
+  it("leaves out the coders of a label they only pick work by, whatever its case", () => {
+    for (const name of ["ready-for-agent", "priority:urgent", "Ready-For-Agent"]) {
+      expect(cannotStart(label(name, { usedBy: mixed })).map((user) => user.loop)).toEqual(["tria", "doc"]);
+    }
+  });
+});
+
+describe("stopsText", () => {
+  it("names the loops a missing label stops", () => {
+    expect(stopsText(label("x", { onRepo: false, usedBy: users(EIGHTEEN) }))).toBe(
+      "ada, bo and 16 more cannot start",
+    );
+    const usedBy = [...users(["ada"]), ...users(["tria"], "triager")];
+    expect(stopsText(label("ready-for-agent", { onRepo: false, usedBy }))).toBe("tria cannot start");
+  });
+
+  it("says coders cannot pick work when the label stops nobody", () => {
+    expect(stopsText(label("ready-for-agent", { onRepo: false }))).toBe("Coders cannot pick work by it");
+    expect(stopsText(label("Priority:Urgent", { onRepo: false }))).toBe("Coders cannot pick work by it");
+  });
+
+  it("says nothing for a label that is present, unchecked or needed by no loop", () => {
+    expect(stopsText(label("x"))).toBeNull();
+    expect(stopsText(label("x", { onRepo: null }))).toBeNull();
+    expect(stopsText(label("x", { onRepo: false, usedBy: [] }))).toBeNull();
+  });
+});
+
+describe("headline", () => {
+  const missing = (name: string, usedBy: LabelUserView[] = users(["ada"])): ProjectLabelView =>
+    label(name, { onRepo: false, usedBy });
+
+  it("says when no loop's labels could be read", () => {
+    const expected = { title: "No loop's labels could be read", line: null };
+    expect(headline(view([]))).toEqual(expected);
+    expect(headline({ ...view([label("bug", { usedBy: [] })]), problems: ["No config."] })).toEqual(expected);
+  });
+
+  it("counts the missing labels and each loop they stop once", () => {
+    expect(headline(view([missing("a", users(["ada", "bo"])), missing("b", users(["bo"])), label("c")]))).toEqual({
+      title: "2 labels missing",
+      line: "2 loops cannot start",
+    });
+    expect(headline(view([missing("ada-wip"), missing("ada-done")]))).toEqual({
+      title: "2 labels missing",
+      line: "1 loop cannot start",
+    });
+    expect(headline(view([missing("ada-wip")]))).toEqual({ title: "1 label missing", line: "1 loop cannot start" });
+  });
+
+  it("does not count a coder for a label it only picks work by", () => {
+    const both = [...users(["ada", "bo"]), ...users(["tria"], "triager")];
+    expect(headline(view([missing("ready-for-agent", both)])).line).toBe("1 loop cannot start");
+    expect(headline(view([missing("Ready-For-Agent")])).line).toBe("Coders cannot pick work by it");
+    expect(headline(view([missing("ready-for-agent"), missing("priority:urgent")]))).toEqual({
+      title: "2 labels missing",
+      line: "Coders cannot pick work by them",
+    });
+  });
+
+  it("puts a missing label before an unchecked one and a read problem", () => {
+    const labels = [missing("ada-wip"), label("ada-done", { onRepo: null })];
+    expect(headline({ ...view(labels), problems: ["bo's labels could not be read."] }).title).toBe("1 label missing");
+  });
+
+  it("does not call labels present when the repository could not be read", () => {
+    const labels = [label("a"), label("b", { onRepo: null })];
+    expect(headline({ ...view(labels), problems: ["gh failed."] })).toEqual({
+      title: "Labels not checked",
+      line: "The repository's labels could not be read",
+    });
+  });
+
+  it("does not call the check complete after a read problem", () => {
+    expect(headline({ ...view([label("a")]), problems: ["bo's labels could not be read."] })).toEqual({
+      title: "No missing label found",
+      line: "The check is not complete",
+    });
+  });
+
+  it("counts only needed labels when none is missing", () => {
+    expect(headline(view([label("a"), label("b"), label("bug", { usedBy: [] })]))).toEqual({
+      title: "No label is missing",
+      line: "All 2 are on the repository",
+    });
+  });
+});
+
+describe("createCommands", () => {
+  it("gives one command per missing label, in the order of the rows", () => {
+    const labels = [
+      label("ralph-wip", { onRepo: false }),
+      label("ralph-hold", { onRepo: null }),
+      label("ralph-done"),
+      label("ralph-asks", { onRepo: false }),
+    ];
+    expect(createCommands(view(labels))).toEqual([
+      "gh label create ralph-asks --repo o/r",
+      "gh label create ralph-wip --repo o/r",
+    ]);
+  });
+});
+
+describe("commandsWords", () => {
+  it("speaks of one command or of several", () => {
+    expect(commandsWords(1)).toEqual({ button: "Show the create command", title: "Create 1 missing label" });
+    expect(commandsWords(4)).toEqual({ button: "Show the 4 create commands", title: "Create 4 missing labels" });
   });
 });
 

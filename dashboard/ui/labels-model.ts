@@ -3,7 +3,13 @@
  * repository is missing, and the repository's labels no loop needs. `.tsx` has
  * no tests, so what the page shows is pinned in `labels-model.test.ts`.
  */
-import type { LabelsView, LabelUserView, LoopRole, ProjectLabelView } from "../contracts";
+import {
+  CODER_FRONTIER_LABELS,
+  type LabelsView,
+  type LabelUserView,
+  type LoopRole,
+  type ProjectLabelView,
+} from "../contracts";
 
 export interface LabelsPage {
   /** Labels at least one roster loop needs, missing ones first, then by name. */
@@ -77,6 +83,61 @@ export function loopsText(users: readonly LabelUserView[]): string {
 
 export function neededBy(label: ProjectLabelView): string | null {
   return label.usedBy.length === 0 ? null : `Needed by ${loopsText(label.usedBy)}`;
+}
+
+/**
+ * The loops whose start check asks for the label. A coder reads the frontier
+ * labels to pick work, and its check does not ask for them. The check creates a
+ * few labels itself (`CREATED_LABELS` in `roles/roles.ts`) and refuses a loop
+ * only when it cannot; the count takes those too, as #1059 asks.
+ */
+export function cannotStart(label: ProjectLabelView): LabelUserView[] {
+  const frontier = CODER_FRONTIER_LABELS.some((name) => labelKey(name) === labelKey(label.name));
+  return label.usedBy.filter((user) => !(frontier && user.role === "coder"));
+}
+
+/** What a missing label stops, or null when it is not known to be missing or no loop needs it. */
+export function stopsText(label: ProjectLabelView): string | null {
+  if (label.onRepo !== false || label.usedBy.length === 0) return null;
+  const stopped = cannotStart(label);
+  return stopped.length === 0 ? "Coders cannot pick work by it" : `${loopsText(stopped)} cannot start`;
+}
+
+/** The page's answer in one title, and the line under it. */
+export function headline(view: LabelsView): { title: string; line: string | null } {
+  const { needed } = labelsPage(view);
+  if (needed.length === 0) return { title: "No loop's labels could be read", line: null };
+
+  // Before a read problem: a label known to be missing stops a loop whatever else was not read.
+  const missing = needed.filter((label) => label.onRepo === false);
+  if (missing.length > 0) {
+    // By name, since one loop often misses several of its labels at once.
+    const stopped = new Set(missing.flatMap(cannotStart).map((user) => user.loop)).size;
+    const pickWork = `Coders cannot pick work by ${missing.length === 1 ? "it" : "them"}`;
+    return {
+      title: `${missing.length} ${missing.length === 1 ? "label" : "labels"} missing`,
+      line: stopped === 0 ? pickWork : `${stopped} ${stopped === 1 ? "loop" : "loops"} cannot start`,
+    };
+  }
+
+  if (needed.some((label) => label.onRepo === null)) {
+    return { title: "Labels not checked", line: "The repository's labels could not be read" };
+  }
+  // A loop whose labels were not read may need one that is missing.
+  if (view.problems.length > 0) return { title: "No missing label found", line: "The check is not complete" };
+  return { title: "No label is missing", line: `All ${needed.length} are on the repository` };
+}
+
+/** One command per missing label, in the order of the phone's rows. */
+export function createCommands(view: LabelsView): string[] {
+  return phoneLabels(view).missing.map((label) => createCommand(view.repo, label.name));
+}
+
+/** The words on the button that opens the create commands, and the title over them. */
+export function commandsWords(count: number): { button: string; title: string } {
+  return count === 1
+    ? { button: "Show the create command", title: "Create 1 missing label" }
+    : { button: `Show the ${count} create commands`, title: `Create ${count} missing labels` };
 }
 
 /** What the label means, or null: GitHub hands back an empty description for a label that has none. */
