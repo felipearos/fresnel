@@ -4352,13 +4352,14 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, the settings PRs (#1039), and the automation editor, new and existing,
-with a loop action and with an agent prompt (#1046), and the New run sheet of Evals
-(#1052). The ticket and the pull request open there too, by address, on the full reads of ticket 4102 and of each
+with a loop action and with an agent prompt (#1046). The ticket and the pull
+request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
 opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
 two for pull requests 7102 and 7096 (#1016). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
-button can be scrolled clear of whatever covers them. A new sheet gets a row in
+button can be scrolled clear of whatever covers them. The New run sheet of Evals
+is held to them too (#1052). A new sheet gets a row in
 `SHEETS`. The remove button of
 a chip must work over a full 32 px square of its own.
 
