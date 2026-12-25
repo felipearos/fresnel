@@ -105,10 +105,19 @@ function lineOf(entry: DashboardLoop, control: ControlView | null, need: NeedKin
   return `${entry.role} · ${capHeld(entry, about.cap) === null ? "no ticket" : "takes no new ticket"}`;
 }
 
-export function agentRow(entry: DashboardLoop, control: ControlView | null, about: { cap?: PullCap; off?: string | null }): AgentRow {
+/** `waits` is what a sent command waits on (`waitingLine`): it leads line two, since its answer was not read yet. */
+export function agentRow(
+  entry: DashboardLoop,
+  control: ControlView | null,
+  about: { cap?: PullCap; off?: string | null; waits?: string | null },
+): AgentRow {
   // With no checkout there is nothing to act on, so its status is not news.
   const need = entry.present ? needOf(entry, control) : null;
-  const row = { entry, need, line: lineOf(entry, control, need, about), long: need === "decision" };
+  const waits = about.waits ?? null;
+  const said = lineOf(entry, control, need, about);
+  // A question stays: it may be a new one, asked after the command was sent.
+  const line = waits === null ? said : need === "decision" ? `${waits} · ${said}` : waits;
+  const row = { entry, need, line, long: need === "decision" };
   if (need !== null) return { ...row, group: "needs", state: capitalised(need), tone: NEED_TONE[need], since: sinceOf(entry, control, need) };
   const idle = entry.loopStatus === "idle";
   // A process that cannot be read (no /proc) is not a dead one: the status then goes by the heartbeat, and says it works.
@@ -132,9 +141,11 @@ function sinceMs(row: AgentRow): number {
 
 export function agentRows(
   loops: readonly DashboardLoop[],
-  about: { controlOf(loop: string): ControlView | null; cap?: PullCap; offOf?(role: LoopRole): string | null },
+  about: { controlOf(loop: string): ControlView | null; cap?: PullCap; offOf?(role: LoopRole): string | null; waitsOf?(loop: string): string | null },
 ): AgentRows {
-  const rows = loops.map((entry) => agentRow(entry, about.controlOf(entry.loop), { cap: about.cap, off: about.offOf?.(entry.role) }));
+  const rows = loops.map((entry) =>
+    agentRow(entry, about.controlOf(entry.loop), { cap: about.cap, off: about.offOf?.(entry.role), waits: about.waitsOf?.(entry.loop) }),
+  );
   const of = (group: AgentGroup) => rows.filter((row) => row.group === group);
   const running = of("running");
   // The sort is stable, so what it leaves equal keeps the roster's order.

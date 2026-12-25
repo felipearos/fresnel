@@ -3438,9 +3438,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/control-model.ts` — which loop controls apply (`controlsFor`) and where
   each action is posted (`requestFor`), plus the controls' transient state as a
   pure reducer (`controlsReducer` over `ControlsState`: what is armed, pending
-  and last answered). Kept out of `ui/controls.tsx` so the rules and the
+  and last answered, and whether that answer was seen). Kept out of `ui/controls.tsx` so the rules and the
   transitions are tested without a browser; the `/states` gallery seeds
   `LoopHeader` with a `Partial<ControlsState>`.
+- `ui/agent-actions-model.ts` — what a loop's menu holds and in which order
+  (`menuOf`): the card's right click, a phone row's long press and "More" in a
+  phone's agent sheet are all drawn from it (#997).
 - `ui/command-model.ts`, `ui/command.tsx` — how the page writes (spec #607).
   Every POST and DELETE the page sends is declared once by method and path;
   whether it relays, is local-only on the remote page or is addressed at the
@@ -4559,9 +4562,19 @@ and its two lines, from the overview, its control view and the cap:
 A counter of the strip goes to the first agent it counts, or to the page that
 lists its tickets. A tap on a row opens a sheet with every fact of the card,
 uncut (`ui/loop-parts.tsx` holds the parts both draw); a long press opens the
-card's menu. `Controls` draws the two halves of what sits on a card apart, with
-`part="menu"` on the row and `part="hold"` in the sheet. The rows wait for the
-control views for four seconds at most, so a read that hangs hides nobody.
+card's menu. The rows wait for the control views for four seconds at most, so a
+read that hangs hides nobody.
+
+The sheet ends in a foot under the thumb (#997): the one main action of the
+agent's state, "More" and "Open page". `ui/agent-actions-model.ts` decides all of
+it. `menuOf` is the long-press menu as data, which the card, the row and "More"
+all draw, so none can offer what another does not; "More" lists it flat, with
+what ends or gives up something last. `Controls` draws the two apart, with
+`part="menu"` on the row and `part="foot"` in the sheet, and both ask before
+Stop loop, which a card sends at once. A command's answer shows above the
+buttons. When the sheet is closed before it is read, the row's second line says
+so (`waitingLine`) until the sheet is opened or the agent shows what the command
+promised. When commands are off, the foot says why in words.
 
 What must outlive a row or the sheet is kept by the page, by agent: the state of
 its controls (`useControlsMemories`), since a command often moves its agent to
