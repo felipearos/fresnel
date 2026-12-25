@@ -687,6 +687,15 @@ worktree yet, the row has **Create their worktrees** (#927). In the backlog, a t
 because no repository is clear has **Send to…**, which labels it; on a phone its
 sheet has a button for each repository.
 
+On a phone General is rows (#1040): each setting shows its value and opens a
+sheet (`ui/setting-row.tsx`, for any settings page). The config's fields
+(`ui/general-phone.tsx`) keep what is typed when the sheet closes and go out
+with the save bar; the project's name and limit (`ui/project-repos-phone.tsx`)
+have a **Save**, and the sheet stays open with the reason when it is refused.
+A repository's sheet has its folder, what is wrong, its setup form, and
+**Remove from project**, which shows the plan first. What a row says is in
+`ui/general-phone-model.ts`; what both widths do is in `ui/project-repos-shared.tsx`.
+
 Every absolute time a page shows (loop panes, trails, notifications,
 settings, gate runs, the project rail and the rest) goes through one
 formatter, `ui/time-format.ts`, bound to that zone by `useTimeFormat()`, so a
@@ -4351,7 +4360,8 @@ spend scope, and there a text that ends in an ellipsis fails too (#866).
 
 It also opens the sheets the settings are edited in (#867): models, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
-the review of a settings change, the settings PRs (#1039), and the automation editor, new and existing,
+the review of a settings change, the settings PRs (#1039), a setting of General, its agents without
+a worktree and a repository with its removal (#1040), and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it

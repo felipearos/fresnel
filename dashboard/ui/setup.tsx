@@ -38,6 +38,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { ProjectSetupView, SetupDefaultsView, SetupPrView, SetupValidation } from "../contracts";
 import { CommandNotice, LocalOnlyNote, send, useCommand } from "./command";
+import { noticeText } from "./command-model";
 import { useFormDraft } from "./form-draft";
 import { FormSection } from "./form-section";
 import {
@@ -78,6 +79,7 @@ import {
   type SectionId,
   type SectionStatus,
 } from "./setup-form-model";
+import { toast } from "./toast";
 import { useSetupDefaults } from "./use-reads";
 
 /** The session's refresh for the setup form: a submit makes no read of this form's stale. */
@@ -169,7 +171,7 @@ function Checklist({ statuses }: { statuses: SectionStatus[] }) {
     <ul className="grid gap-1 text-sm" aria-label="Setup checklist">
       {statuses.map((row) => (
         <li key={row.id}>
-          <button type="button" className="group flex items-center gap-2 text-left" onClick={() => scrollToSection(row.id)}>
+          <button type="button" className="group flex items-center max-md:min-h-8 gap-2 text-left" onClick={() => scrollToSection(row.id)}>
             {row.done ? (
               <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
             ) : (
@@ -536,6 +538,28 @@ function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: st
     if (failure !== null || notSent !== null) failureRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [failure, notSent]);
 
+  // A sheet can close over a submit on its way (#1040), and the form goes with it: its answer is still told.
+  const drawn = useRef(false);
+  useEffect(() => {
+    drawn.current = true;
+    return () => {
+      drawn.current = false;
+    };
+  }, []);
+  const submit = async (): Promise<void> => {
+    await session.save();
+    if (drawn.current) return;
+    const { outcome: late } = session.snapshot();
+    const about = repo?.slug ?? project;
+    if (submitLanded(late)) {
+      onSubmitted();
+      toast({ tone: "success", title: `Setup PR opened for ${about}`, key: "setup-pr" });
+    } else if (late?.kind === "refused") {
+      const { problems: named } = late.error;
+      toast({ tone: "error", title: `No setup PR was opened for ${about}`, description: named === undefined || named.length === 0 ? noticeText(late.error) : named.join("; "), key: "setup-pr" });
+    }
+  };
+
   const defaults = view?.config ?? null;
   const detected = view?.detected ?? ALL_DETECTED;
   const tracker = form?.tracker ?? EMPTY_TRACKER;
@@ -593,7 +617,7 @@ function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: st
           </PageProse>
           {statuses !== null && !setup.disabled && <Checklist statuses={statuses} />}
           <Collapsible>
-            <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <CollapsibleTrigger className="group flex items-center max-md:min-h-8 gap-1 text-xs text-muted-foreground hover:text-foreground">
               <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
               What the PR writes
             </CollapsibleTrigger>
@@ -637,7 +661,7 @@ function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: st
             className="grid gap-5"
             onSubmit={(event) => {
               event.preventDefault();
-              void session.save();
+              void submit();
             }}
           >
             <RepositorySection form={form} detected={detected} edit={edit} problems={problems} />
