@@ -2288,16 +2288,25 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
 
     it("keeps Details closed, with every fact of the desktop's rows in it", async () => {
-      await onTicket(4102, SCREENS[0], async (_page, sheet) => {
+      await onTicket(4102, SCREENS[0], async (page, sheet) => {
         const details = sheet.getByRole("button", { name: /^Details/ });
         expect(await details.getAttribute("aria-expanded")).toBe("false");
         expect(await said(details)).toBe("Details 4 labels · example-bot");
         await details.tap();
         const facts = sheet.locator("dl");
         await facts.waitFor();
+        // Closed again the next time it opens, whatever was left open.
+        const again = async (): Promise<void> => {
+          await sheet.getByRole("button", { name: "Close" }).tap();
+          await sheet.waitFor({ state: "detached" });
+          await page.goto(`${demo!.origin}${ofProject("/backlog?ticket=4102")}`);
+          await sheet.getByRole("button", { name: /^Details 4 labels/ }).waitFor();
+          expect(await details.getAttribute("aria-expanded")).toBe("false");
+        };
         expect(await facts.locator("dt").allInnerTexts()).toEqual(["Repository", "Agent", "Why", "Status", "Labels", "Assignees", "Author"]);
         const text = await said(facts);
         for (const fact of ["api", "bo", "In flight", "enhancement", "repo:api", "ready-for-agent", "bo-wip", "example-bot", "example-noor"]) expect(text).toContain(fact);
+        await again();
       });
     });
 
@@ -2310,7 +2319,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await out.getAttribute("href")).toMatch(/\/issues\/4102$/);
         const pull = bar.getByRole("button", { name: "Pull #7102" });
         for (const target of [out, pull]) expect((await boxOf(target)).height).toBeGreaterThanOrEqual(44);
-        await sheet.getByRole("button", { name: /^Details/ }).scrollIntoViewIfNeeded();
+        await sheet.getByRole("button", { name: "Show 3 earlier comments" }).tap();
+        await sheet.getByRole("button", { name: /^Details/ }).tap();
+        const author = sheet.locator("dt", { hasText: "Author" });
+        await author.scrollIntoViewIfNeeded();
+        expect(await onFirstScreen(sheet, author)).toBe(true);
+        expect(await sheet.locator("[data-scroll-restoration-id]").evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
         expect(await boxOf(bar)).toEqual(at);
 
         await pull.tap();
@@ -2349,6 +2363,41 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheet.getByText("Done 1h ago", { exact: true }).waitFor();
         expect(await sheet.getByText(/^(You|Waiting|Unclaimed)\b/).count()).toBe(0);
       });
+    });
+
+    it("lines the parent spec up with the other details", async () => {
+      await onTicket(4120, SCREENS[0], async (_page, sheet) => {
+        await sheet.getByRole("button", { name: /^Details/ }).tap();
+        const spec = sheet.locator("dl").getByRole("button", { name: /^#4144 / });
+        await spec.waitFor();
+        expect((await boxOf(spec)).x).toBe((await boxOf(sheet.locator("dt").first())).x);
+      });
+    });
+
+    it("keeps a pull request's tab when the phone is turned on its side", async () => {
+      await onTicket(4102, SCREENS[0], async (page, sheet) => {
+        await sheet.locator("[data-open-bar]").getByRole("button", { name: "Pull #7102" }).tap();
+        const code = sheet.getByRole("tab", { name: /^Code/ });
+        await code.tap();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await sheet.locator("[data-open-bar]").waitFor({ state: "detached" });
+        expect(await code.getAttribute("aria-selected")).toBe("true");
+      });
+    });
+
+    it("leaves the ticket beside the page at 1280 px as it was", async () => {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${demo!.origin}${ofProject("/backlog?ticket=4102")}`);
+        await expect.poll(() => page.locator("article").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(4);
+        await page.getByText("Assignees", { exact: true }).waitFor();
+        expect(await page.locator("[data-open-bar]").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
     });
 
     it("leaves the full-screen ticket of a wider screen as it was", async () => {

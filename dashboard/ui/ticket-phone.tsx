@@ -136,7 +136,7 @@ export function TicketPhone({
         )}
         {(pending || detail !== null) && <Part title="Comments">{detail === null ? <SkeletonLines /> : <Comments comments={detail.comments} />}</Part>}
         {(detail !== null || row !== null) && (
-          <Fold memory={`ticket:${project}:${number}`} title="Details" summary={detailsSummary(detail, row?.loop ?? null)} level={3} className="border-t [&_button]:px-4">
+          <Fold memory={null} title="Details" summary={detailsSummary(detail, row?.loop ?? null)} level={3} className="border-t [&>h3>button]:px-4">
             <div className="px-4 pb-4">
               <Details detail={detail} row={row} word={word} open={open} />
             </div>
@@ -155,7 +155,7 @@ export function TicketPhone({
 /** A number in a line of text that opens its ticket. Its underline says so: there is no hover here. */
 function NumberButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+    <button type="button" onClick={onClick} className="rounded-sm text-left underline underline-offset-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
       {children}
     </button>
   );
@@ -289,9 +289,9 @@ function Details({ detail, row, word, open }: { detail: TicketDetailView | null;
     fields.push({
       label: "Under",
       value: (
-        <button type="button" className="text-left underline underline-offset-2" onClick={() => open({ kind: "ticket", number: spec.number })}>
+        <NumberButton onClick={() => open({ kind: "ticket", number: spec.number })}>
           {issueRef(spec.number)} {spec.title}
-        </button>
+        </NumberButton>
       ),
     });
   }

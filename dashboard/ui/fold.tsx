@@ -53,8 +53,8 @@ const TONE_ICON: Record<FoldTone, LucideIcon> = { warn: TriangleAlert, bad: Octa
 
 export interface FoldProps extends FoldPage {
   fold?: FoldHandle;
-  /** Names the fold in the browser's session storage: one of its own for each fold. */
-  memory: string;
+  /** Names the fold in the browser's session storage: one of its own for each fold. Null keeps nothing, so it opens as new each time. */
+  memory: string | null;
   title: string;
   count?: number;
   /** Line two, cut to one line. */
@@ -69,7 +69,8 @@ export interface FoldProps extends FoldPage {
 }
 
 // A browser can block its storage, and then even naming it throws: that only costs the memory.
-function recall(memory: string): FoldMemory | null {
+function recall(memory: string | null): FoldMemory | null {
+  if (memory === null) return null;
   try {
     return readFold(sessionStorage.getItem(foldKey(memory)));
   } catch {
@@ -77,7 +78,8 @@ function recall(memory: string): FoldMemory | null {
   }
 }
 
-function remember(memory: string, state: FoldState): void {
+function remember(memory: string | null, state: FoldState): void {
+  if (memory === null) return;
   try {
     sessionStorage.setItem(foldKey(memory), writeFold(state));
   } catch {
