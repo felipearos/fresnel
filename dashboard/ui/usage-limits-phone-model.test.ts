@@ -27,6 +27,7 @@ const row = (provider: string, tone: Tone, windows: LimitWindow[] = [], over: Pa
   windows,
   note: null,
   readFailed: false,
+  refusedBy: null,
   source: { kind: "none", text: "" },
   ...over,
 });
@@ -209,7 +210,23 @@ describe("over limitRows", () => {
     expect(rows.map((entry) => entry.readFailed)).toEqual([false, false, true]);
   });
 
-  it("explains a rejected status with no spent window by the highest current one", () => {
+  it("explains a refusal by the window the loop named, though it has reset since and another reads higher", () => {
+    const refused: PlanUsageView = { ...plan, status: "rejected", limitingWindow: "five_hour", fiveHour: { utilization: 1, resetsAt: "2026-12-03T02:59:45Z", lapsed: true } };
+    const [own] = rowsOf([], refused);
+    expect(limitFacts(own!)).toBe("Rate limited · 5-hour, reset since this reading");
+    // The same over UsageBar's own windows, which it names in other words.
+    const windows = [
+      { ...usageWindow("Weekly", 61, "2026-12-07T15:00:00Z") },
+      { ...usageWindow("Session", 60, "2026-12-03T05:00:00Z"), windowMinutes: 300 },
+    ];
+    const [read] = rowsOf([provider("claude", { windows })], refused);
+    expect(limitFacts(read!)).toBe("Rate limited · Session, resets in 2h 0m");
+    // A window that is spent says it better than the status does.
+    const [spent] = rowsOf([provider("claude", { windows: [{ ...windows[0]!, usedPercent: 100 }, windows[1]!] })], refused);
+    expect(limitFacts(spent!)).toBe("Rate limited · Weekly, resets in 4d 12h");
+  });
+
+  it("explains a refusal that names no window by the highest current one", () => {
     const [claude] = rowsOf(
       [provider("claude", { updatedAt: "2026-12-03T02:00:00Z", windows: [usageWindow("Session", 5, "2026-12-03T05:00:00Z"), usageWindow("Weekly", 61, "2026-12-07T15:00:00Z")] })],
       { ...plan, status: "rejected" },
