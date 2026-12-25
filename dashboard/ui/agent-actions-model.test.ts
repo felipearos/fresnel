@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClaimView, ControlCommand, ControlView, DashboardLoop, StopReason } from "../contracts";
-import { type MenuEntry, type MenuItem, type MenuRun, answerSettled, askFirst, mainAction, menuOf, phoneMenu, waitingLine } from "./agent-actions-model";
+import { type MenuEntry, type MenuItem, type MenuRun, answerSettled, mainAction, menuOf, phoneMenu, stopOnItsWay, waitingLine } from "./agent-actions-model";
 import { type Action, type Answer, controlsFor, initialControls } from "./control-model";
 
 /** Only the fields the controls read; the rest of a loop does not reach them. */
@@ -118,8 +118,8 @@ function leaves(entries: MenuEntry[]): MenuItem[] {
 
 describe("phoneMenu", () => {
   it.each(Object.keys(STATES))("holds every item of the menu once, in its order: %s", (state) => {
-    const all = leaves(menuOf(controls(state)));
-    const ends = (item: MenuItem) => item.run.kind === "confirm" || item.id === "deny";
+    const all = leaves(menuOf(controls(state), { asks: true }));
+    const ends = (item: MenuItem) => item.run.kind === "confirm";
     const { items, last } = phoneMenu(controls(state));
     expect(items.map((item) => item.run)).toEqual(all.filter((item) => !ends(item)).map((item) => item.run));
     expect(last.map((item) => item.run)).toEqual(all.filter(ends).map((item) => item.run));
@@ -135,15 +135,15 @@ describe("phoneMenu", () => {
       "Stop right now…",
       "Restart with current lineup…",
     ]);
-    expect(phoneMenu(controls("decision")).last[0]?.label).toBe("Stop loop");
+    expect(phoneMenu(controls("decision")).last[0]?.label).toBe("Stop loop…");
   });
 });
 
-describe("askFirst", () => {
-  it("asks before Stop loop, and leaves every other run as it is", () => {
-    expect(askFirst({ kind: "send", action: "deny" })).toEqual({ kind: "confirm", confirm: { kind: "deny" } });
-    const others: MenuRun[] = [{ kind: "send", action: "approve" }, { kind: "retry-start" }, { kind: "confirm", confirm: { kind: "stop-now" } }, { kind: "page" }];
-    for (const run of others) expect(askFirst(run)).toBe(run);
+describe("Stop loop", () => {
+  it("is sent at once from a card, and asks first where a phone does", () => {
+    const deny = (asks: boolean) => leaves(menuOf(controls("decision"), { asks })).find((item) => item.id === "deny");
+    expect(deny(false)).toMatchObject({ label: "Stop loop", run: { kind: "send", action: "deny" } });
+    expect(deny(true)).toMatchObject({ label: "Stop loop…", run: { kind: "confirm", confirm: { kind: "deny" } } });
   });
 });
 
@@ -187,9 +187,9 @@ describe("waitingLine", () => {
 
   it("asks for a tap on an answer that did what was asked", () => {
     for (const outcome of ["applied", "replayed", "deferred"]) expect(last(answer("stop", outcome)), outcome).toBe("Stop sent, tap for the answer");
+    expect(last(answer("restart-to-apply", "started"))).toBe("Restart sent, tap for the answer");
     for (const outcome of ["started", "already-running"]) {
       expect(last(answer("start", outcome)), outcome).toBe("Start sent, tap for the answer");
-      expect(last(answer("restart-to-apply", outcome)), outcome).toBe("Restart sent, tap for the answer");
       expect(last(answer("resume-work", outcome)), outcome).toBe("Pick up sent, tap for the answer");
     }
     expect(last(answer("stop-now", "interrupted"))).toBe("Stop now sent, tap for the answer");
@@ -198,6 +198,11 @@ describe("waitingLine", () => {
   it("says a command was not done, or did not get there", () => {
     for (const outcome of ["refused", "needs-reconfirmation", "not-for-this-loop"]) expect(last(answer("stop", outcome)), outcome).toBe("Stop not done, tap to see why");
     expect(last(answer("start", "failed"))).toBe("Start not done, tap to see why");
+    expect(last(answer("restart-to-apply", "already-running"))).toBe("Restart not done, tap to see why");
+    // Its start was never sent.
+    for (const [outcome, recorded] of [["applied", false], ["deferred", false]] as const) {
+      expect(last({ ...answer("retry", outcome), recorded } as Answer), outcome).toBe("Retry not done, tap to see why");
+    }
     expect(last(answer("restart-to-apply", "halted"))).toBe("Restart not done, tap to see why");
     expect(last(answer("stop-now", "survived"))).toBe("Stop now not done, tap to see why");
     expect(last(failure)).toBe("Command failed, tap to see why");
@@ -208,24 +213,48 @@ describe("answerSettled", () => {
   const alive = loop();
   const dead = loop({ supervisor: "dead" });
   const unknown = loop({ supervisor: "unknown" });
+  const settles = (given: Answer | null, entry: DashboardLoop, status: ControlView | null = view()) => answerSettled(given, {}, entry, status);
 
-  it("settles a start, a restart and a pick up once the agent is up", () => {
-    for (const action of ["start", "restart-to-apply", "resume-work"] as const) {
+  it("settles a start and a pick up once the agent is up", () => {
+    for (const action of ["start", "resume-work"] as const) {
       for (const outcome of ["started", "already-running"]) {
-        expect([alive, dead, unknown].map((entry) => answerSettled(answer(action, outcome), entry)), `${action} ${outcome}`).toEqual([true, false, false]);
+        expect([alive, dead, unknown].map((entry) => settles(answer(action, outcome), entry)), `${action} ${outcome}`).toEqual([true, false, false]);
       }
-      expect(answerSettled(answer(action, "failed"), alive), action).toBe(false);
+      expect(settles(answer(action, "failed"), alive), action).toBe(false);
     }
   });
 
-  it("settles a Stop now once the agent is gone", () => {
-    expect([alive, dead, unknown].map((entry) => answerSettled(answer("stop-now", "interrupted"), entry))).toEqual([false, true, false]);
-    expect(answerSettled(answer("stop-now", "survived"), dead)).toBe(false);
+  it("settles a restart only once another run is up", () => {
+    const restarted = { ...answer("restart-to-apply", "started"), stop: { run: "run-1" } } as unknown as Answer;
+    expect([alive, loop({ run: "run-2" }), loop({ run: null })].map((entry) => settles(restarted, entry))).toEqual([false, true, false]);
+    expect(settles({ ...restarted, outcome: "already-running" } as Answer, loop({ run: "run-2" }))).toBe(false);
   });
 
-  it("leaves the channel's commands, a failure and no answer alone", () => {
-    for (const given of [answer("stop", "applied"), failure, null]) {
-      expect([alive, dead].map((entry) => answerSettled(given, entry))).toEqual([false, false]);
-    }
+  it("settles a Stop now once the agent is gone and its record says so", () => {
+    const stopped = (recorded: boolean) => ({ ...answer("stop-now", "interrupted"), recorded }) as Answer;
+    expect([alive, dead, unknown].map((entry) => settles(stopped(true), entry))).toEqual([false, true, false]);
+    expect(settles(stopped(false), dead)).toBe(false);
+    expect(settles(answer("stop-now", "survived"), dead)).toBe(false);
+  });
+
+  it("settles a give back once the claim is gone", () => {
+    const given = { ...answer("release", "applied"), issue: 7 } as Answer;
+    expect([loop(), loop({ claims: [claim({ issue: 7 })] })].map((entry) => settles(given, entry))).toEqual([true, false]);
+  });
+
+  it("settles a deferred command once the view shows it was accepted", () => {
+    expect([held("pause"), view(), null].map((status) => settles(answer("pause", "deferred"), alive, status))).toEqual([true, false, false]);
+  });
+
+  it("leaves an applied command to settledBy, and a failure and no answer alone", () => {
+    for (const given of [answer("pause", "applied"), failure, null]) expect(settles(given, alive, held("pause"))).toBe(false);
+  });
+});
+
+describe("stopOnItsWay", () => {
+  it("is true from the stop's answer until the loop confirms it", () => {
+    const at = (confirmation: string) => view({ stop: { kind: "blocked", confirmation } as ControlView["stop"] });
+    expect([at("pending"), at("unreachable"), at("confirmed"), view(), null].map((status) => stopOnItsWay(answer("stop", "applied"), status))).toEqual([true, true, false, false, false]);
+    expect(stopOnItsWay(answer("pause", "applied"), at("pending"))).toBe(false);
   });
 });

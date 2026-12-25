@@ -1,12 +1,13 @@
 /**
- * What an agent offers on a phone (#997): the actions of its sheet, the
- * one the sheet leads with, and what line two says while a command's answer
- * waits to be read. Pure: `controlsFor` decides what applies, `menuOf` puts it
- * in the order the card's long-press menu has, and the phone's list is made
- * from that menu, so the two can never offer different things.
+ * An agent's menu, and what a phone makes of it (#997). `menuOf` is the menu
+ * of a right click on the desktop's card and of a long press on a phone's row;
+ * the list in the phone's sheet is made from it, so none can offer what
+ * another does not. Then the one action that sheet leads with, and what a
+ * row's line two says while a command's answer waits to be read. Pure:
+ * `controlsFor` decides what applies.
  */
-import type { DashboardLoop, Phase } from "../contracts";
-import { type Action, type Answer, type Confirm, type ControlsState, type LoopControls, COMMAND_LABEL, scoped } from "./control-model";
+import type { ControlView, DashboardLoop, Phase } from "../contracts";
+import { type Action, type Answer, type Confirm, type ControlsState, type LoopControls, COMMAND_LABEL, scoped, settledBy } from "./control-model";
 
 /** The icons the menu draws, by what they mean; the component owns the drawings. */
 export type MenuIcon = "retry" | "play" | "undo" | "check" | "x" | "pause" | "stop" | "zap" | "restart" | "activity" | "settings" | "folder";
@@ -45,8 +46,15 @@ export type MenuEntry = MenuItem | MenuSub | "separator" | { note: string };
 const send = (action: Action, body?: Record<string, unknown>): MenuRun => (body === undefined ? { kind: "send", action } : { kind: "send", action, body });
 const ask = (confirm: Confirm): MenuRun => ({ kind: "confirm", confirm });
 
-/** The long-press menu: what the loop's state asks for first, the page links and Models last. */
-export function menuOf(controls: LoopControls): MenuEntry[] {
+/** Why a live loop offers little yet. */
+export const CONTROLS_TO_COME = "Controls load with the next refresh";
+
+/**
+ * What the loop's state asks for first, the page links and Models last. A
+ * label ends in an ellipsis when its item opens a confirmation. With `asks`,
+ * Stop loop does too: a phone, where a tap goes astray easily.
+ */
+export function menuOf(controls: LoopControls, { asks = false }: { asks?: boolean } = {}): MenuEntry[] {
   const { canRetry, canStart, interrupted, ticket, recoverable, canDecide, stopAsking, canResume, retryable, canPause, canStop, canRestart, phases } = controls;
   const menu: MenuEntry[] = [];
 
@@ -73,7 +81,7 @@ export function menuOf(controls: LoopControls): MenuEntry[] {
   }
   if (canResume) menu.push({ id: "resume", label: "Resume", icon: "play", run: send("resume") });
   if (retryable !== null) menu.push({ id: "retry-phase", label: `Redo ${retryable}`, icon: "retry", run: send("retry-phase") });
-  if (canDecide) menu.push({ id: "deny", label: "Stop loop", icon: "x", red: true, run: send("deny") });
+  if (canDecide) menu.push({ id: "deny", icon: "x", red: true, ...(asks ? { label: "Stop loop…", run: ask({ kind: "deny" }) } : { label: "Stop loop", run: send("deny") }) });
 
   if (canPause && phases) {
     menu.push({
@@ -101,13 +109,13 @@ export function menuOf(controls: LoopControls): MenuEntry[] {
     menu.push({ id: "stop", label: "Stop", icon: "stop", red: true, items });
   }
 
-  if (controls.unavailable) menu.push({ note: "Controls load with the next refresh" });
+  if (controls.unavailable) menu.push({ note: CONTROLS_TO_COME });
   menu.push(
     "separator",
     { id: "page", label: "View details", icon: "activity", run: { kind: "page" } },
     { id: "models", label: "Models", icon: "settings", run: { kind: "models" } },
   );
-  // Its page is where the request's answer can be read, so the menu only leads there.
+  // Its page is where the request's answer can be read, so the menu only leads there: no ellipsis, since nothing is asked.
   if (controls.canCreateCheckout) menu.push({ id: "create-checkout", label: "Create checkout on its page", icon: "folder", run: { kind: "page" } });
   return menu;
 }
@@ -121,7 +129,7 @@ function leavesOf(menu: MenuEntry[]): MenuItem[] {
 }
 
 /** Whether an item ends the agent's work or gives something up. */
-const givesUp = ({ run }: MenuItem): boolean => run.kind === "confirm" || (run.kind === "send" && run.action === "deny");
+const givesUp = ({ run }: MenuItem): boolean => run.kind === "confirm";
 
 /**
  * The same menu as one flat list, for a sheet: a submenu is a second small
@@ -129,13 +137,8 @@ const givesUp = ({ run }: MenuItem): boolean => run.kind === "confirm" || (run.k
  * up something is never the neighbour of what a thumb was aiming for.
  */
 export function phoneMenu(controls: LoopControls): { items: MenuItem[]; last: MenuItem[] } {
-  const all = leavesOf(menuOf(controls)).map(({ full, ...item }) => ({ ...item, label: full ?? item.label }));
+  const all = leavesOf(menuOf(controls, { asks: true })).map(({ full, ...item }) => ({ ...item, label: full ?? item.label }));
   return { items: all.filter((item) => !givesUp(item)), last: all.filter(givesUp) };
-}
-
-/** What a phone does for an item: Stop loop asks first there, where a tap goes astray easily. */
-export function askFirst(run: MenuRun): MenuRun {
-  return run.kind === "send" && run.action === "deny" ? ask({ kind: "deny" }) : run;
 }
 
 /** The one action the sheet leads with, or null when its state asks for none. */
@@ -178,11 +181,16 @@ function wordFor(action: Action | Answered["action"]): string {
 function didIt(answer: Answered): boolean {
   switch (answer.action) {
     case "start":
-    case "restart-to-apply":
     case "resume-work":
       return answer.outcome === "started" || answer.outcome === "already-running";
+    case "restart-to-apply":
+      // One already running is not the run that was asked for.
+      return answer.outcome === "started";
     case "stop-now":
       return answer.outcome === "interrupted";
+    case "retry":
+      // Sent only by Retry & start, whose start waits for the record: without it the agent stays down.
+      return answer.outcome === "replayed" || (answer.outcome === "applied" && answer.recorded);
     default:
       return answer.outcome === "applied" || answer.outcome === "replayed" || answer.outcome === "deferred";
   }
@@ -202,20 +210,30 @@ export function waitingLine(state: ControlsState): string | null {
 }
 
 /**
- * Whether the agent now shows what a start, a restart, a pick up or a Stop now
- * promised, so its answer has nothing left to say. The channel's commands are
- * `settledBy`'s.
+ * Whether the agent now shows what the answer promised, where `settledBy` does
+ * not say so: its answer then has nothing left to tell. Any answer that warns
+ * of something stays, since only the answer says it.
  */
-export function answerSettled(last: Answer | null, entry: DashboardLoop): boolean {
+export function answerSettled(last: Answer | null, lastBody: Record<string, unknown> | null, entry: DashboardLoop, status: ControlView | null): boolean {
   if (last === null || "failed" in last || !didIt(last)) return false;
   switch (last.action) {
     case "start":
-    case "restart-to-apply":
     case "resume-work":
       return entry.supervisor === "alive";
+    case "restart-to-apply":
+      // It was up before the restart too, so only another run shows that it happened.
+      return entry.supervisor === "alive" && entry.run !== null && last.stop?.run != null && entry.run !== last.stop.run;
     case "stop-now":
-      return entry.supervisor === "dead";
+      return last.recorded && entry.supervisor === "dead";
+    case "release":
+    case "abandon":
+      return !entry.claims.some((claim) => claim.issue === last.issue);
     default:
-      return false;
+      // A deferred command was accepted later, or never: the view is what says which.
+      return last.outcome === "deferred" && settledBy({ ...last, outcome: "applied" }, lastBody, status);
   }
 }
+
+/** Whether a stop is still on its way: its answer is then the only word of it on the row. */
+export const stopOnItsWay = (last: Answer | null, status: ControlView | null): boolean =>
+  last !== null && "action" in last && last.action === "stop" && status?.stop != null && status.stop.confirmation !== "confirmed";

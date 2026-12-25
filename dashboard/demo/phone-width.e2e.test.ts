@@ -2935,7 +2935,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         // The decision is answered from the sheet, as under the card.
         await openAgent(page, "gus");
         await sheetOf(page).getByText("two partners still call; ship it now or wait for the deprecation window?").waitFor();
-        for (const name of ["Stop loop", "Continue"]) expect(await sheetOf(page).getByRole("button", { name, exact: true }).isEnabled(), name).toBe(true);
+        for (const name of ["Stop loop…", "Continue"]) expect(await sheetOf(page).getByRole("button", { name, exact: true }).isEnabled(), name).toBe(true);
         await sheetOf(page).getByRole("link", { name: "#4107", exact: true }).first().tap();
         await page.locator("[data-panel-sheet]").waitFor();
         await page.goBack();
@@ -3031,7 +3031,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const dialogOf = (page: Page): Locator => page.locator('[data-slot="dialog-content"]');
 
       /** The commands the page sent; while `__hold` is set, their answers wait for `__release`. */
-      async function onCommands(check: (page: Page, sent: () => Promise<number>) => Promise<void>): Promise<void> {
+      async function onCommands(check: (page: Page, sent: () => Promise<number>) => Promise<void>, screen: (typeof SCREENS)[number] = SCREENS[0]): Promise<void> {
         const context = await phone();
         try {
           await context.addInitScript(() => {
@@ -3051,6 +3051,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           });
           const page = await context.newPage();
           page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.setViewportSize(screen);
           await page.goto(`${demo!.origin}${AGENTS}`);
           await rowOf(page, "gus").waitFor();
           await check(page, () => page.evaluate(() => (window as unknown as { __commands: number }).__commands));
@@ -3066,11 +3067,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           if ((await notRunning(page).getAttribute("aria-expanded")) === "false") await notRunning(page).tap();
           for (const [loop, main] of Object.entries(MAIN)) {
             await openAgent(page, loop);
-            const names = [...(loop === "gus" ? ["Stop loop"] : []), ...(main === null ? [] : [main]), "More", "Open page"];
+            const names = [...(loop === "gus" ? ["Stop loop…"] : []), ...(main === null ? [] : [main]), "More", "Open page"];
             expect(await footOf(page).getByRole("button").allInnerTexts(), loop).toEqual(names);
             for (const name of names) expect((await boxOf(inFoot(page, name))).height, `${loop}: ${name}`).toBeGreaterThanOrEqual(44);
             if (loop === "gus") {
-              const stop = await boxOf(inFoot(page, "Stop loop"));
+              const stop = await boxOf(inFoot(page, "Stop loop…"));
               expect((await boxOf(inFoot(page, "Continue"))).x - (stop.x + stop.width), "between Stop loop and Continue").toBeGreaterThanOrEqual(44);
             }
             await inFoot(page, "More").tap();
@@ -3101,7 +3102,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             await moreMenu(page).waitFor();
             const offered = (await moreMenu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.trim());
             expect(offered, loop).toEqual(expect.arrayContaining(pressed));
-            if (loop === "gus") expect(offered.slice(-5)).toEqual(["Stop loop", "Stop after this iteration…", "Stop after this phase…", "Stop right now…", "Restart with current lineup…"]);
+            if (loop === "gus") expect(offered.slice(-5)).toEqual(["Stop loop…", "Stop after this iteration…", "Stop after this phase…", "Stop right now…", "Restart with current lineup…"]);
             await page.keyboard.press("Escape");
             await moreMenu(page).waitFor({ state: "detached" });
             await closeAgent(page);
@@ -3118,7 +3119,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         });
       });
 
-      it("continues a held agent in two taps, with the whole question on the screen", async () => {
+      it.each(SCREENS)("continues a held agent in two taps, with the whole question on the screen ($width px)", async (screen) => {
         await onCommands(async (page, sent) => {
           await rowOf(page, "gus").tap();
           const question = sheetOf(page).getByText("this removes a public endpoint two partners still call; ship it now or wait for the deprecation window?");
@@ -3129,10 +3130,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await sent()).toBe(0);
           await inFoot(page, "Continue").tap();
           await expect.poll(sent, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
-        });
+        }, screen);
       });
 
-      it("asks before Stop loop, a stop and a give back, from the sheet and from the long press", async () => {
+      it.each(SCREENS)("asks before Stop loop, a stop and a give back, from the sheet and from the long press ($width px)", async (screen) => {
         await onCommands(async (page, sent) => {
           const asks = async (title: RegExp): Promise<void> => {
             await dialogOf(page).getByRole("heading", { name: title }).waitFor();
@@ -3144,11 +3145,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             await dialogOf(page).waitFor({ state: "detached" });
           };
           await rowOf(page, "gus").click({ button: "right" });
-          await pressedMenu(page, "gus").getByRole("menuitem", { name: "Stop loop" }).click();
+          await pressedMenu(page, "gus").getByRole("menuitem", { name: "Stop loop…" }).click();
           await asks(/^Stop gus instead of continuing\?$/);
 
           await openAgent(page, "gus");
-          await inFoot(page, "Stop loop").tap();
+          await inFoot(page, "Stop loop…").tap();
           await asks(/^Stop gus instead of continuing\?$/);
           await inFoot(page, "More").tap();
           await moreMenu(page).getByRole("menuitem", { name: "Stop after this iteration…" }).tap();
@@ -3162,20 +3163,56 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await closeAgent(page);
 
           await openAgent(page, "gus");
-          await inFoot(page, "Stop loop").tap();
+          await inFoot(page, "Stop loop…").tap();
           await dialogOf(page).getByRole("button", { name: "Stop loop" }).tap();
           await expect.poll(sent, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
-        });
+        }, screen);
       });
 
-      it("says on the row that an answer waits when the sheet closed before it, until it is read", async () => {
+      it("says in the sheet that a stop is on its way, each time it opens", async () => {
+        const context = await phone();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await context.addInitScript(() => {
+            let inner = window.fetch;
+            let stopped: Record<string, unknown> | null = null;
+            const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+              if (init?.method === "POST" && pathname.endsWith("/control")) {
+                const at = new Date().toISOString();
+                stopped = { kind: "blocked", why: "stopped from the dashboard", at, confirmation: "pending", iteration: null, issue: null };
+                return Response.json({ loop: "ada", action: "stop", key: "k", run: null, outcome: "applied", recorded: true, why: "recorded", at, issue: null, stop: stopped });
+              }
+              const answered = await inner(input, init);
+              if (stopped === null || !pathname.endsWith("/controls")) return answered;
+              const { loops } = (await answered.json()) as { loops: Record<string, object> };
+              return Response.json({ loops: { ...loops, ada: { ...loops.ada, stop: stopped } } });
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+          });
+          await page.goto(`${demo!.origin}${AGENTS}`);
+          await openAgent(page, "ada");
+          await inFoot(page, "More").tap();
+          await moreMenu(page).getByRole("menuitem", { name: "Stop after this iteration…" }).tap();
+          await dialogOf(page).getByRole("button", { name: "Stop", exact: true }).tap();
+          await sheetOf(page).getByText("Stop pending", { exact: true }).waitFor();
+          await closeAgent(page);
+          await openAgent(page, "ada");
+          await sheetOf(page).getByText("Stop pending", { exact: true }).waitFor();
+        } finally {
+          await context.close();
+        }
+      });
+
+      it.each(SCREENS)("says on the row that an answer waits when the sheet closed before it, until it is read ($width px)", async (screen) => {
         await onCommands(async (page) => {
           await page.evaluate(() => void ((window as unknown as { __hold: boolean }).__hold = true));
           await openAgent(page, "gus");
           await inFoot(page, "Continue").tap();
           await footOf(page).getByRole("button", { name: "Continue…" }).waitFor();
           await closeAgent(page);
-          await rowOf(page, "gus").getByText("Continue sent", { exact: true }).waitFor();
+          await rowOf(page, "gus").getByText("Continue sent · this removes a public endpoint").waitFor();
           await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
           // The showcase stands still, so the demo refuses it.
           await rowOf(page, "gus").getByText("tap to see why").waitFor();
@@ -3185,7 +3222,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
           await closeAgent(page);
           await rowOf(page, "gus").getByText("this removes a public endpoint").waitFor();
-        });
+        }, screen);
       });
     });
 

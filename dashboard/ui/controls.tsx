@@ -53,7 +53,7 @@ import {
   scoped,
   settledBy,
 } from "./control-model";
-import { type MenuEntry, type MenuIcon, type MenuItem, type MenuRun, askFirst, mainAction, menuOf, phoneMenu } from "./agent-actions-model";
+import { type MenuEntry, type MenuIcon, type MenuItem, CONTROLS_TO_COME, mainAction, menuOf, phoneMenu } from "./agent-actions-model";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -550,6 +550,8 @@ function ConfirmDialog({
           />
         </div>
       </DisabledTip>
+      {/* A phone has no hover to give the reason. */}
+      {lockTitle !== undefined && <p className="text-xs text-status-warn md:hidden">{lockTitle}</p>}
       {copy.details && (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none max-md:py-2">Technical details</summary>
@@ -1066,7 +1068,7 @@ export function Controls({
   const openPage = () => navigate?.(`/loops/${encodeURIComponent(entry.loop)}`);
   /** What an item of the long press or of the sheet's foot does. */
   const run = (item: MenuItem): void => {
-    const what: MenuRun = part === undefined ? item.run : askFirst(item.run);
+    const what = item.run;
     switch (what.kind) {
       case "send":
         return void send(what.action, what.body);
@@ -1305,9 +1307,9 @@ export function Controls({
   if (inFoot) {
     const main = mainAction(entry, controls);
     const { items, last: ending } = phoneMenu(controls);
-    const isOut = pending !== null && main !== null && (main.run.kind === "send" ? main.run.action === pending.action : pending.action === "retry" || pending.action === "start");
+    const isOut = pending !== null && main !== null && (main.run.kind === "send" ? main.run.action === pending.action : pending.action === "retry" || (pending.action === "start" && last !== null && "action" in last && last.action === "retry"));
     // Said in words: a phone has no hover, and a control that is off without a reason reads as broken.
-    const off = lock.disabled ? lock.why : unavailable ? "Controls load with the next refresh" : null;
+    const off = lock.disabled ? lock.why : unavailable ? CONTROLS_TO_COME : null;
     const itemOf = (item: MenuItem) => (
       <DropdownMenuItem key={item.id} className="min-h-11" variant={item.red ? "destructive" : "default"} disabled={busy && sends(item)} onSelect={() => run(item)}>
         <MenuGlyph icon={item.icon} />
@@ -1332,7 +1334,7 @@ export function Controls({
             {canDecide && (
               <Button variant="outline" className={cn("h-11 min-w-28", TONE_TEXT.bad)} disabled={busy} onClick={() => open({ kind: "deny" })}>
                 <CircleStop />
-                {label("deny")}
+                Stop loop…
               </Button>
             )}
             <Button className={cn("h-11", canDecide ? "min-w-28" : "flex-1")} disabled={busy} onClick={() => run(main)}>
@@ -1375,8 +1377,9 @@ export function Controls({
             </ContextMenuTrigger>
             <ContextMenuContent aria-label={`${entry.loop} actions`}>
               <ContextMenuLabel>{entry.loop}</ContextMenuLabel>
-              {menuOf(controls).map((entry, index) => (
-                <LongPressEntry key={index} entry={entry} busy={busy} lockTitle={lockTitle} drafts={draftChanges} onRun={run} />
+              {part === "menu" && lockTitle !== undefined && <ContextMenuLabel className="max-w-64 text-xs font-normal text-status-warn">{lockTitle}</ContextMenuLabel>}
+              {menuOf(controls, { asks: part === "menu" }).map((line, index) => (
+                <LongPressEntry key={index} entry={line} busy={busy} lockTitle={lockTitle} drafts={draftChanges} onRun={run} />
               ))}
             </ContextMenuContent>
           </ContextMenu>
@@ -1772,13 +1775,36 @@ function CommandNotice({
   );
 }
 
+/** A stop that was sent and has not happened yet. */
+export function StopNotice({ status }: { status: ControlView | null }) {
+  const stop = status?.stop ?? null;
+  if (stop === null || stop.confirmation === "confirmed") return null;
+  const pending = stop.confirmation === "pending";
+  return (
+    <Notice
+      tone={pending ? "info" : "warn"}
+      icon={pending ? Clock : TriangleAlert}
+      title={pending ? "Stop pending" : "Stop unreachable"}
+      meta={
+        <>
+          <Chip>{stop.kind} stop</Chip>
+          <Age iso={stop.at} />
+        </>
+      }
+      hint={pending ? "The loop stops at its next iteration boundary." : "The supervisor could not be reached to confirm it."}
+    >
+      {stop.why}
+    </Notice>
+  );
+}
+
 /**
  * What the control record says beyond a hold: a channel that is degraded or
  * could not be read, a stop not yet confirmed, and commands still deferred or
  * given up on. A degraded channel is never drawn as a hold or a stop.
  */
 function ChannelNotices({ status, present }: { status: ControlView; present: boolean }) {
-  const { channel, stop } = status;
+  const { channel } = status;
   const tf = useTimeFormat();
   return (
     <>
@@ -1803,26 +1829,7 @@ function ChannelNotices({ status, present }: { status: ControlView; present: boo
           {channel.why ?? "The loop's control record could not be read, so holds and stops are unknown."}
         </Notice>
       )}
-      {stop && stop.confirmation !== "confirmed" && (
-        <Notice
-          tone={stop.confirmation === "pending" ? "info" : "warn"}
-          icon={stop.confirmation === "pending" ? Clock : TriangleAlert}
-          title={stop.confirmation === "pending" ? "Stop pending" : "Stop unreachable"}
-          meta={
-            <>
-              <Chip>{stop.kind} stop</Chip>
-              <Age iso={stop.at} />
-            </>
-          }
-          hint={
-            stop.confirmation === "pending"
-              ? "The loop stops at its next iteration boundary."
-              : "The supervisor could not be reached to confirm it."
-          }
-        >
-          {stop.why}
-        </Notice>
-      )}
+      <StopNotice status={status} />
       {status.deferrals.map((deferral) => (
         <Notice
           key={deferral.key}

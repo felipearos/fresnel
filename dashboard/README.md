@@ -3438,9 +3438,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/control-model.ts` — which loop controls apply (`controlsFor`) and where
   each action is posted (`requestFor`), plus the controls' transient state as a
   pure reducer (`controlsReducer` over `ControlsState`: what is armed, pending
-  and last answered). Kept out of `ui/controls.tsx` so the rules and the
+  and last answered, and whether that answer was seen). Kept out of `ui/controls.tsx` so the rules and the
   transitions are tested without a browser; the `/states` gallery seeds
   `LoopHeader` with a `Partial<ControlsState>`.
+- `ui/agent-actions-model.ts` — what a loop's menu holds and in which order
+  (`menuOf`): the card's right click, a phone row's long press and "More" in a
+  phone's agent sheet are all drawn from it (#997).
 - `ui/command-model.ts`, `ui/command.tsx` — how the page writes (spec #607).
   Every POST and DELETE the page sends is declared once by method and path;
   whether it relays, is local-only on the remote page or is addressed at the

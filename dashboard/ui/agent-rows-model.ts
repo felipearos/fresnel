@@ -105,7 +105,7 @@ function lineOf(entry: DashboardLoop, control: ControlView | null, need: NeedKin
   return `${entry.role} · ${capHeld(entry, about.cap) === null ? "no ticket" : "takes no new ticket"}`;
 }
 
-/** `waits` is what a sent command waits on (`waitingLine`): it takes line two, since its answer was not read yet. */
+/** `waits` is what a sent command waits on (`waitingLine`): it leads line two, since its answer was not read yet. */
 export function agentRow(
   entry: DashboardLoop,
   control: ControlView | null,
@@ -114,7 +114,10 @@ export function agentRow(
   // With no checkout there is nothing to act on, so its status is not news.
   const need = entry.present ? needOf(entry, control) : null;
   const waits = about.waits ?? null;
-  const row = { entry, need, line: waits ?? lineOf(entry, control, need, about), long: waits === null && need === "decision" };
+  const said = lineOf(entry, control, need, about);
+  // A question stays: it may be a new one, asked after the command was sent.
+  const line = waits === null ? said : need === "decision" ? `${waits} · ${said}` : waits;
+  const row = { entry, need, line, long: need === "decision" };
   if (need !== null) return { ...row, group: "needs", state: capitalised(need), tone: NEED_TONE[need], since: sinceOf(entry, control, need) };
   const idle = entry.loopStatus === "idle";
   // A process that cannot be read (no /proc) is not a dead one: the status then goes by the heartbeat, and says it works.

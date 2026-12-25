@@ -18,9 +18,9 @@ import { capHeld, capParts } from "./cap-model";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { caseLine } from "./ci-health-model";
-import { answerSettled, waitingLine } from "./agent-actions-model";
+import { answerSettled, stopOnItsWay, waitingLine } from "./agent-actions-model";
 import { settledBy } from "./control-model";
-import { Controls, controlsBusy, HoldNotice, useControlsMemories } from "./controls";
+import { Controls, controlsBusy, HoldNotice, StopNotice, useControlsMemories } from "./controls";
 import { supervisorLines } from "./crew-model";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { rowMark } from "./detail-sheet-model";
@@ -149,8 +149,11 @@ export function PhoneAgents({
   useEffect(() => {
     for (const entry of loops) {
       const { state, dispatch } = footMemoryOf(entry.loop);
-      if (settledBy(state.last, state.lastBody, controlOf(entry.loop))) dispatch({ type: "dismiss" });
-      else if (!state.seen && answerSettled(state.last, entry)) dispatch({ type: "seen" });
+      const control = controlOf(entry.loop);
+      // A stop takes until the next boundary, and the row has no other word of it.
+      if (stopOnItsWay(state.last, control)) continue;
+      if (settledBy(state.last, state.lastBody, control)) dispatch({ type: "dismiss" });
+      else if (!state.seen && answerSettled(state.last, state.lastBody, entry, control)) dispatch({ type: "seen" });
     }
   });
 
@@ -360,6 +363,7 @@ function AgentDetail({
         <>
           {/* A hold a dead supervisor left behind is not what the agent waits for. */}
           {entry.supervisor === "alive" && <HoldNotice entry={entry} status={control} />}
+          {entry.supervisor === "alive" && <StopNotice status={control} />}
           {entry.stopReason && <StopReason reason={entry.stopReason} action={offerTalk && talkButton("Investigate")} />}
           {entry.runnerFailure.current && <RunnerFailure failure={entry.runnerFailure} repoUrl={entry.repoUrl} />}
           {entry.retry && <RetryState retry={entry.retry} />}

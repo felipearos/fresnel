@@ -200,9 +200,13 @@ describe("the page's order", () => {
 describe("a row whose command waits to be read", () => {
   const asked = held("approval", [{ gate: "merge", question: "Merge #12?", since: HELD }]);
 
-  it("says so on line two, on one line, and changes nothing else", () => {
+  it("says so on line two, and changes nothing else", () => {
+    expect(row(agent(), FREE, { waits: "Pause sent" })).toEqual({ ...row(agent()), line: "Pause sent" });
+  });
+
+  it("keeps the question of an agent that waits for a decision", () => {
     const plain = row(agent(), asked);
-    expect(row(agent(), asked, { waits: "Continue sent" })).toEqual({ ...plain, line: "Continue sent", long: false });
+    expect(row(agent(), asked, { waits: "Restart sent" })).toEqual({ ...plain, line: "Restart sent · Merge #12?" });
     expect(row(agent(), asked, { waits: null })).toEqual(plain);
   });
 
