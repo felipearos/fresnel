@@ -4287,7 +4287,8 @@ sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab, and its Overview's counters,
-sheets and failed reads (#1024); the loop page's Pause, Stop,
+sheets and failed reads (#1024), and its Agents view in each grouping, folded and
+all open (#1025); the loop page's Pause, Stop,
 their menus and Models; its Details, each row opened; the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the Notifications
@@ -4535,20 +4536,6 @@ in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
 page, so it outlives the sheet; from `md` up the page draws its own list, where
 an entry opens in place.
 
-### All projects on a phone
-
-Under 768 px the Overview of `/factory` is `ui/floor-phone.tsx`, with its rules
-in `ui/floor-phone-model.ts` (#1024): the strip of counters; **Needs you**, the
-stopped agents of every project with the longest stopped first, then the tickets
-that wait on a person, by reason; one row per project with one status; and the
-projects with no agent running, folded. A stopped agent's row opens its loop
-page. A reason's row opens a sheet with its tickets, and a project's a sheet with
-what its desktop card shows, Open project, and Sleep or Wake. The tabs come above
-all of it, and the other views keep their figures, under the tabs. A failed read
-is one amber line that opens to the reasons. A project's tickets are a read of
-their own (`tickets` of `ProjectRead`): while they are unread the page neither
-counts them nor says that nothing waits.
-
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
 labels first, then "Could not be read", "On the repository" ("Not checked" when
 the repository's labels could not be read) and "Other labels", all closed. The
@@ -4580,3 +4567,31 @@ What must outlive a row or the sheet is kept by the page, by agent: the state of
 its controls (`useControlsMemories`), since a command often moves its agent to
 another group while its answer is still out, and its chat (`KeptTalk`), since
 closing the sheet is not the end of a conversation.
+
+### All projects on a phone
+
+Under 768 px `/factory` has four tabs that fit side by side: Overview, Agents,
+Pipeline and Timeline. The Overview is `ui/floor-phone.tsx`, with its rules
+in `ui/floor-phone-model.ts` (#1024): the strip of counters; **Needs you**, the
+stopped agents of every project with the longest stopped first, then the tickets
+that wait on a person, by reason; one row per project with one status; and the
+projects with no agent running, folded. A stopped agent's row opens its loop
+page. A reason's row opens a sheet with its tickets, and a project's a sheet with
+what its desktop card shows, Open project, and Sleep or Wake. The tabs come above
+all of it. Pipeline and Timeline keep their figures, under the tabs. A failed read
+is one amber line that opens to the reasons. A project's tickets are a read of
+their own (`tickets` of `ProjectRead`): while they are unread the page neither
+counts them nor says that nothing waits.
+
+**Agents** is `ui/floor-agents.tsx`, with its rules in `ui/floor-agents-model.ts`
+(#1025). It stands in for the desktop's Inbox, Matrix and Lanes: one list of every
+agent of every project, grouped by State, Project or Role, a choice kept for the
+browser's session. Each group folds, and one of more than eight agents shows eight
+until Show all. By state, Stopped and Working start open; by project and by role,
+only a group with a stopped agent does. A row says the agent's state and when it
+was last seen, and opens its loop page. The strip's working, waiting on CI and
+idle counters open the list by state, at the group they count. A project that
+could not be read says so, and why, when grouped by project. The page remembers
+one view for both widths: Matrix or Lanes opens Agents on a phone, Inbox opens the
+Overview, and Agents opens the Matrix on a desktop. Only a tap changes what is
+remembered.

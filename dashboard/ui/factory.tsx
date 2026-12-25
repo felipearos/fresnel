@@ -5,8 +5,10 @@
  * timeline says how the last hours went; the lanes are the original floor, a
  * face per agent in a lane per agent type. Above them all, the page's heading
  * and the floor in six figures, as every project page opens.
- * On a phone the tabs come first, over a strip of counters in the Overview
- * (`floor-phone.tsx`, #1024) and over the figures in the other views.
+ * On a phone the views are four and their tabs come first: over a strip of
+ * counters in the Overview (`floor-phone.tsx`, #1024), over one list of agents
+ * in place of the inbox, the matrix and the lanes (`floor-agents.tsx`, #1025),
+ * and over the figures in the other two.
  *
  * It reads each project's overview (`/api/p/:id/loops`) through the
  * Query read layer (`floorRead`, `useDashboards`), the same entry the project
@@ -24,7 +26,7 @@ import { flushSync } from "react-dom";
 import type { DashboardLoop, ProjectView } from "../contracts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   type AgentCell,
@@ -55,6 +57,8 @@ import {
   StateLegend,
   Timeline,
 } from "./factory-views";
+import { type GroupFolds, PhoneAgents, useGrouping } from "./floor-agents";
+import { PHONE_VIEWS, phoneView, type StateGroup, stateGroupId, WIDE_VIEWS, wideView } from "./floor-agents-model";
 import { PhoneNotes, PhoneOverview } from "./floor-phone";
 import { phoneNotes } from "./floor-phone-model";
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
@@ -80,16 +84,6 @@ const HISTORY_MAX_GAP_MS = 3 * 60_000;
 
 const HISTORY_KEY = "ralph.factory.history";
 const VIEW_KEY = "ralph.factory.view";
-
-const VIEWS = [
-  ["overview", "Overview"],
-  ["inbox", "Inbox"],
-  ["matrix", "Matrix"],
-  ["pipeline", "Pipeline"],
-  ["timeline", "Timeline"],
-  ["lanes", "Lanes"],
-] as const;
-type View = (typeof VIEWS)[number][0];
 
 const TASK_WORD: Record<CellState, string> = {
   queued: "queued",
@@ -306,8 +300,6 @@ function useHistory(reads: readonly ProjectRead[], loaded: boolean, nowMs: numbe
   return history;
 }
 
-const isView = (value: string): value is View => VIEWS.some(([id]) => id === value);
-
 export function Factory({ projects }: { projects: readonly ProjectView[] | null }) {
   const { reads, failed, loaded, old } = useFloor(projects);
   useOldData(old);
@@ -316,17 +308,29 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
   const history = useHistory(reads, loaded, nowMs);
   const notes = floorNotes(reads, failed);
   // Another tree on a phone, not another layout of this one, so `max-md:` cannot say it.
-  const phone = useIsMobile();
+  const phone = usePhone();
   const said = phoneNotes(reads, failed);
   const section = useRef<HTMLElement>(null);
-  const [view, setView] = useState<View>(() => stored(VIEW_KEY, (raw) => (isView(raw) ? raw : "overview"), "overview"));
+  // As it was left, on a phone or not: only a tap changes it, so a window made narrow and wide again finds its own view.
+  const [remembered, setRemembered] = useState(() => stored(VIEW_KEY, (raw) => raw, "overview"));
+  const view = phone ? phoneView(remembered) : wideView(remembered);
   const choose = (next: string) => {
-    if (!isView(next)) return;
-    setView(next);
+    setRemembered(next);
     store(VIEW_KEY, next);
   };
+  const [grouping, setGrouping] = useGrouping();
+  const [folds] = useState<GroupFolds>(() => new Map());
+  /** From a counter of agents: to the group it counts, open and under the header. */
+  const jumpToAgents = (group: StateGroup) => {
+    // The group has to be drawn before it can be opened.
+    flushSync(() => {
+      setGrouping("state");
+      choose("agents");
+    });
+    folds.get(stateGroupId(group))?.reveal();
+  };
   /** From a counter, which leaves the page with its view: the focus goes to the tab of the new one. */
-  const jump = (next: View) => {
+  const jumpTo = (next: "overview" | "pipeline") => {
     flushSync(() => choose(next));
     section.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -342,7 +346,7 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
     return { marks: projectMarks(ids === "" ? [] : ids.split("\n")), names, loops };
   }, [reads, ids, names]);
 
-  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => choose("inbox")} /> : <CountsLoading />;
+  const counts = loaded ? <Counts reads={reads} nowMs={nowMs} onInbox={() => (phone ? jumpTo("overview") : choose("inbox"))} /> : <CountsLoading />;
 
   return (
     <FloorContext.Provider value={look}>
@@ -383,22 +387,25 @@ export function Factory({ projects }: { projects: readonly ProjectView[] | null 
         {!phone && counts}
         <Tabs value={view} onValueChange={choose} className="gap-4">
           <TabStrip chosen={view} aria-label="View the factory">
-            {VIEWS.map(([id, title]) => (
+            {(phone ? PHONE_VIEWS : WIDE_VIEWS).map(([id, title]) => (
               <TabsTrigger key={id} value={id} className="h-7 flex-none px-2.5">
                 {title}
               </TabsTrigger>
             ))}
           </TabStrip>
-          {/* On a phone the tabs come first and stay where they are: the Overview opens with a strip, and each other view with the figures. */}
-          {phone && view !== "overview" && counts}
+          {/* On a phone the tabs come first and stay where they are; the Overview has a strip of its own and Agents counts its groups. */}
+          {phone && (view === "pipeline" || view === "timeline") && counts}
           <TabsContent value="overview">
             {phone ? (
-              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onView={jump} />
+              <PhoneOverview reads={reads} failed={failed} loaded={loaded} ids={projectIds} nowMs={nowMs} onAgents={jumpToAgents} onPipeline={() => jumpTo("pipeline")} />
             ) : loaded ? (
               <Overview reads={reads} nowMs={nowMs} />
             ) : (
               <OverviewLoading ids={projectIds} />
             )}
+          </TabsContent>
+          <TabsContent value="agents">
+            <PhoneAgents reads={reads} loaded={loaded} ids={projectIds} nowMs={nowMs} grouping={grouping} onGrouping={setGrouping} folds={folds} />
           </TabsContent>
           <TabsContent value="inbox">{loaded ? <Inbox reads={reads} nowMs={nowMs} /> : <InboxLoading />}</TabsContent>
           <TabsContent value="matrix">
