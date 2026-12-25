@@ -4552,7 +4552,7 @@ nothing at 768 px or wider. A page tells the frame what it needs to:
 | an intro | `<PageProse text="…">` | the text is behind the `?` in the header (`PageHelpButton`); a tab with an intro of its own changes it |
 | other help, such as the key to its marks | `<PageHelp>` around a node that is a constant of its module | it is behind the `?` too, and nowhere on the page |
 | a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
-| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
+| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already, and Labels has a line of its own that opens the reason |
 | a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; the harness notice folds more than its words, so it takes `ONE_LINE` alone |
 
 The footer's "Refreshes every 5 seconds" is in the help text there too.
@@ -4755,12 +4755,19 @@ scores are a grid of the sheet's width, a line per judge and a column per axis. 
 foot and opens its form at the end of the text above it, where a keyboard leaves it room to scroll. A
 verdict half written, or on its way, is held by the page (`useVerdicts`), so it is still there after Back.
 
-Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
-labels first, then "Could not be read", "On the repository" ("Not checked" when
-the repository's labels could not be read) and "Other labels", all closed. The
-sheet has every loop that needs the label, by role, and one action: "Copy
-command" for a missing label, "Open on GitHub" for any other. It closes when a
-read no longer has its label. The lists and the words are in
+Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): a
+headline that says how many labels are missing and how many loops that stops,
+the missing labels, then "Could not be read", "On the repository" ("Not checked"
+when the repository's labels could not be read) and "Other labels", all closed.
+The sheet has what a missing label stops, every loop that needs the label, by
+role, and one action: "Copy command" for a missing label, "Open on GitHub" for
+any other. It closes when a read no longer has its label. While a label is
+missing, the action bar opens a sheet with every create command and "Copy all"
+(#1059). The headline counts a loop once, and leaves out a coder for the two
+labels it only reads to pick work (`cannotStart`). It does count a loop for a
+label its start check creates itself (`CREATED_LABELS` in `roles/roles.ts`),
+which stops it only when that create fails. A failed refresh is the page's own
+line, which opens the reason, not the frame's. The lists and the words are in
 `ui/labels-model.ts`; from `md` up the page keeps its two cards.
 
 Reconciliation (`ui/reconciliation-phone.tsx`) uses the rows and the sheet
