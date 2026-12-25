@@ -348,6 +348,22 @@ export function sourceLabel(run: EvalRunView): string {
   return `${run.source.repo} ${run.source.prs.map((pr) => `#${pr}`).join(", ")}`;
 }
 
+/** Pull requests a list names before it is cut to a count. */
+const TITLE_PRS = 3;
+
+/**
+ * A run's source as a phone's title: the repo is named only when it is not the
+ * project's own, and a long list of PRs is cut to its first three and a count.
+ */
+export function sourceTitle(run: EvalRunView, ownRepo: string | null): string {
+  if (run.source.kind !== "pr") return sourceLabel(run);
+  const { repo, prs } = run.source;
+  const more = prs.length > TITLE_PRS ? ` +${prs.length - TITLE_PRS}` : "";
+  const list = `${prs.slice(0, TITLE_PRS).map((pr) => `#${pr}`).join(", ")}${more}`;
+  const own = ownRepo !== null && repo.toLowerCase() === ownRepo.toLowerCase();
+  return `${own ? (prs.length === 1 ? "PR" : "PRs") : repo} ${list}`;
+}
+
 /** A model with its runner named only when it is not the default one: `claude-opus-5-6`, `codex gpt-5.5`. */
 const modelWithRunner = (runner: string, model: string): string => (runner === "claude" ? model : `${runner} ${model}`);
 
@@ -357,12 +373,18 @@ export function armResolutionFor(run: Pick<EvalRunView, "resolved">, arm: string
   return arms !== undefined && Object.hasOwn(arms, arm) ? arms[arm] : undefined;
 }
 
-/** An arm's resolved models on one line (#816): `coder claude-opus-5-6 (high) · executor codex gpt-5.5 · overlay 3f2a1b9c`. */
-export function modelsLabel(resolution: EvalArmResolutionView | undefined): string | null {
-  if (resolution === undefined) return null;
+/** An arm's resolved models, one line per stage and one for its overlay: `coder claude-opus-5-6 (high)`, `overlay 3f2a1b9c`. */
+export function modelLines(resolution: EvalArmResolutionView | undefined): string[] {
+  if (resolution === undefined) return [];
   const parts = resolution.stages.map((stage) => `${stage.stage} ${modelWithRunner(stage.runner, stage.model)}${stage.effort === null ? "" : ` (${stage.effort})`}`);
   if (resolution.overlayHash !== null) parts.push(`overlay ${resolution.overlayHash.slice(0, 8)}`);
-  return parts.length === 0 ? null : parts.join(" · ");
+  return parts;
+}
+
+/** An arm's resolved models on one line (#816): `coder claude-opus-5-6 (high) · executor codex gpt-5.5 · overlay 3f2a1b9c`. */
+export function modelsLabel(resolution: EvalArmResolutionView | undefined): string | null {
+  const lines = modelLines(resolution);
+  return lines.length === 0 ? null : lines.join(" · ");
 }
 
 /** The run's panel and seed (#816): `Panel opus (claude-opus-5-6), gpt (codex gpt-5.5) · seed s-1`; null when it has neither. */
@@ -376,13 +398,24 @@ export function runConfigLabel(run: Pick<EvalRunView, "panel" | "resolved">): st
 
 export type RunStatus = { label: string; tone: "live" | "ok" | "warn" | "muted" };
 
-export function runStatus(run: EvalRunView): RunStatus {
-  if (run.running) return { label: run.cases.length === 0 ? "Starting" : "Running", tone: "live" };
-  if (run.problem !== null) return { label: "Stopped", tone: "warn" };
-  if (run.finishedAt === null) return { label: "Stopped, resumable", tone: "warn" };
-  if (run.stoppedBy === "batch-cap") return { label: "Hit the batch cap", tone: "warn" };
-  return { label: "Finished", tone: "ok" };
+/** Where a run is, before any wording: the one reading `runStatus` and `runMark` label. */
+function runState(run: EvalRunView): "starting" | "running" | "stopped" | "resumable" | "batch-cap" | "finished" {
+  if (run.running) return run.cases.length === 0 ? "starting" : "running";
+  if (run.problem !== null) return "stopped";
+  if (run.finishedAt === null) return "resumable";
+  return run.stoppedBy === "batch-cap" ? "batch-cap" : "finished";
 }
+
+const RUN_STATUS: Record<ReturnType<typeof runState>, RunStatus> = {
+  starting: { label: "Starting", tone: "live" },
+  running: { label: "Running", tone: "live" },
+  stopped: { label: "Stopped", tone: "warn" },
+  resumable: { label: "Stopped, resumable", tone: "warn" },
+  "batch-cap": { label: "Hit the batch cap", tone: "warn" },
+  finished: { label: "Finished", tone: "ok" },
+};
+
+export const runStatus = (run: EvalRunView): RunStatus => ({ ...RUN_STATUS[runState(run)] });
 
 /** Whether an arm's score on an axis is one the judge families contested. */
 export const contestedFor = (entry: EvalCaseView, arm: string, axis: EvalAxis): boolean =>
@@ -440,6 +473,29 @@ export function judgeTotalLabel(judge: EvalArmTotalView["judge"] | undefined): s
 export function graderLabel(grade: EvalCaseView["grade"] | undefined): string | null {
   if (grade == null) return null;
   return grade.noEvidence ? `${grade.grader} · no evidence` : grade.grader;
+}
+
+/** The cases with the contested ones first, each group in the read's order. */
+export const caseOrder = (cases: readonly EvalCaseView[]): EvalCaseView[] =>
+  [...cases.filter((entry) => entry.contested.length > 0), ...cases.filter((entry) => entry.contested.length === 0)];
+
+/** What a case says under its title: its PRs, who the panel put first, and its grader; each left out when it has none. */
+export function caseFacts(entry: EvalCaseView): string[] {
+  const facts: string[] = [];
+  if (entry.prs.length > 0) facts.push(entry.prs.map((pr) => `#${pr}`).join(", "));
+  const first = (entry.ranking?.[0] ?? []).map((arm) => armLabel(arm, entry));
+  if (first.length > 0) facts.push(first.length === 1 ? `${first[0]} won` : `tied: ${first.join(", ")}`);
+  const grader = graderLabel(entry.grade);
+  if (grader !== null) facts.push(`grader: ${grader}`);
+  return facts;
+}
+
+/** An arm's totals on one line: `10/10 green, 3/10 panel wins, 1h 32m`. */
+export function armFacts(total: EvalArmTotalView): string {
+  const facts = [`${total.green}/${total.ran} green`];
+  if (total.judged > 0) facts.push(`${total.wins}/${total.judged} panel wins`);
+  if (total.medianWallSeconds !== null) facts.push(durationLabel(total.medianWallSeconds));
+  return facts.join(", ");
 }
 
 /** One arm's objective result on a case, or a dash where it has none. */
@@ -535,6 +591,16 @@ export function qualityCostPlot(run: EvalRunView): QualityCostPlot | null {
   const known = points.flatMap((point) => (point.cost === null ? [] : [point.cost]));
   const max = known.length === 0 ? 0 : Math.max(...known);
   return { unit, xMax: max > 0 ? max : 1, anyKnownCost: known.length > 0, anyUnknownCost: known.length < points.length, points };
+}
+
+/** One line of the numbered list under the plot: its number, and `proposal, 4.3 of 5, held-out 83%, $35.89`. */
+export function plotLine(point: QualityCostPoint, index: number, unit: QualityCostPlot["unit"]): { number: string; text: string } {
+  const parts = [point.arm];
+  if (point.quality !== null) parts.push(`${point.quality.toFixed(1)} of 5`);
+  else parts.push(point.heldOut === null ? "not scored" : "no panel score");
+  if (point.heldOut !== null) parts.push(`held-out ${percent(point.heldOut)}`);
+  parts.push(point.cost === null ? "cost unknown" : unit === "usd" ? point.costLabel : `${point.costLabel} tokens`);
+  return { number: String(index + 1), text: parts.join(", ") };
 }
 
 /**
@@ -755,6 +821,10 @@ export const armGapLabel = (gap: EvalArmGapView): string => `${gap.arm} vs ${gap
 /** A goal's guardrail headline (#871): whether the proposal earns a PR for it. */
 export const goalVerdictLabel = (goal: EvalGoalVerdictView): string =>
   `${goal.goal === "quality" ? "Quality" : "Cost"} goal: ${goal.pass ? "pass" : "fail"}`;
+
+/** A goal's conditions with the failed ones first, each group in the verdict's order. */
+export const guardrailConditions = (goal: EvalGoalVerdictView): EvalGuardrailConditionView[] =>
+  [...goal.conditions.filter((condition) => !condition.pass), ...goal.conditions.filter((condition) => condition.pass)];
 
 /** One condition of a goal, with the reason the verdict gives, so a fail names what lost it. */
 export const guardrailConditionLabel = (condition: EvalGuardrailConditionView): string =>
@@ -1102,6 +1172,17 @@ export function runProgress(run: Pick<EvalRunView, "running" | "cases" | "source
   return { done, total, label: total === null ? `${done} ${cases(done)} reported` : `${done} of ${total} ${cases(total)} reported` };
 }
 
+/** `runProgress` in a few words, for a row: `3 of 7 cases`, `2 cases reported`, `1 case planned`; null when it has no count. */
+export function progressLabel(run: Pick<EvalRunView, "running" | "cases" | "source">): string | null {
+  const progress = runProgress(run);
+  if (progress === null) return null;
+  const { done, total } = progress;
+  const count = total ?? done;
+  const cases = `case${count === 1 ? "" : "s"}`;
+  if (done === 0) return total === null ? null : `${total} ${cases} planned`;
+  return total === null ? `${done} ${cases} reported` : `${done} of ${total} ${cases}`;
+}
+
 /** An arm's mean panel score per axis over every case and judge; an axis nobody scored is left out. */
 function axisMeans(run: Pick<EvalRunView, "cases">, arm: string): Partial<Record<EvalAxis, number>> {
   const means: Partial<Record<EvalAxis, number>> = {};
@@ -1116,17 +1197,28 @@ function axisMeans(run: Pick<EvalRunView, "cases">, arm: string): Partial<Record
 /** The smallest quality gap the headline calls a win: below it the arms read as tied. */
 const HEADLINE_TIE = 0.05;
 
+/** Who a finished run's panel scored higher, as data: the one decision the headline, the short answer and the mark word. */
+export type RunDecision =
+  /** `within`: the noise floor called the gap, else it is under `HEADLINE_TIE`. */
+  | { winner: null; challenger: QualityCostPoint; base: QualityCostPoint; within: boolean }
+  | {
+    winner: QualityCostPoint;
+    loser: QualityCostPoint;
+    /** The noise floor says the gap is more than noise. */
+    beyond: boolean;
+    /** The axes the winner scores lower on. */
+    trails: EvalAxis[];
+    /** The winner's cost against the loser's, in whole percent; null when unknown. */
+    cost: { unit: "usd" | "tokens"; change: number; partial: boolean } | null;
+  };
+
 /**
- * A finished run's answer in one sentence: which arm the panel scored higher,
- * by how much and at what cost against the other, with the noise floor's word
- * on the gap and the guardrails' verdict when the run has them. The pair is
- * the guardrails' when present, else the first arm against the best-scored
- * other one. A gap under 0.05, or one the noise floor calls within, is no
- * winner; an axis the winner trails on is named, so a mixed result never
- * reads as a clean win. Null while running or when fewer than two arms carry
- * a panel score.
+ * The pair is the guardrails' when present, else the first arm against the
+ * best-scored other one. A gap under 0.05, or one the noise floor calls within,
+ * is no winner. Null while running or when fewer than two arms carry a panel
+ * score.
  */
-export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "warn" | "muted" } | null {
+export function runDecision(run: EvalRunView): RunDecision | null {
   const plot = qualityCostPlot(run);
   if (plot === null) return null;
   const point = (arm: string) => plot.points.find((entry) => entry.arm === arm && entry.quality !== null);
@@ -1139,39 +1231,101 @@ export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "war
     challenger = scored.filter((entry) => entry.arm !== base?.arm).sort((x, y) => (y.quality ?? 0) - (x.quality ?? 0))[0];
   }
   if (base === undefined || challenger === undefined) return null;
-  const q = (entry: QualityCostPoint) => (entry.quality ?? 0).toFixed(1);
-  const guard = run.guardrails == null || run.guardrails.goals.length === 0 ? "" : ` Guardrails: ${run.guardrails.goals.map((goal) => `${goal.goal} ${goal.pass ? "pass" : "fail"}`).join(", ")}.`;
   const diff = (challenger.quality ?? 0) - (base.quality ?? 0);
   const gap = run.noise?.gaps.find((entry) => (entry.arm === challenger.arm && entry.vs === base.arm) || (entry.arm === base.arm && entry.vs === challenger.arm));
   const verdict = gap?.judge.verdict;
-  if (Math.abs(diff) < HEADLINE_TIE) return { text: `No clear winner on quality: ${challenger.arm} ${q(challenger)}, ${base.arm} ${q(base)}.${guard}`, tone: "muted" };
-  if (verdict === "within") return { text: `No clear winner: ${challenger.arm} ${q(challenger)} against ${base.arm} ${q(base)} is within the noise floor.${guard}`, tone: "muted" };
+  if (Math.abs(diff) < HEADLINE_TIE) return { winner: null, challenger, base, within: false };
+  if (verdict === "within") return { winner: null, challenger, base, within: true };
   const [winner, loser] = diff > 0 ? [challenger, base] : [base, challenger];
-  const noise = verdict === "beyond" ? ", beyond the noise floor" : "";
   const winnerAxes = axisMeans(run, winner.arm);
   const loserAxes = axisMeans(run, loser.arm);
   const trails = EVAL_AXES.filter((axis) => winnerAxes[axis] !== undefined && loserAxes[axis] !== undefined && loserAxes[axis]! - winnerAxes[axis]! >= HEADLINE_TIE);
-  const mixed = trails.length === 0 ? "" : `, though it trails on ${trails.map((axis) => EVAL_AXIS_LABELS[axis]).join(", ")}`;
-  // The pair's own totals decide the cost clause, not the plot's run-wide unit: dollars when both
-  // arms have them; else tokens, which across differently priced models are no cost, so that case
-  // says tokens and leaves the dollar cost unknown; else unknown.
+  return { winner, loser, beyond: verdict === "beyond", trails, cost: pairCost(run, winner.arm, loser.arm) };
+}
+
+/**
+ * The pair's own totals decide the cost, not the plot's run-wide unit: dollars
+ * when both arms have them; else tokens, which across differently priced models
+ * are no cost, so the wording says tokens; else unknown.
+ */
+function pairCost(run: EvalRunView, winner: string, loser: string): { unit: "usd" | "tokens"; change: number; partial: boolean } | null {
   const totalOf = (arm: string) => run.totals.find((entry) => entry.arm === arm);
-  const winnerTotal = totalOf(winner.arm);
-  const loserTotal = totalOf(loser.arm);
-  const pct = (mine: number, theirs: number) => Math.round(((mine - theirs) / theirs) * 100);
+  const mine = totalOf(winner);
+  const theirs = totalOf(loser);
+  const pct = (own: number, other: number) => Math.round(((own - other) / other) * 100);
+  if (mine?.costUsd != null && theirs?.costUsd != null && theirs.costUsd > 0) {
+    return { unit: "usd", change: pct(mine.costUsd, theirs.costUsd), partial: mine.costPartial || theirs.costPartial };
+  }
+  if (mine?.tokens != null && theirs?.tokens != null && theirs.tokens > 0) {
+    return { unit: "tokens", change: pct(mine.tokens, theirs.tokens), partial: false };
+  }
+  return null;
+}
+
+/**
+ * `runDecision` in one sentence: which arm the panel scored higher, by how much
+ * and at what cost against the other, with the noise floor's word on the gap
+ * and the guardrails' verdict when the run has them. An axis the winner trails
+ * on is named, so a mixed result never reads as a clean win.
+ */
+export function runHeadline(run: EvalRunView): { text: string; tone: "ok" | "warn" | "muted" } | null {
+  const decision = runDecision(run);
+  if (decision === null) return null;
+  const q = (entry: QualityCostPoint) => (entry.quality ?? 0).toFixed(1);
+  const guard = run.guardrails == null || run.guardrails.goals.length === 0 ? "" : ` Guardrails: ${run.guardrails.goals.map((goal) => `${goal.goal} ${goal.pass ? "pass" : "fail"}`).join(", ")}.`;
+  if (decision.winner === null) {
+    const { challenger, base, within } = decision;
+    const text = within
+      ? `No clear winner: ${challenger.arm} ${q(challenger)} against ${base.arm} ${q(base)} is within the noise floor.${guard}`
+      : `No clear winner on quality: ${challenger.arm} ${q(challenger)}, ${base.arm} ${q(base)}.${guard}`;
+    return { text, tone: "muted" };
+  }
+  const { winner, loser, beyond, trails } = decision;
+  const noise = beyond ? ", beyond the noise floor" : "";
+  const mixed = trails.length === 0 ? "" : `, though it trails on ${trails.map((axis) => EVAL_AXIS_LABELS[axis]).join(", ")}`;
   let cost = " (cost unknown)";
-  if (winnerTotal?.costUsd != null && loserTotal?.costUsd != null && loserTotal.costUsd > 0) {
-    const change = pct(winnerTotal.costUsd, loserTotal.costUsd);
-    const partial = winnerTotal.costPartial || loserTotal.costPartial ? " (partial)" : "";
-    cost = change === 0 ? ` at the same cost${partial}` : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost${partial}`;
-  } else if (winnerTotal?.tokens != null && loserTotal?.tokens != null && loserTotal.tokens > 0) {
-    const change = pct(winnerTotal.tokens, loserTotal.tokens);
-    cost = change === 0 ? " with the same tokens (cost unknown)" : ` with ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens (cost unknown)`;
+  if (decision.cost !== null) {
+    const { unit, change, partial } = decision.cost;
+    if (unit === "usd") cost = `${change === 0 ? " at the same cost" : ` at ${Math.abs(change)}% ${change < 0 ? "lower" : "higher"} cost`}${partial ? " (partial)" : ""}`;
+    else cost = change === 0 ? " with the same tokens (cost unknown)" : ` with ${Math.abs(change)}% ${change < 0 ? "fewer" : "more"} tokens (cost unknown)`;
   }
   return {
     text: `${winner.arm} beats ${loser.arm} on quality (${q(winner)} vs ${q(loser)}${noise})${cost}${mixed}.${guard}`,
     tone: trails.length > 0 ? "warn" : "ok",
   };
+}
+
+/** `runDecision` in a few words, for a phone's row: `proposal beats current, 27% lower cost`. */
+export function runAnswer(run: EvalRunView): string | null {
+  const decision = runDecision(run);
+  if (decision === null) return null;
+  if (decision.winner === null) return `No clear winner: ${decision.challenger.arm}, ${decision.base.arm}`;
+  const beats = `${decision.winner.arm} beats ${decision.loser.arm}`;
+  if (decision.cost === null) return beats;
+  const { unit, change, partial } = decision.cost;
+  const [less, more, noun] = unit === "usd" ? ["lower", "higher", "cost"] : ["fewer", "more", "tokens"];
+  const figure = change === 0 ? `same ${noun}` : `${Math.abs(change)}% ${change < 0 ? less : more} ${noun}`;
+  return `${beats}, ${figure}${partial ? " (partial)" : ""}`;
+}
+
+export type RunMark = { label: string; tone: "info" | "good" | "warn" | "quiet" };
+
+/**
+ * The one mark a run carries in a phone's list. The first that applies wins,
+ * so a run that did not end, or whose guardrails failed, never reads as a win.
+ */
+export function runMark(run: EvalRunView): RunMark {
+  const state = runState(run);
+  if (state === "starting") return { label: "Starting", tone: "info" };
+  if (state === "running") return { label: "Running", tone: "info" };
+  if (state === "stopped") return { label: "Stopped", tone: "warn" };
+  if (state === "resumable") return { label: "Resumable", tone: "warn" };
+  if (run.guardrails?.goals.some((goal) => !goal.pass)) return { label: "Guardrails fail", tone: "warn" };
+  if (state === "batch-cap") return { label: "Batch cap", tone: "warn" };
+  const decision = runDecision(run);
+  if (decision === null) return { label: "Finished", tone: "quiet" };
+  if (decision.winner === null) return { label: "No winner", tone: "warn" };
+  return decision.trails.length > 0 ? { label: "Mixed", tone: "warn" } : { label: "Win", tone: "good" };
 }
 
 /** "I disagree": the picked arm becomes the better one, compared against the other side of the pair, or the first other arm. */
