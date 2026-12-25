@@ -773,6 +773,8 @@ export interface StateRows {
   blocked: StateRow[];
   gates: StateRow[];
   specsAndStuck: StateRow[];
+  /** Open tickets that none of the lists above has, such as one to triage: For you lists them, so only a search, which hides For you, fills this. */
+  others: StateRow[];
 }
 
 /**
@@ -855,14 +857,36 @@ export function stateRows(view: FrontierView): StateRows {
       ...view.specs.map((spec) => row(spec, "open", {}, `parent of ${spec.children} ${spec.children === 1 ? "ticket" : "tickets"}`)),
       ...view.stuck.map((ticket) => row(ticket, "open", { stuck: ticket.label })),
     ],
+    others: [],
   };
+}
+
+const listed = ({ ready, inFlight, occupied, blocked, gates, specsAndStuck, others }: StateRows): Set<number> =>
+  new Set([...ready.flatMap(({ items }) => items), ...inFlight, ...occupied, ...blocked, ...gates, ...specsAndStuck, ...others].map(({ ticket }) => ticket.number));
+
+/** How many tickets the lists of By state hold. A gate is often a blocked ticket or a spec too, so a ticket in two lists counts once. */
+export const countStateRows = (rows: StateRows): number => listed(rows).size;
+
+/** The open tickets of the tree that no list of By state has. */
+function unlistedRows(view: Pick<FrontierView, "tree">, rows: StateRows): StateRow[] {
+  const seen = listed(rows);
+  const found: StateRow[] = [];
+  const walk = ({ number, title, repo, state, stuck, heldBy, frees, detail, children }: FrontierTreeNode): void => {
+    if (state !== "done" && !seen.has(number)) {
+      seen.add(number);
+      found.push({ ticket: { number, state, stuck, heldBy, frees, detail }, title, ...(repo === undefined ? {} : { repo }) });
+    }
+    children.forEach(walk);
+  };
+  for (const { complete, roots } of view.tree) if (!complete) roots.forEach(walk);
+  return found;
 }
 
 /**
  * By state cut to the text typed. A ready group with no match goes with its
  * heading: a heading over nothing reads as a spec with no ready ticket.
  */
-export function searchStateRows(rows: StateRows, query: string): StateRows {
+export function searchStateRows(view: Pick<FrontierView, "tree">, rows: StateRows, query: string): StateRows {
   if (query.trim() === "") return rows;
   const hits = (items: readonly StateRow[]): StateRow[] => items.filter(({ ticket, title }) => matchesQuery(query, ticket.number, title));
   return {
@@ -872,16 +896,8 @@ export function searchStateRows(rows: StateRows, query: string): StateRows {
     blocked: hits(rows.blocked),
     gates: hits(rows.gates),
     specsAndStuck: hits(rows.specsAndStuck),
+    others: hits(unlistedRows(view, rows)),
   };
-}
-
-/**
- * How many tickets the lists of By state hold. A gate is often a blocked ticket
- * or a spec too, so a ticket in two lists counts once.
- */
-export function countStateRows({ ready, inFlight, occupied, blocked, gates, specsAndStuck }: StateRows): number {
-  const rows = [...ready.flatMap(({ items }) => items), ...inFlight, ...occupied, ...blocked, ...gates, ...specsAndStuck];
-  return new Set(rows.map(({ ticket }) => ticket.number)).size;
 }
 
 /**

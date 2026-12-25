@@ -1018,7 +1018,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
       stateRows(view({ ready })).ready.map(({ heading, items }) => [heading, items.map(({ ticket }) => ticket.number)]);
 
     it("has no rows for an empty view", () => {
-      expect(stateRows(view({}))).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [], gates: [], specsAndStuck: [] });
+      expect(stateRows(view({}))).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [], gates: [], specsAndStuck: [], others: [] });
     });
 
     it("heads a ready group with its spec, and what waits behind it", () => {
@@ -1073,6 +1073,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
           { ...ticket(8, "open"), otherwise: "parent of 1 ticket" },
           ticket(7, "open", { stuck: "ada-blocked" }),
         ],
+        others: [],
       });
     });
 
@@ -1123,26 +1124,32 @@ describe("the rows of By spec on a phone (#1004)", () => {
       tickets,
     });
     /** Every list holds a ticket about billing; #5 is blocked and a gate, #9 a spec and a gate. */
-    const everyList = () =>
-      stateRows(
-        view({
-          ready: [
-            readyGroup(10, [pick(1, "Billing page"), pick(2, "Login page"), pick(11, "Export the billing")]),
-            readyGroup(20, [pick(3, "Login form")]),
-          ],
-          inFlight: [
-            { ...titled(4, "Billing table"), loop: "ada", claim: "ada-wip", queued: true },
-            { ...titled(12, "Login table"), loop: "rita", claim: "rita-wip", queued: true },
-          ],
-          occupied: [{ ...titled(6, "Billing copy"), heldBy: 4 }],
-          blocked: [{ ...titled(5, "Billing export"), blockers: [4], stuck: null }],
-          gates: [titled(5, "Billing export"), titled(9, "Billing spec")],
-          specs: [{ ...titled(9, "Billing spec"), children: 2 }],
-          stuck: [{ ...titled(7, "Billing email"), label: "ada-blocked" }],
-        }),
-      );
+    const everyView = () =>
+      view({
+        ready: [
+          readyGroup(10, [pick(1, "Billing page"), pick(2, "Login page"), pick(11, "Export the billing")]),
+          readyGroup(20, [pick(3, "Login form")]),
+        ],
+        inFlight: [
+          { ...titled(4, "Billing table"), loop: "ada", claim: "ada-wip", queued: true },
+          { ...titled(12, "Login table"), loop: "rita", claim: "rita-wip", queued: true },
+        ],
+        occupied: [{ ...titled(6, "Billing copy"), heldBy: 4 }],
+        blocked: [{ ...titled(5, "Billing export"), blockers: [4], stuck: null }],
+        gates: [titled(5, "Billing export"), titled(9, "Billing spec")],
+        specs: [{ ...titled(9, "Billing spec"), children: 2 }],
+        stuck: [{ ...titled(7, "Billing email"), label: "ada-blocked" }],
+        // #1 is ready, so its list has it already; #14 is closed.
+        tree: [
+          group([
+            node(1, { state: "ready", title: "Billing page", children: [node(13, { title: "Billing is slow", repo: "api" })] }),
+            node(14, { state: "done", title: "Billing, the old one" }),
+          ]),
+        ],
+      });
+    const everyList = () => stateRows(everyView());
     const numbers = (query: string) => {
-      const { ready, ...lists } = searchStateRows(everyList(), query);
+      const { ready, ...lists } = searchStateRows(everyView(), everyList(), query);
       const of = (items: (typeof lists)["gates"]) => items.map(({ ticket }) => ticket.number);
       return {
         ready: ready.map(({ heading, items }) => [heading, of(items)]),
@@ -1152,8 +1159,8 @@ describe("the rows of By spec on a phone (#1004)", () => {
 
     it("gives the same rows back for a blank query", () => {
       const rows = everyList();
-      expect(searchStateRows(rows, "")).toBe(rows);
-      expect(searchStateRows(rows, "  ")).toBe(rows);
+      expect(searchStateRows(everyView(), rows, "")).toBe(rows);
+      expect(searchStateRows(everyView(), rows, "  ")).toBe(rows);
     });
 
     it("cuts every list to a word, in order, and drops a ready group with no match", () => {
@@ -1164,23 +1171,29 @@ describe("the rows of By spec on a phone (#1004)", () => {
         blocked: [5],
         gates: [5, 9],
         specsAndStuck: [9, 7],
+        others: [13],
       });
     });
 
+    it("finds an open ticket that no list has, which only For you shows without a search", () => {
+      expect(everyList().others).toEqual([]);
+      expect(searchStateRows(everyView(), everyList(), "slow").others).toEqual([expect.objectContaining({ title: "Billing is slow", repo: "api" })]);
+    });
+
     it.each(["5", "#5"])("finds a ticket by its number, typed as %s", (query) => {
-      expect(numbers(query)).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [5], gates: [5], specsAndStuck: [] });
+      expect(numbers(query)).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [5], gates: [5], specsAndStuck: [], others: [] });
     });
 
     it("leaves the rows it was given as they were", () => {
       const rows = everyList();
-      searchStateRows(rows, "billing");
+      searchStateRows(everyView(), rows, "billing");
       expect(rows).toEqual(everyList());
     });
 
     it("counts a ticket in two lists once", () => {
       const rows = everyList();
       expect(countStateRows(rows)).toBe(10);
-      expect(countStateRows(searchStateRows(rows, "#5"))).toBe(1);
+      expect(countStateRows(searchStateRows(everyView(), rows, "#5"))).toBe(1);
       expect(countStateRows(stateRows(view({})))).toBe(0);
     });
   });
