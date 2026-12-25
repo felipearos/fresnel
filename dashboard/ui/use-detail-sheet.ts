@@ -28,6 +28,11 @@ export interface DetailSheetControl {
   row: (record: string) => { onOpen: () => void; record: string };
 }
 
+/** Whether any detail sheet is open, the header's included: what floats at the page's foot makes way for it. */
+export function useAnySheetOpen(): boolean {
+  return useRouterState({ select: (at) => sheetEntry(at.location.state) !== null });
+}
+
 /** `id` tells this sheet apart from another one of the same page. */
 export function useDetailSheet(id: string): DetailSheetControl {
   const router = useRouter();
