@@ -294,6 +294,25 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     await page.context().close();
   });
 
+  it("says in words, in an agent's sheet on a phone, why its commands are off (#997)", async () => {
+    await drive("bridge", { controls: "disabled" });
+    const page = await openPage("/p/preview/", 390, 844);
+    try {
+      await page.locator('[data-record="agent:rafa"]').click();
+      const foot = page.locator("[data-agent-foot]");
+      await foot.getByText(KILL_SWITCH).waitFor();
+      await foot.getByRole("button", { name: "More" }).click();
+      const items = page.getByRole("menu").getByRole("menuitem");
+      await items.filter({ hasText: "Models" }).waitFor();
+      const off = await items.evaluateAll((all) => all.filter((item) => item.hasAttribute("data-disabled")).map((item) => item.textContent));
+      const all = await items.allTextContents();
+      expect(off.length).toBeGreaterThan(0);
+      expect(all.filter((name) => !off.includes(name))).toEqual(["View details", "Models"]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
   it("marks read only what was unread at the first tap, and says when a mark failed or is queued", async () => {
     const LATE = "2099-01-01T00:00:00.000Z";
     let late = false;

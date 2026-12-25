@@ -337,6 +337,21 @@ describe("controlsReducer", () => {
     expect(run(sending, { type: "cancelled" })).toMatchObject({ last: before, lastBody: { scope: "iteration" }, pending: null, queued: false });
   });
 
+  it("has an answer or a failure unseen until the operator sees it", () => {
+    const sending = run(INITIAL_CONTROLS, { type: "seen" }, { type: "send", action: "pause", body: {} });
+    const answered = run(sending, { type: "answer", answer: result("pause") });
+    const failed = run(sending, { type: "failed", error: { kind: "Failed", message: "HTTP 500", status: 500 } });
+    expect([sending.seen, answered.seen, failed.seen]).toEqual([true, false, false]);
+    const seen = run(answered, { type: "seen" });
+    expect(seen).toEqual({ ...answered, seen: true });
+    expect(run(seen, { type: "seen" })).toBe(seen);
+  });
+
+  it("confirms Stop loop like the others, and sends a re-issued one at once", () => {
+    expect(run(initialControls({ why: "old" }), { type: "open-confirm", confirm: { kind: "deny" } })).toMatchObject({ confirm: { kind: "deny" }, why: "" });
+    expect(reissueOf(result("deny"), {})).toEqual({ kind: "send", action: "deny", body: {} });
+  });
+
   it("dismisses the last answer", () => {
     expect(run(initialControls({ last: result("pause") }), { type: "dismiss" }).last).toBeNull();
   });
