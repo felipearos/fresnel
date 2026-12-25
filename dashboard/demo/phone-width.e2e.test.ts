@@ -6392,8 +6392,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "orphaned checkout", path: ofProject("/reconciliation"), open: [press(/^nox-loop/)], save: /^Copy path$/, asksNothing: true },
       { sheet: "prunable checkout", path: ofProject("/reconciliation"), open: [press(/^tmp-bisect/)], save: /^Copy path$/, asksNothing: true },
       { sheet: "unattributed record", path: ofProject("/reconciliation"), open: [press(/^spike-loop/)], save: /^Copy path$/, asksNothing: true },
-      // Two claims and three buttons: the most a ticket has in the demo (#1064).
+      // Three buttons; a loop with no button, so a link in its claim; and no claim at all (#1064).
       { sheet: "contested ticket", path: ofProject("/ownership"), open: [press(/Export the monthly/)], save: null },
+      { sheet: "claimed ticket of three loops", path: ofProject("/ownership"), open: [press(/^Active 7/), press(/Move the settings page/), (page) => page.locator("[data-detail-sheet] li").getByRole("link", { name: "Open lux" }).waitFor()], save: null },
       { sheet: "claimed ticket without a claim", path: ofProject("/ownership"), open: [press(/veri, no claim found/)], save: null },
     ];
 

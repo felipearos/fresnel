@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { ClaimView, OwnershipEntry } from "../contracts";
+import type { ClaimView, Ownership, OwnershipEntry } from "../contracts";
 import { setTrackerLinks } from "./issue-link";
 import {
   claimTimes,
@@ -198,10 +198,23 @@ describe("claimTimes", () => {
 });
 
 describe("findTicket", () => {
+  const read = (issues: OwnershipEntry[], down: Partial<Ownership["sources"]> = {}): Ownership => ({
+    issues,
+    contested: [],
+    sources: { leases: "ok", github: "ok", ...down },
+  });
+
   it("finds a ticket that changed group, and gives null for one that is gone", () => {
-    expect(findTicket([owned(1, "bo"), CLASH], "7")).toBe(CLASH);
+    expect(findTicket(read([owned(1, "bo"), CLASH]), "7")).toBe(CLASH);
     const settled = owned(7, "ada");
-    expect(findTicket([owned(1, "bo"), settled], "7")).toBe(settled);
-    expect(findTicket([owned(1, "bo")], "7")).toBeNull();
+    expect(findTicket(read([owned(1, "bo"), settled]), "7")).toBe(settled);
+    expect(findTicket(read([owned(1, "bo")]), "7")).toBeNull();
+  });
+
+  it("calls no ticket gone while a source could not be read", () => {
+    for (const source of ["leases", "github"] as const) {
+      expect(findTicket(read([], { [source]: "unavailable" }), "7")).toBeUndefined();
+      expect(findTicket(read([CLASH], { [source]: "unavailable" }), "7")).toBe(CLASH);
+    }
   });
 });

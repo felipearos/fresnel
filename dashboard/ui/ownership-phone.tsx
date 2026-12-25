@@ -52,6 +52,7 @@ export function OwnershipGroups({ issues, sheet }: { issues: readonly OwnershipE
     // Out to the screen's edges, with a header's text where a row's starts.
     <div data-page-bleed className="divide-y border-y [&_[data-slot=collapsible-trigger]]:px-4">
       {ownershipGroups(issues).map(({ status, title, summary, startsOpen, entries }) => (
+        // No memory yet: one that kept Contested closed over a new contested ticket would hide it, and #1065 brings both.
         <Fold key={status} memory={null} title={title} count={entries.length} summary={summary} startsOpen={startsOpen}>
           <RecordList
             groups={[{ items: entries }]}
@@ -95,7 +96,7 @@ export function OwnershipSheet({
   listed: ReadonlySet<string>;
 }) {
   return (
-    <DetailSheet sheet={sheet} texts={TEXTS} find={(key) => (ownership === null ? undefined : findTicket(ownership.issues, key))}>
+    <DetailSheet sheet={sheet} texts={TEXTS} find={(key) => (ownership === null ? undefined : findTicket(ownership, key))}>
       {(entry) => {
         const { pinned, linked } = sheetLoops(entry, listed);
         const loopHref = (loop: string) => pagePath(project, `/loops/${encodeURIComponent(loop)}`);
