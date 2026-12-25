@@ -39,6 +39,7 @@ import {
   retryLine,
   revertFacts,
   revertKey,
+  revertTone,
   ruleText,
   shortCommit,
   stateWord,
@@ -50,7 +51,7 @@ import {
   type CiTrendView,
   type NeedRow,
 } from "./ci-health-model";
-import { CostBody, TrendEmpty, TrendHead } from "./ci-health-shared";
+import { CostBody, DayBars, Gridlines, TrendEmpty, TrendHead } from "./ci-health-shared";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { FilterSheet } from "./filter-sheet";
 import { Fold, useFold, type FoldHandle } from "./fold";
@@ -412,24 +413,29 @@ function TrendSlider({ trend }: { trend: CiTrendView }) {
           before.current = null;
         }}
         // Up and down scroll the page; sideways is ours.
-        className="touch-pan-y rounded-sm outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="touch-pan-y rounded-sm pt-3 outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <div ref={plot} className="relative h-28">
-          {trend.ticks.map((tick) => (
-            <div
-              key={tick}
-              className={cn("absolute inset-x-0 border-t border-border", tick === 0 ? "border-solid" : "border-dashed")}
-              style={{ bottom: `${(tick / trend.peak) * 100}%` }}
-            />
-          ))}
+          <Gridlines trend={trend} />
           <div className="absolute inset-0 flex items-end gap-1">
             {bars.map((bar, index) => (
               <div key={bar.day} className={cn("flex h-full flex-1 items-end gap-px rounded-sm px-0.5", index === at && "bg-foreground/10 ring-1 ring-foreground/30 ring-inset")}>
-                <div className="w-1/2 rounded-t-sm bg-status-bad/70" style={{ height: `${bar.redHeight}%` }} />
-                <div className="w-1/2 rounded-t-sm bg-status-warn/70" style={{ height: `${bar.parkedHeight}%` }} />
+                <DayBars bar={bar} />
               </div>
             ))}
           </div>
+          {/* On its line, not in a column of its own: the chart takes the whole width. */}
+          {trend.ticks
+            .filter((tick) => tick > 0)
+            .map((tick) => (
+              <span
+                key={tick}
+                className="pointer-events-none absolute left-0 rounded-sm bg-background/70 pr-0.5 text-[10px] leading-3 text-muted-foreground tabular-nums"
+                style={{ bottom: `${(tick / trend.peak) * 100}%` }}
+              >
+                {tick}
+              </span>
+            ))}
         </div>
         <div className="flex gap-1 pt-1 text-[10px] text-muted-foreground">
           {bars.map((bar) => (
@@ -473,7 +479,7 @@ function RevertRecord({ entry, sheet }: { entry: CiRevertView; sheet: DetailShee
       className="px-4"
       title={
         <>
-          <span className="font-mono text-xs">{shortCommit(entry)}</span> <span className={cn(entry.state === "abandoned" && TONE_TEXT.warn)}>{entry.state}</span>
+          <span className="font-mono text-xs">{shortCommit(entry)}</span> <span className={cn(revertTone(entry) === "warn" && TONE_TEXT.warn)}>{entry.state}</span>
         </>
       }
       facts={revertFacts(entry, issueRef)}
@@ -660,7 +666,7 @@ function revertRecord(entry: CiRevertView, repoUrl: string | null, repo?: string
       <DetailFields
         fields={[
           { label: "Commit", value: <span className="font-mono text-xs [overflow-wrap:anywhere]">{entry.culprit}</span> },
-          { label: "State", value: <span className={cn(entry.state === "abandoned" && TONE_TEXT.warn)}>{entry.state}</span> },
+          { label: "State", value: <span className={cn(revertTone(entry) === "warn" && TONE_TEXT.warn)}>{entry.state}</span> },
           { label: "Answers", value: ruleText(entry.case) },
           { label: "Ticket", value: issueRef(entry.issue) },
           ...(entry.pr === null ? [] : [{ label: "Pull request", value: `#${entry.pr}` }]),
