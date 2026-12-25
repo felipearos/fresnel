@@ -47,6 +47,12 @@ export function chileDate(value: Instant): string {
   return parts === null ? "-" : `${parts.day}-${parts.month}-${parts.year}`;
 }
 
+/** "22-10" in Santiago, or "-": the date of a phone's row, whose record says the year. */
+export function chileDayMonth(value: Instant): string {
+  const parts = chileParts(value);
+  return parts === null ? "-" : `${parts.day}-${parts.month}`;
+}
+
 /** "16:04", 24h, in Santiago, or "-". */
 export function chileTime(value: Instant): string {
   const parts = chileParts(value);

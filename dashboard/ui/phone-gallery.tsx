@@ -268,6 +268,17 @@ function RowForms() {
       <Example name="record row · a link to a page">
         <RecordRow title="A row that opens a page" href="/factory" facts={["ada"]} bar={{ value: 0.4, label: "Done" }} />
       </Example>
+      <Example name="record row · a second line of the page's own">
+        <RecordRow
+          title="A row with a value at the right of line two"
+          second={
+            <span className="flex gap-1 text-xs leading-5 text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate">ada</span>
+              <span className="shrink-0">24-12</span>
+            </span>
+          }
+        />
+      </Example>
       <Example name="record row · a strong title">
         <RecordRow title="A record nobody has read yet" strong facts={["ada", "4m"]} />
       </Example>
