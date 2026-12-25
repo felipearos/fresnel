@@ -18,6 +18,7 @@ import {
   type StuckReason,
 } from "../contracts";
 import { type NextActor, parkText, type TicketActor, yours } from "./blocked-model";
+import { capCount, capHolds, capNote } from "./cap-model";
 import { matchesQuery } from "./pager-model";
 
 export type BacklogLoop = Pick<DashboardLoop, "loop" | "role" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
@@ -130,18 +131,58 @@ export function staleNote(frontier: FrontierRead, time: (iso: string) => string)
 
 const staleCause = (problem: string | null): string => (RATE_LIMITED.test(problem ?? "") ? "GitHub is rate-limiting the read" : "the latest read failed");
 
+export interface RepositoryNote {
+  repo: string;
+  text: string;
+  /** The few words a phone's one line has room for. */
+  short: string;
+  problem: string;
+  /** Its last good part is still drawn; otherwise its rows are missing. */
+  stale: boolean;
+}
+
 /** The same for each of a project's repositories (#925): one that did not read costs its own rows, and says so. */
-export function repositoryNotes(frontier: FrontierRead, time: (iso: string) => string): { repo: string; text: string; problem: string }[] {
+export function repositoryNotes(frontier: FrontierRead, time: (iso: string) => string): RepositoryNote[] {
   if (frontier.view === null) return [];
-  return (frontier.repos ?? []).flatMap(({ key, problem, staleSince }) => {
+  return (frontier.repos ?? []).flatMap(({ key, problem, staleSince }): RepositoryNote[] => {
     if (problem === null) return [];
-    if (problem === REPO_NOT_SET_UP) return [{ repo: key, text: `${key} is not set up yet, so its tickets wait. Set it up in Settings, General.`, problem }];
-    const text =
-      staleSince === null
-        ? `${key} could not be read, so what is ready or in flight there is missing. Retrying on its own.`
-        : `${key} is stale since ${time(staleSince)}: ${staleCause(problem)}, retrying on its own.`;
-    return [{ repo: key, text, problem }];
+    if (problem === REPO_NOT_SET_UP)
+      return [{ repo: key, text: `${key} is not set up yet, so its tickets wait. Set it up in Settings, General.`, short: `${key} not set up`, problem, stale: false }];
+    if (staleSince === null)
+      return [{ repo: key, text: `${key} could not be read, so what is ready or in flight there is missing. Retrying on its own.`, short: `${key} not read`, problem, stale: false }];
+    const at = time(staleSince);
+    return [{ repo: key, text: `${key} is stale since ${at}: ${staleCause(problem)}, retrying on its own.`, short: `${key} stale since ${at}`, problem, stale: true }];
   });
+}
+
+export interface BacklogNote {
+  id: string;
+  /** The few words a phone's one line has room for. */
+  short: string;
+  /** The whole warning, in the words a wide screen draws. */
+  text: string;
+}
+
+/**
+ * Every warning about the backlog, heaviest first, since a phone shows only
+ * the first until it is tapped: what stops all new work, then the rows that
+ * are missing, then the ones that are only old.
+ */
+export function backlogNotes(frontier: FrontierRead, time: (iso: string) => string): BacklogNote[] {
+  if (frontier.view === null) return [];
+  const notes: BacklogNote[] = [];
+  const cap = frontier.view.cap;
+  const held = capNote(cap);
+  if (held !== null && capHolds(cap)) {
+    notes.push({ id: "cap", short: `No new claims: ${"unread" in cap ? "pull requests not counted" : capCount(cap)}`, text: held });
+  }
+  const repos = repositoryNotes(frontier, time);
+  for (const { repo, short, text } of [...repos.filter((note) => !note.stale), ...repos.filter((note) => note.stale)]) {
+    notes.push({ id: `repo:${repo}`, short, text });
+  }
+  const stale = staleNote(frontier, time);
+  if (stale !== null) notes.push({ id: "stale", short: `Stale since ${time(frontier.readAt)}`, text: stale });
+  return notes;
 }
 
 /* ----------------------------------------------------- repository filter */
