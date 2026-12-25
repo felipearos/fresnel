@@ -2114,6 +2114,15 @@ them, and refuses the writes.
   the hosted dashboard the details are not relayed (the reads answer 403), so
   the tab or sheet shows what the snapshot holds (title, state, loop, checks,
   the PRs or tickets tied to it) and a link to the tracker or GitHub.
+  Under 768 px the sheet has an order of its own (#1015): one bar with the
+  number, Refresh and Close, and a foot (`ui/open-bar.tsx`) that opens the
+  linked pull request or ticket and the tracker's or GitHub's page. A ticket
+  there (`ui/ticket-phone.tsx`, decided in `ui/ticket-phone-model.ts`) opens
+  with its title, where it stands and who acts next, in the Backlog's words;
+  then its pull requests, its description, its latest comment with the earlier
+  ones behind a tap, and the rest in a closed Details fold. When the full read
+  is missing one notice says why, with Try again after a failure. A tablet or a
+  narrow window keeps the panel's look.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, its stuck tickets in
@@ -4276,7 +4285,8 @@ routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
-tab of pull request 7102 (#1014). Each passes the same rules at both widths, and
+tab of pull request 7102 (#1014), the ticket once more with everything in it
+opened, and ticket 4097, whose full read the demo refuses (#1015). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of
