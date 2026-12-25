@@ -5,9 +5,9 @@
  * Read-only, absent entirely on a project with no ci-doctor, and no network
  * call of any kind — the read is already on the `Dashboard` by the time this
  * draws. Every decision it makes is in `ci-health-model.ts`; this file only
- * draws. On a phone the top of the page is `ci-health-phone.tsx`'s (#1030),
- * with the tests and the parked tickets in folds (#1031), so the "Needs
- * attention" card is a wider screen's only.
+ * draws, on a wide screen. A phone has none of these cards: its page is
+ * `ci-health-phone.tsx`'s (#1030, #1031, #1032), and what both draw alike is in
+ * `ci-health-shared.tsx`.
  */
 import { useState } from "react";
 
@@ -18,7 +18,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import {
-  anyWaits,
   CASE_ROW_LIMIT,
   attentionSummary,
   caseTone,
@@ -30,17 +29,15 @@ import {
   incidentTone,
   matchingCases,
   repoMains,
-  retryLine,
   stateWord,
   subjectOf,
   testName,
   trendState,
-  waitCell,
-  waitTone,
   type CiStripTile,
   type CiTrendView,
 } from "./ci-health-model";
-import { CI_PLACES, CiPhoneTop, CiPhoneTopLoading, CiRecordSheet, RepoPicker } from "./ci-health-phone";
+import { CiPhone, CiPhoneLoading, CiRecordSheet, RepoPicker } from "./ci-health-phone";
+import { CostBody, TONE_TEXT, TrendEmpty, TrendHead } from "./ci-health-shared";
 import { IssueLink, PullLink, Quiet } from "./label";
 import { Loading, SkeletonLines, SkeletonRows } from "./loading";
 import { paginate } from "./pager-model";
@@ -48,16 +45,6 @@ import { FilterChips, Pager, SearchBox } from "./pager";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
-
-/** A phone has no hover to finish a cut text with, so there it wraps. */
-const WHOLE_ON_PHONE = "max-md:break-words max-md:whitespace-normal";
-
-const TONE_TEXT = {
-  good: "text-status-good",
-  bad: "text-status-bad",
-  warn: "text-status-warn",
-  neutral: "text-foreground",
-} as const;
 
 /** A section heading, in the weight the other panels use for one. */
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
@@ -297,26 +284,10 @@ function Parked({ entry, repoUrl }: { entry: CiParkedView; repoUrl: string | nul
  * them.
  */
 function Trend({ trend }: { trend: CiTrendView }) {
-  const state = trendState(trend);
-  if (state === "unrecorded") {
-    return <Quiet>The doctor has recorded no days here yet.</Quiet>;
-  }
-  if (state === "quiet") {
-    return <Quiet>No known-flake reds and no parked tickets in the last 14 days.</Quiet>;
-  }
+  if (trendState(trend) !== "drawn") return <TrendEmpty trend={trend} />;
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <LegendSwatch tone="bg-status-bad/70">Known-flake reds</LegendSwatch>
-          <LegendSwatch tone="bg-status-warn/70">Tickets parked on a flake</LegendSwatch>
-        </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1">
-          <TrendFigure label="Reds · 14 d" value={trend.reds} tone="text-status-bad" />
-          <TrendFigure label="Parked · worst day" value={trend.parkedPeak} tone="text-status-warn" />
-          <TrendFigure label="Reds · today" value={trend.todayReds} tone="text-foreground" />
-        </div>
-      </div>
+      <TrendHead trend={trend} />
       <div className="flex gap-2">
         {/* The y-axis: each label sits at its value's own height on the shared scale. */}
         <div className="relative h-28 w-6 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground" aria-hidden="true">
@@ -395,51 +366,6 @@ function Trend({ trend }: { trend: CiTrendView }) {
   );
 }
 
-/** A legend entry: the series' own swatch, then its name. */
-const LegendSwatch = ({ tone, children }: { tone: string; children: string }) => (
-  <span className="flex items-center gap-1.5">
-    <span className={cn("size-[9px] rounded-[3px]", tone)} aria-hidden="true" />
-    {children}
-  </span>
-);
-
-/** One of the header's figures: the number large, what it counts under it. */
-const TrendFigure = ({ label, value, tone }: { label: string; value: number; tone: string }) => (
-  <div className="text-right">
-    <p className={cn("text-lg font-semibold leading-tight tabular-nums", tone)}>{value}</p>
-    <p className="text-[10px] text-muted-foreground">{label}</p>
-  </div>
-);
-
-/** One wait cell: the day's median large, the week's under it. */
-const Wait = ({
-  title,
-  day,
-  week,
-}: {
-  title: string;
-  day: { minutes: number | null; iterations: number };
-  week: { minutes: number | null; iterations: number };
-}) => {
-  const cell = waitCell(day, week);
-  return (
-    <div className="min-w-0 space-y-1">
-      <p className="text-xs text-muted-foreground">{title}</p>
-      <Tip content={cell.title}>
-        <p className="flex items-baseline gap-1.5">
-          {cell.figure !== null && (
-            <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[waitTone(day.minutes)])}>
-              {cell.figure}
-            </span>
-          )}
-          <span className="text-xs text-muted-foreground">{cell.unit}</span>
-        </p>
-      </Tip>
-      <p className="text-xs tabular-nums text-muted-foreground">{cell.week}</p>
-    </div>
-  );
-};
-
 /**
  * A parked ticket's unpark history, drawn rather than hidden in a `title`.
  *
@@ -463,24 +389,19 @@ function Unparks({ entry }: { entry: CiParkedView }) {
   );
 }
 
-/** One of the panel's cards, in the weight every other dashboard card has. */
+/** One of the panel's cards, in the weight every other dashboard card has. A phone has folds in their place. */
 const PanelCard = ({
   title,
-  id,
-  className,
   action,
   actionTitle,
   children,
 }: {
   title: string;
-  /** Where a counter of the phone's strip goes to. */
-  id?: string;
-  className?: string;
   action?: React.ReactNode;
   actionTitle?: string;
   children: React.ReactNode;
 }) => (
-  <Card id={id} className={cn("gap-4 py-5 shadow-none outline-none", className)}>
+  <Card className="gap-4 py-5 shadow-none max-md:hidden">
     <CardHeader className="px-5">
       <CardTitle className="text-sm">{title}</CardTitle>
       {action != null && (
@@ -520,8 +441,6 @@ export function CiHealthPanel({
   const health = panel.health;
   const attention =
     health === null ? null : attentionSummary({ incidents: health.incidents.length, cases: health.cases.length, parked: health.parked.length });
-  const retries = health === null ? null : retryLine(health.retries);
-  const retriesToday = retries === null ? null : <p className={cn("text-sm md:hidden", retries.tone === "warn" ? TONE_TEXT.warn : "text-muted-foreground")}>{retries.text}</p>;
   return (
     <div data-thumb-links className="flex flex-col gap-4 *:min-w-0">
       <div className="flex items-baseline justify-between gap-3 max-md:contents">
@@ -538,11 +457,11 @@ export function CiHealthPanel({
         )}
       </div>
 
-      <CiPhoneTop panel={panel} sheet={sheet} repo={repo} />
+      <CiPhone panel={panel} sheet={sheet} repo={repo} />
       <CiRecordSheet health={health} sheet={sheet} repoUrl={repoUrl} repo={repo} />
 
       {health === null ? (
-        <PanelCard title="CI health" className="max-md:hidden">
+        <PanelCard title="CI health">
           <Quiet>CI health is unknown: {panel.problem ?? "the store could not be read."}</Quiet>
         </PanelCard>
       ) : (
@@ -555,10 +474,9 @@ export function CiHealthPanel({
 
           {/* Absent rather than empty when there is nothing to act on: a card
               titled "Needs attention" with nothing in it would ask for
-              attention anyway. `attentionSummary` is null exactly then.
-              A phone has "Needs you" and the folds instead. */}
+              attention anyway. `attentionSummary` is null exactly then. */}
           {attention !== null && (
-            <PanelCard title="Needs attention" className="max-md:hidden" action={attention}>
+            <PanelCard title="Needs attention" action={attention}>
               {health.incidents.length > 0 && (
                 <Section title="open infra incidents">
                   <ul className="divide-y">
@@ -604,74 +522,8 @@ export function CiHealthPanel({
             </PanelCard>
           )}
 
-          <PanelCard title="What it costs" id={CI_PLACES.cost}>
-            <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
-              {/* The figure and what it IS, in one breath. It is reds × median
-                  BUILD time, because nothing persists a per-job duration, so it
-                  over-states a flake in a short job inside a long build; printing
-                  the number without that sentence would read as measured. */}
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs text-muted-foreground">CI time lost · 24h</p>
-                {health.lostTime.reds === 0 ? (
-                  // The good case, and it must not read as instrumentation
-                  // failure: there is no estimate because there is nothing to
-                  // estimate.
-                  <Quiet>No known-flake reds in the last 24 hours.</Quiet>
-                ) : health.lostTime.minutes === null ? (
-                  <Quiet>
-                    {health.lostTime.reds} known-flake reds in 24 h, but no red build in the window could be timed, so
-                    there is no estimate.
-                  </Quiet>
-                ) : (
-                  <>
-                    <p className="flex items-baseline gap-1.5">
-                      <span className="text-2xl font-semibold tabular-nums tracking-tight">
-                        {health.lostTime.minutes}
-                      </span>
-                      <span className="text-xs text-muted-foreground">min</span>
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      estimated lost to {health.lostTime.reds} known-flake reds in 24 h · from the median build time (
-                      {health.lostTime.medianBuildMinutes} min), not job time
-                    </p>
-                  </>
-                )}
-              </div>
-
-              {/* What an iteration spends WAITING, which is the other half of
-                  what a flake costs: the estimate beside it is CI's time, these
-                  are the loops'. Computed from the coders' own wait logs, so a
-                  project whose loops have opened no PR has nothing here and
-                  that is not a fault. */}
-              {anyWaits(health.waits) ? (
-                <>
-                  <Wait
-                    title="Loops waiting on CI"
-                    day={{ minutes: health.waits.day.ciMinutes, iterations: health.waits.day.ciIterations }}
-                    week={{ minutes: health.waits.week.ciMinutes, iterations: health.waits.week.ciIterations }}
-                  />
-                  <Wait
-                    title="Waiting on the queue"
-                    day={{ minutes: health.waits.day.queueMinutes, iterations: health.waits.day.queueIterations }}
-                    week={{ minutes: health.waits.week.queueMinutes, iterations: health.waits.week.queueIterations }}
-                  />
-                </>
-              ) : (
-                <div className="sm:col-span-2">
-                  <Quiet>No iteration has waited on CI or on the queue in the last 7 days.</Quiet>
-                </div>
-              )}
-            </div>
-            {/* The unreadable list is named rather than swallowed — "no waits"
-                and "nobody looked" are different answers and only one of them
-                is good news. */}
-            {health.waits.unreadable.length > 0 && (
-              <Quiet>
-                {health.waits.unreadable.length} worktree
-                {health.waits.unreadable.length === 1 ? "" : "s"} could not be read, so these medians are
-                incomplete: {health.waits.unreadable.join(", ")}
-              </Quiet>
-            )}
+          <PanelCard title="What it costs">
+            <CostBody health={health} />
           </PanelCard>
 
           {/* The ticket's own success measure, both halves of it, as the
@@ -724,28 +576,18 @@ export function CiHealthPanel({
           whether or not the store could be read. What each one holds is not:
           `caseWord` is told whether the read happened, so an unread store
           says "case unknown" rather than "holding no case". */}
-      {panel.doctors.length > 0 && <PanelCard title="The doctors" id={CI_PLACES.doctors}>
-        {/* One box: a hidden line beside the list would still space it on a desktop. */}
-        <div className="space-y-5 md:space-y-0">
+      {panel.doctors.length > 0 && (
+        <PanelCard title="The doctors">
           <ul className="space-y-1">
             {panel.doctors.map((row) => (
               <li key={row.loop} className="flex flex-wrap items-baseline gap-x-3 text-sm">
                 <span className="font-mono text-xs text-muted-foreground">{row.loop}</span>
                 <Tip content={row.case?.key}>
-                  <span className={cn("truncate", WHOLE_ON_PHONE, row.case === null && "text-muted-foreground")}>
-                    {caseWord(row.case, health !== null)}
-                  </span>
+                  <span className={cn("truncate", row.case === null && "text-muted-foreground")}>{caseWord(row.case, health !== null)}</span>
                 </Tip>
               </li>
             ))}
           </ul>
-          {retriesToday}
-        </div>
-      </PanelCard>}
-      {/* Another repository's doctors are not known here, but what they retried is. */}
-      {panel.doctors.length === 0 && retriesToday !== null && (
-        <PanelCard title="Retries" id={CI_PLACES.doctors} className="md:hidden">
-          {retriesToday}
         </PanelCard>
       )}
     </div>
@@ -767,7 +609,7 @@ export function CiHealthLoading() {
       <div className="flex items-baseline justify-between gap-3 max-md:contents">
         <h2 className="text-sm font-semibold max-md:sr-only">CI health</h2>
       </div>
-      <CiPhoneTopLoading />
+      <CiPhoneLoading />
       <div className="max-md:hidden">
         <Loading label="Loading CI health…" className="grid grid-cols-4 gap-3">
           {STRIP_LABELS.map((label) => (
