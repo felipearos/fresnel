@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusView, EvalRunView, EvalSetRowView, EvalSetView } from "../contracts";
 import type { EvalProposalRowView, EvalsView } from "../contracts";
 import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runAnswer, runDecision, runHeadline, runMark, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
-import { armFacts, caseFacts, caseOrder, guardrailConditions, modelLines, plotLine, progressLabel, sourceTitle, type QualityCostPoint } from "./evals-model";
+import { armFacts, caseFacts, caseOrder, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -1275,5 +1275,16 @@ describe("attentionCount and openablePrCount", () => {
 
   it("counts the proposals that passed and still open a PR", () => {
     expect(openablePrCount([{ kind: "prompt-overlay", status: "passed" }, { kind: "case", status: "passed" }, { kind: "lineup", status: "failed" }] as unknown as EvalProposalRowView[])).toBe(1);
+  });
+});
+
+describe("repoSlug", () => {
+  it("reads owner/name out of a repository address, or nothing", () => {
+    expect(repoSlug("https://github.com/acme/app")).toBe("acme/app");
+    expect(repoSlug("https://github.com/acme/app.git")).toBe("acme/app");
+    expect(repoSlug("https://github.com/acme/app/")).toBe("acme/app");
+    expect(repoSlug("git@github.com:acme/app.git")).toBe("acme/app");
+    expect(repoSlug(null)).toBeNull();
+    expect(repoSlug(undefined)).toBeNull();
   });
 });

@@ -1200,7 +1200,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await openForm(page);
         await letAnswer(page);
         await expect.poll(async () => (await sent(page)).length, { timeout: RENDER_TIMEOUT_MS }).toBe(1);
-        // The answer has been drawn once the form may send again; the run would have come over it by then.
+        // The answer has been drawn once the form may send again; the run would come over it in the next frame.
+        await footOf(page).getByRole("button", { name: "Start", exact: true }).waitFor();
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await prsOf(page).waitFor();
         expect(await run.count()).toBe(0);
@@ -1419,6 +1420,21 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         // An ended run has nothing to stop.
         await openRun(page, "nightly-31");
         expect(await footOf(page).count()).toBe(0);
+      });
+    });
+
+    it("ask again after a stop that did not happen", async () => {
+      await onRuns(SCREENS[1], async (page) => {
+        await answerWrite(page, "/evals/stop", { stopped: false, why: "The run's lock is held." });
+        await openRun(page, "eval-59");
+        const stop = footOf(page).getByRole("button", { name: "Stop (resumable)" });
+        const confirm = footOf(page).getByRole("button", { name: "Stop run" });
+        await stop.tap();
+        await confirm.tap();
+        await footOf(page).getByText(/The run's lock is held\./).waitFor();
+        await stop.tap();
+        await confirm.tap();
+        await expect.poll(async () => (await sent(page)).length, { timeout: RENDER_TIMEOUT_MS }).toBe(2);
       });
     });
 

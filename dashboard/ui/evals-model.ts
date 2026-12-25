@@ -348,6 +348,9 @@ export function sourceLabel(run: EvalRunView): string {
   return `${run.source.repo} ${run.source.prs.map((pr) => `#${pr}`).join(", ")}`;
 }
 
+/** `owner/name` out of the address the loops report for the project's repository. */
+export const repoSlug = (url: string | null | undefined): string | null => /([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url ?? "")?.[1] ?? null;
+
 /** Pull requests a list names before it is cut to a count. */
 const TITLE_PRS = 3;
 
@@ -401,6 +404,9 @@ export function runConfigLabel(run: Pick<EvalRunView, "panel" | "resolved">): st
 }
 
 export type RunStatus = { label: string; tone: "live" | "ok" | "warn" | "muted" };
+
+/** Whether a goal's guardrail failed, which outranks a win. */
+export const guardrailFailed = (run: EvalRunView): boolean => run.guardrails?.goals.some((goal) => !goal.pass) === true;
 
 /** Where a run is, before any wording: the one reading `runStatus` and `runMark` label. */
 function runState(run: EvalRunView): "starting" | "running" | "stopped" | "resumable" | "batch-cap" | "finished" {
@@ -1324,7 +1330,7 @@ export function runMark(run: EvalRunView): RunMark {
   if (state === "running") return { label: "Running", tone: "info" };
   if (state === "stopped") return { label: "Stopped", tone: "warn" };
   if (state === "resumable") return { label: "Resumable", tone: "warn" };
-  if (run.guardrails?.goals.some((goal) => !goal.pass)) return { label: "Guardrails fail", tone: "warn" };
+  if (guardrailFailed(run)) return { label: "Guardrails fail", tone: "warn" };
   if (state === "batch-cap") return { label: "Batch cap", tone: "warn" };
   const decision = runDecision(run);
   if (decision === null) return { label: "Finished", tone: "quiet" };

@@ -58,6 +58,7 @@ import {
   spreadLabel,
   tokensLabel,
   type EvalsTab,
+  repoSlug,
 } from "./evals-model";
 import { sheetEntry } from "./detail-sheet-model";
 import { QualityCostChart } from "./evals-plot";
@@ -383,7 +384,7 @@ function CardProposal({ run, onOpenTab }: { run: EvalRunView; onOpenTab: (tab: E
   );
 }
 
-/** How long a run link waits for the Runs screen to read and draw the run's card: a fresh start needs a refresh first. */
+/** How long a run link waits for the Runs screen to list the run, whose card it then scrolls to or, on a phone, whose sheet it opens: a fresh start needs a refresh first. */
 const OPEN_RUN_WAIT_MS = 15_000;
 const OPEN_RUN_POLL_MS = 150;
 /** How long the opened card stays outlined, so the eye finds it after the scroll. */
@@ -399,9 +400,6 @@ const TAB_NAMES: Record<EvalsTab, string> = { runs: "Runs", set: "Test set", sug
 const TABS: readonly EvalsTab[] = ["runs", "set", "suggestions", "inbox", "proposals"];
 /** On a phone the strip scrolls, so what waits for an answer comes before what is set up once. */
 const PHONE_TABS: readonly EvalsTab[] = ["runs", "inbox", "proposals", "set", "suggestions"];
-
-/** `owner/name` out of the address the loops report for the project's repository. */
-const repoSlug = (url: string | null | undefined): string | null => /([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url ?? "")?.[1] ?? null;
 
 /** The Evals tab: Runs (the default), the Test set they sample (#856), the merged PRs suggested for it (#858), the recommended runs waiting in the Inbox (#872), and the improver's Proposals (#874). */
 export function EvalsPage({ repoUrls }: { repoUrls: Record<string, string | null> }) {
@@ -551,11 +549,13 @@ function RunsScreen({ ownRepo, onOpenRun, onOpenTab, highlight, wanted, missing,
     onForgetRun();
     // A start that was answered late: what the operator has open since stays, and the run is in the list.
     if (!reading) open(found);
+    // No list of dependencies: `open` and `onForgetRun` are new on every render, and `found` alone decides.
   });
   const lost = missing !== null && !runs.some((run) => run.id === missing);
   const lostLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (lost && lostLine.current !== null) scrollToPlace(lostLine.current);
+    // Under a sheet opened since, the page stays where it is.
+    if (lost && !reading && lostLine.current !== null) scrollToPlace(lostLine.current);
   }, [lost]);
   return (
     <div className="space-y-4">

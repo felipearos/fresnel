@@ -49,6 +49,8 @@ import {
   sourceTitle,
   spreadLabel,
   tokensLabel,
+  guardrailFailed,
+  sourceLabel,
 } from "./evals-model";
 import { PhoneQualityCostChart } from "./evals-plot";
 import { CaseBlock, ProposeImprovement, StopWords, type ProposeAnswer, type ProposeGoal, type StopAnswer } from "./evals-run-parts";
@@ -202,8 +204,6 @@ function StopFoot({ running, send, disabled, why, onStop }: { running: boolean; 
   const stopButton = useRef<HTMLButtonElement>(null);
   const answer: StopAnswer | null = send.answer;
   const busy = send.state !== "idle";
-  // The buttons with the answer in sight are the first ones again.
-  if (asking && answer !== null) setAsking(false);
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
       {answer !== null && (
@@ -215,7 +215,13 @@ function StopFoot({ running, send, disabled, why, onStop }: { running: boolean; 
         <>
           <p role="alert" className="text-sm">Stop this run? The current trial is lost. The same plan resumes it.</p>
           <div className="flex gap-2">
-            <Button type="button" variant="destructive" className="h-11 flex-1" disabled={disabled || busy} onClick={onStop}>
+            <Button type="button" variant="destructive" className="h-11 flex-1" disabled={disabled || busy}
+              onClick={() => {
+                // Asked and answered here, not when the send's answer comes: that one is held, and would close the next question too.
+                setAsking(false);
+                onStop();
+              }}
+            >
               {send.state === "queued" ? "Waiting…" : busy ? "Stopping…" : "Stop run"}
             </Button>
             <Button
@@ -254,7 +260,7 @@ function RunBody({ run, drawCase, propose }: { run: EvalRunView; drawCase: (entr
   const tf = useTimeFormat();
   const progress = runProgress(run);
   // With a failed guardrail the sentence says it itself, but its green frame would still say win.
-  const failed = run.guardrails?.goals.some((goal) => !goal.pass) === true;
+  const failed = guardrailFailed(run);
   const headline = runHeadline(run);
   const plot = qualityCostPlot(run);
   const contested = run.cases.filter((entry) => entry.contested.length > 0).length;
@@ -397,13 +403,17 @@ function RunBody({ run, drawCase, propose }: { run: EvalRunView; drawCase: (entr
 /** One value to a line. */
 const Lines = ({ of }: { of: readonly string[] }) => <>{of.map((line) => <span key={line} className="block">{line}</span>)}</>;
 
+const lineupOf = (arm: EvalRunView["arms"][number]): string => `${arm.lineup}${arm.overlay ? " + overlay" : ""}`;
+
 function runFields(run: EvalRunView): { label: string; value: ReactNode }[] {
   const seed = run.resolved?.seed ?? null;
   return [
     { label: "Run", value: run.id },
     { label: "Kind", value: run.kind },
+    // The title cuts a long list, and a run that has no case yet names its PRs nowhere else.
+    ...(run.source.kind === "pr" ? [{ label: "Pull requests", value: sourceLabel(run) }] : []),
     ...(run.source.kind === "set" ? [{ label: "Test set version", value: setShortVersion(run.source.version) }] : []),
-    { label: "Arms", value: <Lines of={run.arms.map((arm) => `${arm.name}: ${arm.lineup}${arm.overlay ? " + overlay" : ""}`)} /> },
+    { label: "Arms", value: <Lines of={run.arms.map((arm) => `${arm.name}: ${lineupOf(arm)}`)} /> },
     ...(run.panel.length > 0 ? [{ label: "Panel", value: <Lines of={panelLines(run)} /> }] : []),
     ...(seed !== null ? [{ label: "Seed", value: seed }] : []),
   ];
@@ -442,7 +452,7 @@ function ArmRow({ run, total }: { run: EvalRunView; total: EvalArmTotalView }) {
           { label: "Held-out", value: total.heldOut ?? "—" },
           { label: "Tokens", value: tokensLabel(total.tokens) },
           ...(runHasGrades(run) ? [{ label: "Objective", value: objectiveTotalLabel(total.objective) }, { label: "Judge score", value: judgeTotalLabel(total.judge) }] : []),
-          ...(arm === undefined ? [] : [{ label: "Lineup", value: `${arm.lineup}${arm.overlay ? " + overlay" : ""}` }]),
+          ...(arm === undefined ? [] : [{ label: "Lineup", value: lineupOf(arm) }]),
           ...(models.length === 0 ? [] : [{ label: "Models", value: <Lines of={models} /> }]),
         ]}
       />
@@ -467,7 +477,7 @@ function RepeatBlock({ entry }: { entry: EvalRepeatView }) {
     <>
       <p className="text-sm font-medium">{entry.case}, {entry.arm}</p>
       <p className="text-muted-foreground tabular-nums">
-        {entry.ran === 0 ? "nothing ran" : `${entry.green}/${entry.ran} green`}, {entry.judged ?? 0} judged. First trial: {firstTrialLabel(entry)}
+        {entry.ran === 0 ? "nothing ran" : `${entry.green}/${entry.ran} green`}, {entry.judged ?? "—"} judged. First trial: {firstTrialLabel(entry)}
       </p>
       <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1">
         {EVAL_AXES.map((axis) => (

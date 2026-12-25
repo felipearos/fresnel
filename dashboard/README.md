@@ -4634,7 +4634,7 @@ desktop draws it, from `ui/evals-run-parts.tsx`, which the card shares. The plot
 its own (`PhoneQualityCostChart`), one unit to a pixel, where each mark has a number and a list says
 the rest; `ui/evals-plot-model.ts` keeps the numbers clear of each other. A run link and a fresh start open the
 sheet once the list has the run, wait 15 seconds for it, and then the page says that it is not in
-the list yet; a tap on anything else in the meantime calls that off. A stop asks once, and its
+the list yet; another tab, a run's row or the New run form calls that off. A stop asks once, and its
 answer, like the improver's, is held by the page until the sheet that showed it is closed.
 
 Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): the missing
