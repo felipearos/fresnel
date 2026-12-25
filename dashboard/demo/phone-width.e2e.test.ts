@@ -3790,6 +3790,37 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("show 30 characters of a title in By spec beside its chip, and the rest on a tap", async () => {
+      await onPhone("/backlog", SCREENS[0], async (page) => {
+        const LONG = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
+        const seen = await page.evaluate((long) => {
+          const rows = [...document.querySelectorAll("[data-row-title]")].map((title) => {
+            title.textContent = long;
+            const bottom = title.getBoundingClientRect().bottom;
+            const range = document.createRange();
+            let shown = 0;
+            // The clamp hides whole lines, so a character is seen when its line ends inside the box.
+            for (; shown < long.length; shown += 1) {
+              range.setStart(title.firstChild!, shown);
+              range.setEnd(title.firstChild!, shown + 1);
+              if (range.getBoundingClientRect().top >= bottom - 1) break;
+            }
+            return { shown, chip: title.parentElement!.querySelector("a[data-chip]") !== null };
+          });
+          return { fewest: Math.min(...rows.map(({ shown }) => shown)), chips: rows.filter(({ chip }) => chip).length };
+        }, LONG);
+        expect(seen.fewest).toBeGreaterThanOrEqual(30);
+        expect(seen.chips, "rows with a chip").toBeGreaterThan(0);
+        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
+
+        const title = page.locator("[data-row-title]").first();
+        const cut = () => title.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
+        expect(await cut()).toBe(true);
+        await title.tap();
+        await expect.poll(cut, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
+      });
+    });
+
     /**
      * Has one of the demo's own answers replaced: the backlog's read by an
      * unread one, by none at all, or by one with nothing for the operator; or
@@ -4142,7 +4173,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await openAlert(page, ticketRow(page, 4094));
           expect(await alertSheet(page).locator("[data-sheet-foot] :is(a, button)").allInnerTexts()).toEqual(["Open ticket", "Open PR #7094", "Ask hal"]);
           await alertSheet(page).getByRole("button", { name: "Ask hal", exact: true }).tap();
-          await page.locator("[data-chat-panel]").waitFor();
+          const chat = page.locator("[data-chat-panel]");
+          await chat.waitFor();
+          const talk = alertSheet(page).locator("[data-talk]");
+          const started = () => talk.evaluateAll((all) => all.map((button) => button.getAttribute("data-talk-state") !== "none"));
+          await page.keyboard.press("Escape");
+          await chat.waitFor({ state: "detached" });
+          await expect.poll(started, { timeout: RENDER_TIMEOUT_MS }).toEqual([true]);
+
+          // It goes on without the ticket's sheet: the button still knows of it when the sheet is back.
+          await page.goBack();
+          await alertSheet(page).waitFor({ state: "detached" });
+          await openAlert(page, ticketRow(page, 4094));
+          expect(await started()).toEqual([true]);
         });
       });
 

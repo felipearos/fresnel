@@ -101,6 +101,7 @@ import {
   TREE_SHOWS,
   type TreeShow,
   waitingRows,
+  withoutBlocked,
 } from "./backlog-model";
 import { ticketFacts } from "./backlog-facts";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
@@ -870,7 +871,7 @@ function Stuck({
                 {reason.reason === null ? (
                   <span className="text-muted-foreground">No block reason found on the ticket.</span>
                 ) : (
-                  reason.reason.replace(/^blocked:\s*/i, "")
+                  withoutBlocked(reason.reason)
                 )}
               </p>
             </Tip>
@@ -1635,8 +1636,10 @@ export function Backlog({
   const readyCount = view === null ? 0 : view.ready.reduce((sum, group) => sum + group.tickets.length, 0);
   const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
   // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
-  const actors =
-    view === null ? new Map<number, TicketActor>() : ticketActors(view, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs);
+  const actorsOf = (of: FrontierView | null): ReadonlyMap<number, TicketActor> =>
+    of === null ? new Map() : ticketActors(of, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs);
+  const actors = actorsOf(view);
+  const everyActor = view === whole ? actors : actorsOf(whole);
   const running = view === null ? new Set<number>() : runningTickets(view, loops);
   const reasons = view === null ? new Map<number, StuckReason>() : stuckReasonsByNumber(view);
   const droppedRefs = view === null ? new Map<number, FrontierDroppedReference[]>() : droppedByNumber(view);
@@ -1986,9 +1989,9 @@ export function Backlog({
         )}
         <TicketSheet
           sheet={sheet}
-          find={(issue) => (view === null ? undefined : ticketFacts(issue, { view, actors, loops, prs: frontier?.prs ?? null, nowMs }))}
-          view={view}
-          actors={actors}
+          find={(issue) => (whole === null ? undefined : ticketFacts(issue, { view: whole, actors: everyActor, loops, prs: frontier?.prs ?? null, nowMs }))}
+          view={whole}
+          actors={everyActor}
           loops={loops}
           repoUrl={repoUrl}
         />

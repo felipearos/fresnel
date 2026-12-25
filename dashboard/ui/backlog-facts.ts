@@ -13,7 +13,7 @@ import type {
   TreeState,
 } from "../contracts";
 import { type BacklogLoop, droppedByNumber, foreignByNumber, holdingForeign, HUMAN_TITLE, inFlightTip, since, withoutBlocked } from "./backlog-model";
-import { type NextActor, parkText, type TicketActor } from "./blocked-model";
+import { type NextActor, parkText, personEnds, type TicketActor } from "./blocked-model";
 import { trackerKind } from "./issue-link";
 import { awayRepo } from "./repositories";
 
@@ -112,9 +112,14 @@ function blockersOf(issue: number, view: FrontierView, { heading, node, parent, 
   return [...numbers].filter((number) => !closed.has(number)).sort((a, b) => a - b);
 }
 
-/** The PR a block names is the one its reason is about, so it wins over the one that closes the ticket. */
+/**
+ * The PR a block names is the one its reason is about, so it wins over the one
+ * that closes the ticket. Under a park a person ends, the park's comes first, as
+ * in the line that says what to take off it (`whoActs`).
+ */
 function pullOf({ number, reason, repo }: TicketActor, prs: readonly PullStatusView[] | null): TicketPullFact | null {
-  const named = reason?.pr ?? null;
+  const park = reason?.park ?? null;
+  const named = (park !== null && personEnds(park) ? park.pr : null) ?? reason?.pr ?? park?.pr ?? null;
   if (named === null) {
     // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
     const closing = trackerKind() === "github" ? prs?.find((pull) => pull.issue === number) : undefined;

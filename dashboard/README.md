@@ -2111,7 +2111,8 @@ them, and refuses the writes.
   key, and without `repo` it is the home one's. Where the panel does not fit, as
   on a phone, it is a full-screen sheet with a Close button instead, and the
   numbers on the page open that sheet too. A tapped number adds a history entry,
-  so Back closes the sheet; what the sheet itself links to takes its place. On
+  so Back closes the sheet; what the sheet itself links to takes its place, and
+  so does a ticket opened with `leavesSheet` from a detail sheet (Phone pieces). On
   the hosted dashboard the details are not relayed (the reads answer 403), so
   the tab or sheet shows what the snapshot holds (title, state, loop, checks,
   the PRs or tickets tied to it) and a link to the tracker or GitHub.
