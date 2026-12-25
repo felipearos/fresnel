@@ -201,7 +201,8 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/ sheet difficulty routing": 2.5,
   "/ sheet verifier": 2.5,
   "/settings/connectors sheet add connector": 2.5,
-  "/backlog?ticket=4102 sheet ticket": 2,
+  // 5 px under one screen with the suite's fonts: a line that wraps on another host would be over it.
+  "/backlog?ticket=4102 sheet ticket": 1.1,
   "/backlog?pull=7102 sheet pull request, Summary": 4,
   "/backlog?pull=7102 sheet pull request, Timeline": 2,
   "/backlog?pull=7102 sheet pull request, Code": 5,
@@ -2614,9 +2615,202 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // Well formed, but no ticket of the project: its tab opens, and says it could not be read.
       for (const unknown of ["?ticket=999999", "?pull=999999"]) {
         await open(`${AGENTS}${unknown}`, screen);
-        await page.getByRole("heading", { name: "#999999" }).waitFor();
+        // Exact: a phone's bar has the number too.
+        await page.getByRole("heading", { name: "#999999", exact: true }).waitFor();
       }
       expect(crashes).toEqual([]);
+    });
+  });
+
+  describe("the ticket on a phone (#1015)", () => {
+    const sheetOf = (page: Page): Locator => page.locator("[data-panel-sheet]");
+
+    /** Ticket `number` over `screen`, at rest, without the demo's own bar, which no phone has. */
+    async function onTicket(number: number, screen: { width: number; height: number }, check: (page: Page, sheet: Locator) => Promise<void>): Promise<void> {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${ofProject(`/backlog?ticket=${number}`)}`);
+        expect(await rendered(page)).toBe(true);
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await sheetOf(page).waitFor();
+        await still(page);
+        await check(page, sheetOf(page));
+      } finally {
+        await context.close();
+      }
+    }
+
+    const boxOf = async (locator: Locator) => (await locator.boundingBox())!;
+    /** Whether all of it is in sight: above the action bar, with nothing scrolled. */
+    const onFirstScreen = async (sheet: Locator, part: Locator): Promise<boolean> => {
+      const box = await boxOf(part);
+      return box.y >= 48 && box.y + box.height <= (await boxOf(sheet.locator("[data-open-bar]"))).y;
+    };
+    const said = async (locator: Locator): Promise<string> => (await locator.innerText()).replace(/\s+/g, " ").trim();
+
+    it.each(SCREENS)("says who acts next in the Backlog's words, under one bar with no ring on Close, at $width px", async (screen) => {
+      await onTicket(4094, screen, async (page, sheet) => {
+        const line = sheet.getByText(/^You decide, then take/);
+        const words = await said(line);
+        expect(words).toMatch(/waits on a person applying migrations\/0042_audit_log\.sql$/);
+        expect(await onFirstScreen(sheet, line)).toBe(true);
+        // Behind the sheet the Backlog says the same, chip and all.
+        const backlog = (await page.locator("main").evaluate((main) => main.textContent ?? "")).replace(/\s+/g, " ");
+        expect(backlog).toContain(words.replace(/^You /, ""));
+
+        const buttons = sheet.getByRole("button");
+        expect(await buttons.nth(0).getAttribute("aria-label")).toBe("Refresh");
+        expect(await said(buttons.nth(1))).toBe("Close");
+        for (const index of [0, 1]) {
+          const box = await boxOf(buttons.nth(index));
+          expect(box.height).toBeGreaterThanOrEqual(44);
+          expect(box.y + box.height).toBeLessThanOrEqual(48);
+        }
+        expect(await sheet.evaluate((element) => element === document.activeElement)).toBe(true);
+      });
+    });
+
+    it("shows its pull request, its description and the latest comment, and the earlier ones after one tap", async () => {
+      await onTicket(4102, SCREENS[0], async (_page, sheet) => {
+        expect(await said(sheet.locator('[data-slot="record-row"]'))).toMatch(/^Remember the table's column widths .*#7102 · Open · a check failed$/);
+        await sheet.getByText("A person can drag a column's edge", { exact: false }).waitFor();
+        const comments = sheet.locator("article");
+        expect(await comments.count()).toBe(1);
+        expect(await said(comments)).toContain("CI is red on PR #7102");
+        const more = sheet.getByRole("button", { name: "Show 3 earlier comments" });
+        expect((await boxOf(more)).height).toBeGreaterThanOrEqual(44);
+        await more.tap();
+        await expect.poll(() => comments.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(4);
+        // Still the latest first, then the ones before it from the newest down.
+        expect(await said(comments.first())).toContain("CI is red on PR #7102");
+        await sheet.getByRole("button", { name: "Hide earlier comments" }).tap();
+        await expect.poll(() => comments.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(1);
+      });
+    });
+
+    it("keeps Details closed, with every fact of the desktop's rows in it", async () => {
+      await onTicket(4102, SCREENS[0], async (page, sheet) => {
+        const details = sheet.getByRole("button", { name: /^Details/ });
+        expect(await details.getAttribute("aria-expanded")).toBe("false");
+        expect(await said(details)).toBe("Details 4 labels · example-bot");
+        await details.tap();
+        const facts = sheet.locator("dl");
+        await facts.waitFor();
+        // Closed again the next time it opens, whatever was left open.
+        const again = async (): Promise<void> => {
+          await sheet.getByRole("button", { name: "Close" }).tap();
+          await sheet.waitFor({ state: "detached" });
+          await page.goto(`${demo!.origin}${ofProject("/backlog?ticket=4102")}`);
+          await sheet.getByRole("button", { name: /^Details 4 labels/ }).waitFor();
+          expect(await details.getAttribute("aria-expanded")).toBe("false");
+        };
+        expect(await facts.locator("dt").allInnerTexts()).toEqual(["Repository", "Agent", "Why", "Status", "Labels", "Assignees", "Author"]);
+        const text = await said(facts);
+        for (const fact of ["api", "bo", "In flight", "enhancement", "repo:api", "ready-for-agent", "bo-wip", "example-bot", "example-noor"]) expect(text).toContain(fact);
+        await again();
+      });
+    });
+
+    it.each(SCREENS)("keeps the way to the pull request and to the tracker in view while it scrolls, at $width px", async (screen) => {
+      await onTicket(4102, screen, async (page, sheet) => {
+        const bar = sheet.locator("[data-open-bar]");
+        const at = await boxOf(bar);
+        expect(at.y + at.height).toBe(screen.height);
+        const out = bar.getByRole("link", { name: "Open on GitHub" });
+        expect(await out.getAttribute("href")).toMatch(/\/issues\/4102$/);
+        const pull = bar.getByRole("button", { name: "Pull #7102" });
+        for (const target of [out, pull]) expect((await boxOf(target)).height).toBeGreaterThanOrEqual(44);
+        await sheet.getByRole("button", { name: "Show 3 earlier comments" }).tap();
+        await sheet.getByRole("button", { name: /^Details/ }).tap();
+        const author = sheet.locator("dt", { hasText: "Author" });
+        await author.scrollIntoViewIfNeeded();
+        expect(await onFirstScreen(sheet, author)).toBe(true);
+        expect(await sheet.locator("[data-scroll-restoration-id]").evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        expect(await boxOf(bar)).toEqual(at);
+
+        await pull.tap();
+        await sheet.getByRole("heading", { name: "Pull request #7102" }).waitFor();
+        expect(new URL(page.url()).search).toContain("pull=7102");
+        // And back again, from the pull request's own bar.
+        await sheet.locator("[data-open-bar]").getByRole("button", { name: "Ticket #4102" }).tap();
+        await sheet.getByRole("heading", { name: "Ticket #4102" }).waitFor();
+      });
+    });
+
+    it.each(SCREENS)("says what the backlog knows when the full read is refused, on the first screen, at $width px", async (screen) => {
+      await onTicket(4097, screen, async (_page, sheet) => {
+        const notice = sheet.getByText(/^The ticket could not be read in full:/);
+        for (const part of [sheet.getByText(/^You park ran out/), sheet.locator('[data-slot="record-row"]'), notice, sheet.getByRole("button", { name: "Try again" })]) {
+          await part.waitFor();
+          expect(await onFirstScreen(sheet, part)).toBe(true);
+        }
+        expect(await notice.count()).toBe(1);
+        await sheet.getByRole("button", { name: /^Details/ }).tap();
+        await sheet.locator("dl").waitFor();
+        expect(await said(sheet)).not.toMatch(/Unknown|Not read/);
+      });
+    });
+
+    it("opens the ticket that blocks one from its number", async () => {
+      await onTicket(4123, SCREENS[0], async (_page, sheet) => {
+        await sheet.getByText("Blocked by").waitFor();
+        await sheet.getByRole("button", { name: "#4120", exact: true }).tap();
+        await sheet.getByRole("heading", { name: "Ticket #4120" }).waitFor();
+      });
+    });
+
+    it("says how long ago a closed ticket ended, and names nobody to act", async () => {
+      await onTicket(4099, SCREENS[0], async (_page, sheet) => {
+        await sheet.getByText("Done 1h ago", { exact: true }).waitFor();
+        expect(await sheet.getByText(/^(You|Waiting|Unclaimed)\b/).count()).toBe(0);
+      });
+    });
+
+    it("lines the parent spec up with the other details", async () => {
+      await onTicket(4120, SCREENS[0], async (_page, sheet) => {
+        await sheet.getByRole("button", { name: /^Details/ }).tap();
+        const spec = sheet.locator("dl").getByRole("button", { name: /^#4144 / });
+        await spec.waitFor();
+        expect((await boxOf(spec)).x).toBe((await boxOf(sheet.locator("dt").first())).x);
+      });
+    });
+
+    it("keeps a pull request's tab when the phone is turned on its side", async () => {
+      await onTicket(4102, SCREENS[0], async (page, sheet) => {
+        await sheet.locator("[data-open-bar]").getByRole("button", { name: "Pull #7102" }).tap();
+        const code = sheet.getByRole("tab", { name: /^Code/ });
+        await code.tap();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await sheet.locator("[data-open-bar]").waitFor({ state: "detached" });
+        expect(await code.getAttribute("aria-selected")).toBe("true");
+      });
+    });
+
+    it("leaves the ticket beside the page at 1280 px as it was", async () => {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${demo!.origin}${ofProject("/backlog?ticket=4102")}`);
+        await expect.poll(() => page.locator("article").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(4);
+        await page.getByText("Assignees", { exact: true }).waitFor();
+        expect(await page.locator("[data-open-bar]").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("leaves the full-screen ticket of a wider screen as it was", async () => {
+      await onTicket(4102, { width: 1000, height: 900 }, async (_page, sheet) => {
+        await sheet.getByRole("button", { name: "Close" }).waitFor();
+        expect(await sheet.locator("[data-open-bar]").count()).toBe(0);
+        expect(await sheet.locator("article").count()).toBe(4);
+        await sheet.getByText("Assignees", { exact: true }).waitFor();
+      });
     });
   });
 
@@ -4212,7 +4406,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
       { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
       // The demo's full reads: a ticket in flight, and the busiest pull request on each of its tabs.
-      { sheet: "ticket", path: ofProject("/backlog?ticket=4102"), open: [full("article", 4, /^CI is red on PR/)], save: null },
+      { sheet: "ticket", path: ofProject("/backlog?ticket=4102"), open: [full("article", 1, /^CI is red on PR/)], save: null },
+      { sheet: "ticket, all of it open", path: ofProject("/backlog?ticket=4102"), open: [full("article", 1, /^CI is red on PR/), press("Show 3 earlier comments"), press(/^Details/), press("Show more")], save: null },
+      { sheet: "ticket without its full read", path: ofProject("/backlog?ticket=4097"), open: [(page) => page.getByRole("button", { name: "Try again" }).waitFor()], save: null },
       // A thread is an article, and so is each comment in it.
       { sheet: "pull request, Summary", path: ofProject("/backlog?pull=7102"), open: [full("article", 12, "Good, thank you.")], save: null },
       // Three commits in a row are one event.

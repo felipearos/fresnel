@@ -27,6 +27,7 @@ import {
   LoaderCircle,
   PanelRightClose,
   Plus,
+  RotateCw,
   Search,
   Ticket,
   X,
@@ -40,6 +41,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isMobileNow, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ActorChip } from "./actor-line";
 import type { ActorLoop } from "./blocked-model";
@@ -47,6 +49,7 @@ import { issueRef, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import type { Read } from "./query-reads";
+import { pullRead, ticketRead } from "./reads";
 import { pullRepo, pullTab, repositories, ticketRepo } from "./repositories";
 import { RepoChip } from "./label";
 import {
@@ -73,7 +76,7 @@ import {
 } from "./side-panel-model";
 import { TrackerMark } from "./tracker-marks";
 import { Tip } from "./tip";
-import { useFrontier } from "./use-reads";
+import { useFrontier, usePullDetail, useReadBusy, useTicketDetail } from "./use-reads";
 import { lazyNamed } from "./lazy";
 
 /*
@@ -84,6 +87,7 @@ import { lazyNamed } from "./lazy";
  */
 const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", <DetailLoading kind="pull" />);
 const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", <DetailLoading kind="ticket" />);
+const TicketPhone = lazyNamed(() => import("./ticket-phone"), "TicketPhone", <PhoneLoading />);
 import { typingOrBusy } from "./key-guard";
 
 /* ------------------------------------------------------------------ state */
@@ -379,6 +383,7 @@ function Detail({
   linked,
   open,
   alone,
+  phone = false,
 }: {
   project: string;
   tab: AddressTab;
@@ -388,12 +393,15 @@ function Detail({
   linked: boolean;
   open: (tab: PanelTab) => void;
   alone?: boolean;
+  /** Under 768px, where the sheet has an order of its own (#1015). */
+  phone?: boolean;
 }) {
   const pulls = data?.pulls ?? null;
   // Each reads its PR or ticket on its own: a failed or slow project read costs it only what the lists know.
   if (tab.kind === "pull") {
     const row = pulls?.find((pull) => pull.number === tab.number && pull.repo === tab.repo) ?? null;
     return (
+      // One component at every width: a phone turned on its side keeps the tab and the place it had.
       <PullDetailPanel
         key={tabKey(tab)}
         project={project}
@@ -406,23 +414,21 @@ function Detail({
         linked={linked}
         open={open}
         alone={alone}
+        phone={phone}
       />
     );
   }
-  return (
-    <TicketDetailPanel
-      key={`ticket:${tab.number}`}
-      project={project}
-      number={tab.number}
-      row={tickets?.find((row) => row.number === tab.number) ?? null}
-      doneTitle={data?.view ? doneTicketTitle(data.view, tab.number) : null}
-      repoUrl={repoUrl}
-      pulls={linked ? pulls : null}
-      status={linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null}
-      open={open}
-      alone={alone}
-    />
-  );
+  const ticket = {
+    project,
+    number: tab.number,
+    row: tickets?.find((row) => row.number === tab.number) ?? null,
+    doneTitle: data?.view ? doneTicketTitle(data.view, tab.number) : null,
+    repoUrl,
+    pulls: linked ? pulls : null,
+    status: linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null,
+    open,
+  };
+  return phone ? <TicketPhone key={`ticket:${tab.number}`} {...ticket} /> : <TicketDetailPanel key={`ticket:${tab.number}`} {...ticket} alone={alone} />;
 }
 
 /* ------------------------------------------------------------------ sheet */
@@ -454,23 +460,29 @@ export function PanelSheet({
   if (tab !== null && tab !== held) setHeld(tab);
   /** What had focus when it opened: with no trigger of its own, Radix would drop focus on the page's top. */
   const opener = useRef<Element | null>(null);
+  const phone = useIsMobile();
   return (
     <Sheet open={tab !== null} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
         data-panel-sheet
         showCloseButton={false}
         aria-describedby={undefined}
-        onOpenAutoFocus={() => {
+        onOpenAutoFocus={(event) => {
           opener.current = document.activeElement;
+          // The sheet itself, or a phone draws a ring around the first button of its bar. Asked here, not of
+          // `phone`: a sheet opened by its address takes focus before that one is known.
+          if (!isMobileNow()) return;
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus({ preventScroll: true });
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
         }}
         // Every breakpoint: a tablet or a narrow window gets the whole screen too.
-        className="w-full max-w-none gap-0 bg-background sm:max-w-none"
+        className="w-full max-w-none gap-0 bg-background outline-none sm:max-w-none"
       >
-        {held !== null && <SheetDetail {...rest} tab={held} open={open} />}
+        {held !== null && <SheetDetail {...rest} tab={held} open={open} phone={phone} />}
       </SheetContent>
     </Sheet>
   );
@@ -485,6 +497,7 @@ function SheetDetail({
   repoUrl,
   tab,
   open,
+  phone,
 }: {
   project: string;
   tracker: TrackerState;
@@ -494,25 +507,67 @@ function SheetDetail({
   repoUrl: string | null;
   tab: AddressTab;
   open: (tab: AddressTab) => void;
+  phone: boolean;
 }) {
   const { read } = useFrontier(project);
   const { data, linked, tickets } = useKnown(read, tracker, loops, nowMs);
   const openDetail = useCallback((next: PanelTab) => "number" in next && open(next), [open]);
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center justify-between border-b pr-2 pl-4">
-        <SheetTitle className="text-sm">{tab.kind === "ticket" ? "Ticket" : "Pull request"}</SheetTitle>
+      <div className="flex h-12 shrink-0 items-center justify-between border-b pr-2 pl-4 max-md:pr-1">
+        <SheetTitle className="text-sm max-md:min-w-0 max-md:flex-1 max-md:truncate">
+          {tab.kind === "ticket" ? "Ticket" : "Pull request"}
+          {phone && <> {tab.kind === "ticket" ? <TicketRef project={project} number={tab.number} /> : `#${tab.number}`}</>}
+        </SheetTitle>
+        {phone && (tab.kind === "ticket" ? <TicketRefresh key={tabKey(tab)} project={project} number={tab.number} /> : <PullRefresh key={tabKey(tab)} project={project} number={tab.number} repo={tab.repo} />)}
         <SheetClose asChild>
-          <Button variant="ghost" size="sm" className="text-muted-foreground">
+          <Button variant="ghost" size="sm" className="text-muted-foreground max-md:h-11 max-md:px-3">
             <X className="size-4" />
             Close
           </Button>
         </SheetClose>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} tickets={tickets} linked={linked} open={openDetail} alone />
+        <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} tickets={tickets} linked={linked} open={openDetail} alone phone={phone} />
       </div>
     </>
+  );
+}
+
+/** Each reads what the body under the bar reads: the same address is one read, so this asks for nothing more. */
+function TicketRef({ project, number }: { project: string; number: number }) {
+  const { read } = useTicketDetail(project, number);
+  // The tracker's own spelling first: the page may not know its prefix yet.
+  return <>{(read.state === "loading" ? null : read.data)?.ref ?? issueRef(number)}</>;
+}
+
+function TicketRefresh({ project, number }: { project: string; number: number }) {
+  const { refresh } = useTicketDetail(project, number);
+  return <RefreshButton refresh={refresh} busy={useReadBusy(ticketRead(project, number))} />;
+}
+
+function PullRefresh({ project, number, repo }: { project: string; number: number; repo?: string }) {
+  const { refresh } = usePullDetail(project, number, repo);
+  return <RefreshButton refresh={refresh} busy={useReadBusy(pullRead(project, number, repo))} />;
+}
+
+function RefreshButton({ refresh, busy }: { refresh: () => void; busy: boolean }) {
+  return (
+    // Not `disabled` while it reads: a button that is takes the focus off itself.
+    <Button variant="ghost" size="icon" className="size-11 text-muted-foreground" aria-label="Refresh" aria-busy={busy} onClick={() => !busy && refresh()}>
+      <RotateCw className={cn(busy && "animate-spin")} />
+    </Button>
+  );
+}
+
+/** A ticket on a phone while its chunk loads: the sheet's bar is there already. */
+function PhoneLoading() {
+  return (
+    <Loading label="Loading the ticket…" className="space-y-3 px-4 py-3">
+      <Skeleton className="h-6 w-3/4" />
+      <Skeleton className="h-4 w-1/2" />
+      <Skeleton className="h-28 w-full" />
+    </Loading>
   );
 }
 
@@ -706,7 +761,8 @@ const DETAIL_PARTS = { pull: ["Summary", "Timeline", "Code"], ticket: ["Labels",
 function DetailLoading({ kind }: { kind: "pull" | "ticket" }) {
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-1.5 pr-3 pl-2 text-xs">
+      {/* On a phone the sheet's own bar has the number. */}
+      <div className="flex h-11 shrink-0 items-center gap-1.5 pr-3 pl-2 text-xs max-md:hidden">
         <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Back to the list" disabled>
           <ArrowLeft className="size-3.5" />
         </Button>

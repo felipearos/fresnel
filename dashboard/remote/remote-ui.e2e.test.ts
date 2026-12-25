@@ -195,7 +195,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     // A merged one is in no list: only its ticket's status names it.
     await page.goto(`${origin}/p/preview/?pull=1398`);
     await sheet.getByText("Merged", { exact: true }).waitFor();
-    await sheet.getByRole("button", { name: "#1086" }).click();
+    await sheet.getByRole("button", { name: "#1086", exact: true }).click();
     await sheet.getByRole("heading", { name: "Scope selector visible in edit mode" }).waitFor();
     await sheet.getByText("Done", { exact: true }).waitFor();
     expect(new URL(page.url()).search).toBe("?ticket=1086");

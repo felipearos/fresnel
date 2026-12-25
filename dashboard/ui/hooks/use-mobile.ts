@@ -2,6 +2,9 @@ import * as React from "react"
 
 const MOBILE_BREAKPOINT = 768
 
+/** The same answer before the hook has it: its first render, and what runs outside one. */
+export const isMobileNow = (): boolean => window.innerWidth < MOBILE_BREAKPOINT
+
 export function useIsMobile() {
   const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
 
