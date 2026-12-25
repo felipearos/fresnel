@@ -47,6 +47,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
@@ -376,6 +377,7 @@ function RepositoryNotes({ frontier }: { frontier: FrontierRead }) {
 /**
  * A phone's one line for all of the backlog's warnings: the heaviest in a few
  * words and how many more there are. A tap shows every one whole, in its place.
+ * Not `NoticeWords`, which cuts the same words it opens: these are other ones.
  */
 function NotesLine({ notes }: { notes: readonly [BacklogNote, ...BacklogNote[]] }) {
   const [open, setOpen] = useState(false);
@@ -1692,13 +1694,14 @@ export function Backlog({
   const ids = useId();
   const anchor = (target: string) => `${ids}-${target}`;
   const [jump, setJump] = useState<string | null>(null);
+  const phone = useIsMobile();
   const tf = useTimeFormat();
   clock.jump = jump === null ? null : anchor(jump);
   useEffect(() => {
     if (jump === null) return;
     const element = document.getElementById(anchor(jump));
     // A phone's header sticks to the top and would cover the section's own.
-    if (element !== null && window.matchMedia("(max-width: 767px)").matches) scrollToPlace(element);
+    if (element !== null && phone) scrollToPlace(element);
     else element?.scrollIntoView({ behavior: "smooth", block: "start" });
     setJump(null);
   });

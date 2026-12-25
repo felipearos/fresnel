@@ -4267,7 +4267,9 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab, and its Overview's counters,
 sheets and failed reads (#1024); the loop page's Pause, Stop,
-their menus and Models; its Details, each row opened; the Notifications
+their menus and Models; its Details, each row opened; the top of the Backlog
+(#1001: every counter's jump, the notes, the unread and loading page, and the
+1280 px page without them); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), and its
 sections, search and filters, with the page loading, failing and empty (#1021); and
