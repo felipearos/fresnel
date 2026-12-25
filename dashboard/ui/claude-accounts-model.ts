@@ -16,6 +16,7 @@
 import {
   CLAUDE_ACCOUNTS_PROJECT_TARGET,
   type ClaudeAccountChoiceView,
+  type ClaudeAccountsLoopView,
   type ClaudeAccountsRequest,
   type ClaudeAccountsRuleView,
   type ClaudeAccountsTargetView,
@@ -450,4 +451,105 @@ export function removalImpact(view: Pick<ClaudeAccountsView, "accounts" | "proje
   const project = view.project === null ? null : impact(projectWho, view.project);
   const loops = view.loops.filter((loop) => loop.own || loop.source === "config-loop").map((loop) => impact(loop.loop, loop));
   return [project, ...loops].filter((entry): entry is RemovalImpact => entry !== null);
+}
+
+/** What an agent asks of the operator now: stopped and waiting ones need a hand, a running one does not. */
+export type AgentNeed = "stopped" | "waiting" | "running";
+
+/** The needs in the order the phone lists them: the worst first, since a small screen shows only the top. */
+const NEEDS: readonly AgentNeed[] = ["stopped", "waiting", "running"];
+
+/** The machine login has no limit policy to be held by, so a "default" agent counts as running. */
+export function agentNeed(choice: ClaudeAccountChoiceView): AgentNeed {
+  switch (choice.verdict) {
+    case "stop":
+      return "stopped";
+    case "wait":
+      return "waiting";
+    case "run":
+    case "default":
+      return "running";
+  }
+}
+
+/** How many agents are in each state, for the filters above the list. */
+export function agentCounts(loops: readonly ClaudeAccountsLoopView[]): Record<AgentNeed, number> {
+  const counts: Record<AgentNeed, number> = { stopped: 0, waiting: 0, running: 0 };
+  for (const loop of loops) counts[agentNeed(loop.choice)] += 1;
+  return counts;
+}
+
+/** How many agents a phone shows before "Show all", when no more than these need a hand. */
+export const FIRST_AGENTS = 8;
+
+export interface AgentOrder {
+  /** The one state listed, or null for all of them. */
+  filter: AgentNeed | null;
+  /** The loops in the order they are drawn. */
+  names: string[];
+  /** How many of them show before "Show all". */
+  first: number;
+}
+
+const matches = (loop: ClaudeAccountsLoopView, filter: AgentNeed | null): boolean => filter === null || agentNeed(loop.choice) === filter;
+
+/**
+ * The order a list opens with: who needs a hand first, in crew order inside
+ * each state. "Show all" never hides one that needs a hand, so `first` grows
+ * past `FIRST_AGENTS` when more than that are stopped or waiting.
+ */
+export function agentOrder(loops: readonly ClaudeAccountsLoopView[], filter: AgentNeed | null): AgentOrder {
+  const listed = loops.filter((loop) => matches(loop, filter));
+  const names = NEEDS.flatMap((need) => listed.filter((loop) => agentNeed(loop.choice) === need).map((loop) => loop.loop));
+  const { stopped, waiting } = agentCounts(listed);
+  return { filter, names, first: Math.max(FIRST_AGENTS, stopped + waiting) };
+}
+
+/**
+ * What a poll does to an order already on the screen: a name keeps its place
+ * whatever its state is now, so no row moves under a finger about to tap it.
+ * Only the roster changes the list: a loop that left goes, a new one that
+ * matches the filter comes last. The same object comes back when nothing
+ * changed, since the view adjusts its state during render and a new object
+ * each time would render forever.
+ */
+export function keptOrder(order: AgentOrder, loops: readonly ClaudeAccountsLoopView[]): AgentOrder {
+  const roster = new Set(loops.map((loop) => loop.loop));
+  const listed = new Set(order.names);
+  const kept = order.names.filter((name) => roster.has(name));
+  const added = loops.filter((loop) => !listed.has(loop.loop) && matches(loop, order.filter)).map((loop) => loop.loop);
+  if (kept.length === order.names.length && added.length === 0) return order;
+  return { ...order, names: [...kept, ...added] };
+}
+
+/**
+ * One agent's row on a phone: what it runs on now, and where that comes from
+ * only when it is not the project's default, which would repeat on every row.
+ */
+export function agentRow(loop: ClaudeAccountsLoopView, format: (iso: string) => string): { text: string; tone: Tone; source: string | null } {
+  const tag = sourceTag(loop.source, true);
+  return { ...choiceLine(loop.choice, format), source: tag.kind === "project" ? null : tag.label };
+}
+
+/**
+ * The "All agents" row on a phone: the account the project's rule names
+ * first, not the one it runs on now, since the row shows the setting; and
+ * what happens when that account runs out.
+ */
+export function allAgentsRow(project: ClaudeAccountsTargetView | null, accounts: readonly ClaudeAccountView[]): { account: string; onLimit: string } {
+  const rule = project?.rule ?? null;
+  const primary = rule?.use[0];
+  if (primary === undefined) return { account: MACHINE_LOGIN, onLimit: "No switching" };
+  return { account: primary, onLimit: `Out of usage: ${policyText(rule, accounts)}` };
+}
+
+/**
+ * The leading names that fit in `room` characters joined with ", ", and how
+ * many are left, so a spent account's alert stays short with a large crew.
+ * Always at least one name: "12 more" alone says nobody.
+ */
+export function firstWaiters(names: readonly string[], room = 72): { shown: string[]; more: number } {
+  let count = Math.min(1, names.length);
+  while (count < names.length && names.slice(0, count + 1).join(", ").length <= room) count += 1;
+  return { shown: names.slice(0, count), more: names.length - count };
 }

@@ -4,15 +4,23 @@ import { describe, expect, it } from "vitest";
 import type { ClaudeAccountsLoopView, ClaudeAccountsTargetView, ClaudeAccountsView, ClaudeAccountView } from "../contracts";
 import {
   accountOptions,
+  agentCounts,
+  agentNeed,
+  agentOrder,
+  agentRow,
+  allAgentsRow,
   attentionCount,
   choiceLine,
   defaultOnLimit,
   ENV,
+  FIRST_AGENTS,
+  firstWaiters,
   formAfterAccountPick,
   formChanged,
   formFromTarget,
   inheritedPolicyLine,
   INHERIT,
+  keptOrder,
   limitOptions,
   loginCommand,
   NEXT_ANY,
@@ -276,5 +284,92 @@ describe("removing an account", () => {
     const switched = { ...project, choice: { verdict: "run" as const, account: "acme-b", detail: "" } };
     expect(removalImpact({ accounts: THREE, project: switched, loops }, "acme-b")).toEqual([{ who: "All agents (coder)", fallsTo: "acme-a", toMachine: false, keeps: false }]);
     expect(removalImpact({ accounts: THREE, project, loops }, "acme-x")).toEqual([]);
+  });
+});
+
+describe("the agents on a phone", () => {
+  const stopped = { verdict: "stop" as const, account: "acme-a", detail: "" };
+  const byDefault = { verdict: "default" as const, account: null, detail: "" };
+  const agent = (name: string, choice: ClaudeAccountsTargetView["choice"]) => loop(name, false, null, choice);
+  const crew = [
+    agent("coder", run),
+    agent("triager", waiting("acme-a")),
+    agent("medic", stopped),
+    agent("doctor", byDefault),
+    agent("reviewer", waiting("acme-a")),
+    agent("clerk", stopped),
+  ];
+
+  it("counts who is stopped, waiting and running", () => {
+    expect([stopped, waiting("acme-a"), run, byDefault].map(agentNeed)).toEqual(["stopped", "waiting", "running", "running"]);
+    expect(agentCounts(crew)).toEqual({ stopped: 2, waiting: 2, running: 2 });
+    expect(agentCounts([])).toEqual({ stopped: 0, waiting: 0, running: 0 });
+  });
+
+  it("lists who needs a hand first, in crew order inside each state", () => {
+    expect(agentOrder(crew, null)).toEqual({ filter: null, names: ["medic", "clerk", "triager", "reviewer", "coder", "doctor"], first: FIRST_AGENTS });
+    expect(agentOrder(crew, "stopped").names).toEqual(["medic", "clerk"]);
+    expect(agentOrder(crew, "waiting").names).toEqual(["triager", "reviewer"]);
+    expect(agentOrder(crew, "running").names).toEqual(["coder", "doctor"]);
+  });
+
+  it("shows every agent that needs a hand, even past the first eight", () => {
+    const many = Array.from({ length: 20 }, (_, at) => agent(`acme-${at}`, at % 2 === 0 ? run : at % 4 === 1 ? stopped : waiting("acme-a")));
+    const order = agentOrder(many, null);
+    expect(order.first).toBe(10);
+    const needs = new Map(many.map((entry) => [entry.loop, agentNeed(entry.choice)]));
+    expect(order.names.slice(0, order.first).map((name) => needs.get(name))).toEqual([...Array(5).fill("stopped"), ...Array(5).fill("waiting")]);
+    expect(order.names.slice(order.first).every((name) => needs.get(name) === "running")).toBe(true);
+    expect(agentOrder(many, "running").first).toBe(FIRST_AGENTS);
+  });
+
+  it("moves no name when a poll changes states, and gives the same object back", () => {
+    const flipped = crew.map((entry) => ({ ...entry, choice: agentNeed(entry.choice) === "running" ? stopped : run }));
+    for (const filter of [null, "waiting"] as const) {
+      const order = agentOrder(crew, filter);
+      expect(keptOrder(order, crew)).toBe(order);
+      // Under "waiting", nobody listed matches any more and nobody new does.
+      expect(keptOrder(order, flipped)).toBe(order);
+    }
+  });
+
+  it("drops a loop that left the roster and adds a new one that matches last", () => {
+    const order = agentOrder(crew, null);
+    const without = crew.filter((entry) => entry.loop !== "clerk");
+    expect(keptOrder(order, without)).toEqual({ ...order, names: ["medic", "triager", "reviewer", "coder", "doctor"] });
+    expect(keptOrder(order, [agent("sentinel", stopped), ...crew])).toEqual({ ...order, names: [...order.names, "sentinel"] });
+    const waiters = agentOrder(crew, "waiting");
+    expect(keptOrder(waiters, [agent("sentinel", run), ...crew])).toBe(waiters);
+    expect(keptOrder(waiters, [agent("sentinel", waiting("acme-a")), ...crew]).names).toEqual(["triager", "reviewer", "sentinel"]);
+  });
+
+  it("names where a row's account comes from only when it is not the project's default", () => {
+    const format = (iso: string) => `<${iso}>`;
+    const rule = { use: ["acme-a"], onLimit: "wait" as const };
+    expect(agentRow(loop("coder", true, rule, run), format)).toEqual({ text: "Runs on acme-a", tone: "good", source: "Override" });
+    expect(agentRow(loop("coder", false, rule, waiting("acme-a")), format)).toEqual({ text: "Waiting for acme-a", tone: "warn", source: null });
+    expect(agentRow({ ...agent("coder", byDefault), source: "none" }, format)).toEqual({ text: "Runs on the machine login", tone: "neutral", source: null });
+    expect(agentRow({ ...loop("coder", false, rule, stopped), source: "config-loop" }, format)).toMatchObject({ tone: "bad", source: "Project config" });
+  });
+
+  it("says the project's account and what happens when it runs out", () => {
+    const row = (use: string[], onLimit: "wait" | "next" | "stop") => allAgentsRow(target({ use, onLimit }, "override-project"), THREE);
+    expect(row(["acme-a"], "wait")).toEqual({ account: "acme-a", onLimit: "Out of usage: wait" });
+    expect(row(["acme-b", "acme-a"], "next")).toEqual({ account: "acme-b", onLimit: "Out of usage: switch to acme-a" });
+    expect(row(["acme-a", "acme-b", "acme-c"], "next")).toEqual({ account: "acme-a", onLimit: "Out of usage: switch to any other" });
+    expect(row(["acme-a"], "stop")).toEqual({ account: "acme-a", onLimit: "Out of usage: stop" });
+    const none = { account: "Machine login", onLimit: "No switching" };
+    expect(allAgentsRow(null, THREE)).toEqual(none);
+    expect(allAgentsRow(target(null, "none"), THREE)).toEqual(none);
+  });
+
+  it("names as many waiting agents as fit, and at least one", () => {
+    const names = ["coder", "medic", "clerk"];
+    expect(firstWaiters(names)).toEqual({ shown: names, more: 0 });
+    // "coder, medic" is 12 characters.
+    expect(firstWaiters(names, 12)).toEqual({ shown: ["coder", "medic"], more: 1 });
+    expect(firstWaiters(names, 11)).toEqual({ shown: ["coder"], more: 2 });
+    expect(firstWaiters(names, 2)).toEqual({ shown: ["coder"], more: 2 });
+    expect(firstWaiters([])).toEqual({ shown: [], more: 0 });
   });
 });
