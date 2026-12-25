@@ -5,7 +5,7 @@
  * pull request than its full read does, so the sheet says what it can from the
  * row or the per-ticket status until that read arrives.
  */
-import { discountLeftoverRules, MERGE_QUEUE } from "../check-reading";
+import { discountLeftoverRules, isQueueCheck } from "../check-reading";
 import type { PullCheckView, PullDetailView, PullRowView, PullState, PullStatusView } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import { checksLine, type CheckTally, displayLogin, tallyChecks } from "./pull-detail-model";
@@ -38,6 +38,8 @@ const DRAFT = way("draft", "Draft", "quiet");
 const QUEUED = way("queued", "In the merge queue", "good");
 const NO_CHECKS = way("no-checks", "No checks reported", "quiet");
 const READY = way("ready", "Ready to merge", "good");
+/** All the backlog can say of a green one: it knows nothing of conflicts, branch rules or an unread review. */
+const PASSED = way("passed", "Checks passed", "good");
 
 function mergedRow(mergedAt: string | null, nowMs: number): WayRow {
   const age = shortAge(mergedAt, nowMs);
@@ -51,7 +53,7 @@ function reasonsOf(detail: PullDetailView): WayRow[] {
   const queued = detail.state === "queued";
   const tally = tallyChecks(detail.checks);
   // The queue's own check runs for as long as the pull request is queued, so it is not something to wait out.
-  const running = tally.pending - (queued ? detail.checks.filter((check) => check.name === MERGE_QUEUE && check.result === "pending").length : 0);
+  const running = tally.pending - (queued ? detail.checks.filter((check) => isQueueCheck(check.name) && check.result === "pending").length : 0);
 
   if (detail.mergeable === "conflicting" || detail.mergeState === "dirty") rows.push(way("conflicts", `Has conflicts with ${detail.base}`, "bad"));
   if (tally.fail > 0) rows.push(way("failed", `${counted(tally.fail, "check")} failed`, "bad", "checks"));
@@ -87,7 +89,7 @@ function backlogRows(state: PullState, draft: boolean, review: PullRowView["revi
   if (review === "review-required") rows.push(way("review", "Waits for a review", "warn"));
   if (rows.length > 0) return rows;
   if (state === "queued") return [QUEUED];
-  return [state === "green" ? READY : NO_CHECKS];
+  return [state === "green" ? PASSED : NO_CHECKS];
 }
 
 /** What stands between a pull request and `main`, worst first; one row saying where it stands when nothing does. Empty when nothing was read. */
@@ -117,7 +119,9 @@ export function pullAge({ detail, row, status }: KnownPull, nowMs: number): stri
 }
 
 /** Who acts next: the actor of a ticket the PR closes, only when that ticket's own pull request is this one. */
-export function pullActor(pull: { number: number; repo?: string }, closes: readonly number[], tickets: readonly TicketRow[] | null): NextActor | null {
+export function pullActor(pull: { number: number; repo?: string; ended: boolean }, closes: readonly number[], tickets: readonly TicketRow[] | null): NextActor | null {
+  // An older backlog read can still tie its ticket to it, but nobody has to act on one that ended.
+  if (pull.ended) return null;
   const actors = closes.flatMap((number) =>
     (tickets ?? []).flatMap((ticket) =>
       // The repository too: two of them can each have a pull request of the same number.

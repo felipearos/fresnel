@@ -2129,8 +2129,9 @@ them, and refuses the writes.
   checks or review row opens those checks or the comments. Below are the
   description, the checks with the failed and running ones first, the comments
   and a closed Details fold. Without the full read the same list comes from the
-  backlog. What the two share is in `ui/phone-parts.tsx`. A tablet or a narrow
-  window keeps the panel's look.
+  backlog, which then says "Checks passed", never "Ready to merge". What the
+  two share is in `ui/phone-parts.tsx`. A tablet or a narrow window keeps the
+  panel's look.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, its stuck tickets in
@@ -4474,7 +4475,9 @@ opens the fold again, and `undefined` means the data has not been read yet.
 `reveal("id")` opens the fold and brings the element with that id under whatever
 sticks to the top of the screen; `goToPlace("id")` (`ui/scroll-to-place.ts`) does
 that for a place outside a fold. A new strip that sticks there joins `STICKY` in
-that file. What each decides is in
+that file. Inside a sheet that scrolls by itself, the box carries
+`data-place-scroll` and its sticky strip `data-place-sticky`, and `STICKY` is
+not read. What each decides is in
 `ui/summary-strip-model.ts` and `ui/fold-model.ts`.
 
 ```tsx

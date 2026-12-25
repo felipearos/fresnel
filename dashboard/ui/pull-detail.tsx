@@ -372,7 +372,7 @@ export function PullDetailPanel({
         )
       ) : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="min-h-0 min-w-0 flex-1 gap-0">
-          <PullTabs detail={detail} known={detail !== null || row !== null} className="h-9 border-b" />
+          <PullTabs detail={detail} className="h-9 border-b" />
           <TabsContent value="summary" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             {detail === null ? <BodySkeleton /> : <Summary detail={detail} linked={linked} open={open} />}
           </TabsContent>
@@ -388,8 +388,8 @@ export function PullDetailPanel({
   );
 }
 
-/** The three tabs with their counts, in the panel and on a phone. `known`: whether any read knows the pull request. */
-export function PullTabs({ detail, known, className, tabClassName }: { detail: PullDetailView | null; known: boolean; className?: string; tabClassName?: string }) {
+/** The three tabs with their counts, in the panel and on a phone. */
+export function PullTabs({ detail, className, tabClassName }: { detail: PullDetailView | null; className?: string; tabClassName?: string }) {
   return (
     <TabsList variant="line" className={cn("w-full shrink-0 justify-start gap-3 px-4", className)}>
       <TabsTrigger value="summary" className={cn("flex-none px-0 text-xs", tabClassName)}>
@@ -406,7 +406,7 @@ export function PullTabs({ detail, known, className, tabClassName }: { detail: P
       </TabsTrigger>
       <TabsTrigger value="code" className={cn("flex-none px-0 text-xs", tabClassName)}>
         Code
-        {known && <Count value={detail?.changedFiles ?? null} />}
+        <Count value={detail?.changedFiles ?? null} />
       </TabsTrigger>
     </TabsList>
   );

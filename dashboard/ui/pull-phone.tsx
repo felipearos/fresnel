@@ -123,9 +123,11 @@ export function PullPhone({
   const age = pullAge(known, now);
   const size = detail ?? row;
   const closes = linked ? (detail?.closes ?? row?.closes ?? (status === null ? [] : [status.issue])) : [];
-  const actor = pullActor({ number, repo }, closes, tickets);
+  const actor = pullActor({ number, repo, ended: state === "merged" || state === "closed" }, closes, tickets);
   const href = detail?.url ?? pullHref(repoUrl, number, repo);
   const ticket = closes[0];
+  /** Whether the agent, or that there is none, is known: the latter takes both the row and the tickets. */
+  const agentKnown = loop !== null || (row !== null && tickets !== null);
 
   const facts: { key: string; fact: ReactNode }[] = [];
   if (state !== null && look !== null) {
@@ -152,7 +154,8 @@ export function PullPhone({
     const box = scroller.current;
     if (box !== null && tabs.current !== null) {
       const top = box.scrollTop + tabs.current.getBoundingClientRect().top - box.getBoundingClientRect().top;
-      const past = box.scrollTop >= top;
+      // A pixel of slack: `scrollTop` can be rounded, while `top` is fractional.
+      const past = box.scrollTop >= top - 1;
       if (past) box.scrollTop = top;
       setTall(past);
     }
@@ -197,15 +200,15 @@ export function PullPhone({
               busy={busy}
             />
             {(row !== null || status !== null) && (
-              <DetailsFold summary={loop ?? "No agent"}>
-                <KnownDetails row={row} status={status} loop={loop} closes={closes} repository={repositoryOf(repoUrl, repo)} open={open} />
+              <DetailsFold summary={agentKnown ? (loop ?? "No agent") : undefined}>
+                <KnownDetails row={row} status={status} agent={agentKnown ? (loop ?? "None") : null} closes={closes} repository={repositoryOf(repoUrl, repo)} open={open} />
               </DetailsFold>
             )}
           </>
         ) : (
           <Tabs ref={tabs} value={tab} onValueChange={turn} className={cn("min-w-0 gap-0", tall && "min-h-full")}>
             <div data-place-sticky className="sticky top-0 z-20 border-b bg-background">
-              <PullTabs detail={detail} known={detail !== null || row !== null} className="group-data-horizontal/tabs:h-11 p-0 px-4" tabClassName="h-11 group-data-horizontal/tabs:after:bottom-0" />
+              <PullTabs detail={detail} className="group-data-horizontal/tabs:h-11 p-0 px-4" tabClassName="h-11 group-data-horizontal/tabs:after:bottom-0" />
             </div>
             <TabsContent value="summary" className="min-w-0">
               {detail === null ? (
@@ -275,12 +278,12 @@ function InTheWay({ rows, go }: { rows: readonly WayRow[]; go: ((part: WayPart) 
 const PRESS =
   "cursor-pointer transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
 
-/** While the full read is out. The backlog does not know of conflicts or branch rules, so its "Ready to merge" waits. */
+/** While the full read is out. More may turn up in the way once it arrives, so "Checks passed" waits. */
 function PendingSummary({ rows }: { rows: readonly WayRow[] }) {
-  const ready = rows.some((row) => row.key === "ready");
+  const passed = rows.some((row) => row.key === "passed");
   return (
     <>
-      {ready || rows.length === 0 ? (
+      {passed || rows.length === 0 ? (
         <Part title="In the way">
           <SkeletonLines count={1} />
         </Part>
@@ -335,7 +338,7 @@ function Summary({
 /** A fold in line with the parts above it. */
 const FOLD = "border-t [&>h3>button]:px-4";
 
-function DetailsFold({ summary, children }: { summary: string; children: ReactNode }) {
+function DetailsFold({ summary, children }: { summary?: string; children: ReactNode }) {
   return (
     <Fold memory={null} title="Details" summary={summary} level={3} className={FOLD}>
       <div className="px-4 pb-4">{children}</div>
@@ -492,14 +495,15 @@ function Details({ detail, closes, repository, open }: { detail: PullDetailView;
 function KnownDetails({
   row,
   status,
-  loop,
+  agent,
   closes,
   repository,
   open,
 }: {
   row: PullRowView | null;
   status: PullStatusView | null;
-  loop: string | null;
+  /** Null when it is not known whether one is on it. */
+  agent: string | null;
   closes: readonly number[];
   repository: string | null;
   open: (tab: PanelTab) => void;
@@ -507,7 +511,7 @@ function KnownDetails({
   const state = row?.state ?? status?.state ?? null;
   const branch = row?.head ?? status?.branch ?? null;
   const fields: Field[] = [];
-  if (row !== null) fields.push({ label: "Agent", value: loop ?? "None" });
+  if (agent !== null) fields.push({ label: "Agent", value: agent });
   if (state !== null && state !== "merged") fields.push({ label: "Checks", value: <span className="inline-block first-letter:uppercase">{CHECK_LOOK[state].word}</span> });
   if (row !== null && row.review !== null) fields.push({ label: "Review", value: REVIEW_LOOK[row.review].word });
   if (closes.length > 0) fields.push(ticketsField(closes, open));

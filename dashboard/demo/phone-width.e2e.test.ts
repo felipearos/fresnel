@@ -2833,6 +2833,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("lists a conflict before the draft and the review it waits for", async () => {
+      await onPull(7107, SCREENS[0], async (_page, sheet) => {
+        const reasons = ["Has conflicts with main", "Draft", "Waits for a review"];
+        await wayIs(sheet, reasons);
+        expect(await wayOf(sheet).allInnerTexts()).toEqual(reasons);
+      });
+    });
+
     it.each(SCREENS)("goes from a reason to its checks and to the comments, and opens them, at $width px", async (screen) => {
       await onPull(7102, screen, async (page, sheet) => {
         await wayIs(sheet, ["2 checks failed", "Changes requested · example-noor", "1 check running"]);

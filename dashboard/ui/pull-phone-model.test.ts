@@ -6,7 +6,6 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { MERGE_QUEUE } from "../check-reading";
 import type { PullCheckResult, PullCheckView, PullDetailView, PullReviewerView, PullRowView, PullStatusView } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import type { CheckTally } from "./pull-detail-model";
@@ -163,13 +162,17 @@ describe("inTheWay, an open one read in full", () => {
   );
 
   it("does not wait on the queue's own check, a leftover rule or a branch behind while queued", () => {
-    const checks = [check("pending", MERGE_QUEUE), check("fail", LEFTOVER), check("pass")];
+    const checks = [check("pending", "Mergify Merge Queue"), check("fail", LEFTOVER), check("pass")];
     expect(texts(full({ state: "queued", mergeState: "behind", checks }))).toEqual(["In the merge queue"]);
     expect(texts(full({ state: "queued", checks: [...checks, check("pending")] }))).toEqual(["1 check running"]);
   });
 
+  it("knows the queue's own check by another queue's name too", () => {
+    expect(texts(full({ state: "queued", checks: [check("pending", "Merge Queue")] }))).toEqual(["In the merge queue"]);
+  });
+
   it("counts the queue's check when the pull request is not queued", () => {
-    expect(texts(full({ state: "testing", checks: [check("pending", MERGE_QUEUE)] }))).toEqual(["1 check running"]);
+    expect(texts(full({ state: "testing", checks: [check("pending", "Mergify Merge Queue")] }))).toEqual(["1 check running"]);
   });
 });
 
@@ -179,7 +182,7 @@ describe("inTheWay, from the backlog alone", () => {
     ["testing", { text: "Checks running", tone: "warn", part: null }],
     ["queued", { text: "In the merge queue", tone: "good", part: null }],
     ["open", { text: "No checks reported", tone: "quiet", part: null }],
-    ["green", { text: "Ready to merge", tone: "good", part: null }],
+    ["green", { text: "Checks passed", tone: "good", part: null }],
   ])("says the same of %s from the row and from the status", (state, expected) => {
     expect(said(rows({ row: row({ state }) }))).toEqual([expected]);
     expect(said(rows({ status: status({ state }) }))).toEqual([expected]);
@@ -254,29 +257,33 @@ describe("pullActor", () => {
   });
 
   it("takes you first, whatever the order", () => {
-    expect(pullActor({ number: 20 }, [7, 8], [ticket(), ticket({ number: 8, act: YOU })])).toBe(YOU);
+    expect(pullActor({ number: 20, ended: false }, [7, 8], [ticket(), ticket({ number: 8, act: YOU })])).toBe(YOU);
   });
 
   it("takes the first in the order it closes them otherwise, past one with no actor", () => {
     const eight = actor({ name: "eve" });
     const tickets = [ticket(), ticket({ number: 8, act: eight }), ticket({ number: 9, act: null })];
-    expect(pullActor({ number: 20 }, [9, 8, 7], tickets)).toBe(eight);
+    expect(pullActor({ number: 20, ended: false }, [9, 8, 7], tickets)).toBe(eight);
   });
 
   it("ignores a ticket it does not close, or whose own pull request is another", () => {
-    expect(pullActor({ number: 20 }, [8], [ticket()])).toBeNull();
-    expect(pullActor({ number: 20 }, [7], [ticket({ pull: status({ pr: 21 }) })])).toBeNull();
-    expect(pullActor({ number: 20 }, [7], [ticket({ pull: null })])).toBeNull();
+    expect(pullActor({ number: 20, ended: false }, [8], [ticket()])).toBeNull();
+    expect(pullActor({ number: 20, ended: false }, [7], [ticket({ pull: status({ pr: 21 }) })])).toBeNull();
+    expect(pullActor({ number: 20, ended: false }, [7], [ticket({ pull: null })])).toBeNull();
   });
 
   it("ignores the same number in another repository", () => {
     const away = [ticket({ pull: status({ repo: "web" }) })];
-    expect(pullActor({ number: 20 }, [7], away)).toBeNull();
-    expect(pullActor({ number: 20, repo: "web" }, [7], away)).toEqual(actor());
+    expect(pullActor({ number: 20, ended: false }, [7], away)).toBeNull();
+    expect(pullActor({ number: 20, repo: "web", ended: false }, [7], away)).toEqual(actor());
+  });
+
+  it("leaves nobody to act on an ended one, even while its ticket is still tied to it", () => {
+    expect(pullActor({ number: 20, ended: true }, [7], [ticket({ act: YOU })])).toBeNull();
   });
 
   it("knows nobody while the tickets are not read", () => {
-    expect(pullActor({ number: 20 }, [7], null)).toBeNull();
+    expect(pullActor({ number: 20, ended: false }, [7], null)).toBeNull();
   });
 });
 
@@ -295,7 +302,7 @@ describe("splitChecks", () => {
   });
 
   it("puts a merge queue's leftover rule with the rest, still as it was read", () => {
-    const queue = check("pending", MERGE_QUEUE);
+    const queue = check("pending", "Mergify Merge Queue");
     const rule = check("fail", LEFTOVER);
     const { first, rest } = splitChecks([rule, queue]);
     expect(first).toEqual([queue]);
