@@ -70,18 +70,15 @@ export function CutText({
   title,
   className,
   children,
-  ...rest
 }: {
   cut: `max-md:line-clamp-${number}`;
-  /** A hook for the phone suite, which measures the titles of a row. */
-  "data-row-title"?: string;
   title?: string;
   className?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <span {...rest} className={cn(className, !open && cut)} title={title} onClick={() => setOpen((was) => !was)}>
+    <span className={cn(className, !open && cut)} title={title} onClick={() => setOpen((was) => !was)}>
       {children}
     </span>
   );

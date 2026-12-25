@@ -6967,6 +6967,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const headerOf = (fold: Locator): Locator => fold.locator('[data-slot="collapsible-trigger"]');
     const ticketRows = (within: Page | Locator): Locator => within.locator('[data-slot="record-row"][data-record^="backlog-ticket:"]');
 
+    /** The lists of By state (#1005), in their order. */
+    const STATE_FOLDS = ["Ready now", "In flight", "Occupied", "Blocked", "Specs and stuck"];
+    const stateFold = (page: Page, title: string): Locator =>
+      pageBody(page).locator('[data-slot="fold"]').filter({ has: page.locator('[data-slot="collapsible-trigger"]', { hasText: new RegExp(`^${title}`) }) });
+
     /** Has For you show every row, and returns how many its header counts. */
     async function showAllForYou(page: Page): Promise<number> {
       const count = await numberIn(headerOf(forYouFold(page)));
@@ -7020,55 +7025,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await settled(page, screen.width);
         // With titles this long, nothing else in a row may have been pushed out or covered.
         expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
-      });
-    });
-
-    it.each(SCREENS)("have no fault in the backlog's other view at $width px", async (screen) => {
-      await onPhone("/backlog", screen, async (page) => {
-        await page.getByRole("button", { name: "By state" }).tap();
-        // The later sections start closed: a tap opens each.
-        const closed = page.locator('[data-slot="collapsible-trigger"][data-state="closed"]');
-        for (let left = await closed.count(); left > 0; left -= 1) {
-          await closed.first().tap();
-          await expect.poll(() => closed.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(left - 1);
-        }
-        await settled(page, screen.width);
-        const faults = await page.evaluate(auditPage);
-        expect(faults.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
-      });
-    });
-
-    it("show 30 characters of a title in By state beside its chip, and the rest on a tap", async () => {
-      await onPhone("/backlog", SCREENS[0], async (page) => {
-        await page.getByRole("button", { name: "By state" }).tap();
-        await openFolds(page);
-        await settled(page, SCREENS[0].width);
-        const LONG = "Move every upload of a workspace to the new region without a pause in the service, and tell each member of it when theirs is done";
-        const seen = await page.evaluate((long) => {
-          const rows = [...document.querySelectorAll("[data-row-title]")].map((title) => {
-            title.textContent = long;
-            const bottom = title.getBoundingClientRect().bottom;
-            const range = document.createRange();
-            let shown = 0;
-            // The clamp hides whole lines, so a character is seen when its line ends inside the box.
-            for (; shown < long.length; shown += 1) {
-              range.setStart(title.firstChild!, shown);
-              range.setEnd(title.firstChild!, shown + 1);
-              if (range.getBoundingClientRect().top >= bottom - 1) break;
-            }
-            return { shown, chip: title.parentElement!.querySelector("a[data-chip]") !== null };
-          });
-          return { fewest: Math.min(...rows.map(({ shown }) => shown)), chips: rows.filter(({ chip }) => chip).length };
-        }, LONG);
-        expect(seen.fewest).toBeGreaterThanOrEqual(30);
-        expect(seen.chips, "rows with a chip").toBeGreaterThan(0);
-        expect((await page.evaluate(auditPage)).filter(({ region }) => region === "page")).toEqual([]);
-
-        const title = page.locator("[data-row-title]").first();
-        const cut = () => title.evaluate((element) => element.scrollHeight > element.clientHeight + 1);
-        expect(await cut()).toBe(true);
-        await title.tap();
-        await expect.poll(cut, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
       });
     });
 
@@ -7133,12 +7089,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       const COUNTERS = ["for you", "stuck", "need a migration", "ready", "in flight", "blocked", "occupied"];
       /** The groups of For you that a counter leads to; "for you" itself leads to the fold's header. */
       const GROUPS: Readonly<Record<string, string>> = { stuck: "stuck", "need a migration": "migration" };
-      /** The section of the By state view each other counter leads to, by the end of its id. */
-      const BUCKETS: Readonly<Record<string, string>> = { ready: "ready", "in flight": "in-flight", blocked: "blocked", occupied: "occupied" };
+      /** The fold of the By state view each other counter leads to. */
+      const BUCKETS: Readonly<Record<string, string>> = { ready: "Ready now", "in flight": "In flight", blocked: "Blocked", occupied: "Occupied" };
 
       const strip = (page: Page): Locator => page.locator('[data-slot="summary-strip"]');
       const notesLine = (page: Page): Locator => page.locator("[data-notes-line]");
-      const placeOf = (page: Page, label: string): Locator => (label in BUCKETS ? pageBody(page).locator(`[id$="-${BUCKETS[label]!}"]`) : forYouFold(page));
+      const placeOf = (page: Page, label: string): Locator => (label in BUCKETS ? stateFold(page, BUCKETS[label]!) : forYouFold(page));
       const pageFaults = async (page: Page): Promise<string[]> =>
         (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`);
 
@@ -7160,11 +7116,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const place = placeOf(page, label);
         const group = GROUPS[label] === undefined ? null : `#backlog-for-you-${GROUPS[label]}`;
         const [heading, ticket] =
-          label in BUCKETS
-            ? [place.locator("> *"), place.locator("[data-row-title]")]
-            : group === null
-              ? [headerOf(place), ticketRows(place)]
-              : [place.locator(group), ticketRows(place.locator(`${group} + ul`))];
+          group === null ? [headerOf(place), ticketRows(place)] : [place.locator(group), ticketRows(place.locator(`${group} + ul`))];
         const look = async () => ({
           open: await place.evaluateAll(([section]) => section?.getAttribute("data-state") === "open"),
           heading: (await heading.first().evaluateAll(inSight))[0] ?? false,
@@ -7233,23 +7185,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             await arrived(page, label);
           }
 
-          // And from By state, where the two that start closed are drawn already.
-          for (const label of ["blocked", "occupied"]) {
-            await view("By spec").tap();
-            await placeOf(page, label).waitFor({ state: "detached" });
-            await view("By state").tap();
-            await placeOf(page, label).waitFor();
-            expect(await placeOf(page, label).getAttribute("data-state"), label).toBe("closed");
+          // And where they are drawn already: one the operator had shut opens again.
+          for (const label of [...Object.keys(BUCKETS), "for you"]) {
+            const place = placeOf(page, label);
+            await headerOf(place).tap();
+            await expect.poll(() => place.getAttribute("data-state"), { timeout: RENDER_TIMEOUT_MS }).toBe("closed");
             await tapCounter(page, label);
             await arrived(page, label);
           }
-
-          // One the operator had shut opens again.
-          const forYou = placeOf(page, "for you");
-          await headerOf(forYou).tap();
-          await expect.poll(() => forYou.getAttribute("data-state"), { timeout: RENDER_TIMEOUT_MS }).toBe("closed");
-          await tapCounter(page, "for you");
-          await arrived(page, "for you");
         });
       });
 
@@ -7755,6 +7698,147 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           expect(await rendered(page)).toBe(true);
           await pageBody(page).locator('li[data-issue="4122"]').waitFor();
           expect(await pageBody(page).locator("li[data-issue]").count()).toBeGreaterThan(10);
+          expect(await pageBody(page).locator('[data-slot="fold"], [data-record^="backlog-ticket"]').count()).toBe(0);
+        } finally {
+          await context.close();
+        }
+      });
+    });
+
+    describe("one state at a time (#1005)", () => {
+      const toStates = async (page: Page): Promise<void> => {
+        await pageBody(page).getByRole("button", { name: "By state", exact: true }).tap();
+        await stateFold(page, STATE_FOLDS[0]!).waitFor();
+      };
+      async function openState(page: Page, title: string): Promise<Locator> {
+        const fold = stateFold(page, title);
+        await headerOf(fold).tap();
+        await ticketRows(fold).first().waitFor();
+        return fold;
+      }
+      const recordsOf = (rows: Locator): Promise<(string | null)[]> => rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-record")));
+
+      it.each(SCREENS)("opens as five closed folds, each with its count and its detail, on a short page, at $width px", async (screen) => {
+        await onPhone("/backlog", screen, async (page) => {
+          await toStates(page);
+          const folds = await headerOf(pageBody(page).locator('[data-slot="fold"]')).evaluateAll((all) =>
+            all.map((header) => ({ lines: (header as HTMLElement).innerText.trim().split(/\n+/), open: header.getAttribute("data-state") === "open" })),
+          );
+          const states = folds.filter(({ lines }) => STATE_FOLDS.includes(lines[0]!));
+          expect(states).toEqual([
+            { lines: ["Ready now", "8", "one agent per group, in parallel"], open: false },
+            { lines: ["In flight", expect.stringMatching(/^[1-9]\d*$/), "claimed by a loop, an assignee or a PR"], open: false },
+            { lines: ["Occupied", "3", "unblocked, but their staffing group is taken"], open: false },
+            { lines: ["Blocked", "9", "open blockers, claimed ones included"], open: false },
+            { lines: ["Specs and stuck", expect.stringMatching(/^[1-9]\d*$/), "containers, not work; and tickets wedged off the queue"], open: false },
+          ]);
+          await settled(page, screen.width);
+          const screens = await page.evaluate(() => document.documentElement.scrollHeight / window.innerHeight);
+          expect(screens).toBeLessThanOrEqual(2.2);
+        });
+      });
+
+      it("goes from a counter in By spec to that state's rows at the top of the screen", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          for (const [counter, title] of [["ready", "Ready now"], ["in flight", "In flight"], ["blocked", "Blocked"], ["occupied", "Occupied"]] as const) {
+            await pageBody(page).getByRole("button", { name: "By spec", exact: true }).tap();
+            await stateFold(page, title).waitFor({ state: "detached" });
+            await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+            await page.locator('[data-slot="summary-strip"]').getByRole("button", { name: new RegExp(`^\\d+ ${counter}$`) }).tap();
+            const header = headerOf(stateFold(page, title));
+            // Under the frame's header, or as high as the end of the page lets it come.
+            const look = () =>
+              header.evaluateAll(([element]) => {
+                if (!element) return false;
+                const under = element.getBoundingClientRect().top - document.querySelector("[data-frame-header]")!.getBoundingClientRect().bottom;
+                const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+                return under >= 0 && (under < 40 || atEnd);
+              });
+            await expect.poll(look, { timeout: RENDER_TIMEOUT_MS, message: counter }).toBe(true);
+            expect(await ticketRows(stateFold(page, title)).first().evaluateAll(inSight), counter).toEqual([true]);
+          }
+        });
+      });
+
+      it("keeps the spec's heading over its ready tickets, and tells those of no spec from them", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await toStates(page);
+          const fold = await openState(page, "Ready now");
+          expect(await fold.locator('[data-slot="record-list"] > p').allInnerTexts()).toEqual([
+            "Reports: the whole feature · #4140 · 2 behind this one",
+            "Roles and permissions · #4144",
+            "Standalone",
+          ]);
+          expect(await ticketRows(fold).count()).toBe(8);
+        });
+      });
+
+      it("says who works on a ticket in flight and how its pull request stands, and the rest in its sheet", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await toStates(page);
+          const fold = await openState(page, "In flight");
+          expect(await fold.locator("table").count()).toBe(0);
+          expect(await factsOf(fold.locator('[data-record="backlog-ticket:4102"]'))).toBe("#4102 · api · medi works on PR #7102, failing");
+          const row = fold.locator('[data-record="backlog-ticket:4103"]');
+          expect(await factsOf(row)).toBe("#4103 · api · cleo works on it, PR #7103 merging");
+          await openAlert(page, row);
+          const fields = await fieldsOf(page);
+          expect(fields.State).toBe("in flight");
+          expect(fields.Claim).toMatch(/^cleo is working it\s+claimed \d+m ago\s+phase: finish\s+last: PR #7103 \(\d+m ago\)$/);
+        });
+      });
+
+      it("shows ten tickets of a longer list and then all, and the gates at the end of Blocked", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await toStates(page);
+          const fold = await openState(page, "In flight");
+          const count = await numberIn(headerOf(fold));
+          expect(count).toBeGreaterThan(10);
+          expect(await ticketRows(fold).count()).toBe(10);
+          await fold.getByRole("button", { name: `Show all ${count}`, exact: true }).tap();
+          await expect.poll(() => ticketRows(fold).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(count);
+
+          const blocked = await openState(page, "Blocked");
+          const gates = blocked.locator("[data-gates]");
+          const gateRows = gates.locator('[data-slot="record-row"]');
+          expect(await recordsOf(gateRows)).toEqual(["backlog-ticket:4094", "backlog-ticket:4144"]);
+          expect((await recordsOf(ticketRows(blocked))).slice(-2)).toEqual(await recordsOf(gateRows));
+          expect(await gates.getByRole("img", { name: "gates other work" }).count()).toBe(2);
+          expect(await gates.innerText()).not.toContain("⚠");
+        });
+      });
+
+      it("has no fault with every list open and every row shown", async () => {
+        await onPhone("/backlog", SCREENS[0], async (page) => {
+          await toStates(page);
+          await openFolds(page);
+          await pageBody(page)
+            .getByRole("button", { name: /^Show all \d+$/ })
+            .evaluateAll((all) => {
+              for (const button of all) (button as HTMLElement).click();
+            });
+          const faults: string[] = [];
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            await settled(page, screen.width);
+            for (const { rule, element, detail } of await page.evaluate(auditPage)) faults.push(`${screen.width}px: ${rule}: ${element} (${detail})`);
+          }
+          expect(faults).toEqual([]);
+        });
+      });
+
+      it("stays sections and a table on a desktop, the first two open", async () => {
+        const context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          await page.goto(`${demo!.origin}${ofProject("/backlog")}`);
+          expect(await rendered(page)).toBe(true);
+          await pageBody(page).getByRole("button", { name: "By state", exact: true }).click();
+          await pageBody(page).getByRole("columnheader", { name: "Claim" }).waitFor();
+          const headers = pageBody(page).locator('[data-slot="collapsible-trigger"]').filter({ hasText: /(show|hide)$/ });
+          const states = (await headers.evaluateAll((all) => all.map((header) => [header.querySelector("span")!.textContent!, header.getAttribute("data-state")]))).filter(([title]) => STATE_FOLDS.includes(title!));
+          expect(states).toEqual([["Ready now", "open"], ["In flight", "open"], ["Occupied", "closed"], ["Blocked", "closed"], ["Specs and stuck", "closed"]]);
           expect(await pageBody(page).locator('[data-slot="fold"], [data-record^="backlog-ticket"]').count()).toBe(0);
         } finally {
           await context.close();
