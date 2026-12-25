@@ -173,7 +173,7 @@ function FirstNotice({ notice, retry, parts, onMore }: { notice: LoopNotice; ret
           {more && <SheetLink onClick={onMore}>More</SheetLink>}
         </div>
       )}
-      {parts.actions && <div className="flex flex-wrap items-center gap-2">{parts.actions}</div>}
+      {parts.actions && <div className="flex flex-wrap items-center gap-2 text-foreground">{parts.actions}</div>}
     </section>
   );
 }
