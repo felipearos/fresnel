@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, CircleAlert, CircleCheck, RotateCw, TriangleAlert, type LucideIcon } from "lucide-react";
+import { ChevronDown, RotateCw, TriangleAlert } from "lucide-react";
 
 import type {
   AccountUsageView,
@@ -18,13 +18,15 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { compactTokens, usd } from "./usage-format";
+import { ago, compactTokens, newestAcross, unreadSentence, usagebarSentence, usd } from "./usage-format";
 import { providerBrand } from "./usagebar-brand";
 import { localDay, providerOf, spendOverview, totalTokens, type SpendRange } from "./spend-model";
 import { DayBreakdown, ModelBreakdown, ShareBar, SpendPanel } from "./spend-panel";
-import { limitRows, rangeLabel, spendKpis, type LimitRow, type LimitWindow, type Tone } from "./usage-limits-model";
-import { ProviderMark, Segmented, Tile } from "./usage-parts";
+import { limitRows, rangeLabel, spendKpis, type LimitRow, type LimitWindow } from "./usage-limits-model";
+import { PhoneLimits, PhoneLimitsLoading, PhoneLimitsSheet } from "./usage-limits-phone";
+import { HarnessReading, LimitBar, ProviderMark, Segmented, Tile, TONE_ICON } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
 import { page } from "./api";
 import { usePreloadHref } from "./in-app-link";
@@ -33,6 +35,7 @@ import { Loading, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
 import { matchesQuery, paginate } from "./pager-model";
 import { FacetSelect, Pager, SearchBox } from "./pager";
+import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
@@ -42,21 +45,6 @@ export { compactTokens, usd } from "./usage-format";
 const tokenCount = new Intl.NumberFormat();
 
 /* ------------------------------------------------------------- formatting */
-
-function span(ms: number): string {
-  const minutes = Math.max(0, Math.round(ms / 60_000));
-  if (minutes < 1) return "under a minute";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
-  const days = Math.floor(hours / 24);
-  return hours % 24 === 0 ? `${days}d` : `${days}d ${hours % 24}h`;
-}
-
-const ago = (iso: string, nowMs: number): string => {
-  const ms = nowMs - Date.parse(iso);
-  return ms < 60_000 ? "just now" : `${span(ms)} ago`;
-};
 
 function codexTokens(models: ModelSpendView[]): TokenTotals {
   const totals: TokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -88,22 +76,6 @@ function CodexUsage({ models }: { models: ModelSpendView[] }) {
 
 /* ---------------------------------------------------------------- limits */
 
-const TONE_FILL: Record<Tone, string> = {
-  good: "bg-status-good",
-  warn: "bg-status-warn",
-  bad: "bg-status-bad",
-  neutral: "bg-muted-foreground/50",
-};
-
-const TONE_ICON: Record<Tone, LucideIcon | null> = {
-  good: CircleCheck,
-  warn: TriangleAlert,
-  bad: CircleAlert,
-  neutral: null,
-};
-
-const WINDOW_NAME: Record<string, string> = { five_hour: "5-hour", seven_day: "7-day" };
-
 function LimitMeter({ window }: { window: LimitWindow }) {
   const tf = useTimeFormat();
   return (
@@ -116,35 +88,7 @@ function LimitMeter({ window }: { window: LimitWindow }) {
           <span className={cn("text-sm font-semibold tabular-nums", TONE_TEXT[window.tone])}>{window.percent}%</span>
         )}
       </div>
-      <div
-        // No reading is no value: only a window with a figure is a meter.
-        {...(window.percent === null
-          ? { "aria-hidden": true }
-          : {
-              role: "meter",
-              "aria-label": `${window.label} usage`,
-              "aria-valuemin": 0,
-              "aria-valuemax": 100,
-              "aria-valuenow": window.percent,
-              "aria-valuetext":
-                window.expectedPercent === null
-                  ? `${window.percent}%`
-                  : `${window.percent}%, ${Math.round(window.expectedPercent)}% expected by now`,
-            })}
-        className="relative h-1.5 rounded-full bg-muted"
-      >
-        {window.percent !== null && (
-          <div className={cn("h-full rounded-full", TONE_FILL[window.tone])} style={{ width: `${window.percent}%` }} />
-        )}
-        {window.expectedPercent !== null && (
-          <Tip content={`At an even pace it would be at ${Math.round(window.expectedPercent)}% by now`}>
-            <div
-              className="absolute -top-0.5 h-2.5 w-0.5 rounded-full bg-foreground/80"
-              style={{ left: `calc(${window.expectedPercent}% - 1px)` }}
-            />
-          </Tip>
-        )}
-      </div>
+      <LimitBar window={window} tip />
       {(window.reset !== null || window.pace !== null) && (
         <p className="text-xs text-muted-foreground">
           {window.reset !== null && (
@@ -178,22 +122,7 @@ function LimitSource({ row, nowMs }: { row: LimitRow; nowMs: number }) {
       </>
     );
   }
-  return (
-    <>
-      <Tip content={tf.stamp(source.at)}>
-        <span>Reported {ago(source.at, nowMs)}</span>
-      </Tip>{" "}
-      by <span className="font-mono">{source.loop}</span>
-      {source.project !== null && (
-        <>
-          {" "}
-          in <span className="font-mono">{source.project}</span>
-        </>
-      )}
-      {source.limitingWindow !== null && WINDOW_NAME[source.limitingWindow] && <> · the {WINDOW_NAME[source.limitingWindow]} window binds</>}
-      {source.windowsAt !== null && source.windowsAt !== source.at && <> · figures from {ago(source.windowsAt, nowMs)}</>}
-    </>
-  );
+  return <HarnessReading source={source} nowMs={nowMs} />;
 }
 
 function LimitRowItem({ row, nowMs }: { row: LimitRow; nowMs: number }) {
@@ -237,25 +166,31 @@ function LimitRowItem({ row, nowMs }: { row: LimitRow; nowMs: number }) {
   );
 }
 
-/**
- * Every provider's limits in one card, a row each, as the Connectors page
- * lists a Slot's Connectors. The limits are the account's, so the card says
- * every project shares them, and a project whose logs could not be read says
- * so: a quiet project must never read as a healthy plan.
- */
-function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: number }) {
-  const tf = useTimeFormat();
-  const account = report.account;
-  const usagebar = report.usagebar;
+/** The report's rows, made once for whichever of the card and the phone's section draws them. */
+function reportLimitRows(report: ProjectUsageReport, nowMs: number): LimitRow[] {
+  const { account } = report;
   const daily = account?.daily ?? report.daily ?? [];
-  const rows = limitRows({
-    usagebar,
+  return limitRows({
+    usagebar: report.usagebar,
     harnessPlan: account === undefined ? report.plan : account.plan,
     across: account === undefined ? "loop" : "project",
     codexTokens: daily.some((day) => day.models.some((model) => providerOf(model.model) === "codex")),
     nameOf: (provider) => providerBrand(provider).name,
     nowMs,
   });
+}
+
+/**
+ * Every provider's limits in one card, a row each, as the Connectors page
+ * lists a Slot's Connectors. The limits are the account's, so the card says
+ * every project shares them, and a project whose logs could not be read says
+ * so: a quiet project must never read as a healthy plan.
+ */
+function LimitsCard({ report, rows, nowMs }: { report: ProjectUsageReport; rows: LimitRow[]; nowMs: number }) {
+  const tf = useTimeFormat();
+  const account = report.account;
+  const usagebar = report.usagebar;
+  const usagebarSays = usagebarSentence(usagebar);
   const unread = account?.unread ?? [];
   return (
     <Card className="gap-4 py-5 shadow-none">
@@ -270,8 +205,7 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
         </CardTitle>
         {account !== undefined && (
           <CardDescription className="text-xs md:truncate" title={account.projects.join(", ")}>
-            Claude's reading is the newest across {account.projects.length} project{account.projects.length === 1 ? "" : "s"}:{" "}
-            {account.projects.join(", ") || "none"}
+            {newestAcross(account.projects)}
           </CardDescription>
         )}
         {usagebar !== undefined && (
@@ -294,22 +228,12 @@ function LimitsCard({ report, nowMs }: { report: ProjectUsageReport; nowMs: numb
             <LimitRowItem key={row.provider} row={row} nowMs={nowMs} />
           ))}
         </ul>
-        {usagebar?.state === "read" && usagebar.providers.length === 0 && (
-          <p className="text-xs text-muted-foreground">UsageBar has no provider enabled; enable one there to see its limits here.</p>
-        )}
-        {usagebar?.state === "unavailable" && (
-          <p className="text-xs text-muted-foreground">
-            UsageBar is not available: {usagebar.why}. Install UsageBar and enable providers to see every provider's limits here.
-          </p>
-        )}
+        {usagebarSays !== null && <p className="text-xs text-muted-foreground">{usagebarSays}</p>}
         {unread.length > 0 && (
           <details className="group rounded-lg border px-3 py-2 text-xs">
             <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
               <TriangleAlert className="mt-px size-3.5 shrink-0 text-status-warn" />
-              <span className="flex-1">
-                Not read: {unread.length === 1 ? "1 project's logs" : `${unread.length} projects' logs`}, so the Claude reading may
-                be older than the newest one.
-              </span>
+              <span className="flex-1">{unreadSentence(unread.length)}</span>
               <span className="inline-flex items-center gap-0.5 text-muted-foreground">
                 Details
                 <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
@@ -820,7 +744,11 @@ export function UsageOverview({
   const nowMs = Date.parse(report.generatedAt);
   const [scope, setScope] = useState<SpendScope>("project");
   const [range, setRange] = useState<SpendRange>(30);
+  const phone = usePhone();
+  const rows = reportLimitRows(report, nowMs);
+  const sheet = useDetailSheet("usage-limits");
   const account = report.account;
+  const scopes = account !== undefined || report.machineSpend !== undefined;
   const all = scope === "all" && account !== undefined;
   const machineSpend = report.machineSpend;
   const machine = scope === "machine" && machineSpend !== undefined;
@@ -847,13 +775,14 @@ export function UsageOverview({
 
   return (
     <section className="space-y-4" aria-label="Usage">
-      <div className="flex flex-wrap items-center gap-3">
+      {/* Hidden, not unmounted: on a phone the intro in it is the header's help, and an empty row would still leave its gap. */}
+      <div className={cn("flex flex-wrap items-center gap-3", phone && !scopes && "hidden")}>
         <PageProse className="text-sm text-muted-foreground" text={INTRO} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {(account !== undefined || machineSpend !== undefined) && (
+          {scopes && (
             <ScopeSwitch scope={scope} onScope={setScope} projects={account !== undefined} machine={machineSpend !== undefined} />
           )}
-          {onRefresh !== undefined && (
+          {onRefresh !== undefined && !phone && (
             <Button size="sm" variant="outline" onClick={onRefresh}>
               <RotateCw className="size-3.5" />
               Refresh
@@ -862,7 +791,13 @@ export function UsageOverview({
         </div>
       </div>
 
-      <LimitsCard report={report} nowMs={nowMs} />
+      {phone ? (
+        <PhoneLimits report={report} rows={rows} sheet={sheet} nowMs={nowMs} onRefresh={onRefresh} />
+      ) : (
+        <LimitsCard report={report} rows={rows} nowMs={nowMs} />
+      )}
+      {/* On a wide page too, so a phone turned on its side keeps the sheet it had open. */}
+      <PhoneLimitsSheet report={report} rows={rows} sheet={sheet} nowMs={nowMs} />
 
       {machine && machineSpend.state !== "read" ? (
         <MachineSpendPending view={machineSpend} />
@@ -907,49 +842,56 @@ const KPI_LABELS = [rangeLabel(30), "Last 7 days", "Last 24 hours", "Last 5 hour
  * other scopes exist (and so the scope switch) is in the report.
  */
 export function UsageLoading() {
+  const phone = usePhone();
   return (
     <section className="space-y-4" aria-label="Usage">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className={cn("flex flex-wrap items-center gap-3", phone && "hidden")}>
         <PageProse className="text-sm text-muted-foreground" text={INTRO} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {/* Disabled, not hidden: a refresh has nothing to do until the first read lands. */}
-          <Button size="sm" variant="outline" disabled>
-            <RotateCw className="size-3.5" />
-            Refresh
-          </Button>
-        </div>
+        {!phone && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {/* Disabled, not hidden: a refresh has nothing to do until the first read lands. */}
+            <Button size="sm" variant="outline" disabled>
+              <RotateCw className="size-3.5" />
+              Refresh
+            </Button>
+          </div>
+        )}
       </div>
 
-      <Card className="gap-4 py-5 shadow-none">
-        <CardHeader className="px-5">
-          <CardTitle className="text-sm">Limits</CardTitle>
-        </CardHeader>
-        <CardContent className="px-5">
-          {/* A row per provider, its meters beneath it, as LimitRowItem lays them out. */}
-          <Loading label="Loading limits…" className="divide-y">
-            {[0, 1].map((row) => (
-              <div key={row} className="space-y-3 py-3 first:pt-0 last:pb-0">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="size-4 shrink-0 rounded-full" />
-                    <Skeleton className="h-3.5 w-24" />
-                    <Skeleton className="ml-auto h-3 w-28" />
-                  </div>
-                  <Skeleton className="ml-6 h-3 w-48" />
-                </div>
-                <div className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-4 pl-6 sm:grid-cols-2 lg:grid-cols-3">
-                  {[0, 1].map((meter) => (
-                    <div key={meter} className="space-y-1.5">
-                      <Skeleton className="h-3 w-20" />
-                      <Skeleton className="h-1.5 w-full rounded-full" />
+      {phone ? (
+        <PhoneLimitsLoading />
+      ) : (
+        <Card className="gap-4 py-5 shadow-none">
+          <CardHeader className="px-5">
+            <CardTitle className="text-sm">Limits</CardTitle>
+          </CardHeader>
+          <CardContent className="px-5">
+            {/* A row per provider, its meters beneath it, as LimitRowItem lays them out. */}
+            <Loading label="Loading limits…" className="divide-y">
+              {[0, 1].map((row) => (
+                <div key={row} className="space-y-3 py-3 first:pt-0 last:pb-0">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="size-4 shrink-0 rounded-full" />
+                      <Skeleton className="h-3.5 w-24" />
+                      <Skeleton className="ml-auto h-3 w-28" />
                     </div>
-                  ))}
+                    <Skeleton className="ml-6 h-3 w-48" />
+                  </div>
+                  <div className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-4 pl-6 sm:grid-cols-2 lg:grid-cols-3">
+                    {[0, 1].map((meter) => (
+                      <div key={meter} className="space-y-1.5">
+                        <Skeleton className="h-3 w-20" />
+                        <Skeleton className="h-1.5 w-full rounded-full" />
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </Loading>
-        </CardContent>
-      </Card>
+              ))}
+            </Loading>
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="gap-5 py-5 shadow-none">
         <CardHeader className="px-5">
