@@ -19,8 +19,8 @@ import {
   clearFilters,
   computedAtLabel,
   FILTER_FIELDS,
+  filterChoices,
   modeNote,
-  optionLabel,
   ownershipLabel,
   rowDate,
   rowNumber,
@@ -130,7 +130,7 @@ export function IntakeFiltersPhone({
           kind: "one" as const,
           rest: ALL,
           value: filters[field],
-          choices: [ALL, ...options[field]].map((value) => ({ value, label: optionLabel(field, value) })),
+          choices: filterChoices(field, options[field], filters[field]),
           onChange: (value: string) => pickFilters({ ...filters, [field]: value }),
         })),
         ...sortGroups(TICKET_SORT_CHOICES, "board", sort, (next) => {
@@ -149,7 +149,7 @@ export function IntakeFiltersPhone({
         active: (on) => `${on} ${on === 1 ? "activo" : "activos"}`,
         title: "Filtros",
         show: (left) => `Ver ${ticketCount(left)}`,
-        none: count === null ? "Cargando…" : (empty ?? NO_MATCH),
+        none: count === null ? SHEET_TEXTS.loading : (empty ?? NO_MATCH),
         clear: "Limpiar filtros",
       }}
     />

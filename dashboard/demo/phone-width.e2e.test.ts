@@ -517,7 +517,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     );
   }
 
-  /** Waits until what the page holds now has been drawn. */
+  /** Two frames on: what the page holds now, or an event set off, has been drawn. */
   const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
   it("has no fault on any page beyond the known ones", async () => {
@@ -8527,8 +8527,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   });
 
   describe("the Intake tickets on a phone (#1070)", () => {
-    /** What the page's read of the tickets meets: the demo's answer, a failure, or none until this changes. */
-    type Answer = "real" | "fail" | "hold";
+    /** What the page's read of the tickets meets: the demo's answer, a failure, nothing until this changes, or an answer with no tickets to give. */
+    type Answer = "real" | "fail" | "hold" | "none";
     type IntakeWindow = Window & { __intake: { answer: Answer; given: IntakeView | null; over: Partial<IntakeView> } };
 
     /**
@@ -8552,6 +8552,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             state.given = { ...((await (await fn(input, init)).json()) as IntakeView), ...state.over };
             kept = Response.json(state.given);
           }
+          if (state.answer === "none") return Response.json({ ...state.given, available: false, reason: "El tablero no responde.", tickets: [] });
           return kept.clone();
         }) as typeof window.fetch;
       let current = wrap(window.fetch);
@@ -8568,6 +8569,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       page.evaluate((next) => {
         (window as unknown as IntakeWindow).__intake.answer = next;
       }, answer);
+
+    /** Left and come back to, the page reads at once: its own poll is a minute away. */
+    const readAgain = (page: Page): Promise<void> =>
+      page.evaluate(() => {
+        for (const state of ["hidden", "visible"]) {
+          Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      });
 
     /** Runs `check` on the Intake page as `screen` draws it; `first` is what its first read meets. */
     async function onIntake(
@@ -8766,13 +8776,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const before = await titles();
         expect(before.length).toBeGreaterThan(0);
         await setAnswer(page, "fail");
-        // Left and come back to, the page reads at once: its own poll is a minute away.
-        await page.evaluate(() => {
-          for (const state of ["hidden", "visible"]) {
-            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-            document.dispatchEvent(new Event("visibilitychange"));
-          }
-        });
+        await readAgain(page);
         await page.getByText(/^No se pudo actualizar/).waitFor();
         expect(await titles()).toEqual(before);
       });
@@ -8970,6 +8974,31 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await down();
         await page.getByRole("tab", { name: /^Historial/ }).tap();
         await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await down();
+        // Typed, not filled: a key that leaves the box in sight moves no page by itself.
+        await page.getByRole("textbox", { name: "Buscar" }).evaluate((box) => (box as HTMLElement).focus({ preventScroll: true }));
+        await page.keyboard.type("a");
+        await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+      });
+    });
+
+    it.each(["a wider screen", "a read with no tickets"])("close the filter sheet for good when %s takes it away", async (why) => {
+      await onIntake(SCREENS[0], async (page) => {
+        await openFilters(page);
+        if (why === "a wider screen") await page.setViewportSize({ width: 900, height: 420 });
+        else {
+          await setAnswer(page, "none");
+          await readAgain(page);
+          await page.getByText("El tablero no responde.").waitFor();
+        }
+        const inHistory = (): Promise<boolean> => page.evaluate(() => JSON.stringify(history.state).includes("intake-filters"));
+        await expect.poll(inHistory, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
+        await page.setViewportSize(SCREENS[0]);
+        await setAnswer(page, "real");
+        await readAgain(page);
+        await rowsOf(page).first().waitFor();
+        await drawn(page);
+        expect(await sheetOf(page).count(), "it does not come back by itself").toBe(0);
       });
     });
 
@@ -10695,10 +10724,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     async function twice(page: Page, button: Locator): Promise<void> {
       const { x, y, width, height } = await boxOf(button);
       await page.touchscreen.tap(x + width / 2, y + height / 2);
-      const drawn = (): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-      await drawn();
+      await drawn(page);
       await page.touchscreen.tap(x + width / 2, y + height / 2);
-      await drawn();
+      await drawn(page);
     }
 
     /** Runs `check` on `path`, on a phone whose factory stands still. */
@@ -11612,10 +11640,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // A ticket with a reason, a migration and a pull request, and one that no loop takes until it is sent somewhere (#1002).
       { sheet: "waiting ticket", path: ofProject("/backlog"), open: [(page) => page.locator('[data-record="backlog-ticket:4160"]').click()], save: null },
       { sheet: "ticket without a repository", path: ofProject("/backlog"), open: [press(/^Show all \d+$/), (page) => page.locator('[data-record="backlog-ticket:4153"]').click()], save: /^Send to web$/, asksNothing: true },
-      // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "intake ticket", path: INTAKE, open: [(page) => page.locator('[data-slot="record-row"]').first().click()], save: null },
       // With a column chosen, which adds the direction: the sheet at its longest.
       { sheet: "intake filters", path: INTAKE, open: [press("Filtros"), (page) => page.getByRole("radio", { name: "Fecha y hora", exact: true }).click()], save: /^Ver \d+ tickets$/ },
+      // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "alert filters", path: ofProject("/notifications"), open: [press("Filter")], save: /^Show 45$/ },
       // The longest project, and a reason's tickets behind "Show all" (#1024).
@@ -11783,10 +11811,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await context.close();
         }
       }
-
-      /** Two frames on: what an event set off has been drawn. */
-      const drawn = (page: Page): Promise<void> =>
-        page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
       it("opens with no field in focus and More options closed, and only Cancel closes it", async () => {
         await onEditor(SCREENS[0], async (page) => {

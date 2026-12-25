@@ -8,6 +8,7 @@ import {
   changesOf,
   clearFilters,
   duration,
+  filterChoices,
   filterOptions,
   modeNote,
   modeNotice,
@@ -206,6 +207,13 @@ describe("the filters", () => {
     // A merged ticket is found by its team key or its PR, not only by its OAI key.
     expect(applyFilters(TICKETS, { ...NO_FILTERS, text: "oa-9" }).map((t) => t.key)).toEqual(["OAI-4"]);
     expect(applyFilters(TICKETS, { ...NO_FILTERS, text: "#51" }).map((t) => t.key)).toEqual(["OAI-4"]);
+  });
+
+  it("keep naming a chosen value that no ticket has any more", () => {
+    expect(filterChoices("app", ["pwa"], "pwa")).toEqual([{ value: ALL, label: "Todos" }, { value: "pwa", label: "pwa" }]);
+    expect(filterChoices("app", ["pwa"], ALL)).toHaveLength(2);
+    expect(filterChoices("app", ["pwa"], NONE).at(-1)).toEqual({ value: NONE, label: "Sin dato" });
+    expect(filterChoices("difficulty", [], "hard").at(-1)).toEqual({ value: "hard", label: "Difícil" });
   });
 
   it("label values in Spanish", () => {

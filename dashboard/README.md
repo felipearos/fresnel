@@ -4721,9 +4721,10 @@ A page's filters go in that same sheet:
 The page holds what is chosen, and a pick applies at once. The button counts the
 groups that filter: `one` is off at its `rest` choice, `many` with none chosen,
 and a `sort` never counts. `onClosed` runs after the sheet is gone and the page's
-scroll is put back, which is when a page may move it. `onClear` is one call for all of them; it takes off
-the page's search too, so that Clear brings back every result, and leaves the
-order, which hides none. Keep the filters in the page's state, not in its
+scroll is put back, which is when a page may move it. `onClear` is one call for
+all of them; it takes off the page's search too, so that Clear brings back every
+result, and leaves the order, which hides none. The Intake page's keeps the
+search (#1071), which stays in sight beside the button. Keep the filters in the page's state, not in its
 address: closing the sheet is a step back in the history, to the address from
 before the picks. The words are set with `texts`, together with the sheet's own.
 What counts as on is in `ui/filter-sheet-model.ts`.

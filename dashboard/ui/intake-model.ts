@@ -129,7 +129,7 @@ export const FILTER_FIELDS = [
   { field: "assignee", label: "Asignado a" },
 ] as const;
 
-type Field = "status" | "app" | "difficulty" | "assignee";
+type Field = (typeof FILTER_FIELDS)[number]["field"];
 
 const valueOf = (ticket: IntakeTicketView, field: Field): string => ticket[field] ?? NONE;
 
@@ -181,6 +181,17 @@ export function optionLabel(field: Field, value: string): string {
   return value;
 }
 
+/**
+ * What a filter offers, "Todos" first. The chosen value stays on offer after a
+ * refresh in which no ticket has it: it still filters, and has to be named in
+ * the page's words to be taken off.
+ */
+export function filterChoices(field: Field, options: readonly string[], chosen: string): { value: string; label: string }[] {
+  const values = [ALL, ...options];
+  if (!values.includes(chosen)) values.push(chosen);
+  return values.map((value) => ({ value, label: optionLabel(field, value) }));
+}
+
 export const difficultyLabel = (value: string | null): string => (value === null ? "-" : (DIFFICULTY_LABELS[value] ?? value));
 
 const PRIORITY_LABELS: Record<string, string> = {
@@ -227,7 +238,8 @@ export const BOARD_ORDER: TicketSort = { by: "board", direction: "asc" };
 export const TICKET_SORT_CHOICES = [{ by: "board", label: "Orden del tablero" }, ...TICKET_SORTS] as const;
 
 /**
- * The sort of a list, as the filter sheet's last groups. `unsorted` is the
+ * The sort of a list, as the filter sheet's last groups; Métricas is to use it
+ * for its own columns (#1072). `unsorted` is the
  * choice that keeps the list's own order, which has no direction to choose.
  * The direction comes under the columns, so its arrival moves none of them.
  */

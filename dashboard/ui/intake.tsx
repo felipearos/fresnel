@@ -524,8 +524,8 @@ function Tickets({ view, shown, sheet }: { view: IntakeView | null; shown: boole
   return (
     // The list's boxes end at the screen's edges on a phone, so nothing around it may clip there.
     <div className="flex min-h-0 flex-1 flex-col gap-2 md:overflow-hidden">
-      <div className="grid shrink-0 grid-cols-2 items-end gap-x-3 max-md:grid-cols-[minmax(0,1fr)_auto] gap-y-2 lg:grid-cols-4 xl:grid-cols-[minmax(12rem,2fr)_repeat(4,minmax(0,1fr))_auto]">
-        <label className="flex min-w-0 md:col-span-2 flex-col gap-0.5 text-xs text-muted-foreground xl:col-span-1 xl:flex-row xl:items-center xl:gap-2">
+      <div className="grid shrink-0 grid-cols-2 items-end gap-x-3 gap-y-2 max-md:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-4 xl:grid-cols-[minmax(12rem,2fr)_repeat(4,minmax(0,1fr))_auto]">
+        <label className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground md:col-span-2 xl:col-span-1 xl:flex-row xl:items-center xl:gap-2">
           <span className="max-md:sr-only">Buscar</span>
           <Input
             className="h-11 max-md:placeholder:text-sm max-md:placeholder:text-ellipsis md:h-9 xl:h-8"
@@ -1176,7 +1176,13 @@ function Intake({ project }: { project: string }) {
   const access = shown(useIntakeSession(project).read)?.access ?? null;
   const phone = useIsMobile();
   const sheet = useDetailSheet("intake-tickets");
-  const { isOpen: filtering } = useDetailSheet(INTAKE_FILTERS_SHEET);
+  const { isOpen: filtering, close: closeFilters } = useDetailSheet(INTAKE_FILTERS_SHEET);
+  const hasTickets = view === null ? tickets.state !== "error" : view.available;
+  // A wider screen, or a read with no tickets to give, takes the filter sheet away: left open in
+  // the history, it would be a Back that does nothing, and come up by itself later.
+  useEffect(() => {
+    if (filtering && !(phone && hasTickets)) closeFilters();
+  }, [filtering, phone, hasTickets, closeFilters]);
   // The browser's Forward can open a closed sheet again from Métricas: both are the tickets', so the tickets come with it.
   useEffect(() => {
     if (sheet.isOpen || filtering) setSection("tickets");
