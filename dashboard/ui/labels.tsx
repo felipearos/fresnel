@@ -5,41 +5,28 @@
  *
  * Read-only. A missing label is shown with the command that creates it, the
  * same remedy `preflight`'s `loop-labels` check gives; nothing here creates
- * one. Every decision is in `labels-model.ts`; this file only draws.
+ * one. Every decision is in `labels-model.ts`; this file only draws, and
+ * `labels-phone.tsx` draws the same labels below 768 px.
  */
-import { CircleAlert, CircleCheck, CircleHelp, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 
 import type { ProjectLabelView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePhone } from "@/hooks/use-mobile";
 import { isRemote } from "./api";
 import { Quiet } from "./label";
 import { SkeletonRows } from "./loading";
 import { PageProse, useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { LOCAL_ONLY } from "./remote-model";
-import { createCommand, labelHref, labelsPage, swatch } from "./labels-model";
+import { createCommand, labelHref, labelsPage } from "./labels-model";
+import { LabelSheet, LabelsOnPhone, Presence, Swatch } from "./labels-phone";
+import { useDetailSheet } from "./use-detail-sheet";
 import { useLabels } from "./use-reads";
 import { Tip } from "./tip";
-
-function Swatch({ color }: { color: string | null }) {
-  const fill = swatch(color);
-  return (
-    <span
-      aria-hidden
-      className="inline-block size-3 shrink-0 rounded-full border"
-      style={fill === null ? undefined : { backgroundColor: fill, borderColor: fill }}
-    />
-  );
-}
-
-function Presence({ onRepo }: { onRepo: boolean | null }) {
-  if (onRepo === true) return <CircleCheck className="size-4 shrink-0 text-status-good" aria-label="on the repository" />;
-  if (onRepo === false) return <CircleAlert className="size-4 shrink-0 text-status-bad" aria-label="missing from the repository" />;
-  return <CircleHelp className="size-4 shrink-0 text-muted-foreground" aria-label="unknown" />;
-}
 
 function Row({ label, repo }: { label: ProjectLabelView; repo: string | null }) {
   const href = labelHref(repo, label.name);
@@ -92,6 +79,8 @@ export function LabelsPage() {
 function LabelsList() {
   const { read, refresh, busy } = useLabels();
   useOldData(oldDataOf(read));
+  const phone = usePhone();
+  const sheet = useDetailSheet("labels");
   const loading = read.state === "loading";
   const view = loading ? null : read.data;
   // Not loading and no data can only be a first read that failed.
@@ -105,23 +94,30 @@ function LabelsList() {
   // frame draw at once, and placeholders hold the rows and the count.
   const page = view === null ? null : labelsPage(view);
   const repo = view?.repo ?? "the repository";
-  return (
+  // Mounted on a phone too: the header's help button shows its text.
+  const prose = (
+    <PageProse
+      className="text-sm text-muted-foreground"
+      text={`The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads — checked against ${repo}.`}
+    >
+      The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads —
+      checked against{" "}
+      <span className="font-mono">{repo}</span>.
+    </PageProse>
+  );
+  const staleLine = stale !== null && (
+    <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the labels from the read before it.</p>
+  );
+  const wide = () => (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <PageProse
-          className="text-sm text-muted-foreground"
-          text={`The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads — checked against ${repo}.`}
-        >
-          The labels this project's loops need — each loop's preflight, and the frontier labels every coder reads —
-          checked against{" "}
-          <span className="font-mono">{repo}</span>.
-        </PageProse>
+        {prose}
         <Button size="sm" variant="outline" className="ml-auto" disabled={busy || loading} onClick={refresh}>
           <RotateCw className="size-3.5" />
           Refresh
         </Button>
       </div>
-      {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the labels from the read before it.</p>}
+      {staleLine}
       {view?.problems.map((problem) => (
         <p key={problem} className="text-xs text-status-warn">
           {problem}
@@ -179,5 +175,19 @@ function LabelsList() {
         </Card>
       )}
     </div>
+  );
+  return (
+    <>
+      {phone ? (
+        <>
+          {prose}
+          <LabelsOnPhone view={view} page={page} staleLine={staleLine} refreshOff={busy || loading} onRefresh={refresh} sheet={sheet} />
+        </>
+      ) : (
+        wide()
+      )}
+      {/* Beside both, so a phone turned on its side keeps the label it has open. */}
+      <LabelSheet view={view} sheet={sheet} />
+    </>
   );
 }
