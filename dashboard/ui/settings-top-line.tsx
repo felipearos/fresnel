@@ -42,6 +42,8 @@ export interface RepositoryChoice {
 }
 
 const HELD = "Propose or discard what you changed here to see another repository.";
+/** The same in one line of the narrowest phone. */
+const HELD_PHONE = "Send or discard your changes to switch repository.";
 
 function RepositoryChips({ repos, repo, held, onRepo }: RepositoryChoice) {
   return (
@@ -74,7 +76,7 @@ export function SettingsTopLine({ via, chooser }: { via: Via; chooser: Repositor
         {choice !== null && <ScrollingChips {...choice} />}
         <span className={cn("ml-auto shrink-0 text-xs whitespace-nowrap", via === "pr" ? "text-status-good" : "text-muted-foreground")}>{VIA_WORDS[via]}</span>
       </div>
-      {choice?.held === true && <p className="text-xs text-muted-foreground">{HELD}</p>}
+      {choice?.held === true && <p data-held className="text-xs text-muted-foreground">{HELD_PHONE}</p>}
     </div>
   );
 }

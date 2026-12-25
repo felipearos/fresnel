@@ -440,6 +440,19 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
     const displayName = page.getByRole("textbox", { name: "Display name" });
     await displayName.waitFor();
     expect(await displayName.inputValue()).toBe("Preview");
+    // On a phone the notice is one line that a tap opens (#1038).
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    const line = page.locator("[data-remote-line] button");
+    await line.waitFor();
+    const cut = () => line.locator("span").evaluate((words) => words.scrollWidth > words.clientWidth);
+    expect((await line.boundingBox())!.height).toBe(44);
+    expect(await cut()).toBe(true);
+    await line.click();
+    expect(await line.getAttribute("aria-expanded")).toBe("true");
+    expect(await cut()).toBe(false);
+    await page.setViewportSize(wide);
+    await displayName.waitFor();
     // The draft is the whole project's: typed on General, it is still there on Gates.
     await displayName.fill("Preview app");
     await page.getByRole("link", { name: "Gates", exact: true }).click();

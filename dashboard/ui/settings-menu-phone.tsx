@@ -79,8 +79,8 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
   const menu = settingsMenu({ place, project, projects, changes });
   const title = settingsPlaceTitle(place, projects);
 
-  /** Where a tap that would lose the unsent changes leads. */
-  const [asking, setAsking] = useState<string | null>(null);
+  /** Where a tap that would lose the unsent changes leads, and the view of the sheet it was on. */
+  const [asking, setAsking] = useState<{ href: string; view: string | null } | null>(null);
   /** The row of that tap, which gets the focus back on Stay. */
   const asked = useRef<HTMLElement | null>(null);
 
@@ -93,8 +93,11 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
       return;
     }
     asked.current = event.currentTarget;
-    setAsking(href);
+    setAsking({ href, view: sheet.view });
   };
+
+  // The phone's Back takes a step in the sheet under the question, which is a Stay: left up, it would ask over another page.
+  if (asking !== null && (!sheet.isOpen || sheet.view !== asking.view)) setAsking(null);
 
   const { onOpen, record } = sheet.row("all");
   return (
@@ -166,7 +169,7 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
         })}
       </DetailSheet>
       <LeaveDialog
-        href={asking}
+        href={asking?.href ?? null}
         onStay={() => setAsking(null)}
         onLeave={(event) => {
           if (asking === null || !isPlainClick(event)) return;
@@ -174,7 +177,7 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
           // The sheet closes too, and gives the focus to the title.
           asked.current = null;
           setAsking(null);
-          leaveFor(asking);
+          leaveFor(asking.href);
         }}
         onClosed={() => asked.current?.focus({ preventScroll: true })}
       />
