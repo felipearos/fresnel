@@ -528,7 +528,7 @@ function Tickets({ view, shown, sheet }: { view: IntakeView | null; shown: boole
         <label className="flex min-w-0 md:col-span-2 flex-col gap-0.5 text-xs text-muted-foreground xl:col-span-1 xl:flex-row xl:items-center xl:gap-2">
           <span className="max-md:sr-only">Buscar</span>
           <Input
-            className="h-11 md:h-9 xl:h-8"
+            className="h-11 max-md:placeholder:text-sm max-md:placeholder:text-ellipsis md:h-9 xl:h-8"
             value={filters.text}
             onChange={(event) => search(event.target.value)}
             placeholder={phone ? "Buscar número, resumen o persona" : "OAI, OA o PR, resumen o quien reportó"}
