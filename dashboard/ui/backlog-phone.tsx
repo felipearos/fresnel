@@ -4,8 +4,8 @@
  * all the page knows of a ticket. Which ticket is where, and what is known of
  * it, is decided in `backlog-model.ts` and `backlog-facts.ts`.
  */
-import { type ReactNode, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { Ban, UserRound } from "lucide-react";
 
 import type { DashboardLoop, FrontierView } from "../contracts";
@@ -14,7 +14,7 @@ import { ActorChip } from "./actor-line";
 import type { TicketFacts, TicketPullFact } from "./backlog-facts";
 import { actorWords, droppedTip, type ForYouGroup, PULL_LOOK, STATE_WORD, type WaitingRow, waitingSummary } from "./backlog-model";
 import type { TicketActor } from "./blocked-model";
-import { Talk } from "./chat";
+import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import { CommandNotice, useCommand } from "./command";
 import type { CommandError } from "./command-model";
@@ -75,7 +75,8 @@ export function PhoneWaits({ groups, waiting, jump, sheet, named, project }: Pho
       {...sheet.row(String(ticket.number))}
     />
   );
-  const count = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const needs = groups.flatMap((group) => group.items.map((ticket) => String(ticket.number)));
+  const count = needs.length;
   return (
     <>
       {count === 0 && <p className="text-sm text-muted-foreground">Nothing waits for you.</p>}
@@ -83,7 +84,7 @@ export function PhoneWaits({ groups, waiting, jump, sheet, named, project }: Pho
         // A header's text starts where a row's does.
         <div data-page-bleed className="divide-y border-y [&_[data-slot=collapsible-trigger]]:px-4 [&_[data-slot=record-list]>p]:px-4">
           {count > 0 && (
-            <Fold fold={jump.fold} memory={`${project}-backlog-for-you`} title="For you" count={count} startsOpen>
+            <Fold fold={jump.fold} memory={`${project}-backlog-for-you`} title="For you" count={count} startsOpen needs={needs}>
               <RecordList
                 groups={groups.map(({ id, heading, items }) => ({ id: groupId(id), heading: `${heading} ${items.length}`, items }))}
                 first={FIRST}
@@ -147,10 +148,32 @@ function useSends(): Sends {
   return { disabled: command.disabled, of: (issue) => sends.get(issue), send };
 }
 
+interface Asked {
+  loop: string;
+  ticket: number;
+}
+
+/**
+ * The chat about one ticket, mounted beside the ticket's sheet and not in it: a
+ * sheet that closes takes what is in it away, and the answer on its way, or a
+ * Stop & fix, would go with it. The button is drawn in the foot while the sheet
+ * shows this ticket.
+ */
+function HeldTalk({ loop, ticket, live, foot }: Asked & { live: boolean; foot: HTMLElement | null }) {
+  const talk = useTalk(loop, ticket);
+  return (
+    <>
+      {foot !== null && createPortal(<TalkButton className="min-h-9 px-3" label={`Ask ${loop}`} status={talk.status} onClick={() => talk.setOpen(true)} />, foot)}
+      <ChatSheet chat={talk.chat} loop={loop} ticket={ticket} live={live} open={talk.open} onOpenChange={talk.setOpen} />
+    </>
+  );
+}
+
 export interface TicketSheetProps {
   sheet: DetailSheetControl;
   /** The ticket as the page's last read has it: null once it left the backlog, undefined while there is no read. */
   find: (issue: number) => TicketFacts | null | undefined;
+  /** The whole backlog, whatever the page is filtered to: a ticket sent to a repository can leave the filter with its sheet open. */
   view: FrontierView | null;
   actors: ReadonlyMap<number, TicketActor>;
   loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
@@ -160,27 +183,46 @@ export interface TicketSheetProps {
 /** The sheet of the ticket a row opened: all the page knows of it, and what can be done. */
 export function TicketSheet({ sheet, find, view, actors, loops, repoUrl }: TicketSheetProps) {
   const sends = useSends();
+  const shown = sheet.record === null ? null : Number(sheet.record);
+  /** The loop that gave up on the ticket on show. */
+  const loop = view === null || shown === null ? null : blockingLoop(view, shown, loops.map((entry) => entry.loop));
+  const [held, setHeld] = useState<readonly Asked[]>([]);
+  useEffect(() => {
+    if (loop === null || shown === null) return;
+    setHeld((last) => (last.some((asked) => asked.ticket === shown && asked.loop === loop) ? last : [...last, { loop, ticket: shown }]));
+  }, [loop, shown]);
+  /** Where the foot has room for the chat's button. */
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
   return (
-    <DetailSheet
-      sheet={sheet}
-      find={(record) => find(Number(record))}
-      texts={{ gone: "No longer in the open backlog. Below is how it was last seen.", missing: "No longer in the open backlog." }}
-    >
-      {(facts) => ({
-        title: facts.title || issueRef(facts.number),
-        body: <TicketBody facts={facts} repoUrl={repoUrl} />,
-        foot: (
-          <TicketFoot
-            facts={facts}
-            repoUrl={repoUrl}
-            unplaced={actors.get(facts.number)?.human === "no-repository"}
-            sends={sends}
-            asked={view === null ? null : blockingLoop(view, facts.number, loops.map(({ loop }) => loop))}
-            loops={loops}
-          />
-        ),
-      })}
-    </DetailSheet>
+    <>
+      <DetailSheet
+        sheet={sheet}
+        find={(record) => find(Number(record))}
+        texts={{ gone: "No longer in the open backlog. Below is how it was last seen.", missing: "No longer in the open backlog." }}
+      >
+        {(facts) => ({
+          title: facts.title || issueRef(facts.number),
+          body: <TicketBody facts={facts} repoUrl={repoUrl} />,
+          foot: (
+            <TicketFoot
+              facts={facts}
+              repoUrl={repoUrl}
+              unplaced={actors.get(facts.number)?.human === "no-repository"}
+              sends={sends}
+              talk={loop !== null && <span ref={setFoot} className="contents" />}
+            />
+          ),
+        })}
+      </DetailSheet>
+      {held.map((asked) => (
+        <HeldTalk
+          key={`${asked.loop}:${asked.ticket}`}
+          {...asked}
+          live={loops.find((entry) => entry.loop === asked.loop)?.supervisor === "alive"}
+          foot={asked.ticket === shown && asked.loop === loop ? foot : null}
+        />
+      ))}
+    </>
   );
 }
 
@@ -254,12 +296,11 @@ interface TicketFootProps {
   /** No loop takes it until somebody says which repository builds it. */
   unplaced: boolean;
   sends: Sends;
-  /** The loop that gave up on it. */
-  asked: string | null;
-  loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
+  /** Where the button of its chat goes, when a loop gave up on it. */
+  talk: ReactNode;
 }
 
-function TicketFoot({ facts, repoUrl, unplaced, sends, asked, loops }: TicketFootProps) {
+function TicketFoot({ facts, repoUrl, unplaced, sends, talk }: TicketFootProps) {
   const { number, pull } = facts;
   const sending = sends.of(number);
   const pending = sending?.state === "pending";
@@ -296,7 +337,7 @@ function TicketFoot({ facts, repoUrl, unplaced, sends, asked, loops }: TicketFoo
           </PanelLink>
         </Button>
       )}
-      {asked !== null && <Talk loop={asked} ticket={number} live={loops.find(({ loop }) => loop === asked)?.supervisor === "alive"} className="min-h-9 px-3" />}
+      {talk}
     </>
   );
 }

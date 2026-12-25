@@ -232,6 +232,15 @@ describe("a ticket's pull request", () => {
     expect(factsOf(1, { stuckReasons: [stuck(1, { pr: 60 })] }, { prs: [pull(1, 50), named] })?.pull).toEqual({ pr: 60, standing: named });
   });
 
+  it("is the one a park names, first when a person has to take a label off it", () => {
+    const hold = park({ pr: 70, condition: { kind: "hold-lifted" } });
+    const prOf = (over: Partial<StuckReason>) => factsOf(1, { stuckReasons: [stuck(1, over)] })?.pull?.pr;
+    expect(prOf({ park: hold })).toBe(70);
+    expect(prOf({ park: hold, pr: 60 })).toBe(70);
+    expect(prOf({ park: park({ pr: 70 }), pr: 60 })).toBe(60);
+    expect(prOf({ park: park({ pr: 70 }) })).toBe(70);
+  });
+
   it("is still named when nobody knows where it stands", () => {
     const patch = { stuckReasons: [stuck(1, { pr: 60 })] };
     expect(factsOf(1, patch)?.pull).toEqual({ pr: 60, standing: null });
