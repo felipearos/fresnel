@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { Fold, type FoldHandle, useFold } from "./fold";
-import { type FoldSummary, LOOP_FOLDS, loopFoldMemory, type LoopFoldId, type StripFacts, stripCounters } from "./loop-folds-model";
+import { type FoldSummary, LOOP_FOLDS, loopFoldMemory, type LoopFoldId, READING_LINE, type StripFacts, stripCounters } from "./loop-folds-model";
 import { Loading } from "./loading";
 import { SummaryStrip } from "./summary-strip";
 
@@ -18,8 +18,6 @@ export interface LoopFoldRow extends FoldSummary {
 /** The lines that hold whatever the loop's row says. */
 export const RAW_LOG_LINE = "the iteration log, streamed while open";
 export const NOTIFICATIONS_LINE = "alerts this loop raised";
-/** Said by a row whose read is still out. */
-export const READING_LINE = "Reading…";
 
 interface LoopFoldListProps {
   project: string;

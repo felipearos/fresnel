@@ -2505,14 +2505,17 @@ On a phone the same page has another order (#1008): the header and alerts, what
 the loop is doing now, a summary strip in place of the four numbers, and then
 every section as a closed fold with one line of its state: Activity, Issues,
 Repositories, Plugins, Notifications, Raw log, Cost, Runs, Control history, Run.
-A section that does not apply to the loop has no row. A tap on a counter of the
-strip opens the fold it counts. How each fold was left is kept per loop for the
-browser's session. Only Repositories opens by itself, when the loop has a
-checkout but none of its repositories can take work: each has no checkout,
-cannot be seen, failed or is blocked. One that is only not running does not
-count, since Start brings it back. The plugin check still runs once when the
-page opens, as its answer is the row's summary. `ui/loop-folds-model.ts`
-decides the order, the summaries and the counters.
+A section that does not apply to the loop has no row. The strip counts the
+repositories with no checkout and the plugins to fix, then gives the context in
+percent, the cost of 7 days and of this ticket, and the iteration, without those
+that are zero or unknown; a tap on one opens the fold it counts. How each fold
+was left is kept per loop for the browser's session. Only Repositories opens by
+itself, when the loop has a checkout but none of its repositories can take work:
+each has no checkout, cannot be seen, failed or is blocked. One that is only not
+running does not count, since Start brings it back. The plugin check still runs
+once when the page opens, as its answer is the row's summary.
+`ui/loop-folds-model.ts` decides the order, the summaries and the counters, and
+`ui/loop-folds.tsx` draws them.
 
 A roster loop with no discoverable checkout is reported as `unknown`, not as a
 healthy loop. Orphaned/prunable checkouts are reported under `reconciliation`,

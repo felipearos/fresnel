@@ -5,6 +5,7 @@ import type { DoctorCheckStatus, DoctorPluginView, DoctorView, LoopSupervisorVie
 import {
   activitySummary,
   controlSummary,
+  costSummary,
   issuesSummary,
   LOOP_FOLDS,
   loopFoldMemory,
@@ -15,6 +16,17 @@ import {
   type StripFacts,
 } from "./loop-folds-model";
 import { shownCounters } from "./summary-strip-model";
+
+describe("the cost's line", () => {
+  it.each([
+    [{ costUsd: 134.83, tasks: 3 }, { summary: "$134.83 in all logs, 3 tasks" }],
+    [{ costUsd: 1.5, tasks: 1 }, { summary: "$1.50 in all logs, 1 task" }],
+    ["reading" as const, { summary: "Reading…" }],
+    ["failed" as const, { summary: "Could not be read", tone: "warn" }],
+  ])("%j", (read, expected) => {
+    expect(costSummary(read)).toEqual(expected);
+  });
+});
 
 describe("the folds", () => {
   it("stand in the page's order", () => {

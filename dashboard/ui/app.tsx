@@ -102,9 +102,8 @@ import { capHeld, capParts } from "./cap-model";
 import { missingCheckouts, supervisorLines } from "./crew-model";
 import { IssueLink, LabelText, RepoChip } from "./label";
 import { PluginDoctor, type PluginDoctorState, usePluginDoctor } from "./doctor";
-import { plural } from "./doctor-model";
-import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE, READING_LINE } from "./loop-folds";
-import { activitySummary, controlSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
+import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE } from "./loop-folds";
+import { activitySummary, CONTROL_LINE, controlSummary, costSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
 import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } from "./feed";
 import { LiveOutput } from "./output";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
@@ -1399,7 +1398,7 @@ function LoopDetailLoading({ project, name, phone }: { project: string; name: st
             <DetailRow id="notifications" title="Notifications" meta={NOTIFICATIONS_LINE}>
               {LOOP_BODIES_LOADING.notifications}
             </DetailRow>
-            <DetailRow id="control" title="Control history" meta="commands, stops and repairs">
+            <DetailRow id="control" title="Control history" meta={CONTROL_LINE}>
               {LOOP_BODIES_LOADING.control}
             </DetailRow>
             <DetailRow id="runs" title="Runs" meta="every start, with its harness version">
@@ -1809,14 +1808,13 @@ function LoopSections({
             "raw-log": { summary: RAW_LOG_LINE, body: rawLog },
             // There from the start, so the rows under it do not move when the usage lands.
             cost: cost
-              ? { summary: `${usd(loopSpend?.costUsd ?? 0)} in all logs, ${plural(loopTasks.length, "task")}`, body: cost }
+              ? { ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: loopTasks.length }), body: cost }
               : usage.state === "error"
                 ? {
-                    summary: "Could not be read",
-                    tone: "warn",
+                    ...costSummary("failed"),
                     body: <p className="px-3 text-sm break-words text-muted-foreground">The loop's cost could not be read: {usage.message}</p>,
                   }
-                : { summary: READING_LINE, body: COST_LOADING },
+                : { ...costSummary("reading"), body: COST_LOADING },
             runs: { summary: runsLine, body: runs },
             control: { ...controlSummary(lastCommand, lastCommand === null ? "" : ageOf(lastCommand.at, nowMs)), body: controlHistory },
             run: { summary: runFacts.join(", ") || "no run recorded", body: run },
@@ -1863,7 +1861,7 @@ function LoopSections({
                 last: {lastCommand.command} {lastCommand.outcome} · <When iso={lastCommand.at} nowMs={nowMs} />
               </>
             ) : (
-              "commands, stops and repairs"
+              CONTROL_LINE
             )
           }
         >

@@ -89,9 +89,22 @@ export function pluginsSummary({ presence, view, failed, checking }: PluginsRead
   return { summary: total === 1 ? "Passed" : `All ${total} passed`, toFix };
 }
 
+/** Said by a row whose read is still out. */
+export const READING_LINE = "Reading…";
+
+/** The loop's cost, or how far its read got. */
+export function costSummary(read: { costUsd: number; tasks: number } | "reading" | "failed"): FoldSummary {
+  if (read === "reading") return { summary: READING_LINE };
+  if (read === "failed") return { summary: "Could not be read", tone: "warn" };
+  return { summary: `${usd(read.costUsd)} in all logs, ${plural(read.tasks, "task")}` };
+}
+
+/** Said by Control history on both forms of the page while there is no command. */
+export const CONTROL_LINE = "commands, stops and repairs";
+
 /** The newest command, with its age as the page's clock says it. */
 export const controlSummary = (command: Pick<ControlView["commands"][number], "command" | "outcome"> | null, age: string): FoldSummary => ({
-  summary: command === null ? "commands, stops and repairs" : `last: ${command.command} ${command.outcome}, ${age}`,
+  summary: command === null ? CONTROL_LINE : `last: ${command.command} ${command.outcome}, ${age}`,
 });
 
 export interface StripFacts {
