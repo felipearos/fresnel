@@ -2210,6 +2210,14 @@ them, and refuses the writes.
   has a row closes the sheet and goes to it, opening its fold and clearing a
   filter that hides it. While the search has text, the folds with a match are
   open.
+  By state is folds of the same rows (#1005, `ui/backlog-state-phone.tsx`, from
+  `stateRows`): Ready now, In flight, Occupied, Blocked, and Specs and stuck
+  when there are any, all closed, each with its count and ten rows before "Show
+  all". A ready group keeps
+  its spec's heading, a row in flight says who works on the ticket and where its
+  pull request stands (`inFlightFact`), and the tickets that gate others end
+  Blocked under a heading of their own, with a triangle in place of their mark. The strip's ready, in flight, blocked and occupied open their fold and
+  go to it, from either view.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it.
@@ -4419,7 +4427,8 @@ sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); its By spec folds, all of them
-open, and the way from a blocker to its row (#1004); the Notifications
+open, and the way from a blocker to its row (#1004); its By state folds, all of
+them open, and the way to them from a counter (#1005); the Notifications
 page's confirmation before marking every alert read, opened at both widths,
 an alert's sheet, its actions and the way back to the list (#1020), the way
 through the alerts with Next and a mark, a mark that fails, and an alert raised
