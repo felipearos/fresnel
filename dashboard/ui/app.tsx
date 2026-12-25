@@ -82,7 +82,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { type AgentCounts, PhoneAgents, PhoneAgentsLoading } from "./agents-phone";
 import { ActivityFeed } from "./activity";
@@ -931,7 +931,7 @@ function Overview({
   const repoUrls = repoUrlsOf(data?.loops ?? []);
   // The other pages draw a read of their own, and say themselves when it is old.
   useOldData(FEED_PAGES.has(page) && data !== null ? oldDataOf(feed) : null);
-  const phone = useIsMobile();
+  const phone = usePhone();
 
   switch (page) {
     case "agents":

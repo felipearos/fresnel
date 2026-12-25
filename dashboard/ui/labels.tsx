@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { usePhone } from "@/hooks/use-mobile";
 import { isRemote } from "./api";
 import { Quiet } from "./label";
 import { SkeletonRows } from "./loading";
@@ -79,7 +79,7 @@ export function LabelsPage() {
 function LabelsList() {
   const { read, refresh, busy } = useLabels();
   useOldData(oldDataOf(read));
-  const phone = useIsMobile();
+  const phone = usePhone();
   const sheet = useDetailSheet("labels");
   const loading = read.state === "loading";
   const view = loading ? null : read.data;

@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useIsMobile, usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { Liveness, NotificationFeed, NotificationsPage, NotificationsView, NotificationView } from "../contracts";
 import {
@@ -850,8 +850,7 @@ export function NotificationsOverview({
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
 }) {
-  // Read once for the list, not in every row.
-  const phone = useIsMobile();
+  const phone = usePhone();
   const sheet = useDetailSheet("alerts");
   // Only for the sheet it was left from: a fresh visit starts unfiltered, on page one.
   const [start] = useState(() => (sheet.isOpen && sheet.record === leftFrom?.record ? leftFrom : null));

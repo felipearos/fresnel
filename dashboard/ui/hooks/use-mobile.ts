@@ -20,3 +20,6 @@ function onPhoneChange(changed: () => void) {
 export function useIsMobile() {
   return React.useSyncExternalStore(onPhoneChange, () => window.matchMedia(PHONE).matches, () => false)
 }
+
+/** The name the pages whose phone view is another one altogether ask by. One answer, so the two never disagree. */
+export const usePhone = useIsMobile
