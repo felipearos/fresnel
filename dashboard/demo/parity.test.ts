@@ -40,10 +40,10 @@ const READ_QUERY: Record<string, string> = {
 
 /**
  * The reads that name something only the demo's own data knows (a case in the
- * test set, a relayed patch): `answers the reads that name a row` below asks
+ * test set, a relayed patch, a ticket or a pull request): `answers the reads that name a row` below asks
  * for each by a name read from the demo itself.
  */
-const NAMED_READS = ["GET /api/evals/set/case", "GET /api/evals/patch"];
+const NAMED_READS = ["GET /api/evals/set/case", "GET /api/evals/patch", "GET /api/ticket", "GET /api/pull", "GET /api/pull/diff"];
 
 /** As `preview.test.ts`: a global row at the top level, any other under the project's scope. */
 function urlFor(row: RouteRow): string {
@@ -125,6 +125,9 @@ describe("the demo covers the route table", () => {
     expect(diff.status).toBe(200);
     expect(diff.headers.get("content-type")).toContain("text/x-diff");
     expect(await diff.text()).toContain("diff --git");
+
+    // The rest of the full reads' answers and refusals are pinned in `full-reads.test.ts`.
+    for (const path of ["/ticket?number=4102", "/pull?number=7102", "/pull/diff?number=7102"]) await read(path);
 
     // A diagnosis reads; a repair would write, and stays refused.
     const doctor = (body: unknown): Promise<Response> => shared(new Request(`${SHOWCASE}/doctor`, { method: "POST", body: JSON.stringify(body) }));

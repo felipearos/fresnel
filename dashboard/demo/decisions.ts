@@ -285,12 +285,10 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/versions": refuse(REMOTE_ONLY),
   "GET /api/commands/<id>": refuse(REMOTE_ONLY),
 
-  // Pull requests and tickets live on GitHub and the tracker.
-  "GET /api/pull": refuse("A pull request's full view is read from GitHub on the machine, and the demo's pull requests are simulated."),
-  "GET /api/pull/diff": refuse(
-    "A pull request's patch is read from GitHub on the machine, and the demo's pull requests have no code behind them.",
-  ),
-  "GET /api/ticket": refuse("A ticket's full view is read from the project's tracker on the machine, and the demo's tickets are simulated."),
+  // Pull requests and tickets live on GitHub and the tracker: a few are written out for the showcase, and any other number is refused.
+  "GET /api/pull": DEMO_PAGE_READS["GET /api/pull"],
+  "GET /api/pull/diff": DEMO_PAGE_READS["GET /api/pull/diff"],
+  "GET /api/ticket": DEMO_PAGE_READS["GET /api/ticket"],
 
   // The chat panel (#105): questions answered, steering refused.
   "POST /api/chat": DEMO_CHAT_ROUTES["POST /api/chat"],

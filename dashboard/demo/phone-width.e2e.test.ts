@@ -201,6 +201,10 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/ sheet difficulty routing": 2.5,
   "/ sheet verifier": 2.5,
   "/settings/connectors sheet add connector": 2.5,
+  "/backlog?ticket=4102 sheet ticket": 2,
+  "/backlog?pull=7102 sheet pull request, Summary": 4,
+  "/backlog?pull=7102 sheet pull request, Timeline": 2,
+  "/backlog?pull=7102 sheet pull request, Code": 5,
 };
 
 /** The lines `PHONE_BUDGET` must have: every page, every tab. */
@@ -2717,6 +2721,21 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
     const AUTOMATIONS = "/settings/automations";
 
+    /**
+     * Waits for the full read (#1014), never the header that the backlog alone
+     * can draw: `count` pieces of the sheet, and the words its last one holds.
+     */
+    const full = (pieces: string, count: number, last: string | RegExp): Opener => async (page) => {
+      // Not `expect.poll`: the rows run side by side, where the shared `expect` has no test to belong to.
+      await page.waitForFunction(
+        ([selector, wanted]) => document.querySelector("[data-panel-sheet]")?.querySelectorAll(selector).length === wanted,
+        [pieces, count] as const,
+        { timeout: RENDER_TIMEOUT_MS },
+      );
+      await page.locator("[data-panel-sheet]").locator(pieces).last().getByText(last).first().waitFor();
+    };
+    const tab = (name: RegExp): Opener => (page) => page.locator("[data-panel-sheet]").getByRole("tab", { name }).click();
+
     /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
@@ -2768,6 +2787,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The demo's fullest of each kind: one with a precheck and a branch, one with loops as chips.
       { sheet: "automation editor, an existing prompt", path: AUTOMATIONS, open: [press(/^Nightly flake hunt/), press(/^More options/)], save: /^Save$/ },
       { sheet: "automation editor, an existing loop action", path: AUTOMATIONS, open: [press(/^Pause two coders/), press(/^More options/)], save: /^Save$/ },
+      // The demo's full reads: a ticket in flight, and the busiest pull request on each of its tabs.
+      { sheet: "ticket", path: ofProject("/backlog?ticket=4102"), open: [full("article", 4, /^CI is red on PR/)], save: null },
+      // A thread is an article, and so is each comment in it.
+      { sheet: "pull request, Summary", path: ofProject("/backlog?pull=7102"), open: [full("article", 12, "Good, thank you.")], save: null },
+      // Three commits in a row are one event.
+      { sheet: "pull request, Timeline", path: ofProject("/backlog?pull=7102"), open: [tab(/^Timeline/), full('[role="tabpanel"] > ol > li', 10, /has this pull request now/)], save: null },
+      // The threads in the patch come with the other read, so they are waited for too.
+      { sheet: "pull request, Code", path: ofProject("/backlog?pull=7102"), open: [tab(/^Code/), full("section", 4, "Reset column widths"), full("article", 9, /^The print page used/)], save: null },
       // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "gallery record", path: ofProject("/states"), open: [press(/^Keep the streaming region/)], save: null },
