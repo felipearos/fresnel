@@ -294,10 +294,6 @@
   [data-report-page] [data-slot="card"] [data-slot="table-row"] > :first-child:not([colspan]) {
     background: var(--card);
   }
-  /* The row's own tint, which the opaque cell would hide. */
-  [data-report-page] [data-slot="table-row"][data-contested] > :first-child:not([colspan]) {
-    background-image: linear-gradient(color-mix(in oklab, var(--status-bad) 4%, transparent) 0 0);
-  }
   /* A form opened under a row is as wide as the screen, not as the table. */
   [data-report-page] [data-slot="table-row"] > [colspan] > * {
     position: sticky;
