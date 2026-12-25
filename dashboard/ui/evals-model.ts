@@ -962,6 +962,12 @@ export function proposalVerdictSummary(verdict: EvalProposalRowView["verdict"]):
 export const slugArmName = (text: string): string =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "");
 
+/** One arm in a line, for a list whose fields are folded: `candidate, codex, short-coder overlay`. */
+export function armLine(arm: ArmForm): string {
+  const overlay = arm.overlay.trim().replace(/\/+$/, "").split("/").pop() ?? "";
+  return `${arm.name.trim() || "Unnamed"}, ${arm.lineup}, ${overlay === "" ? "no overlay" : `${overlay} overlay`}`;
+}
+
 /** Each arm's own problems, by field, in form order: what `sharedPlan` refuses, said beside the field. */
 export function armProblems(arms: readonly ArmForm[]): { name?: string; overlay?: string }[] {
   const seen = new Set<string>();

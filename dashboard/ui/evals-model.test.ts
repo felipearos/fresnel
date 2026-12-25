@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusView, EvalRunView, EvalSetRowView, EvalSetView } from "../contracts";
 import type { EvalProposalRowView, EvalsView } from "../contracts";
-import { armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runHeadline, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
+import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runHeadline, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -931,6 +931,24 @@ describe("knownOverlays and knownJudgeModels", () => {
 
   it("offers the default panel's models first, then every model a past panel used", () => {
     expect(knownJudgeModels(view)).toEqual(["claude-opus-5-6", "gpt-6-luna"]);
+  });
+});
+
+describe("armLine", () => {
+  const arm = { name: "candidate", lineup: "live", overlay: "" };
+
+  it("says the name, the lineup and that there is no overlay", () => {
+    expect(armLine(arm)).toBe("candidate, live, no overlay");
+    expect(armLine({ ...arm, overlay: "  " })).toBe("candidate, live, no overlay");
+  });
+
+  it("names an overlay by the last part of its path, whatever slashes end it", () => {
+    expect(armLine({ ...arm, lineup: "codex", overlay: "/srv/overlays/short-coder" })).toBe("candidate, codex, short-coder overlay");
+    expect(armLine({ ...arm, lineup: "codex", overlay: " /srv/overlays/short-coder// " })).toBe("candidate, codex, short-coder overlay");
+  });
+
+  it("says Unnamed for an empty name", () => {
+    expect(armLine({ ...arm, name: "" })).toBe("Unnamed, live, no overlay");
   });
 });
 

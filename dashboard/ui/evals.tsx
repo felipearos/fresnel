@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { EVAL_AXES, type EvalCaseView, type EvalRepeatView, type EvalRunView, type EvalSetRowView, type EvalSetView, type EvalSetWriteResult, type EvalImproveResult, type EvalStopResult } from "../contracts";
 import { isRemote } from "./api";
@@ -77,7 +78,8 @@ import {
 import { QualityCostChart } from "./evals-plot";
 import { EvalInboxScreen } from "./evals-inbox";
 import { EvalProposalsScreen } from "./evals-proposals";
-import { Field, RunFormCard } from "./evals-run-form";
+import { Field } from "./evals-run-form";
+import { NewRun, NewRunWaiting } from "./evals-run-sheet";
 import { evalsScreen } from "./evals-screen-model";
 import { AddCaseCard, EvalSetScreen, writeNotice } from "./evals-set";
 import { EvalSuggestionsScreen } from "./evals-suggestions";
@@ -86,6 +88,7 @@ import { SkeletonCard, SkeletonCards, SkeletonFields } from "./loading";
 import { ReadNote } from "./read-note";
 import { evalPatchUrl } from "./reads";
 import { screenProject } from "./screen-project";
+import { scrollToPlace } from "./scroll-to-place";
 import { useEvalInbox, useEvalProposals, useEvalSet, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
@@ -649,6 +652,11 @@ const TabCount = ({ count, tone }: { count: number; tone?: "warn" }) =>
     <span className={cn("ml-1.5 rounded-full px-1.5 text-[10px] tabular-nums", tone === "warn" ? "bg-status-warn/20 text-status-warn" : "bg-muted text-foreground")}>{count}</span>
   );
 
+const TAB_NAMES: Record<EvalsTab, string> = { runs: "Runs", set: "Test set", suggestions: "Suggestions", inbox: "Inbox", proposals: "Proposals" };
+const TABS: readonly EvalsTab[] = ["runs", "set", "suggestions", "inbox", "proposals"];
+/** On a phone the strip scrolls, so what waits for an answer comes before what is set up once. */
+const PHONE_TABS: readonly EvalsTab[] = ["runs", "inbox", "proposals", "set", "suggestions"];
+
 /** The Evals tab: Runs (the default), the Test set they sample (#856), the merged PRs suggested for it (#858), the recommended runs waiting in the Inbox (#872), and the improver's Proposals (#874). */
 export function EvalsPage() {
   // Controlled, so a proposal's run link can switch to Runs (#874).
@@ -669,6 +677,12 @@ export function EvalsPage() {
   const inboxCount = inboxRead.state === "loading" ? 0 : inboxRead.data?.entries.length ?? 0;
   const setCount = attentionCount(setRead.state === "loading" ? null : setRead.data, proposals);
   const prCount = openablePrCount(proposals);
+  const counts: Partial<Record<EvalsTab, React.ReactNode>> = {
+    set: <TabCount count={setCount} tone="warn" />,
+    inbox: <TabCount count={inboxCount} />,
+    proposals: <TabCount count={prCount} />,
+  };
+  const phone = usePhone();
   const strip = useRef<HTMLDivElement | null>(null);
   // On a phone the strip scrolls sideways, and a screen can open another's tab,
   // a count can widen one, a turn of the phone can undo the scroll. Only the
@@ -699,7 +713,9 @@ export function EvalsPage() {
     const look = (): void => {
       const card = document.getElementById(`eval-run-${id}`);
       if (card !== null) {
-        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        // A phone's header sticks to the top, and would lie over the card's title.
+        if (phone) scrollToPlace(card);
+        else card.scrollIntoView({ behavior: "smooth", block: "start" });
         later(() => setHighlight(null), HIGHLIGHT_MS);
       } else if (Date.now() < until) later(look, OPEN_RUN_POLL_MS);
       else setHighlight(null);
@@ -709,11 +725,12 @@ export function EvalsPage() {
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as EvalsTab)} className="gap-4">
       <TabsList ref={strip} data-tab-strip variant="line" className="h-auto flex-wrap justify-start gap-1 p-0" aria-label="Evals screen">
-        <TabsTrigger value="runs" className="h-7 flex-none px-2.5">Runs</TabsTrigger>
-        <TabsTrigger value="set" className="h-7 flex-none px-2.5">Test set<TabCount count={setCount} tone="warn" /></TabsTrigger>
-        <TabsTrigger value="suggestions" className="h-7 flex-none px-2.5">Suggestions</TabsTrigger>
-        <TabsTrigger value="inbox" className="h-7 flex-none px-2.5">Inbox<TabCount count={inboxCount} /></TabsTrigger>
-        <TabsTrigger value="proposals" className="h-7 flex-none px-2.5">Proposals<TabCount count={prCount} /></TabsTrigger>
+        {(phone ? PHONE_TABS : TABS).map((value) => (
+          <TabsTrigger key={value} value={value} className="h-7 flex-none px-2.5">
+            {TAB_NAMES[value]}
+            {counts[value]}
+          </TabsTrigger>
+        ))}
       </TabsList>
       <TabsContent value="runs">
         <RunsScreen onOpenRun={openRun} onOpenTab={setTab} highlight={highlight} />
@@ -744,6 +761,7 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
     ? null
     : setRead.data ?? { version: null, details: false, cases: [], noiseFloor: NO_NOISE_FLOOR, calibrationSuggestions: [], problem: setRead.state === "error" ? setRead.message : null };
   const screen = evalsScreen(read, (view) => view.runs.length);
+  const phone = usePhone();
   return (
     <div className="space-y-4">
       {screen.stale && <ReadNote read={read} />}
@@ -759,11 +777,13 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
           drawing it before then would redraw it under anyone typing: a
           placeholder holds its place until the read answers. */}
       {screen.show === "loading" ? (
-        <RunsPlaceholder />
+        <RunsPlaceholder phone={phone} />
       ) : (
-        <RunFormCard key={screen.view === null ? "empty" : "read"} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
+        <NewRun key={screen.view === null ? "empty" : "read"} phone={phone} view={screen.view} setView={setView} project={project} onStarted={refresh} onOpenRun={onOpenRun} />
       )}
-      {screen.show === "empty" && <Quiet>No eval run yet. Name a merged PR above and Start, or build a test set first.</Quiet>}
+      {screen.show === "empty" && (
+        <Quiet>{phone ? "No eval run yet. Start one with New run, or build a test set first." : "No eval run yet. Name a merged PR above and Start, or build a test set first."}</Quiet>
+      )}
       {screen.view?.runs.map((run) => (
         <RunCard
           key={run.dir}
@@ -781,13 +801,17 @@ function RunsScreen({ onOpenRun, onOpenTab, highlight }: { onOpenRun: (id: strin
   );
 }
 
-/** The Runs screen while its first read is out: the New run card's fields, then run cards one under another. */
-function RunsPlaceholder() {
+/** The Runs screen while its first read is out: the New run card's fields (on a phone its button, not on yet), then run cards one under another. */
+function RunsPlaceholder({ phone }: { phone: boolean }) {
   return (
     <>
-      <SkeletonCard>
-        <SkeletonFields count={3} />
-      </SkeletonCard>
+      {phone ? (
+        <NewRunWaiting />
+      ) : (
+        <SkeletonCard>
+          <SkeletonFields count={3} />
+        </SkeletonCard>
+      )}
       <SkeletonCards count={2} className="md:grid-cols-1 xl:grid-cols-1" />
     </>
   );
