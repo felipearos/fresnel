@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProjectSettingsView, SettingsWorktreeView } from "../contracts";
-import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy } from "./worktree-cleanup-model";
+import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpHref, cleanUpOutcome, cleanUpWhy } from "./worktree-cleanup-model";
 
 function worktree(path: string, reconciliation: SettingsWorktreeView["reconciliation"], branch: string | null = null): SettingsWorktreeView {
   return { path, branch, main: false, loop: null, use: "idle", reconciliation };
@@ -42,6 +42,39 @@ describe("cleanUpCandidates", () => {
   it("offers nothing while the view loads or when the worktrees were not read", () => {
     expect(cleanUpCandidates(null)).toEqual([]);
     expect(cleanUpCandidates(view(null))).toEqual([]);
+  });
+});
+
+describe("cleanUpHref", () => {
+  it("names the panel in the project's Settings, with the project encoded", () => {
+    expect(cleanUpHref("loggd")).toBe("/p/loggd/settings/worktrees#clean-up");
+    expect(cleanUpHref("acme/web #1")).toBe("/p/acme%2Fweb%20%231/settings/worktrees#clean-up");
+  });
+});
+
+describe("cleanUpArrival", () => {
+  const arrival = (fields: Partial<Parameters<typeof cleanUpArrival>[0]>) =>
+    cleanUpArrival({ candidates: 0, readAt: null, arrivedAt: 1000, failed: false, ...fields });
+
+  it("goes as soon as there is something to clean up, cached or not", () => {
+    expect(arrival({ candidates: 1, readAt: 2000 })).toBe("go");
+    expect(arrival({ candidates: 2, readAt: 500 })).toBe("go");
+    expect(arrival({ candidates: 1, readAt: 500, failed: true })).toBe("go");
+  });
+
+  it("waits for the first read, and past an answer from before the arrival", () => {
+    expect(arrival({ readAt: null })).toBe("wait");
+    expect(arrival({ readAt: 999 })).toBe("wait");
+  });
+
+  it("stays once a read since the arrival has nothing to clean up", () => {
+    expect(arrival({ readAt: 1000 })).toBe("stay");
+    expect(arrival({ readAt: 2000 })).toBe("stay");
+  });
+
+  it("stays when the read failed", () => {
+    expect(arrival({ failed: true })).toBe("stay");
+    expect(arrival({ readAt: 500, failed: true })).toBe("stay");
   });
 });
 

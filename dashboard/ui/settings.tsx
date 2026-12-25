@@ -33,6 +33,7 @@
  * disabled inputs.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "@tanstack/react-router";
 import {
   ArrowDown,
   ArrowUp,
@@ -92,6 +93,7 @@ import { useFormDraft } from "./form-draft";
 import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { ProjectRepositories } from "./project-repos";
+import { goToPlace } from "./scroll-to-place";
 import { reportSectionChanges } from "./settings-changes";
 import { SettingsPrsPhone, useLoopRestart } from "./settings-prs-phone";
 import { ChangeLines, FieldError, SentText, TooLongNote, type Sent } from "./settings-save-parts";
@@ -118,6 +120,7 @@ import { Loading, SkeletonFields } from "./loading";
 import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { FilterChips } from "./pager";
+import type { Read } from "./query-reads";
 import { gateRunUrl, ofRepo, worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
@@ -161,7 +164,7 @@ import {
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { useDetailSheet } from "./use-detail-sheet";
-import { cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
+import { CLEAN_UP_HASH, cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpOutcome, cleanUpWhy, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
@@ -197,12 +200,53 @@ const ofCommand = (repo: string | undefined): SendOptions => (repo === undefined
 
 type Repositories = NonNullable<ProjectSettingsView["repos"]>;
 
+/**
+ * The Clean up panel's id. Not the address's hash: the router scrolls to an
+ * element whose id is the hash, and would put it under the sticky header.
+ */
+const CLEAN_UP_PLACE = "clean-up-worktrees";
+
+/** When the page was opened by a link to the Clean up panel; null for any other, and once that is settled. */
+interface CleanUpLinkArrival {
+  at: number | null;
+}
+
+/** Brings the Clean up panel into view for a page opened by a link to it: once, and never after a later read. */
+function useCleanUpArrival(arrival: CleanUpLinkArrival, section: ProjectSectionId, read: Read<ProjectSettingsView>): void {
+  const candidates = read.state === "loading" ? 0 : cleanUpCandidates(read.data).length;
+  const readAt = read.state === "loading" ? null : (read.at?.getTime() ?? null);
+  const failed = read.state === "error";
+  useEffect(() => {
+    if (arrival.at === null) return;
+    if (section !== "worktrees") {
+      arrival.at = null;
+      return;
+    }
+    const next = cleanUpArrival({ candidates, readAt, arrivedAt: arrival.at, failed });
+    if (next === "wait") return;
+    // A frame later: a cached answer is drawn once and then dropped for a
+    // skeleton, and the panel would go from under the page.
+    const frame = requestAnimationFrame(() => {
+      arrival.at = null;
+      if (next === "go") goToPlace(CLEAN_UP_PLACE);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [arrival, section, candidates, readAt, failed]);
+}
+
 /** The project's settings. Another repository's are another form: nothing typed for one may be sent to the other (#928). */
 export function ProjectSettings({ project, section }: { project: string; section: ProjectSectionId }) {
   const [repo, setRepo] = useState<string | undefined>(undefined);
   // Kept from the last read, so the choice stays while another repository's settings load, and when they cannot be read.
   const [repos, setRepos] = useState<Repositories>([]);
-  return <RepositorySettings key={repo ?? ""} project={project} section={section} repo={repo} onRepo={setRepo} repos={repos} onRepos={setRepos} />;
+  const router = useRouter();
+  // Here, over the form that another repository mounts anew: choosing one is no arrival.
+  const [arrival] = useState<CleanUpLinkArrival>(() => ({ at: router.history.location.hash === `#${CLEAN_UP_HASH}` ? Date.now() : null }));
+  const chooseRepo = (next: string | undefined) => {
+    arrival.at = null;
+    setRepo(next);
+  };
+  return <RepositorySettings key={repo ?? ""} project={project} section={section} repo={repo} onRepo={chooseRepo} repos={repos} onRepos={setRepos} arrival={arrival} />;
 }
 
 /** Which repository the page shows. Held while something typed for the one on screen is not sent. */
@@ -228,6 +272,7 @@ function RepositorySettings({
   onRepo,
   repos,
   onRepos,
+  arrival,
 }: {
   project: string;
   section: ProjectSectionId;
@@ -235,11 +280,13 @@ function RepositorySettings({
   onRepo: (repo: string | undefined) => void;
   repos: Repositories;
   onRepos: (repos: Repositories) => void;
+  arrival: CleanUpLinkArrival;
 }) {
   const tf = useTimeFormat();
   const settings = useProjectSettings(project, repo);
   const read = settings.read;
   useOldData(oldDataOf(read));
+  useCleanUpArrival(arrival, section, read);
   const view = read.state === "loading" ? null : read.data;
   useEffect(() => {
     if (view !== null) onRepos(view.repos ?? []);
@@ -1638,7 +1685,7 @@ function CleanUpWorktrees({ view, repo, reload }: { view: ProjectSettingsView; r
   if (candidates.length === 0 && failure === null && outcome === null) return null;
   const count = candidates.length;
   return (
-    <section className="space-y-2" aria-label="Clean up worktrees">
+    <section id={CLEAN_UP_PLACE} className="space-y-2 outline-none" aria-label="Clean up worktrees">
       {count > 0 && (
         <Alert className="border-status-warn/40 bg-status-warn/[0.04]">
           <TriangleAlert className={TONE_TEXT.warn} />
