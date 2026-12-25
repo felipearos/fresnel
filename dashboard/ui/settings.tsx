@@ -108,6 +108,7 @@ import {
   keepPolling,
   type GateRunResult,
 } from "./gate-run-model";
+import { AboutCheckout, GeneralPhone } from "./general-phone";
 import { HelpTip } from "./help-tip";
 import { usePhone } from "./hooks/use-mobile";
 import { InAppLink } from "./in-app-link";
@@ -274,9 +275,12 @@ function RepositorySettings({
         ? { kind: "refused", error: state.outcome.error }
         : { kind: "done", notice: state.outcome.notice };
   const [reviewing, setReviewing] = useState(false);
-  // The phone's sheets, held here: the save bar makes way for either one.
+  // The phone's sheets, held here: the save bar makes way for any of them.
   const reviewSheet = useDetailSheet("settings-review");
   const prsSheet = useDetailSheet("settings-prs");
+  const fieldSheet = useDetailSheet("settings-field");
+  const repositorySheet = useDetailSheet("settings-repository");
+  const sheetOpen = [reviewSheet, prsSheet, fieldSheet, repositorySheet].some((sheet) => sheet.isOpen);
 
   const editable = view !== null && view.config !== null && draft !== null;
   const edit = editable ? settingsEditFromDraft(draft, view) : null;
@@ -361,13 +365,28 @@ function RepositorySettings({
               </AlertDescription>
             </Alert>
           ) : section === "general" ? (
-            <FormSection title="Project" blurb="Loops branch from the base branch and open their PRs against it. The display name titles the intake page." icon={SlidersHorizontal}>
-              {view === null || model === null ? (
-                <SkeletonFields count={2} className="grid gap-4 sm:grid-cols-2" />
-              ) : (
-                <ProjectBand view={view} model={model} draft={draft} change={change} problems={problems} readOnly={readOnly} />
+            <>
+              <GeneralPhone
+                phone={phone}
+                sheet={fieldSheet}
+                view={view}
+                model={model}
+                draft={draft}
+                changed={rows.map((row) => row.key)}
+                problems={problems}
+                readOnly={readOnly}
+                change={change}
+              />
+              {!phone && (
+                <FormSection title="Project" blurb="Loops branch from the base branch and open their PRs against it. The display name titles the intake page." icon={SlidersHorizontal}>
+                  {view === null || model === null ? (
+                    <SkeletonFields count={2} className="grid gap-4 sm:grid-cols-2" />
+                  ) : (
+                    <ProjectBand view={view} model={model} draft={draft} change={change} problems={problems} readOnly={readOnly} />
+                  )}
+                </FormSection>
               )}
-            </FormSection>
+            </>
           ) : section === "gates" ? (
             <FormSection
               title="Gate commands"
@@ -422,7 +441,8 @@ function RepositorySettings({
               )}
             </FormSection>
           ))}
-        {section === "general" && !remote && <ProjectRepositories key={project} project={project} />}
+        {section === "general" && !remote && <ProjectRepositories key={project} project={project} phone={phone} sheet={repositorySheet} />}
+        {section === "general" && phone && <AboutCheckout model={model} />}
         {section === "agents" && <ClaudeAccounts project={project} show="agents" />}
         {section === "connectors" && <ConnectorsPage />}
         {section === "prompts" && (
@@ -438,7 +458,7 @@ function RepositorySettings({
               <RemoveProject project={project} />
             </FormSection>
           ))}
-        {!readOnly && phone && !reviewSheet.isOpen && !prsSheet.isOpen && (
+        {!readOnly && phone && !sheetOpen && (
           <SettingsSaveBar
             project={project}
             section={section}

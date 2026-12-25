@@ -22,8 +22,14 @@ const DRAFT = "draft";
 
 const changes = (count: number): string => (count === 1 ? "1 change" : `${count} changes`);
 
-/** Brings the first problem of the draft on screen to the middle of it, with the focus. */
+/** Brings the first problem of the draft on screen to the middle of it, with the focus. A setting that is a row opens its sheet. */
 function goToFirstProblem(): void {
+  const row = document.querySelector<HTMLElement>('[data-draft-rows] [data-setting-problem]');
+  if (row !== null) {
+    row.scrollIntoView({ block: "center" });
+    row.click();
+    return;
+  }
   // Only the draft's own fields: another form of the page can be wrong too, and does not hold this up.
   const found = document.querySelector<HTMLElement>('[data-draft-fields] :is([aria-invalid="true"], [data-field-error])');
   if (found === null) return;
