@@ -116,7 +116,10 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # One file, dashboard/demo/phone-width.e2e.test.ts, takes 18 to 19 minutes
+    # here and cannot be spread over the parts: at 20 the merge queue cancelled
+    # green work (#1181). Back to 20 once #1155 has split that file.
+    timeout-minutes: 30
     strategy:
       # A loop fixes what it is shown: let every part finish and report.
       fail-fast: false
