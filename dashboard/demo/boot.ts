@@ -137,7 +137,7 @@ body { padding-bottom: var(--demo-banner-height); }
 [data-detail-sheet] { --sheet-lifted: var(--demo-banner-height); }
 @media (width < 48rem) {
   [data-slot="sidebar"][data-mobile="true"] { bottom: var(--demo-banner-height); height: auto; }
-  [data-corner-note], [data-save-bar] { bottom: calc(1rem + var(--demo-banner-height) + var(--dock, 0px)); }
+  [data-corner-note] { bottom: calc(1rem + var(--demo-banner-height) + var(--dock, 0px)); }
   /* The banner is over the home bar already. */
   [data-phone-dock] { bottom: var(--demo-banner-height); --safe-bottom: 0px; }
 }

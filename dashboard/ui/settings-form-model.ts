@@ -720,6 +720,24 @@ export interface FieldProblem {
   message: string;
 }
 
+/** The settings section a problem's field is on; null for one on no field. */
+export function fieldSettingsSection(field: ProblemField): "general" | "gates" | "worktrees" | null {
+  switch (field.kind) {
+    case "displayName":
+    case "baseBranch":
+      return "general";
+    case "gate":
+    case "requiredChecks":
+    case "refuseFiles":
+      return "gates";
+    case "step":
+    case "setupTotal":
+      return "worktrees";
+    case "other":
+      return null;
+  }
+}
+
 // relativePathProblem's four answers, as an operator reads them.
 const REFUSE_PATH_WORDS: Record<string, string> = {
   "must be a non-empty string": "An empty path",

@@ -3,7 +3,7 @@
  * main pages and, above it, the one place for a page's own actions.
  *
  * The dock measures itself into `--dock`, and `phone.css` keeps that much free
- * at the end of the page, under the toasts, the corner notes and a save bar.
+ * at the end of the page, under the toasts and the corner notes.
  * So a page that puts an `ActionBar` in it has nothing else to do.
  *
  * All of it is for a phone, under 768px. Wider, nothing here draws.
