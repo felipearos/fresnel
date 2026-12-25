@@ -153,7 +153,7 @@ const FILE_LOOK: Record<DiffFileStatus, { icon: LucideIcon; tone: string; word: 
 /* ------------------------------------------------------------ primitives */
 
 /** A person: their GitHub picture when `github` (a tracker or git name is not a GitHub login), else their initials. */
-export function Who({ actor, size = "sm", github = true }: { actor: PullActorView | null; size?: "sm" | "xs"; github?: boolean }) {
+export function Who({ actor, size = "sm", github = true, whole = false }: { actor: PullActorView | null; size?: "sm" | "xs"; github?: boolean; /** On a phone a long name wraps instead of being cut. */ whole?: boolean }) {
   if (actor === null) return <span className="text-muted-foreground">someone</span>;
   const name = displayLogin(actor.login);
   return (
@@ -162,7 +162,7 @@ export function Who({ actor, size = "sm", github = true }: { actor: PullActorVie
         {github && <AvatarImage src={avatarUrl(actor.login)} alt="" />}
         <AvatarFallback className="text-[9px] uppercase">{name.slice(0, 2)}</AvatarFallback>
       </Avatar>
-      <span className="truncate font-medium text-foreground">{name}</span>
+      <span className={cn("truncate font-medium text-foreground", whole && "max-md:[overflow-wrap:anywhere] max-md:whitespace-normal")}>{name}</span>
       {actor.bot && (
         <Badge variant="outline" className="h-4 rounded-sm px-1 text-[9px] font-normal text-muted-foreground">
           bot
@@ -286,7 +286,7 @@ const None = ({ children = "None" }: { children?: ReactNode }) => <span classNam
  * Stands where a part of the PR that has its own read would be, when that
  * read failed: an empty list there would pass for a PR with nothing in it.
  */
-function PartUnread({ what, reason }: { what: string; reason: string | null }) {
+export function PartUnread({ what, reason }: { what: string; reason: string | null }) {
   return (
     <div className="flex gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-xs">
       <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-status-warn" aria-hidden />
@@ -666,10 +666,10 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
 }
 
 /** Null while the review comments are unread: the comments alone would undercount. */
-export const conversationCount = (detail: PullDetailView): number | null => (detail.threads === null ? null : detail.comments.length + detail.threads.length);
+const conversationCount = (detail: PullDetailView): number | null => (detail.threads === null ? null : detail.comments.length + detail.threads.length);
 
 /** Every comment and review thread, each a card. */
-export function Conversation({ detail }: { detail: PullDetailView }) {
+function Conversation({ detail }: { detail: PullDetailView }) {
   if (conversationCount(detail) === 0) return <p className="text-xs text-muted-foreground">No comments yet.</p>;
   return (
     <div className="space-y-3">
@@ -721,20 +721,35 @@ export function CommentCard({ comment, flat = false, github = true }: { comment:
   const verdict = comment.verdict && comment.verdict !== "commented" ? VERDICT_LOOK[comment.verdict] : null;
   return (
     <article className={cn(!flat && "rounded-lg border bg-card shadow-xs")}>
-      <header className={cn("flex items-center gap-2 text-xs", flat ? "pb-1.5" : "border-b px-3 py-2")}>
-        <Who actor={comment.author} github={github} />
+      {/* Flat on a phone, the verdict or the age goes to a second line before the name is cut. */}
+      <header
+        className={cn(
+          "flex items-center gap-2 text-xs",
+          flat ? "pb-1.5 max-md:flex-wrap max-md:gap-y-0" : "border-b px-3 py-2",
+        )}
+      >
+        <Who actor={comment.author} github={github} whole={flat} />
         {verdict && (
           <Badge variant="outline" className={cn("gap-1 rounded-full font-normal", verdict.tone)}>
             <verdict.icon className="size-3" aria-hidden />
             {verdict.word}
           </Badge>
         )}
-        <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">{shortAge(comment.at, now)}</span>
-        {comment.url && (
-          <a href={comment.url} target="_blank" rel="noreferrer" className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="Open on GitHub">
-            <Link2 className="size-3" />
-          </a>
-        )}
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          <span className="text-muted-foreground tabular-nums">{shortAge(comment.at, now)}</span>
+          {comment.url && (
+            <a
+              href={comment.url}
+              target="_blank"
+              rel="noreferrer"
+              // A thumb's room around the icon, which stays in line with the text's right edge.
+              className={cn("shrink-0 text-muted-foreground hover:text-foreground", flat && "max-md:-mr-2.5 max-md:-ml-2 max-md:flex max-md:size-8 max-md:items-center max-md:justify-center")}
+              aria-label="Open on GitHub"
+            >
+              <Link2 className="size-3" />
+            </a>
+          )}
+        </span>
       </header>
       <div className={cn(!flat && "px-3 py-2.5")}>
         {visibleText(comment.body) === "" ? <p className="text-xs text-muted-foreground">No text.</p> : <Folding body={comment.body} />}
@@ -779,8 +794,10 @@ function ThreadCard({ thread, showPath = false }: { thread: PullThreadView; show
 }
 
 /** The last few lines of the hunk a thread was left on: enough to say where. */
+export const quotedLines = (hunk: string): string[] => hunk.split("\n").filter((line) => !line.startsWith("@@")).slice(-4);
+
 function HunkQuote({ hunk }: { hunk: string }) {
-  const lines = hunk.split("\n").filter((line) => !line.startsWith("@@")).slice(-4);
+  const lines = quotedLines(hunk);
   return (
     <pre className="overflow-x-auto border-b font-mono text-[11px] leading-5">
       {lines.map((line, index) => (

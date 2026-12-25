@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { PullRowView, PullStatusView, TicketCommentView } from "../contracts";
+import type { PullCommentView, PullRowView, PullStatusView, TicketCommentView } from "../contracts";
 import type { Repositories } from "./repositories";
 import { closedWord, detailsSummary, earlierWord, linkedPulls, pullFacts, splitComments, type TicketPull } from "./ticket-phone-model";
 
@@ -128,6 +128,14 @@ describe("splitComments", () => {
     const comments = [comment("one"), comment("two"), comment("three"), comment("<!-- ralph:x -->")];
     expect(splitComments(comments)).toEqual({ latest: comment("three"), earlier: [comment("two"), comment("one")], markers: 1 });
     expect(comments[0]!.body).toBe("one");
+  });
+
+  it("shows a review without words when its verdict says something, and keeps its type", () => {
+    const review = (verdict: PullCommentView["verdict"], body = ""): PullCommentView => ({ id: `${verdict}`, author: null, body, at: null, url: null, verdict });
+    const { latest, earlier, markers } = splitComments([review("changes-requested"), review("commented", "words"), review("commented"), review(null), review("approved", "<!-- ralph:x -->")]);
+    expect(latest?.verdict).toBe("approved");
+    expect(earlier.map((comment) => comment.verdict)).toEqual(["commented", "changes-requested"]);
+    expect(markers).toBe(2);
   });
 });
 

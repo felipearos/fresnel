@@ -6,10 +6,23 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { PullCheckResult, PullCheckView, PullDetailView, PullReviewerView, PullRowView, PullStatusView } from "../contracts";
+import type { PullCheckResult, PullCheckView, PullCommentView, PullDetailView, PullReviewerView, PullRowView, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import type { CheckTally } from "./pull-detail-model";
-import { checksSummary, inTheWay, type KnownPull, pullActor, pullAge, pullDetailsSummary, restWord, splitChecks, type WayRow } from "./pull-phone-model";
+import {
+  checksSummary,
+  commentsFold,
+  inTheWay,
+  type KnownPull,
+  orderThreads,
+  pullActor,
+  pullAge,
+  pullDetailsSummary,
+  repliesWord,
+  restWord,
+  splitChecks,
+  type WayRow,
+} from "./pull-phone-model";
 import type { TicketRow } from "./side-panel-model";
 
 const NOW = Date.parse("2026-12-24T12:00:00.000Z");
@@ -326,6 +339,89 @@ describe("the checks in words", () => {
     expect(restWord(tally({ pass: 11 }), false)).toBe("Show 11 passed");
     expect(restWord(tally({ other: 2 }), false)).toBe("Show 2 skipped");
     expect(restWord(tally({ pass: 9, other: 2 }), true)).toBe("Hide 11 passed and skipped");
+  });
+});
+
+const comment = (over: Partial<PullCommentView> = {}): PullCommentView => ({
+  id: "c1",
+  author: { login: "example-bot[bot]", bot: true },
+  body: "words",
+  at: null,
+  url: null,
+  verdict: null,
+  ...over,
+});
+
+const thread = (over: Partial<PullThreadView> = {}): PullThreadView => ({
+  id: "t1",
+  path: "src/a.ts",
+  line: 1,
+  side: "right",
+  hunk: null,
+  outdated: false,
+  comments: [comment()],
+  ...over,
+});
+
+describe("orderThreads", () => {
+  it("puts the outdated last, otherwise in the order given", () => {
+    const threads = [thread({ id: "a", outdated: true }), thread({ id: "b" }), thread({ id: "c", outdated: true }), thread({ id: "d" })];
+    expect(orderThreads(threads).map(({ id }) => id)).toEqual(["b", "d", "a", "c"]);
+    expect(threads[0]!.id).toBe("a");
+  });
+});
+
+describe("repliesWord", () => {
+  it("counts what follows the first comment", () => {
+    expect(repliesWord(thread({ comments: [] }))).toBe("No replies");
+    expect(repliesWord(thread())).toBe("No replies");
+    expect(repliesWord(thread({ comments: [comment(), comment()] }))).toBe("1 reply");
+    expect(repliesWord(thread({ comments: [comment(), comment(), comment()] }))).toBe("2 replies");
+  });
+});
+
+describe("commentsFold", () => {
+  const fold = (over: Partial<PullDetailView> = {}) => commentsFold(detail(over), NOW);
+  const by = (login: string, at: string | null): PullCommentView => comment({ author: { login, bot: false }, at });
+
+  it("warns and starts open when the threads could not be read, whatever else there is", () => {
+    const unread = { count: undefined, summary: "Review comments could not be read", startsOpen: true, tone: "warn" };
+    expect(fold({ threads: null })).toEqual(unread);
+    expect(fold({ threads: null, comments: [comment()], review: "approved" })).toEqual(unread);
+  });
+
+  it("counts the shown comments and the threads, not the markers or the replies", () => {
+    const comments = [comment(), comment({ body: "<!-- ralph:x -->" }), comment({ body: "", verdict: "approved" })];
+    expect(fold({ comments, threads: [thread({ comments: [comment(), comment()] })] }).count).toBe(3);
+  });
+
+  it("starts open only when changes are requested", () => {
+    expect(fold({ comments: [comment()], review: "changes-requested" })).toMatchObject({ startsOpen: true, tone: undefined });
+    expect(fold({ comments: [comment()], review: "review-required" })).toMatchObject({ startsOpen: false, tone: undefined });
+  });
+
+  it("names the newest of all, a reply in a thread too", () => {
+    const minutesAgo = new Date(NOW - 8 * 60_000).toISOString();
+    expect(fold({ comments: [by("example-bot[bot]", minutesAgo)], threads: [thread({ comments: [by("ana", HOUR_AGO)] })] }).summary).toBe("example-bot · 8m");
+    expect(fold({ comments: [by("ana", DAYS_AGO)], threads: [thread({ comments: [by("ana", DAYS_AGO), by("leo", HOUR_AGO)] }), thread()] }).summary).toBe("leo · 1h");
+  });
+
+  it("does not name who left only a marker", () => {
+    expect(fold({ comments: [by("ana", DAYS_AGO), { ...by("leo", HOUR_AGO), body: "<!-- ralph:x -->" }] }).summary).toBe("ana · 2d");
+  });
+
+  it("lets a comment without a time lose to any with one", () => {
+    expect(fold({ comments: [by("ana", DAYS_AGO), by("leo", null), by("eve", "not a date")] }).summary).toBe("ana · 2d");
+  });
+
+  it("says the name alone without an age, and someone without an author", () => {
+    expect(fold({ comments: [by("ana", null)] }).summary).toBe("ana");
+    expect(fold({ comments: [comment({ author: null, at: HOUR_AGO })] }).summary).toBe("someone · 1h");
+  });
+
+  it("says when there is nothing to show", () => {
+    expect(fold()).toEqual({ count: 0, summary: "No comments yet", startsOpen: false, tone: undefined });
+    expect(fold({ comments: [comment({ body: "<!-- ralph:x -->" })] })).toMatchObject({ count: 0, summary: "Only hidden markers" });
   });
 });
 

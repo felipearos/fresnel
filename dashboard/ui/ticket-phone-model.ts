@@ -5,7 +5,7 @@
  * desktop panel (`pull-detail.tsx`) takes its linked pull requests from here
  * too, so both name the same ones.
  */
-import type { PullRowView, PullState, PullStatusView, TicketCommentView, TicketDetailView } from "../contracts";
+import type { PullRowView, PullState, PullStatusView, PullVerdict, TicketDetailView } from "../contracts";
 import { displayLogin, pullsNamed, visibleText } from "./pull-detail-model";
 import type { Repositories } from "./repositories";
 import { shortAge, tabKey } from "./side-panel-model";
@@ -83,10 +83,11 @@ export function closedWord(detail: Pick<TicketDetailView, "closedAs" | "closedAt
 /**
  * The newest comment, drawn open, and the ones before it, newest first. The
  * input is oldest first. A comment holding only the loops' hidden markers
- * would draw as an empty card, so it is only counted.
+ * would draw as an empty card, so it is only counted; a review without words
+ * still says its verdict, so it is shown.
  */
-export function splitComments(comments: readonly TicketCommentView[]): { latest: TicketCommentView | null; earlier: TicketCommentView[]; markers: number } {
-  const shown = comments.filter((comment) => visibleText(comment.body) !== "");
+export function splitComments<T extends { body: string; verdict?: PullVerdict | null }>(comments: readonly T[]): { latest: T | null; earlier: T[]; markers: number } {
+  const shown = comments.filter(({ body, verdict = null }) => (verdict !== null && verdict !== "commented") || visibleText(body) !== "");
   const [latest = null, ...earlier] = [...shown].reverse();
   return { latest, earlier, markers: comments.length - shown.length };
 }
