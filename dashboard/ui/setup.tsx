@@ -169,7 +169,7 @@ function Checklist({ statuses }: { statuses: SectionStatus[] }) {
     <ul className="grid gap-1 text-sm" aria-label="Setup checklist">
       {statuses.map((row) => (
         <li key={row.id}>
-          <button type="button" className="group flex items-center gap-2 text-left" onClick={() => scrollToSection(row.id)}>
+          <button type="button" className="group flex items-center max-md:min-h-8 gap-2 text-left" onClick={() => scrollToSection(row.id)}>
             {row.done ? (
               <CheckCircle2 aria-hidden className="size-4 shrink-0 text-status-good" />
             ) : (
@@ -593,7 +593,7 @@ function SetupFormCard({ project, repo, baseBranch, onSubmitted }: { project: st
           </PageProse>
           {statuses !== null && !setup.disabled && <Checklist statuses={statuses} />}
           <Collapsible>
-            <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <CollapsibleTrigger className="group flex items-center max-md:min-h-8 gap-1 text-xs text-muted-foreground hover:text-foreground">
               <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
               What the PR writes
             </CollapsibleTrigger>

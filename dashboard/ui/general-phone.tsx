@@ -123,8 +123,8 @@ export function GeneralPhone(props: GeneralPhoneProps) {
 export function AboutCheckout({ model }: { model: SettingsModel | null }) {
   if (model === null) return null;
   return (
-    <Fold memory="settings-about" title="About this checkout" level={3} className="-mx-4 border-y">
-      <div className="px-4 pb-3">
+    <Fold memory="settings-about" title="About this checkout" level={3} className="-mx-4 border-y px-1">
+      <div className="px-3 pb-3">
         <DetailFields fields={aboutFields(model).map(({ label, value, mono }) => ({ label, value: mono ? <span className="font-mono text-xs">{value}</span> : value }))} />
       </div>
     </Fold>

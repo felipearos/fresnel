@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from "vitest";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
+import { auditPage } from "./demo/phone-audit";
 import { findChromium } from "./e2e-chromium";
 import { bunPath } from "./fixtures";
 import { reposHost, type ReposHost } from "../test-support/repos-host";
@@ -106,6 +107,22 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     expect(await row(page, "acme-api").getByText("Ready", { exact: true }).count()).toBe(1);
     expect(host.labels()).toEqual({ 1: ["ready-for-agent", "repo:acme-api"], 2: ["ready-for-agent", "repo:acme-api"] });
 
+    // The same on a phone: its row opens a sheet, whose setup form fits (#1040).
+    const small = await browser!.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    small.setDefaultTimeout(SOON);
+    const phone = await small.newPage();
+    onTestFailed(() => shot(phone, "failed-phone.png"));
+    const sheet = phone.locator("[data-detail-sheet]");
+    await phone.goto(`${origin}/p/acme-api/settings/general`);
+    await phone.getByRole("button", { name: /acme-web.*Not set up/ }).tap();
+    await sheet.getByRole("button", { name: "Set up" }).tap();
+    await sheet.getByRole("button", { name: "Open setup PR" }).waitFor();
+    await shot(phone, "phone-repository-setup.png");
+    expect(await phone.evaluate(auditPage)).toEqual([]);
+    // Closed, or the page loaded again below would come back to it.
+    await sheet.getByRole("button", { name: "Close" }).tap();
+    await sheet.waitFor({ state: "detached" });
+
     // Its setup is a pull request of its own, and its tickets wait for the merge.
     await row(page, "web").getByRole("button", { name: "Set up" }).click();
     const submit = row(page, "web").getByRole("button", { name: "Open setup PR" });
@@ -165,6 +182,33 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     await dialog(page).getByRole("button", { name: "Remove repository" }).click();
     await row(page, "web").waitFor({ state: "detached" });
     expect(existsSync(join(host.web, ".git", "ralph-project.json"))).toBe(false);
+
+    // On the phone (#1040): a saved limit closes its sheet and shows in its row.
+    await phone.goto(`${origin}/p/acme-api/settings/general`);
+    await phone.getByRole("button", { name: /^Most open pull requests/ }).tap();
+    await sheet.getByLabel("Most open pull requests", { exact: true }).fill("4");
+    await sheet.getByRole("button", { name: "Save" }).tap();
+    await sheet.waitFor({ state: "detached" });
+    await phone.getByRole("button", { name: /^Most open pull requests.* 4\b/ }).waitFor();
+    expect(JSON.parse(readFileSync(host.projectFile, "utf8")).maxOpenPullRequests).toBe(4);
+
+    // Added again, and removed from its sheet: the plan comes before the button that does it.
+    await phone.getByRole("button", { name: "Add repository" }).tap();
+    await dialog(phone).getByLabel("Checkout path", { exact: true }).fill(host.web);
+    await dialog(phone).getByRole("button", { name: "Continue" }).tap();
+    await phone.locator("[data-plan]").waitFor();
+    await dialog(phone).getByRole("button", { name: "Add repository" }).tap();
+    const web = phone.getByRole("button", { name: /acme-web/ });
+    await web.tap();
+    await sheet.getByRole("button", { name: "Remove from project" }).tap();
+    await sheet.locator("[data-plan]").waitFor();
+    await shot(phone, "phone-remove-repository.png");
+    expect(existsSync(join(host.web, ".git", "ralph-project.json"))).toBe(true);
+    await sheet.getByRole("button", { name: "Remove repository" }).tap();
+    await sheet.waitFor({ state: "detached" });
+    await web.waitFor({ state: "detached" });
+    expect(existsSync(join(host.web, ".git", "ralph-project.json"))).toBe(false);
+    await small.close();
     await context.close();
   });
 });

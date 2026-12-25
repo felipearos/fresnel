@@ -7,10 +7,12 @@ import type { ProjectRepoView, ProjectSetupView, PullCap } from "../contracts";
 import type { Tone } from "./agents-model";
 import { capCount, capHolds, countFor } from "./cap-model";
 import { type MissingCheckout, repoState } from "./project-repos-model";
-import type { RecordStatus, RecordTone } from "./record-row";
 import { MERGE_LABEL, type SettingsField, type SettingsModel } from "./settings-model";
 
-const MARK_TONE: Record<Tone, RecordTone> = { good: "good", warn: "warn", bad: "bad", info: "info", neutral: "quiet" };
+/** The tones of a `RecordRow`'s mark used here; kept local, so this module stays free of React. */
+type MarkTone = "good" | "warn" | "bad" | "info" | "quiet";
+
+const MARK_TONE: Record<Tone, MarkTone> = { good: "good", warn: "warn", bad: "bad", info: "info", neutral: "quiet" };
 
 /** The row "Most open pull requests": the count against the cap, and whether it holds new tickets. */
 export function capRow(cap: number | null, count: PullCap | undefined): { value: string; held: boolean } {
@@ -30,7 +32,7 @@ export function missingTitle(agents: readonly MissingCheckout[]): string | null 
 export const repoTitle = ({ slug, path }: ProjectRepoView): string => slug ?? (path.replace(/\/+$/, "").split("/").at(-1) || path);
 
 /** `several`: the project has more than one, so a row says which tickets go to it. */
-export function repoRow(repo: ProjectRepoView, several: boolean): { title: string; status: RecordStatus; facts: string[] } {
+export function repoRow(repo: ProjectRepoView, several: boolean): { title: string; status: { tone: MarkTone; label: string }; facts: string[] } {
   const { word, tone } = repoState(repo);
   const facts = several ? [...(repo.label === null ? [] : [repo.label]), ...(repo.home ? ["first repository"] : [])] : [];
   return { title: repoTitle(repo), status: { tone: MARK_TONE[tone], label: word }, facts };

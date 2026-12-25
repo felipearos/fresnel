@@ -161,13 +161,13 @@ function Rows({ project, sheet, view, problem, count, name, cap, missing, onAdd 
           <RowsLoading count={2} />
         ) : (
           <>
-            <SettingRow label="Project name" value={name.edited ? name.shown || "Empty" : (view.name ?? project)} edited={name.edited} problem={name.problem !== null || name.error !== null} {...sheet.row(NAME)} />
+            <SettingRow label="Project name" value={name.edited ? name.shown || "Empty" : (view.name ?? project)} edited={name.edited} problem={name.edited && (name.problem !== null || name.error !== null)} {...sheet.row(NAME)} />
             <SettingRow
               label="Most open pull requests"
               value={cap.edited ? cap.shown || "No limit" : limit.value}
               warn={!cap.edited && limit.held}
               edited={cap.edited}
-              problem={cap.problem !== null || cap.error !== null}
+              problem={cap.edited && (cap.problem !== null || cap.error !== null)}
               {...sheet.row(CAP)}
             />
           </>
