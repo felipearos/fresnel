@@ -4748,7 +4748,11 @@ each with a line that says what it means, all open and 5 rows long until "Show
 all". A row is named by its folder, with the parent folder, or why no loop owns
 the record, under it. The sheet has the whole path, what to do about that state, and "Copy
 path"; nothing is removed from here. It closes when a read no longer has its
-entry. The groups and the words are in `ui/reconciliation-model.ts`; from `md`
+entry. With prunable entries, an action bar ("Clean up N in Settings") and the
+main action of their sheets lead to the Clean up panel of the project's
+Worktrees settings (#1068): the address ends in `#clean-up`, and
+`useCleanUpArrival` in `ui/settings.tsx` goes to the panel once, or leaves the
+page at its top when there is nothing to clean up. The groups and the words are in `ui/reconciliation-model.ts`; from `md`
 up the page keeps its table. The copy button is `ui/copy-foot.tsx`, which the
 Labels sheet uses too.
 
