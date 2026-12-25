@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import { bucketTone, triageLine, triagePanel, triageWaiting } from "./triage-model";
+import { REPO_NOT_SET_UP } from "../contracts";
 import type { Dashboard, DashboardLoop, DashboardOverview, FrontierView, LoopRole, TriageActivityView } from "../contracts";
 
 const frontier = (over: Partial<FrontierView> = {}): FrontierView => ({
@@ -194,6 +195,22 @@ describe("the closed triage panel's line", () => {
 
   it("says a cleared intake has nothing waiting", () => {
     expect(line(frontier())).toEqual({ summary: "Nothing waiting", failed: false });
+  });
+
+  it("fails over a kept census, and names a repository that did not read", () => {
+    const trouble = { summary: "3 waiting, intake next, the latest read failed", tone: "warn", failed: true };
+    const data = dashboard([loop("tria", "triager", activity())], frontier({ triage: { staffing: 0, routing: 0, intake: 3, oversize: 0, rescue: 0 } }));
+    const read = (over: Partial<NonNullable<DashboardOverview["frontier"]>>) => triagePanel({ ...data, frontier: { ...data.frontier!, ...over } })!;
+    const kept = read({ failedAt: "2026-09-30T12:05:00.000Z", problem: "rate limited" });
+    expect(kept.problem).toBe("rate limited");
+    expect(triageLine(kept)).toEqual(trouble);
+
+    const repo = (key: string, problem: string | null) => ({ key, slug: `example-org/${key}`, home: key === "app", url: null, problem, staleSince: null });
+    const partly = read({ repos: [repo("app", null), repo("api", "gh failed")] });
+    expect(partly.unread).toBe("api: gh failed");
+    // The rest of the project did read, so the fold stays closed and says it inside.
+    expect(triageLine(partly)).toEqual({ summary: "3 waiting, intake next", failed: false });
+    expect(read({ repos: [repo("app", null), repo("api", REPO_NOT_SET_UP)] }).unread).toBeNull();
   });
 
   it("fails, rather than reading as clear, when the frontier could not be read", () => {

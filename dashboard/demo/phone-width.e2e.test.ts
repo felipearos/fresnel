@@ -3465,15 +3465,14 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           for (const chip of await chips.all()) {
             await chip.tap();
             expect(await chip.getAttribute("aria-pressed")).toBe("true");
-            const { x, width: wide } = await boxOf(chip);
-            // A strip scrolls by whole pixels.
-            if (x < -1 || x + wide > width + 1) problems.push(`${await said(chip)} at ${width}px: the picked chip is out of view`);
+            // Polled, as the strip scrolls after the tap; and it does by whole pixels.
+            await expect.poll(async () => { const { x, width: wide } = await boxOf(chip); return x >= -1 && x + wide <= width + 1; }, { timeout: RENDER_TIMEOUT_MS, message: `${await said(chip)} at ${width}px is out of view` }).toBe(true);
             const count = Number(/\d+$/.exec(await said(chip))![0]);
             expect(await rowsOf(page, panel).count()).toBe(Math.min(count, 5));
             problems.push(...(await faultsOf(page, `${panel}, ${await said(chip)} at ${width}px`)));
           }
         }
-        for (const panel of PANELS) expect((await foldOf(page, panel).getByRole("button", { name: /^Show all/ }).count()) <= 1, panel).toBe(true);
+        for (const panel of PANELS) expect(await foldOf(page, panel).getByRole("button", { name: /^Show all/ }).count(), panel).toBeLessThanOrEqual(1);
       });
       expect(problems, problems.join("\n")).toEqual([]);
     });
@@ -3576,6 +3575,43 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         // Closed by the operator, it stays closed and still says so.
         await headOf(page, "Following").tap();
         expect(await said(headOf(page, "Following"))).toContain("Could not be read");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("start on a group past the edge in view, and keep it when a poll brings a failure", async () => {
+      const context = await phone();
+      try {
+        await context.addInitScript(() => {
+          // The panel's poll comes once a minute; here, twice a second.
+          const { setTimeout: later, setInterval: every } = window;
+          const soon = (ms?: number): number | undefined => (ms === 60_000 ? 500 : ms);
+          window.setTimeout = ((run: () => void, ms?: number, ...rest: []) => later(run, soon(ms), ...rest)) as typeof window.setTimeout;
+          window.setInterval = ((run: () => void, ms?: number, ...rest: []) => every(run, soon(ms), ...rest)) as typeof window.setInterval;
+          let inner = window.fetch;
+          const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+            const answered = await inner(input, init);
+            if (!pathname.endsWith("/sentinel")) return answered;
+            const data = (await answered.json()) as { issues: { issues: { state: string }[] } };
+            // None until the test says so.
+            const failing = (window as Window & { __failing?: boolean }).__failing === true;
+            const issues = data.issues.issues.filter(({ state }) => state === "observed" || (failing && state === "failed"));
+            return Response.json({ ...data, issues: { ...data.issues, issues } });
+          };
+          Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+        });
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${AGENTS}`);
+        await headOf(page, "Sentinel").tap();
+        const picked = foldOf(page, "Sentinel").locator('[aria-pressed="true"]');
+        expect(await said(picked)).toBe("Observed 3");
+        await expect.poll(async () => { const { x, width } = await boxOf(picked); return x >= -1 && x + width <= SCREENS[0].width + 1; }, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        await page.evaluate(() => void ((window as Window & { __failing?: boolean }).__failing = true));
+        await foldOf(page, "Sentinel").getByRole("button", { name: /^Failed to file 2$/ }).waitFor();
+        expect(await said(picked)).toBe("Observed 3");
       } finally {
         await context.close();
       }

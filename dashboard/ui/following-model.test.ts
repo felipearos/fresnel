@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import type { Dashboard, DashboardLoop, DashboardOverview, FollowingRead, FollowingWatchView, LoopRole } from "../contracts";
-import { followingLine, followingPanel } from "./following-model";
+import { followingChips, followingLine, followingPanel } from "./following-model";
 
 const NOW = new Date("2026-10-29T12:00:00.000Z");
 
@@ -229,6 +229,13 @@ describe("the Following panel", () => {
       { ticketRef: "#2790", criterion: "admin sees the export", detail: "needs an admin login" },
       { ticketRef: "#2791", criterion: "email sent", detail: null },
     ]);
+  });
+});
+
+describe("the Following panel's chips", () => {
+  it("count each group, in the panel's order, the empty ones too", () => {
+    const panel = followingPanel(dashboard(verifier, read([watch(), watch({ pr: 2803, state: "finished", nextCheckIn: null, notVerifiableLive: [{ criterion: "Stays fast", detail: null }] })])), NOW)!;
+    expect(followingChips(panel).map(({ label, count }) => `${label} ${count}`)).toEqual(["In progress 1", "Finished 1", "Would have acted 0", "Not verifiable live 1"]);
   });
 });
 

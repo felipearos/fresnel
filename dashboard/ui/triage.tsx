@@ -66,7 +66,7 @@ export function TriagePanel({ data, repoUrls }: { data: DashboardOverview; repoU
   const phone = usePhone();
   const panel = triagePanel(data);
   if (panel === null) return null;
-  if (phone) return <TriageFold panel={panel} problem={data.frontier?.problem ?? null} writes={(row) => <Writes row={row} />} />;
+  if (phone) return <TriageFold panel={panel} writes={(row) => <Writes row={row} />} />;
   const waiting = triageWaiting(panel);
   return (
     <Card className="gap-4 py-5 shadow-none">

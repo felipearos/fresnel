@@ -3651,7 +3651,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   or `/api/agents/verifier?pending=skip`, the base branch's rules the gate
   re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
   does nothing else until it is switched on again. `useSwitchedOff` gives the
-  same line to the phone's rows (#996).
+  same line to the phone's rows (#996) and to its Following fold (#998).
 - `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
   a project's Settings pages (`/p/<project>/settings/<section>`), its own
   module so each section is added here rather than in the app shell. One
@@ -4451,10 +4451,13 @@ measures and drives them there.
   page. A row whose text may be cut must have one of them: there is no `CutText`
   in a row, the sheet or the page shows the whole. `strong` is for a title
   that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
-  after it stay whole, and `factLines={2}` gives line two a second line.
+  after it stay whole, and `factLines={2}` gives line two a second line; `"all"` never cuts
+  it, for a row with no sheet that shows the rest.
 - `RecordList` (same file): rows under small group headings, the `first` few and
   a "Show all N" button. A page that opens the list from elsewhere holds its
   state with `all` and `onAll`.
+- `ticketAndPull` (`ui/sheet-links.tsx`): the buttons at a sheet's foot that
+  open its ticket and its pull request.
 - `DetailSheet` (`ui/detail-sheet.tsx`) with `useDetailSheet(id)`
   (`ui/use-detail-sheet.ts`): the bottom sheet a row opens.
 - `FilterSheet` (`ui/filter-sheet.tsx`): one Filter button that says how many

@@ -8,7 +8,7 @@
  */
 import { useParams } from "@tanstack/react-router";
 import { CircleAlert } from "lucide-react";
-import { type ReactNode, useContext, useState } from "react";
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 
 import type { LoopRole, ReviewerPanelView, SentinelPanelView } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -19,7 +19,7 @@ import { useSwitchedOff } from "./agent-switch";
 import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { Fold } from "./fold";
 import type { FoldLine } from "./fold-model";
-import { type FollowingPanelView, followingLine } from "./following-model";
+import { type FollowingGroup, type FollowingPanelView, followingChips, followingLine } from "./following-model";
 import { issueRef } from "./issue-link";
 import { Quiet } from "./label";
 import { Loading } from "./loading";
@@ -31,7 +31,7 @@ import { ticketAndPull } from "./sheet-links";
 import { shortAge } from "./side-panel-model";
 import { revealInStrip } from "./tab-strip";
 import { bucketTone, type TriagePanelView, type TriagerRow, triageLine, triageWaiting } from "./triage-model";
-import { useDetailSheet } from "./use-detail-sheet";
+import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 
 /** How many rows a list shows before "Show all". */
@@ -97,18 +97,26 @@ interface Chip {
 
 /** The groups of a panel in one row that scrolls sideways, one of them picked. */
 function Chips({ label, chips, chosen, onChoose }: { label: string; chips: readonly Chip[]; chosen: string; onChoose: (id: string) => void }) {
+  const strip = useRef<HTMLDivElement>(null);
+  // On every pick, and as the fold opens or the phone turns: a list can start on a chip past the edge.
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (row === null) return;
+    const observer = new ResizeObserver(() => {
+      const item = row.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (item !== null) revealInStrip(row, item);
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [chosen]);
   return (
-    <div role="group" aria-label={label} className="flex gap-2 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]">
+    <div ref={strip} role="group" aria-label={label} className="flex gap-2 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]">
       {chips.map((chip) => (
         <button
           key={chip.id}
           type="button"
           aria-pressed={chip.id === chosen}
-          onClick={(event) => {
-            onChoose(chip.id);
-            const strip = event.currentTarget.parentElement;
-            if (strip !== null) revealInStrip(strip, event.currentTarget);
-          }}
+          onClick={() => onChoose(chip.id)}
           className={cn(
             // The ring is inset: the row scrolls, so it would cut one drawn outside.
             "inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-sm whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted",
@@ -144,15 +152,16 @@ const Warned = ({ children }: { children: ReactNode }) => <span className={WARN}
 /* ---------------------------------------------------------------- triage */
 
 /** `writes` draws a triager's writes line, the wide panel's own. */
-export function TriageFold({ panel, problem, writes }: { panel: TriagePanelView; problem: string | null; writes: (row: TriagerRow) => ReactNode }) {
+export function TriageFold({ panel, writes }: { panel: TriagePanelView; writes: (row: TriagerRow) => ReactNode }) {
   const tf = useTimeFormat();
   const openTab = useContext(PanelOpenerContext);
   return (
     <SupportFold title="Triage" line={triageLine(panel)}>
       {panel.buckets === null ? (
-        <ReadFailed title="The intake is unknown: the frontier could not be read" problem={problem ?? "no reason was reported"} />
+        <ReadFailed title="The intake is unknown: the frontier could not be read" problem={panel.problem ?? "no reason was reported"} />
       ) : (
         <>
+          {panel.problem !== null && <ReadFailed title="The latest read of the intake failed" problem={panel.problem} />}
           <ul
             aria-label="Intake buckets"
             // Nothing in it takes the focus, so a keyboard scrolls the row itself.
@@ -170,6 +179,9 @@ export function TriageFold({ panel, problem, writes }: { panel: TriagePanelView;
             ))}
           </ul>
           <Lines>
+            {panel.unread !== null && (
+              <span className={cn("[overflow-wrap:anywhere]", WARN)}>Counted without the latest of {panel.unread}</span>
+            )}
             <span>
               {triageWaiting(panel)} waiting in the intake
               {panel.untriaged !== null && ` · ${panel.untriaged} untriaged (the routing bucket before the triager's eligibility fence)`}
@@ -195,7 +207,7 @@ export function TriageFold({ panel, problem, writes }: { panel: TriagePanelView;
                   title={issueRef(unit.issue)}
                   facts={[unit.outcome ?? "no outcome recorded"]}
                   factLines="all"
-                  value={unit.at !== null && tf.dayTime(unit.at)}
+                  value={unit.at !== null && tf.stamp(unit.at)}
                   // Null for the moment before the page knows its width.
                   onOpen={() => openTab?.({ kind: "ticket", number: unit.issue })}
                 />
@@ -212,19 +224,11 @@ export function TriageFold({ panel, problem, writes }: { panel: TriagePanelView;
 
 const VERIFIER: ReadonlySet<LoopRole> = new Set(["verifier"]);
 
-type FollowingGroup = "in-progress" | "finished" | "would-have-acted" | "not-verifiable";
-
 export function FollowingFold({ panel, repoUrl }: { panel: FollowingPanelView; repoUrl: string | null }) {
   const tf = useTimeFormat();
   const off = useSwitchedOff(VERIFIER)("verifier");
   const sheet = useDetailSheet("following");
   const [group, setGroup] = useState<FollowingGroup>("in-progress");
-  const chips: (Chip & { id: FollowingGroup })[] = [
-    { id: "in-progress", label: "In progress", count: panel.inProgress.length },
-    { id: "finished", label: "Finished", count: panel.finished.length },
-    { id: "would-have-acted", label: "Would have acted", count: panel.wouldHaveActed.length },
-    { id: "not-verifiable", label: "Not verifiable live", count: panel.notVerifiableLive.length },
-  ];
   const numbers = (row: { ticketRef: string; pr: number }): string => `${row.ticketRef} · PR #${row.pr}`;
 
   /** A row's record is `<kind>:<key>`. A watch keeps its record when it finishes, so its open sheet says how it ended. */
@@ -339,7 +343,7 @@ export function FollowingFold({ panel, repoUrl }: { panel: FollowingPanelView; r
         </div>
       ) : (
         <>
-          <Chips label="Show the watches" chips={chips} chosen={group} onChoose={(id) => setGroup(id as FollowingGroup)} />
+          <Chips label="Show the watches" chips={followingChips(panel)} chosen={group} onChoose={(id) => setGroup(id as FollowingGroup)} />
           {group === "in-progress" && (
             <Rows
               key={group}
@@ -430,13 +434,42 @@ function sentinelFoot(row: SentinelRow): ReactNode {
   );
 }
 
+/** The groups of an open fold. The one it starts on is settled as it opens, so a poll never swaps the list under the reader. */
+function SentinelGroups({ panel, sheet, picked, onPick }: { panel: SentinelPanel; sheet: DetailSheetControl; picked: string | null; onPick: (id: string) => void }) {
+  const chips = sentinelChips(panel);
+  const [start] = useState(() => firstSentinelChip(chips));
+  // A picked group can go: "Would have filed" is there only while it has rows.
+  const chosen = [picked, start, firstSentinelChip(chips)].map((id) => chips.find((chip) => chip.id === id)).find((chip) => chip !== undefined);
+  if (chosen === undefined) return null;
+  return (
+    <>
+      <Chips label="Show the issues" chips={chips} chosen={chosen.id} onChoose={onPick} />
+      {chosen.note !== null && <Lines>{chosen.note}</Lines>}
+      {chosen.id === "would-have-filed" ? (
+        <Rows key={chosen.id} items={panel.wouldHaveFiled} render={(row) => <RecordRow className={ROW} title={row.text} {...sheet.row(row.key)} />} />
+      ) : (
+        <Rows
+          key={chosen.id}
+          items={panel.groups.find((group) => group.state === chosen.id)?.rows ?? []}
+          render={(row) => (
+            <RecordRow
+              className={ROW}
+              title={row.title}
+              value={shortAge(row.updatedAt, Date.now())}
+              facts={[row.ticket?.label, row.attempts && <Warned>{row.attempts}</Warned>, row.regressed, row.counts]}
+              {...sheet.row(row.key)}
+            />
+          )}
+        />
+      )}
+    </>
+  );
+}
+
 export function SentinelFold({ view, panel }: { view: SentinelPanelView; panel: SentinelPanel }) {
   const tf = useTimeFormat();
   const sheet = useDetailSheet("sentinel");
   const [picked, setPicked] = useState<string | null>(null);
-  const chips = sentinelChips(panel);
-  // A picked group can go: "Would have filed" is there only while it has rows.
-  const chosen = chips.find((chip) => chip.id === picked) ?? chips.find((chip) => chip.id === firstSentinelChip(chips));
   const issues = panel.groups.flatMap((group) => group.rows.map((row) => ({ row, state: group.label })));
 
   return (
@@ -482,32 +515,12 @@ export function SentinelFold({ view, panel }: { view: SentinelPanelView; panel: 
       )}
       {panel.problem !== null ? (
         <ReadFailed title="What the sentinel has seen could not be read" problem={panel.problem} />
-      ) : panel.empty !== null || chosen === undefined ? (
+      ) : panel.empty !== null ? (
         <div className="px-4">
           <Quiet>{panel.empty}</Quiet>
         </div>
       ) : (
-        <>
-          <Chips label="Show the issues" chips={chips} chosen={chosen.id} onChoose={setPicked} />
-          {chosen.note !== null && <Lines>{chosen.note}</Lines>}
-          {chosen.id === "would-have-filed" ? (
-            <Rows key={chosen.id} items={panel.wouldHaveFiled} render={(row) => <RecordRow className={ROW} title={row.text} {...sheet.row(row.key)} />} />
-          ) : (
-            <Rows
-              key={chosen.id}
-              items={panel.groups.find((group) => group.state === chosen.id)?.rows ?? []}
-              render={(row) => (
-                <RecordRow
-                  className={ROW}
-                  title={row.title}
-                  value={shortAge(row.updatedAt, Date.now())}
-                  facts={[row.ticket?.label, row.attempts && <Warned>{row.attempts}</Warned>, row.regressed, row.counts]}
-                  {...sheet.row(row.key)}
-                />
-              )}
-            />
-          )}
-        </>
+        <SentinelGroups panel={panel} sheet={sheet} picked={picked} onPick={setPicked} />
       )}
     </SupportFold>
   );
@@ -547,7 +560,7 @@ function reviewerFields(row: ReviewerRow, stamp: string) {
   ];
 }
 
-export function ReviewerFold({ view, panel }: { view: ReviewerPanelView; panel: ReviewerPanel }) {
+export function ReviewerFold({ view, panel, repoUrl }: { view: ReviewerPanelView; panel: ReviewerPanel; repoUrl: string | null }) {
   const tf = useTimeFormat();
   const sheet = useDetailSheet("reviewer");
   return (
@@ -559,13 +572,7 @@ export function ReviewerFold({ view, panel }: { view: ReviewerPanelView; panel: 
           {(row): SheetRecord => ({
             title: `${row.ref} ${row.title}`,
             body: <DetailFields fields={reviewerFields(row, tf.stamp(row.updatedAt))} />,
-            foot: row.href !== null && (
-              <Button asChild className="flex-1">
-                <PanelLink href={row.href} tab={{ kind: "pull", number: row.number }}>
-                  Open PR {row.ref}
-                </PanelLink>
-              </Button>
-            ),
+            foot: ticketAndPull(null, row.number, repoUrl),
           })}
         </DetailSheet>
       }

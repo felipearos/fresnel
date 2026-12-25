@@ -212,9 +212,9 @@ describe("sentinelLine", () => {
     expect(line(view([], store(failures, 2)))).toEqual({ summary: "2 of 5 filed today, 2 failed to file", tone: "warn", failed: false });
   });
 
-  it("says only the cap when it is full, by count or by its alert", () => {
+  it("says only the cap when it is full, and not once it was raised after its alert", () => {
     expect(line(view([], store(failures, 5)))).toEqual({ summary: "5 of 5 filed today, cap reached", tone: "warn", failed: false });
-    expect(line(view([], store([], 4, true)))).toEqual({ summary: "4 of 5 filed today, cap reached", tone: "warn", failed: false });
+    expect(line(view([], store([], 4, true)))).toEqual({ summary: "4 of 5 filed today", failed: false });
   });
 
   it("names observe mode, which no cap holds back, and still counts failures", () => {

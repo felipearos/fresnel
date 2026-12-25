@@ -212,6 +212,16 @@ export function followingPanel(data: DashboardOverview, now: Date): FollowingPan
   };
 }
 
+export type FollowingGroup = "in-progress" | "finished" | "would-have-acted" | "not-verifiable";
+
+/** The chips a phone picks a group with, in the panel's order; it starts on the first. */
+export const followingChips = (panel: FollowingPanelView): { id: FollowingGroup; label: string; count: number }[] => [
+  { id: "in-progress", label: "In progress", count: panel.inProgress.length },
+  { id: "finished", label: "Finished", count: panel.finished.length },
+  { id: "would-have-acted", label: "Would have acted", count: panel.wouldHaveActed.length },
+  { id: "not-verifiable", label: "Not verifiable live", count: panel.notVerifiableLive.length },
+];
+
 /** The line of a view that did read, before any word on whether it is a kept one. */
 function followingStands(panel: FollowingPanelView, off: string | null): FoldLine {
   // Off comes first: with nobody checking in, an overdue check-in is expected, not trouble.

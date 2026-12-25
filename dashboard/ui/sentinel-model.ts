@@ -170,7 +170,8 @@ export function sentinelLine(view: SentinelPanelView, panel: SentinelPanel): Fol
   const observing = rules?.mode === "observe";
   // Observe mode files nothing, so its count never moves and its cap holds nothing back.
   const base = (observing ? panel.headline : panel.cap) ?? panel.empty ?? `${issues.length} seen`;
-  const full = rules !== null && !observing && today !== null && (today.filed >= rules.maxPerDay || today.alerted);
+  const full = rules !== null && !observing && today !== null && today.filed >= rules.maxPerDay;
+  // By the count: the day's alert stays marked after the cap is raised, when filing goes on.
   // The cap alone: it is what stops the filing, and a phone has room for one trouble.
   if (full) return { summary: `${base}, cap reached`, tone: "warn", failed: false };
   const failed = issues.filter((issue) => issue.state === "failed").length;

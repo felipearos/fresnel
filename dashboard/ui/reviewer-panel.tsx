@@ -112,7 +112,7 @@ export function ReviewerPanel({ repoUrls }: { repoUrls: Record<string, string | 
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const panel = reviewerPanel(data, new Date(), repoUrl);
   if (panel === null) return null;
-  if (phone) return <ReviewerFold view={data} panel={panel} />;
+  if (phone) return <ReviewerFold view={data} panel={panel} repoUrl={repoUrl} />;
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
