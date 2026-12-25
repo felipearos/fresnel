@@ -4,6 +4,7 @@
  * commands are the card's own (`usePendingSetups`).
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { ExternalLink, GitMerge, GitPullRequest, Play, RotateCw, Tag, Trash2 } from "lucide-react";
 
 import { Blobatar } from "@/components/ui/blobatar";
@@ -11,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { PendingAgentView } from "../contracts";
-import { type AdminParts, Answer, FlowSteps, labelsMissing, PendingFacts, type PendingSetup, prName, RemovalList, ROLELESS, SetupSteps } from "./agents";
+import { Answer, FlowSteps, labelsMissing, PendingFacts, type PendingSetup, type PendingSetups, prName, RemovalList, ROLELESS, SetupSteps } from "./agent-setup";
 import { agentStage, nextAction, nextStepLine, ownLabels, pendingCard } from "./agents-model";
 import { Group } from "./agents-phone";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
@@ -28,7 +29,24 @@ function rowLine(agent: PendingAgentView, { busy, notice }: PendingSetup): strin
   return nextStepLine(agent);
 }
 
-export function SettingUp({ pending, setups, onOpen, onRefresh, started }: AdminParts["setup"]) {
+export function SettingUp({
+  pending,
+  setups,
+  at,
+  onOpen,
+  onRefresh,
+  started,
+}: {
+  /** Null until the agents are read. */
+  pending: readonly PendingAgentView[] | null;
+  setups: PendingSetups;
+  /** Where the page wants the rows; null while it has no place for them. The sheet does not wait for it. */
+  at: HTMLElement | null;
+  onOpen: (name: string) => void;
+  onRefresh: () => void;
+  /** The agent that was started last. */
+  started: string | null;
+}) {
   const sheet = useDetailSheet(SHEET);
   const [dropLabels, setDropLabels] = useState(false);
   const { isOpen, record, close } = sheet;
@@ -235,26 +253,30 @@ export function SettingUp({ pending, setups, onOpen, onRefresh, started }: Admin
 
   return (
     <>
-      {pending !== null && pending.length > 0 && (
-        <Group id="agents-setting-up" title="Setting up" count={pending.length}>
-          <RecordList
-            groups={[{ items: pending }]}
-            itemKey={(agent) => agent.name}
-            render={(agent) => (
-              <RecordRow
-                className="min-h-14 px-4"
-                title={agent.name}
-                strong
-                value={agent.role ?? "role unknown"}
-                facts={[rowLine(agent, setups.of(agent.name))]}
-                factLines={2}
-                leading={<Blobatar name={agent.name} className="size-7" />}
-                {...sheet.row(agent.name)}
-              />
-            )}
-          />
-        </Group>
-      )}
+      {at !== null &&
+        pending !== null &&
+        pending.length > 0 &&
+        createPortal(
+          <Group id="agents-setting-up" title="Setting up" count={pending.length}>
+            <RecordList
+              groups={[{ items: pending }]}
+              itemKey={(agent) => agent.name}
+              render={(agent) => (
+                <RecordRow
+                  className="min-h-14 px-4"
+                  title={agent.name}
+                  strong
+                  value={agent.role ?? "role unknown"}
+                  facts={[rowLine(agent, setups.of(agent.name))]}
+                  factLines={2}
+                  leading={<Blobatar name={agent.name} className="size-7" />}
+                  {...sheet.row(agent.name)}
+                />
+              )}
+            />
+          </Group>,
+          at,
+        )}
       <DetailSheet sheet={sheet} find={(name) => (pending === null ? undefined : (pending.find((agent) => agent.name === name) ?? null))}>
         {draw}
       </DetailSheet>

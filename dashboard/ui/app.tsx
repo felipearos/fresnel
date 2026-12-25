@@ -84,7 +84,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useIsMobile, usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { SettingUp } from "./agents-setup-phone";
 import { type AgentCounts, PhoneAgents, PhoneAgentsLoading } from "./agents-phone";
 import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
@@ -934,6 +933,8 @@ function Overview({
   // The other pages draw a read of their own, and say themselves when it is old.
   useOldData(FEED_PAGES.has(page) && data !== null ? oldDataOf(feed) : null);
   const phone = usePhone();
+  /** Where a phone's page has room for the agents being set up. */
+  const [settingUpAt, setSettingUpAt] = useState<HTMLElement | null>(null);
 
   switch (page) {
     case "agents":
@@ -944,26 +945,17 @@ function Overview({
         return (
           <>
             {[
-              <AgentsAdmin
-                key="admin"
-                onChanged={refresh}
-                main={data?.loops.length === 0}
-                phone={({ setup: settingUp, add }) => (
-                  <>
-                    {problem !== null ? (
-                      <Fragment key="problem">
-                        {problem}
-                        <SettingUp {...settingUp} />
-                      </Fragment>
-                    ) : data ? (
-                      <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} settingUp={<SettingUp {...settingUp} />} navigate={navigate} onSent={refresh} />
-                    ) : (
-                      <PhoneAgentsLoading key="loading" />
-                    )}
-                    {add}
-                  </>
-                )}
-              />,
+              problem !== null ? (
+                <Fragment key="problem">
+                  {problem}
+                  <div ref={setSettingUpAt} className="empty:hidden" />
+                </Fragment>
+              ) : data ? (
+                <PhoneAgents key="agents" project={project} data={data} counts={countsOf(data)} settingUpAt={setSettingUpAt} navigate={navigate} onSent={refresh} />
+              ) : (
+                <PhoneAgentsLoading key="loading" />
+              ),
+              <AgentsAdmin key="admin" onChanged={refresh} wide={data?.loops.length === 0 ? "main" : "quiet"} rowsAt={settingUpAt} />,
             ]}
             <ModelUpdatesPanel />
             {data && <TriagePanel data={data} repoUrls={repoUrls} />}

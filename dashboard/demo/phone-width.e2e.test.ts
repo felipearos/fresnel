@@ -7553,6 +7553,22 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         });
       });
 
+      it("shows the agents while the code that adds one is still on its way", async () => {
+        const context = await phone();
+        let held = 0;
+        await context.route(/\/agents-[^/]+\.js$/, () => void held++);
+        await withSetup(
+          {},
+          async (page) => {
+            await page.getByRole("region", { name: /^Needs you/ }).waitFor();
+            await page.getByRole("region", { name: /^Running/ }).waitFor();
+            expect(held).toBeGreaterThan(0);
+            expect(await setting(page).count()).toBe(0);
+          },
+          context,
+        );
+      });
+
       it("has no fold and no group when there is nothing to say", async () => {
         await withSetup({ pending: [], older: [] }, async (page) => {
           await page.getByRole("region", { name: /^Needs you/ }).waitFor();
