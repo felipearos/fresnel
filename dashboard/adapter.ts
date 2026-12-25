@@ -29,7 +29,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { readStanding } from "./check-reading";
+import { isQueueCheck, readStanding } from "./check-reading";
 import { readCiHealth, readMedicWaits, type MedicWaitEntry } from "./ci-health";
 import { joinFrontiers, projectFileOf, projectFilePathOf, type ProjectRepository, type RepositoryRead } from "./repositories";
 import { readTicketTrails } from "./ticket-trails";
@@ -736,7 +736,7 @@ export function pullState(rollup: readonly unknown[]): PullState {
   if (checks.length === 0) return "open";
   if (checks.some((check) => check.reading === "fail")) return "failing";
   const pending = checks.filter((check) => check.reading === "pending");
-  if (pending.some((check) => /merge queue/i.test(check.name))) return "queued";
+  if (pending.some((check) => isQueueCheck(check.name))) return "queued";
   return pending.length > 0 ? "testing" : "green";
 }
 

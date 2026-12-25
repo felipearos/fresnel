@@ -7,7 +7,7 @@
  * It only looks: everything here comes from the frontier read the Backlog page
  * already polls (`useFrontier`), and every action is a link out.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import {
   ArrowLeft,
   Ban,
@@ -78,6 +78,7 @@ import { TrackerMark } from "./tracker-marks";
 import { Tip } from "./tip";
 import { useFrontier, usePullDetail, useReadBusy, useTicketDetail } from "./use-reads";
 import { lazyNamed } from "./lazy";
+import type { DetailTab } from "./pull-detail";
 
 /*
  * The PR tab carries the Markdown renderer and the diff view, so it is its own
@@ -87,7 +88,8 @@ import { lazyNamed } from "./lazy";
  */
 const PullDetailPanel = lazyNamed(() => import("./pull-detail"), "PullDetailPanel", <DetailLoading kind="pull" />);
 const TicketDetailPanel = lazyNamed(() => import("./pull-detail"), "TicketDetailPanel", <DetailLoading kind="ticket" />);
-const TicketPhone = lazyNamed(() => import("./ticket-phone"), "TicketPhone", <PhoneLoading />);
+const TicketPhone = lazyNamed(() => import("./ticket-phone"), "TicketPhone", <PhoneLoading what="ticket" />);
+const PullPhone = lazyNamed(() => import("./pull-phone"), "PullPhone", <PhoneLoading what="pull request" />);
 import { typingOrBusy } from "./key-guard";
 
 /* ------------------------------------------------------------------ state */
@@ -393,7 +395,7 @@ function Detail({
   linked: boolean;
   open: (tab: PanelTab) => void;
   alone?: boolean;
-  /** Under 768px, where the sheet has an order of its own (#1015). */
+  /** Under 768px, where the sheet has an order of its own (#1015, #1016). */
   phone?: boolean;
 }) {
   const pulls = data?.pulls ?? null;
@@ -401,8 +403,7 @@ function Detail({
   if (tab.kind === "pull") {
     const row = pulls?.find((pull) => pull.number === tab.number && pull.repo === tab.repo) ?? null;
     return (
-      // One component at every width: a phone turned on its side keeps the tab and the place it had.
-      <PullDetailPanel
+      <PullTab
         key={tabKey(tab)}
         project={project}
         number={tab.number}
@@ -410,6 +411,7 @@ function Detail({
         row={row}
         status={linked ? (data?.prs?.find((pull) => pull.pr === tab.number && pull.repo === tab.repo) ?? null) : null}
         loop={row !== null && tickets !== null ? loopOfPull(row, tickets, linked) : null}
+        tickets={linked ? tickets : null}
         repoUrl={repoUrl}
         linked={linked}
         open={open}
@@ -429,6 +431,12 @@ function Detail({
     open,
   };
   return phone ? <TicketPhone key={`ticket:${tab.number}`} {...ticket} /> : <TicketDetailPanel key={`ticket:${tab.number}`} {...ticket} alone={alone} />;
+}
+
+/** The tab is held here, above both looks: a phone turned on its side keeps the one it had. */
+function PullTab({ phone, alone, tickets, ...pull }: Omit<ComponentProps<typeof PullPhone>, "held"> & { phone: boolean; alone?: boolean }) {
+  const held = useState<DetailTab>("summary");
+  return phone ? <PullPhone {...pull} tickets={tickets} held={held} /> : <PullDetailPanel {...pull} alone={alone} held={held} />;
 }
 
 /* ------------------------------------------------------------------ sheet */
@@ -560,10 +568,10 @@ function RefreshButton({ refresh, busy }: { refresh: () => void; busy: boolean }
   );
 }
 
-/** A ticket on a phone while its chunk loads: the sheet's bar is there already. */
-function PhoneLoading() {
+/** A ticket or pull request on a phone while its chunk loads: the sheet's bar is there already. */
+function PhoneLoading({ what }: { what: string }) {
   return (
-    <Loading label="Loading the ticket…" className="space-y-3 px-4 py-3">
+    <Loading label={`Loading the ${what}…`} className="space-y-3 px-4 py-3">
       <Skeleton className="h-6 w-3/4" />
       <Skeleton className="h-4 w-1/2" />
       <Skeleton className="h-28 w-full" />
