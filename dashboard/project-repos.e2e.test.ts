@@ -108,7 +108,8 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     expect(host.labels()).toEqual({ 1: ["ready-for-agent", "repo:acme-api"], 2: ["ready-for-agent", "repo:acme-api"] });
 
     // The same on a phone: its row opens a sheet, whose setup form fits (#1040).
-    const small = await browser!.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    // Without the service worker: a request that goes through it cannot be held back below.
+    const small = await browser!.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
     small.setDefaultTimeout(SOON);
     const phone = await small.newPage();
     onTestFailed(() => shot(phone, "failed-phone.png"));
@@ -134,7 +135,7 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     // Closed over a submit on its way, which takes the form with it: a refusal is still told.
     let refuse = (): void => {};
     const isClosed = new Promise<void>((resolve) => (refuse = resolve));
-    const setupRoute = /\/api\/setup(\?|$)/;
+    const setupRoute = /\/api\/p\/[^/]+\/setup(\?|$)/;
     await phone.route(setupRoute, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await isClosed;
