@@ -53,6 +53,7 @@ import {
   retryTone,
   revertFacts,
   revertKey,
+  revertTone,
   ruleText,
   shortCommit,
   spanSince,
@@ -946,6 +947,10 @@ describe("the Cost, History and Doctors folds (#1032)", () => {
   it("keys a revert by its whole commit and shows a short one", () => {
     expect(revertKey(revert())).toBe("revert:0123456789abcdef");
     expect(shortCommit(revert())).toBe("0123456");
+  });
+
+  it("warns of an abandoned revert only", () => {
+    expect((["open", "merged", "abandoned"] as const).map((state) => revertTone(revert({ state })))).toEqual(["neutral", "neutral", "warn"]);
   });
 
   it("gives a revert's ticket, and its forward fix when there is one", () => {

@@ -785,7 +785,7 @@ export function historySummary({ metrics, reverts }: CiHealthView): string {
   return abandoned === 0 ? days : `${days}, ${plural(abandoned, "revert")} abandoned`;
 }
 
-/** The "Doctors" fold closed. `ref` is passed in because the tracker spells the number. */
+/** "The doctors" fold closed. `ref` is passed in because the tracker spells the number. */
 export function doctorsSummary(rows: readonly CiHealthDoctorRow[], healthKnown: boolean, ref: (issue: number) => string): string {
   const held = (entry: CiCaseView | null): string => {
     if (entry === null) return healthKnown ? "no case" : "case unknown";
@@ -826,6 +826,9 @@ export function dayAfterKey(key: string, at: number, count: number): number | nu
 export const revertKey = (entry: CiRevertView): string => `revert:${entry.culprit}`;
 
 export const shortCommit = (entry: CiRevertView): string => entry.culprit.slice(0, 7);
+
+/** An abandoned revert left its commit on main, with nobody to take it off. */
+export const revertTone = (entry: CiRevertView): "warn" | "neutral" => (entry.state === "abandoned" ? "warn" : "neutral");
 
 /** A revert row's second line. */
 export const revertFacts = (entry: CiRevertView, ref: (issue: number) => string): string[] => [

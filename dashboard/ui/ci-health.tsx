@@ -37,7 +37,7 @@ import {
   type CiTrendView,
 } from "./ci-health-model";
 import { CiPhone, CiPhoneLoading, CiRecordSheet, RepoPicker } from "./ci-health-phone";
-import { CostBody, TONE_TEXT, TrendEmpty, TrendHead } from "./ci-health-shared";
+import { CostBody, DayBars, FIGURE_TONE, Gridlines, TrendEmpty, TrendHead } from "./ci-health-shared";
 import { IssueLink, PullLink, Quiet } from "./label";
 import { Loading, SkeletonLines, SkeletonRows } from "./loading";
 import { paginate } from "./pager-model";
@@ -82,7 +82,7 @@ function Strip({ tiles }: { tiles: CiStripTile[] }) {
           <p className="text-xs font-medium text-muted-foreground">{tile.label}</p>
           <p className="mt-1 flex items-baseline gap-1.5">
             <Tip content={tile.title}>
-              <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[tile.tone])}>{tile.value}</span>
+              <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", FIGURE_TONE[tile.tone])}>{tile.value}</span>
             </Tip>
             {tile.unit !== null && <span className="text-xs text-muted-foreground">{tile.unit}</span>}
           </p>
@@ -298,14 +298,7 @@ function Trend({ trend }: { trend: CiTrendView }) {
           ))}
         </div>
         <div className="relative h-28 flex-1">
-          {trend.ticks.map((tick) => (
-            <div
-              key={tick}
-              aria-hidden="true"
-              className={cn("absolute inset-x-0 border-t border-border", tick === 0 ? "border-solid" : "border-dashed")}
-              style={{ bottom: `${(tick / trend.peak) * 100}%` }}
-            />
-          ))}
+          <Gridlines trend={trend} />
           {/*
             The bars are the role="img"; the focusable day columns are a
             sibling layer over them, because an img's children are
@@ -321,8 +314,7 @@ function Trend({ trend }: { trend: CiTrendView }) {
                   bar.today && "bg-foreground/[0.04] ring-1 ring-inset ring-border",
                 )}
               >
-                <div className="w-1/2 rounded-t-sm bg-status-bad/70" style={{ height: `${bar.redHeight}%` }} />
-                <div className="w-1/2 rounded-t-sm bg-status-warn/70" style={{ height: `${bar.parkedHeight}%` }} />
+                <DayBars bar={bar} />
               </div>
             ))}
           </div>
@@ -482,12 +474,12 @@ export function CiHealthPanel({
                   <ul className="divide-y">
                     {health.incidents.map((entry) => (
                       <li key={entry.key} className="flex flex-wrap items-baseline gap-x-3 py-2 text-sm first:pt-0 last:pb-0">
-                        <span className={cn("font-mono text-xs", TONE_TEXT[incidentTone(entry)])}>{entry.subject}</span>
+                        <span className={cn("font-mono text-xs", FIGURE_TONE[incidentTone(entry)])}>{entry.subject}</span>
                         <span className="text-muted-foreground">{stateWord(entry.state)}</span>
                         {/* An incident starts no iteration, so a notification is
                             the whole of the doctor's response to it: whether one
                             went out is the first thing worth knowing. */}
-                        <span className={cn("text-xs", entry.notified ? "text-muted-foreground" : TONE_TEXT.warn)}>
+                        <span className={cn("text-xs", entry.notified ? "text-muted-foreground" : FIGURE_TONE.warn)}>
                           {entry.notified ? "reported" : "not reported yet"}
                         </span>
                         <span className="ml-auto text-xs tabular-nums text-muted-foreground">
@@ -546,7 +538,7 @@ export function CiHealthPanel({
                       <span className="font-mono text-xs" title={entry.culprit}>
                         {entry.culprit.slice(0, 7)}
                       </span>
-                      <span className={cn(entry.state === "abandoned" ? TONE_TEXT.warn : "text-muted-foreground")}>
+                      <span className={cn(entry.state === "abandoned" ? FIGURE_TONE.warn : "text-muted-foreground")}>
                         {entry.state}
                       </span>
                       <span className="font-mono text-xs">

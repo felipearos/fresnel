@@ -2272,10 +2272,11 @@ them, and refuses the writes.
   reverts) and **The doctors**, with today's retries; for another repository of
   the project, whose doctors are not known here, that one is **Retries**. The
   chart is one slider: a touch, a slide or an arrow key picks a day, and the line
-  above it says that day's numbers. The counters open their fold. Every row
-  opens the page's one detail sheet. What all of this says, its order and its
-  colours are in `ui/ci-health-model.ts`; the cost figures and the chart's
-  legend, which a wider screen draws too, are in `ui/ci-health-shared.tsx`.
+  above it says that day's numbers. The incident and handed-off counters go to
+  "Needs you"; each of the others opens its fold. Every row opens the page's one
+  detail sheet. What all of this says, its order and its colours are in
+  `ui/ci-health-model.ts`; the cost figures and the chart's legend, lines and
+  bars, which a wider screen draws too, are in `ui/ci-health-shared.tsx`.
   `lostTime.minutes` is an ESTIMATE from median red-BUILD wall time, not the
   per-job time it stands for: nothing in the store persists a job duration, so
   every surface that prints it says so.

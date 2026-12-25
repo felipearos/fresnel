@@ -1,11 +1,12 @@
 /** What the CI health page draws the same way on a phone (`ci-health-phone.tsx`) and on a wider screen (`ci-health.tsx`): the cost figures and the words around the 14-day chart. */
 import type { CiHealthView } from "../contracts";
 import { cn } from "@/lib/utils";
-import { anyWaits, trendState, waitCell, waitTone, type CiTrendView } from "./ci-health-model";
+import { anyWaits, trendState, waitCell, waitTone, type CiTrendBar, type CiTrendView } from "./ci-health-model";
 import { Quiet } from "./label";
 import { Tip } from "./tip";
 
-export const TONE_TEXT = {
+/** The colour of a figure: a neutral one is the page's text, where `TONE_TEXT` of `shell-parts.tsx` mutes it. */
+export const FIGURE_TONE = {
   good: "text-status-good",
   bad: "text-status-bad",
   warn: "text-status-warn",
@@ -45,7 +46,7 @@ const Wait = ({
       <Tip content={cell.title}>
         <p className="flex items-baseline gap-1.5">
           {cell.figure !== null && (
-            <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", TONE_TEXT[waitTone(day.minutes)])}>
+            <span className={cn("text-2xl font-semibold tabular-nums tracking-tight", FIGURE_TONE[waitTone(day.minutes)])}>
               {cell.figure}
             </span>
           )}
@@ -146,6 +147,28 @@ export function TrendHead({ trend }: { trend: CiTrendView }) {
         <TrendFigure label="Reds · today" value={trend.todayReds} tone="text-foreground" />
       </div>
     </div>
+  );
+}
+
+/** The plot's lines, each at its value's own height on the shared scale. */
+export function Gridlines({ trend }: { trend: CiTrendView }) {
+  return trend.ticks.map((tick) => (
+    <div
+      key={tick}
+      aria-hidden="true"
+      className={cn("absolute inset-x-0 border-t border-border", tick === 0 ? "border-solid" : "border-dashed")}
+      style={{ bottom: `${(tick / trend.peak) * 100}%` }}
+    />
+  ));
+}
+
+/** A day's two bars, in the legend's colours. */
+export function DayBars({ bar }: { bar: CiTrendBar }) {
+  return (
+    <>
+      <div className="w-1/2 rounded-t-sm bg-status-bad/70" style={{ height: `${bar.redHeight}%` }} />
+      <div className="w-1/2 rounded-t-sm bg-status-warn/70" style={{ height: `${bar.parkedHeight}%` }} />
+    </>
   );
 }
 
