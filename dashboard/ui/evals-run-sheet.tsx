@@ -6,7 +6,7 @@
  * shows.
  */
 import { ChevronRight, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
@@ -15,10 +15,9 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { EvalSetView, EvalsView } from "../contracts";
 import { ActionBar } from "./bottom-bar";
-import { AnswerLine } from "./command";
 import { DetailSheet } from "./detail-sheet";
 import { armLine, hasFieldProblems, judgingSummary, MAX_ARMS } from "./evals-model";
-import { ArmFields, JudgingFields, nextArm, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
+import { ArmFields, JudgingFields, nextArm, RunAnswerLine, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
 import { HelpTip } from "./help-tip";
 import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
@@ -110,7 +109,7 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
     <>
       {answer !== null && !isOpen && (answer.ok || answer.late) && (
         <div ref={said} className="outline-none">
-          <AnswerLine className="text-sm [overflow-wrap:anywhere]">{answer.notice}</AnswerLine>
+          <RunAnswerLine answer={answer} className="text-sm [overflow-wrap:anywhere]" />
         </div>
       )}
       <NewRunBar opens={{ onOpen: open, record }} />
@@ -119,7 +118,7 @@ export function NewRunSheet({ view, setView, project, onStarted, onOpenRun }: {
           title: "New run",
           form: true,
           body: <FormBody run={run} arms={arms} />,
-          foot: <FormFoot run={run} refusal={answer !== null && !answer.ok ? answer.notice : null} onSubmit={() => void submit()} onAdd={() => void addToInbox()} />,
+          foot: <FormFoot run={run} refusal={answer !== null && !answer.ok ? answer : null} onSubmit={() => void submit()} onAdd={() => void addToInbox()} />,
         })}
       </DetailSheet>
     </>
@@ -234,7 +233,7 @@ function FormBody({ run, arms }: { run: RunFormState; arms: ArmFolds }) {
   );
 }
 
-function FormFoot({ run, refusal, onSubmit, onAdd }: { run: RunFormState; refusal: ReactNode; onSubmit: () => void; onAdd: () => void }) {
+function FormFoot({ run, refusal, onSubmit, onAdd }: { run: RunFormState; refusal: RunAnswer | null; onSubmit: () => void; onAdd: () => void }) {
   const { cost, chips, ready, blocker, emptyPrs, start, add, reason, setReason, inboxOpen, setInboxOpen } = run;
   const addButton = useRef<HTMLButtonElement>(null);
   // One send at a time: the sheet has one place for an answer.
@@ -251,7 +250,7 @@ function FormFoot({ run, refusal, onSubmit, onAdd }: { run: RunFormState; refusa
       {blocker !== null && <p className={cn("text-xs [overflow-wrap:anywhere]", emptyPrs ? "text-muted-foreground" : "text-status-warn")}>{blocker}</p>}
       {start.why !== null && <p className="text-xs text-muted-foreground">{start.why}</p>}
       {/* A refusal can list many problems, and the buttons under it must stay on the screen. */}
-      {refusal !== null && <AnswerLine className="max-h-32 overflow-y-auto text-xs [overflow-wrap:anywhere]">{refusal}</AnswerLine>}
+      {refusal !== null && <RunAnswerLine answer={refusal} className="max-h-32 overflow-y-auto text-xs [overflow-wrap:anywhere]" />}
       {inboxOpen ? (
         <>
           <Input className="h-11" placeholder="Why (optional)" aria-label="Why add to the inbox" value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />

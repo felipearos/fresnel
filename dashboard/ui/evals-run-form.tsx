@@ -10,7 +10,7 @@
  * sheet of `evals-run-sheet.tsx` (#1052).
  */
 import { ChevronRight, Plus, X } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { EvalInboxWriteResult, EvalSetView, EvalsView, EvalStartResult } from "../contracts";
 import { AnswerLine, CommandNotice, useCommand } from "./command";
+import type { CommandError } from "./command-model";
 import {
   armProblems,
   buildPlan,
@@ -187,9 +188,14 @@ function OverlayField({ value, known, problem, label, onChange }: {
 }
 
 /** What a send came back with: `run` is the started run's id, when the machine said it. */
-export interface RunAnswer { ok: boolean; notice: ReactNode; run?: string }
+export interface RunAnswer { ok: boolean; said: string | CommandError; run?: string }
 
-const GOOD = "text-status-good";
+/** An answer of the form's, announced. */
+export const RunAnswerLine = ({ answer: { ok, said }, className }: { answer: RunAnswer; className?: string }) => (
+  <AnswerLine className={className}>
+    {typeof said === "string" ? <span className={ok ? "text-status-good" : undefined}>{said}</span> : <CommandNotice error={said} />}
+  </AnswerLine>
+);
 
 /** The New run form's state, what follows from it, and its two sends. What the page does with an answer is its caller's. */
 export function useRunForm({ view, setView, project }: { view: EvalsView | null; setView: EvalSetView | null; project: string | null }) {
@@ -241,10 +247,10 @@ export function useRunForm({ view, setView, project }: { view: EvalsView | null;
   const submit = async (): Promise<RunAnswer | null> => {
     if (!built.ok || !ready) return null;
     const result = await start.send<EvalStartResult>({ plan: built.plan });
-    if (!result.ok) return { ok: false, notice: <CommandNotice error={result.error} /> };
-    if (result.value === null) return { ok: true, notice: <span className={GOOD}>Sent. The run shows below once the machine takes it.</span> };
-    if (!result.value.ok) return { ok: false, notice: <span>Not started: {result.value.why}</span> };
-    return { ok: true, notice: <span className={GOOD}>Started {result.value.id}.</span>, run: result.value.id };
+    if (!result.ok) return { ok: false, said: result.error };
+    if (result.value === null) return { ok: true, said: "Sent. The run shows below once the machine takes it." };
+    if (!result.value.ok) return { ok: false, said: `Not started: ${result.value.why}` };
+    return { ok: true, said: `Started ${result.value.id}.`, run: result.value.id };
   };
 
   /** Puts the plan in the Inbox (#872) for later; it starts nothing. Null when there was no valid plan to send. */
@@ -252,11 +258,11 @@ export function useRunForm({ view, setView, project }: { view: EvalsView | null;
     if (!built.ok || !ready) return null;
     const why = reason.trim();
     const result = await add.send<EvalInboxWriteResult>(why === "" ? { plan: built.plan } : { plan: built.plan, reason: why });
-    if (!result.ok) return { ok: false, notice: <CommandNotice error={result.error} /> };
-    if (result.value !== null && !result.value.ok) return { ok: false, notice: <span>Not added: {result.value.why}</span> };
+    if (!result.ok) return { ok: false, said: result.error };
+    if (result.value !== null && !result.value.ok) return { ok: false, said: `Not added: ${result.value.why}` };
     setReason("");
     setInboxOpen(false);
-    return { ok: true, notice: <span className={GOOD}>Added to the inbox. It waits there until you start it.</span> };
+    return { ok: true, said: "Added to the inbox. It waits there until you start it." };
   };
 
   return {
@@ -466,25 +472,25 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
 }) {
   const run = useRunForm({ view, setView, project });
   const { form, set, source, judgingOpen, setJudgingOpen, judgeProblem, cost, chips, ready, blocker, emptyPrs, start, add, reason, setReason, inboxOpen, setInboxOpen } = run;
-  const [notice, setNotice] = useState<ReactNode>(null);
+  const [answer, setAnswer] = useState<RunAnswer | null>(null);
   const [open, setOpen] = useState(true);
 
   const submit = async (): Promise<void> => {
-    setNotice(null);
-    const answer = await run.submit();
-    if (answer === null) return;
+    setAnswer(null);
+    const next = await run.submit();
+    if (next === null) return;
     onStarted();
-    setNotice(answer.notice);
-    if (answer.run === undefined) return;
+    setAnswer(next);
+    if (next.run === undefined) return;
     // The form folds so the new card is what shows; the jump waits for the refreshed list to draw it.
     setOpen(false);
-    onOpenRun(answer.run);
+    onOpenRun(next.run);
   };
 
   const addToInbox = async (): Promise<void> => {
-    setNotice(null);
-    const answer = await run.addToInbox();
-    if (answer !== null) setNotice(answer.notice);
+    setAnswer(null);
+    const next = await run.addToInbox();
+    if (next !== null) setAnswer(next);
   };
 
   if (!open) {
@@ -492,7 +498,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
       <Card className="gap-2 py-3 shadow-none">
         <CardContent className="flex flex-wrap items-center gap-3 px-5">
           <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus /> New run</Button>
-          {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
+          {answer !== null && <RunAnswerLine answer={answer} className="text-xs" />}
         </CardContent>
       </Card>
     );
@@ -544,7 +550,7 @@ export function RunFormCard({ view, setView, project, onStarted, onOpenRun }: {
             <p className="text-[11px] text-muted-foreground">{TRIALS_WAIT}</p>
           </div>
         </Tip>
-        {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
+        {answer !== null && <RunAnswerLine answer={answer} className="text-xs" />}
         <div className="flex flex-wrap items-center gap-3">
           <DisabledTip why={start.why ?? blocker} disabled={!ready || start.disabled || start.pending}>
             <Button size="sm" disabled={!ready || start.disabled || start.pending} onClick={() => void submit()}>
