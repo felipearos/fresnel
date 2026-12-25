@@ -2539,9 +2539,6 @@ result or halt reason — is shown beside the control view: a degraded or
 unreachable channel, a stop still pending, deferred and given-up commands,
 and the recorded command history.
 
-On a phone the loop page has these controls in an action bar and its Controls sheet
-instead (`ui/loop-bar-model.ts`, `ui/loop-bar.tsx`; #1010, below).
-
 Beside them, **Notifications** lists the loop's alerts newest first — kind,
 subject, ticket, iteration, time, the redacted body, and a chip per channel that
 says whether it got it and why not — with **Mark read**. **History** lists what
@@ -2560,6 +2557,9 @@ priority. After a mark the sheet moves to the next unread alert of the list it
 was opened from, and closes when none is left after it; **Next** moves without marking,
 and opening an alert never marks it. A failed mark, the wait for a remote
 machine and why a button is disabled are lines above the button.
+
+On a phone the loop page has these controls in an action bar and its Controls sheet
+instead (`ui/loop-bar-model.ts`, `ui/loop-bar.tsx`; #1010, below).
 
 On a phone the **Notifications** page has no pager (#1021): it opens on the
 unread alerts of high priority, with the other unread ones and those already read
@@ -3611,6 +3611,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   a phone and its Controls sheet (#1010): the action that leads and the sheet's
   rows, both taken from that same menu, and the one line for the last command's
   answer. `ui/controls.tsx` sends the commands and asks first.
+  `ui/menu-glyph.tsx` has the icons both draw.
 - `ui/command-model.ts`, `ui/command.tsx` — how the page writes (spec #607).
   Every POST and DELETE the page sends is declared once by method and path;
   whether it relays, is local-only on the remote page or is addressed at the

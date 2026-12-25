@@ -7,7 +7,7 @@
  */
 import type { DashboardLoop } from "../contracts";
 import { type MenuItem, mainAction, phoneMenu } from "./agent-actions-model";
-import { type Answer, type LoopControls, headlineOf } from "./control-model";
+import { type Answer, type LoopControls, headlineOf, resultTone } from "./control-model";
 
 export interface LoopBar {
   /** Null when the state asks for none: Controls then takes the width. */
@@ -96,7 +96,7 @@ export function loopSheet(entry: DashboardLoop, controls: LoopControls): LoopShe
 }
 
 export interface LoopAnswer {
-  tone: "good" | "info" | "warn" | "bad";
+  tone: ReturnType<typeof resultTone>;
   title: string;
 }
 
@@ -109,19 +109,9 @@ export function loopAnswer(last: Answer | null, lastBody: Record<string, unknown
   if (last === null) return null;
   if ("failed" in last) return { tone: "bad", title: "The command could not be sent" };
   if (last.action === "start" || last.action === "restart-to-apply" || last.action === "stop-now" || last.action === "resume-work") return null;
-  const { title } = headlineOf(last, lastBody);
-  switch (last.outcome) {
-    case "applied":
-      // Until the loop's record shows it, it is only on its way.
-      return { tone: last.recorded ? "good" : "info", title };
-    case "replayed":
-      return { tone: "good", title };
-    case "deferred":
-      return { tone: "info", title };
-    case "needs-reconfirmation":
-      return { tone: "warn", title };
-    case "refused":
-    case "not-for-this-loop":
-      return { tone: "bad", title };
+  // Only Retry & start sends a retry, and its start waits for the record: without it the loop stays down.
+  if (last.action === "retry" && (last.outcome === "deferred" || (last.outcome === "applied" && !last.recorded))) {
+    return { tone: "warn", title: "Not started: the retry is not recorded yet" };
   }
+  return { tone: resultTone(last), title: headlineOf(last, lastBody).title };
 }

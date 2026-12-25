@@ -3877,6 +3877,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { loop: "hal", main: "Start", deny: false },
       { loop: "kai", main: "Start", deny: false },
       { loop: "quin", main: "Start", deny: false },
+      { loop: "nox", main: "Start", deny: false },
+      { loop: "clara", main: "Pause", deny: false },
+      { loop: "moe", main: null, deny: false },
       { loop: "pia", main: null, deny: false },
     ])("has what the state of $loop asks for in reach as the page opens, 44 px high", async ({ loop, main, deny }) => {
       await onEachScreen(ofProject(`/loops/${loop}`), async (page, width) => {
@@ -4076,12 +4079,70 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await controlsOf(page).isVisible()).toBe(true);
         expect(await sent()).toBe(0);
 
-        await inSheet(page, "review").tap();
-        // The answer is said in the sheet, which covers the bar.
-        await controlsOf(page).locator("[data-bar-answer]").waitFor();
+        // From the end of the rows: the answer is in the sheet's foot, which covers the bar and stays in sight.
+        const review = inSheet(page, "review");
+        await review.evaluate((row) => row.scrollIntoView({ block: "start" }));
+        const place = await boxOf(review);
+        await review.tap();
+        const line = sheetOn(page).locator("[data-sheet-foot] [data-bar-answer]");
+        await line.waitFor();
+        await settled(page, SCREENS[0].width);
+        const { y, height } = await boxOf(line);
+        expect(y + height).toBeLessThanOrEqual(SCREENS[0].height);
+        expect((await boxOf(review)).height).toBe(place.height);
+        expect(await faultsOf(page)).toEqual([]);
         expect(await controlsOf(page).isVisible()).toBe(true);
         expect(await sent()).toBe(1);
       });
+    });
+
+    /** A phone on which `path` is answered with `status` and `body`; everything else is the demo's. */
+    const answering = (path: string, status: number, body: object) => async (): Promise<BrowserContext> => {
+      const context = await phone();
+      await context.addInitScript(({ path, status, body }) => {
+        const at = window as unknown as { __asked: number };
+        at.__asked = 0;
+        let inner = window.fetch;
+        const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
+          if (!pathname.endsWith(path)) return inner(input, init);
+          at.__asked += 1;
+          return Response.json(body, { status });
+        };
+        Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
+      }, { path, status, body });
+      return context;
+    };
+
+    it("sends a command to the new run once, and leaves its sheet", async () => {
+      const at = new Date().toISOString();
+      const moved = { loop: "ada", action: "pause", key: "k", run: "run-ada-00", outcome: "needs-reconfirmation", recorded: false, why: "a new run holds the loop", at, issue: null, stop: null };
+      await onEachScreen(ofProject("/loops/ada"), async (page) => {
+        const asked = (): Promise<number> => page.evaluate(() => (window as unknown as { __asked: number }).__asked);
+        await inBar(page, "Pause").and(page.locator(":enabled")).waitFor();
+        await inBar(page, "Pause").tap();
+        await answerOf(page).getByRole("button").first().tap();
+        const again = sheetOn(page).getByRole("button", { name: "Pause the new run", exact: true });
+        await again.waitFor();
+        await still(page);
+        const before = await asked();
+        // Two taps in one turn: the second falls on the button of before the first.
+        await again.evaluate((button) => {
+          (button as HTMLButtonElement).click();
+          (button as HTMLButtonElement).click();
+        });
+        await sheetOn(page).waitFor({ state: "detached" });
+        await answerOf(page).waitFor();
+        expect(await asked()).toBe(before + 1);
+      }, answering("/control", 200, moved));
+    });
+
+    it("says that the controls could not be read, not that they are being read", async () => {
+      await onEachScreen(ofProject("/loops/ada"), async (page) => {
+        await wordsOf(page).getByText(/^The controls could not be read: /).waitFor();
+        expect(await inBar(page, "Pause").isDisabled()).toBe(true);
+        expect(await faultsOf(page)).toEqual([]);
+      }, answering("/controls", 500, { error: "the control record is locked" }));
     });
 
     it("has Pause drawn off, and says why, while the controls are not read", async () => {
@@ -11547,6 +11608,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press("Controls"), (page) => page.locator("[data-loop-controls]").getByRole("button", { name: /^Models/ }).click()], save: /^Save lineup$/ },
       { sheet: "controls", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press("Controls"), (page) => page.locator("[data-loop-controls]").waitFor()], save: null },
+      {
+        sheet: "answer of a command",
+        path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`),
+        open: [
+          (page) => page.locator("[data-action-bar]").getByRole("button", { name: "Pause", exact: true }).click(),
+          (page) => page.locator("[data-bar-answer] button").first().click(),
+        ],
+        save: null,
+      },
       { sheet: "difficulty routing", path: ofProject("/"), open: [fromMenu("Difficulty routing")], save: /^Save routing$/ },
       { sheet: "running eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click()], save: /^Stop \(resumable\)$/, asksNothing: true },
       { sheet: "running eval run, asked to stop", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click(), press("Stop (resumable)")], save: /^Stop run$/, asksNothing: true },

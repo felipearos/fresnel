@@ -141,13 +141,25 @@ describe("loopAnswer", () => {
   it.each<[string, boolean, string, string]>([
     ["applied", true, "good", "Will pause after this phase"],
     ["applied", false, "info", "Pausing after this phase…"],
-    ["replayed", false, "good", "Pause: already done"],
+    ["replayed", false, "neutral", "Pause: already done"],
     ["deferred", false, "info", "Pause: waiting for the loop to accept it"],
     ["needs-reconfirmation", false, "warn", "The loop restarted since this page loaded"],
     ["refused", false, "bad", "Pause refused"],
     ["not-for-this-loop", false, "bad", "Pause went to the wrong loop"],
   ])("%s, recorded %s: %s", (outcome, recorded, tone, title) => {
     expect(loopAnswer(answer("pause", outcome, recorded), { scope: "phase" })).toEqual({ tone, title });
+  });
+
+  it.each<[string, string]>([["confirmed", "good"], ["pending", "info"], ["unreachable", "warn"]])("has the tone of a stop's confirmation, %s", (confirmation, tone) => {
+    const stop = { ...(answer("stop", "applied", true) as object), stop: { confirmation } } as unknown as Answer;
+    expect(loopAnswer(stop, null)?.tone).toBe(tone);
+  });
+
+  it("warns that a loop was not started when its retry is not on record yet", () => {
+    const waits = { tone: "warn", title: "Not started: the retry is not recorded yet" };
+    expect(loopAnswer(answer("retry", "applied"), null)).toEqual(waits);
+    expect(loopAnswer(answer("retry", "deferred"), null)).toEqual(waits);
+    expect(loopAnswer(answer("retry", "applied", true), null)).toEqual({ tone: "good", title: "Retry recorded" });
   });
 
   it("says a command did not get there", () => {

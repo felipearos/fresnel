@@ -5,7 +5,7 @@
  * holds; `controls.tsx` sends, asks and keeps the state.
  */
 import { Check, ChevronRight, SlidersHorizontal, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 
 import type { ControlView, DashboardLoop, Phase } from "../contracts";
 import { PHASES } from "../contracts";
@@ -46,6 +46,10 @@ export interface LoopActionBarProps {
   isOut: (item: MenuItem) => boolean;
   /** What to say while a command is out that has no button in the bar. */
   progress: string | null;
+  /** It is with a machine that is slow to take it, which the button cannot say. */
+  queued: boolean;
+  /** Why the controls could not be read, when they never were. */
+  unread: string | null;
   answer: BarAnswer | null;
   onDismiss: () => void;
   onRun: (item: MenuItem) => void;
@@ -65,18 +69,29 @@ export const LoopBarWaiting = () => (
   </ActionBar>
 );
 
-export function LoopActionBar({ entry, status, controls, busy, off, isOut, progress, answer, onDismiss, onRun, onGate, onModels, drafts }: LoopActionBarProps) {
+export function LoopActionBar({ entry, status, controls, busy, off, isOut, progress, queued, unread, answer, onDismiss, onRun, onGate, onModels, drafts }: LoopActionBarProps) {
   const sheet = useDetailSheet("loop-bar");
   const { main, reading, deny } = loopBar(entry, controls);
   const out = main !== null && isOut(main);
   const door = sheet.row(CONTROLS);
 
+  // An answer that came true, or whose command was sent again, leaves nothing to read, and would cover what comes next.
+  const { close } = sheet;
+  const over = sheet.isOpen && sheet.record === ANSWER && answer === null;
+  useEffect(() => {
+    if (over) close();
+  }, [over, close]);
+
   const words = (
     <>
-      {reading && off === null && <p className="pb-2 text-xs text-muted-foreground">Reading the controls…</p>}
+      {reading && off === null && (
+        <p className={cn("pb-2 text-xs [overflow-wrap:anywhere]", unread === null ? "text-muted-foreground" : "text-status-warn")}>
+          {unread === null ? "Reading the controls…" : `The controls could not be read: ${unread}`}
+        </p>
+      )}
       {off !== null && <p className="pb-2 text-xs text-status-warn [overflow-wrap:anywhere]">{off}</p>}
-      {progress !== null && !out && <p className="pb-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{progress}</p>}
-      {answer !== null && <AnswerLine answer={answer} record={sheet.row(ANSWER).record} onOpen={() => sheet.open(ANSWER)} onDismiss={onDismiss} />}
+      {progress !== null && (queued || !out) && <p className="pb-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{progress}</p>}
+      {answer !== null && <BarAnswerLine answer={answer} record={sheet.row(ANSWER).record} onOpen={() => sheet.open(ANSWER)} onDismiss={onDismiss} />}
     </>
   );
 
@@ -127,7 +142,7 @@ export function LoopActionBar({ entry, status, controls, busy, off, isOut, progr
                     gates={status?.gates ?? []}
                     busy={busy}
                     drafts={drafts}
-                    words={words}
+                    heard={progress ?? answer?.title ?? ""}
                     onGate={onGate}
                     onModels={() => {
                       sheet.close();
@@ -139,6 +154,12 @@ export function LoopActionBar({ entry, status, controls, busy, off, isOut, progr
                       onRun(item);
                     }}
                   />
+                ),
+                // The bar is under the sheet. Here it is in sight however far the rows are scrolled, and moves none of them.
+                foot: (reading || off !== null || progress !== null || answer !== null) && (
+                  <div data-bar-words className="w-full min-w-0">
+                    {words}
+                  </div>
                 ),
               }
             : {
@@ -163,7 +184,7 @@ export function LoopActionBar({ entry, status, controls, busy, off, isOut, progr
   );
 }
 
-function AnswerLine({ answer, record, onOpen, onDismiss }: { answer: BarAnswer; record: string; onOpen: () => void; onDismiss: () => void }) {
+function BarAnswerLine({ answer, record, onOpen, onDismiss }: { answer: BarAnswer; record: string; onOpen: () => void; onDismiss: () => void }) {
   return (
     <div data-bar-answer className="-mt-1 mb-1 flex min-w-0 items-center">
       <button type="button" data-record={record} aria-haspopup="dialog" className={cn("flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-sm text-left text-sm", PRESS)} onClick={onOpen}>
@@ -188,7 +209,7 @@ function ControlRows({
   gates,
   busy,
   drafts,
-  words,
+  heard,
   onGate,
   onModels,
   onRun,
@@ -198,7 +219,8 @@ function ControlRows({
   gates: ControlView["gates"];
   busy: boolean;
   drafts: number;
-  words: ReactNode;
+  /** What became of a command, for a screen reader: the foot that shows it comes and goes. */
+  heard: string;
   onGate: (phase: Phase, armed: boolean) => void;
   onModels: () => void;
   onRun: (item: MenuItem) => void;
@@ -213,8 +235,9 @@ function ControlRows({
   );
   return (
     <div data-loop-controls>
-      {/* The bar is under the sheet, and a phase asked about is answered while it is open. */}
-      <div role="status">{words}</div>
+      <div role="status" className="sr-only">
+        {heard}
+      </div>
       {controls.nothingApplies && (
         <p className="pb-2 text-sm text-muted-foreground">{entry.present ? "No action applies to this loop right now." : "No checkout yet: create one on this page to run this loop."}</p>
       )}

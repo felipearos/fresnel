@@ -303,7 +303,7 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
       expect(await bar.getByRole("button", { name: /^(Pause|Resume)$/ }).isDisabled()).toBe(true);
       await bar.getByRole("button", { name: "Controls", exact: true }).click();
       const rows = page.locator("[data-loop-controls]");
-      await rows.getByText(KILL_SWITCH).waitFor();
+      await page.locator("[data-sheet-foot]").getByText(KILL_SWITCH).waitFor();
       expect(await rows.getByRole("button", { name: "Right now (cut it short)…" }).isDisabled()).toBe(true);
       // It sends nothing, so it stays on.
       expect(await rows.getByRole("button", { name: "Models" }).isEnabled()).toBe(true);

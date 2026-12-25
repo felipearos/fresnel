@@ -48,6 +48,7 @@ import {
   initialControls,
   reissueOf,
   requestFor,
+  resultTone,
   scoped,
   settledBy,
 } from "./control-model";
@@ -122,15 +123,6 @@ const ACTION_LABEL: Record<Action, string> = {
   restart: "Restart",
   "stop-now": "Stop now",
   "resume-work": "Pick up where it left off",
-};
-
-export const OUTCOME_TONE: Record<ControlResult["outcome"], Tone> = {
-  applied: "good",
-  replayed: "neutral",
-  deferred: "info",
-  refused: "bad",
-  "needs-reconfirmation": "warn",
-  "not-for-this-loop": "bad",
 };
 
 const TONE_PANEL: Record<Tone, string> = {
@@ -300,14 +292,15 @@ type Icon = React.ComponentType<{ className?: string }>;
  * confirmation says more than `recorded` does.
  */
 function resultLook(result: ControlResult): { tone: Tone; icon: Icon; state: string | null } {
+  const tone = resultTone(result);
   if (result.outcome === "applied" && result.stop) {
     switch (result.stop.confirmation) {
       case "confirmed":
-        return { tone: "good", icon: CircleCheck, state: "confirmed by the loop" };
+        return { tone, icon: CircleCheck, state: "confirmed by the loop" };
       case "pending":
-        return { tone: "info", icon: Clock, state: "waiting for the loop to stop" };
+        return { tone, icon: Clock, state: "waiting for the loop to stop" };
       case "unreachable":
-        return { tone: "warn", icon: TriangleAlert, state: "loop unreachable" };
+        return { tone, icon: TriangleAlert, state: "loop unreachable" };
     }
   }
   const icons: Record<ControlResult["outcome"], Icon> = {
@@ -319,10 +312,7 @@ function resultLook(result: ControlResult): { tone: Tone; icon: Icon; state: str
     "not-for-this-loop": CircleX,
   };
   // The headline says whether the loop has it yet; no chip repeats it.
-  if (result.outcome === "applied") {
-    return result.recorded ? { tone: "good", icon: icons.applied, state: null } : { tone: "info", icon: icons.applied, state: null };
-  }
-  return { tone: OUTCOME_TONE[result.outcome], icon: icons[result.outcome], state: null };
+  return { tone, icon: icons[result.outcome], state: null };
 }
 
 const START_LOOK: Record<StartResult["outcome"], { tone: Tone; icon: Icon; label: string }> = {
@@ -872,6 +862,7 @@ export function Controls({
   memory,
   navigate,
   now,
+  unread = null,
   create,
   children,
 }: {
@@ -890,6 +881,8 @@ export function Controls({
   part?: "menu" | "foot" | "page";
   /** With `page`: what the loop is doing now. */
   now?: React.ReactNode;
+  /** With `page`: why the control view could not be read, when there is none to draw. */
+  unread?: string | null;
   /** With `page`: what makes a checkout, for a loop that has none. */
   create?: React.ReactNode;
   /** With `foot`: whether its sheet is open, so that an answer drawn in it has been seen. */
@@ -1096,6 +1089,8 @@ export function Controls({
     }
   };
 
+  /** The answer whose re-issue was asked for. */
+  const reissued = useRef<Answer | null>(null);
   const inFoot = part === "foot";
   const onPage = part === "page";
   // The sheet a phone's page shows an answer in has a Dismiss of its own.
@@ -1307,6 +1302,9 @@ export function Controls({
             // and only when the operator asks. The destructive ones still ask
             // first (the reducer reopens their confirmation; a plain command
             // is sent from here, since the reducer cannot send).
+            // Once per answer: a sheet that slides out still takes a second tap, on a button from before the first.
+            if (reissued.current === state.last) return;
+            reissued.current = state.last;
             const next = reissueOf(state.last, state.lastBody);
             const tail = next?.kind === "send" && chainTail.current?.answer === state.last ? chainTail.current.steps : [];
             if ((contextMenu || onPage) && next?.kind === "send" && next.action === "deny") {
@@ -1461,7 +1459,7 @@ export function Controls({
       {models}
       {nothingApplies && (
         <span className="text-sm text-muted-foreground">
-          {entry.present ? "No action applies to this loop right now." : `No checkout yet: create one below to run this loop.`}
+          {entry.present ? "No action applies to this loop right now." : "No checkout yet: create one below to run this loop."}
         </span>
       )}
     </>
@@ -1661,6 +1659,8 @@ export function Controls({
           off={lockWords}
           isOut={isOut}
           progress={progress}
+          queued={queued}
+          unread={unread}
           answer={line && { ...line, whole: answer }}
           onDismiss={() => dispatch({ type: "dismiss" })}
           onRun={run}

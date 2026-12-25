@@ -197,7 +197,8 @@ import {
   Reading,
   ageOf,
 } from "./shell-parts";
-import { Controls, LoopHeader, OUTCOME_TONE, useControlsMemories } from "./controls";
+import { OUTCOME_TONE } from "./control-model";
+import { Controls, LoopHeader, useControlsMemories } from "./controls";
 import { Tip } from "./tip";
 
 // The heavier screens load on demand, each its own chunk, so the first load
@@ -1998,6 +1999,7 @@ function LoopDetail({
               part="page"
               memory={controlsMemory}
               now={entry.present && <LoopNow entry={entry} nowMs={nowMs} />}
+              unread={control.state === "error" && control.data === null ? control.message : null}
               create={createCheckout}
             >
               <LoopHead entry={entry} status={controlStatus} />

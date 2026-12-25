@@ -430,6 +430,27 @@ export function headlineOf(result: ControlResult, body: Record<string, unknown> 
   }
 }
 
+/** A command's outcome as a tone. */
+export const OUTCOME_TONE: Record<ControlResult["outcome"], "good" | "neutral" | "info" | "warn" | "bad"> = {
+  applied: "good",
+  replayed: "neutral",
+  deferred: "info",
+  refused: "bad",
+  "needs-reconfirmation": "warn",
+  "not-for-this-loop": "bad",
+};
+
+/**
+ * The tone of one answer, wherever it is drawn. A command the loop has not
+ * read back yet is info, not good: nothing has happened. For a stop, the
+ * confirmation says more than `recorded` does.
+ */
+export function resultTone(result: ControlResult): (typeof OUTCOME_TONE)[ControlResult["outcome"]] {
+  if (result.outcome !== "applied") return OUTCOME_TONE[result.outcome];
+  if (result.stop) return ({ confirmed: "good", pending: "info", unreachable: "warn" } as const)[result.stop.confirmation];
+  return result.recorded ? "good" : "info";
+}
+
 const CONTROL_COMMAND_SET: ReadonlySet<string> = new Set<string>(CONTROL_COMMANDS);
 
 /** The button that sends a command again to the run that replaced the one it was aimed at. */
