@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DetailFields, DetailSheet } from "./detail-sheet";
 import { Fold } from "./fold";
 import { aboutFields } from "./general-phone-model";
+import { SkeletonLines } from "./loading";
 import { fieldSheet, RowGroup, RowsLoading, SettingRow, type FieldOfSheet } from "./setting-row";
 import type { FieldProblem, SettingsDraft } from "./settings-form-model";
 import type { SettingsModel } from "./settings-model";
@@ -46,21 +47,23 @@ function configFields({ view, draft, changed, problems, readOnly, change }: Gene
   const field = (key: keyof ProjectDraft, rest: Pick<ConfigField, "id" | "label" | "saved" | "help" | "placeholder" | "mono">): ConfigField => ({
     key,
     ...rest,
-    text: draft.project[key],
-    edited: changed.includes(key),
-    problems: problems.filter((problem) => problem.field.kind === key).map((problem) => problem.text),
+    text: readOnly ? rest.saved : draft.project[key],
+    // Locked, the row and its sheet both say what the loops read.
+    edited: !readOnly && changed.includes(key),
+    problems: readOnly ? [] : problems.filter((problem) => problem.field.kind === key).map((problem) => problem.text),
     onChange: readOnly ? null : (text) => change((current) => ({ ...current, project: { ...current.project, [key]: text } })),
   });
   return [
     field("displayName", {
-      id: "settings-display-name",
+      // Not the wide page's id: a phone turned on its side draws that field behind the sheet.
+      id: "settings-display-name-sheet",
       label: "Display name",
       saved: config.displayName ?? view.project,
       placeholder: view.project,
       help: "It titles the intake page.",
     }),
     field("baseBranch", {
-      id: "settings-base-branch",
+      id: "settings-base-branch-sheet",
       label: "Base branch",
       saved: config.baseBranch,
       mono: true,
@@ -72,6 +75,11 @@ function configFields({ view, draft, changed, problems, readOnly, change }: Gene
 export function GeneralPhone(props: GeneralPhoneProps) {
   const { phone, sheet, view, model } = props;
   const fields = configFields(props);
+  const find = (key: string): ConfigField | null | undefined => {
+    if (fields !== null) return fields.find((field) => field.key === key) ?? null;
+    // A config that broke under an open sheet has no such field any more; anything else is still being read.
+    return view !== null && view.config === null ? null : undefined;
+  };
   return (
     <>
       {phone && model !== null && model.fields === null && (
@@ -112,7 +120,7 @@ export function GeneralPhone(props: GeneralPhoneProps) {
           )}
         </RowGroup>
       )}
-      <DetailSheet sheet={sheet} find={(key) => (fields === null ? undefined : (fields.find((field) => field.key === key) ?? null))}>
+      <DetailSheet sheet={sheet} find={find}>
         {(field) => fieldSheet(field, sheet)}
       </DetailSheet>
     </>
@@ -120,12 +128,15 @@ export function GeneralPhone(props: GeneralPhoneProps) {
 }
 
 /** What is only read here, last and closed. */
-export function AboutCheckout({ model }: { model: SettingsModel | null }) {
-  if (model === null) return null;
+export function AboutCheckout({ project, model }: { project: string; model: SettingsModel | null }) {
   return (
-    <Fold memory="settings-about" title="About this checkout" level={3} className="-mx-4 border-y px-1">
+    <Fold memory={`${project}.settings-about`} title="About this checkout" level={3} className="-mx-4 border-y px-1">
       <div className="px-3 pb-3">
-        <DetailFields fields={aboutFields(model).map(({ label, value, mono }) => ({ label, value: mono ? <span className="font-mono text-xs">{value}</span> : value }))} />
+        {model === null ? (
+          <SkeletonLines />
+        ) : (
+          <DetailFields fields={aboutFields(model).map(({ label, value, mono }) => ({ label, value: mono ? <span className="font-mono text-xs">{value}</span> : value }))} />
+        )}
       </div>
     </Fold>
   );

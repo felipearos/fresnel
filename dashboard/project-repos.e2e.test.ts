@@ -118,10 +118,35 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     await sheet.getByRole("button", { name: "Set up" }).tap();
     await sheet.getByRole("button", { name: "Open setup PR" }).waitFor();
     await shot(phone, "phone-repository-setup.png");
-    expect(await phone.evaluate(auditPage)).toEqual([]);
-    // Closed, or the page loaded again below would come back to it.
+    // Not in the phone suite: the demo has no second repository to set up.
+    for (const screen of [
+      { width: 360, height: 800 },
+      { width: 390, height: 500 },
+      { width: 390, height: 844 },
+    ]) {
+      await phone.setViewportSize(screen);
+      const submitSetup = sheet.getByRole("button", { name: "Open setup PR" });
+      await submitSetup.scrollIntoViewIfNeeded();
+      // A trial run clicks nothing: it fails when something covers the button.
+      if (await submitSetup.isEnabled()) await submitSetup.click({ trial: true });
+      expect(await phone.evaluate(auditPage), `${screen.width} by ${screen.height}px`).toEqual([]);
+    }
+    // Closed over a submit on its way, which takes the form with it: a refusal is still told.
+    let refuse = (): void => {};
+    const isClosed = new Promise<void>((resolve) => (refuse = resolve));
+    const setupRoute = /\/api\/setup(\?|$)/;
+    await phone.route(setupRoute, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await isClosed;
+      return route.fulfill({ status: 409, json: { error: "SetupRefused", message: "the branch is taken" } });
+    });
+    await sheet.getByRole("radio", { name: /gates pass/ }).check();
+    await sheet.getByRole("button", { name: "Open setup PR" }).tap();
     await sheet.getByRole("button", { name: "Close" }).tap();
     await sheet.waitFor({ state: "detached" });
+    refuse();
+    await phone.getByText("No setup PR was opened for example-org/acme-web").waitFor();
+    await phone.unroute(setupRoute);
 
     // Its setup is a pull request of its own, and its tickets wait for the merge.
     await row(page, "web").getByRole("button", { name: "Set up" }).click();

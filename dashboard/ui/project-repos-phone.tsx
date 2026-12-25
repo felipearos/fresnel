@@ -55,8 +55,8 @@ interface RepositoriesPhoneProps {
 /** What the open sheet shows, from the page's live data. */
 type Shown = { kind: "name" | "cap"; view: ProjectReposView } | { kind: "missing" } | { kind: "repo"; repo: ProjectRepoView; several: boolean };
 
-function shownOf(record: string, view: ProjectReposView | null): Shown | null | undefined {
-  if (record === MISSING) return { kind: "missing" };
+function shownOf(record: string, view: ProjectReposView | null, known: boolean): Shown | null | undefined {
+  if (record === MISSING) return known ? { kind: "missing" } : undefined;
   if (view === null) return undefined;
   if (record === NAME || record === CAP) return { kind: record, view };
   const repo = view.repos.find((each) => repoRecord(each) === record);
@@ -76,13 +76,12 @@ export function RepositoriesPhone({ project, phone, sheet, view, problem, count,
   const remove = async (repo: ProjectRepoView) => {
     const answer = await plan.make();
     if (answer === null) return;
-    const seen = isOn(repoRecord(repo), REMOVE);
     if (answer.kind === "refused") {
-      // In the sheet it shows under the plan's place; closed since, nothing else would say it.
-      if (!seen) toast({ tone: "error", title: `${repoTitle(repo)} was not removed`, description: noticeText(answer.error), key: "remove-repository" });
+      // Told in the plan's place; with that closed since, nothing else would say it.
+      if (!answer.told) toast({ tone: "error", title: `${repoTitle(repo)} was not removed`, description: noticeText(answer.error), key: "remove-repository" });
       return;
     }
-    if (seen) now.current.close();
+    if (isOn(repoRecord(repo), REMOVE)) now.current.close();
     onChanged();
     toast({ tone: "success", title: `Removed ${repoTitle(repo)}`, key: "remove-repository" });
   };
@@ -96,13 +95,13 @@ export function RepositoriesPhone({ project, phone, sheet, view, problem, count,
   return (
     <>
       {phone && <Rows project={project} sheet={sheet} view={view} problem={problem} count={count} name={name} cap={cap} missing={missing} onAdd={onAdd} />}
-      <DetailSheet sheet={sheet} find={(record) => shownOf(record, view)}>
+      <DetailSheet sheet={sheet} find={(record) => shownOf(record, view, missing.known)}>
         {(shown) => {
           switch (shown.kind) {
             case "name":
               return fieldSheet({ ...ofFile("project-name", "Project name", name, save(NAME, name)), saved: shown.view.name ?? project, help: nameHelp(project) }, sheet);
             case "cap": {
-              const counted = countFor(shown.view.cap, count);
+              const counted = shown.view.cap === null ? undefined : countFor(shown.view.cap, count);
               const { value, held } = capRow(shown.view.cap, count);
               return fieldSheet(
                 {
@@ -152,6 +151,9 @@ const ofFile = (id: string, label: string, setting: FileSetting, run: () => void
 function Rows({ project, sheet, view, problem, count, name, cap, missing, onAdd }: Omit<RepositoriesPhoneProps, "phone" | "onChanged">) {
   if (view === null && problem !== null) return <p className="text-sm text-status-bad [overflow-wrap:anywhere]">The repositories could not be read: {problem}</p>;
   const several = view !== null && view.repos.length > 1;
+  // Locked, the row and its sheet both show what is saved.
+  const nameEdited = name.edited && !name.disabled;
+  const capEdited = cap.edited && !cap.disabled;
   const limit = capRow(view?.cap ?? null, count);
   const lacking = missingTitle(missing.agents) ?? (troublesOf(missing).length > 0 ? "Some worktrees need a look" : null);
   return (
@@ -161,13 +163,13 @@ function Rows({ project, sheet, view, problem, count, name, cap, missing, onAdd 
           <RowsLoading count={2} />
         ) : (
           <>
-            <SettingRow label="Project name" value={name.edited ? name.shown || "Empty" : (view.name ?? project)} edited={name.edited} problem={name.edited && (name.problem !== null || name.error !== null)} {...sheet.row(NAME)} />
+            <SettingRow label="Project name" value={nameEdited ? name.shown || "Empty" : (view.name ?? project)} edited={nameEdited} problem={nameEdited && (name.problem !== null || name.error !== null)} {...sheet.row(NAME)} />
             <SettingRow
               label="Most open pull requests"
-              value={cap.edited ? cap.shown || "No limit" : limit.value}
-              warn={!cap.edited && limit.held}
-              edited={cap.edited}
-              problem={cap.edited && (cap.problem !== null || cap.error !== null)}
+              value={capEdited ? cap.shown || "No limit" : limit.value}
+              warn={!capEdited && limit.held}
+              edited={capEdited}
+              problem={capEdited && (cap.problem !== null || cap.error !== null)}
               {...sheet.row(CAP)}
             />
           </>

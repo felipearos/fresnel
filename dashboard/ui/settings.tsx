@@ -109,6 +109,7 @@ import {
   type GateRunResult,
 } from "./gate-run-model";
 import { AboutCheckout, GeneralPhone } from "./general-phone";
+import { aboutFields } from "./general-phone-model";
 import { HelpTip } from "./help-tip";
 import { usePhone } from "./hooks/use-mobile";
 import { InAppLink } from "./in-app-link";
@@ -145,7 +146,7 @@ import {
 } from "./settings-form-model";
 import { promptsModel, type PromptBody } from "./prompts-model";
 import { LOCAL_ONLY } from "./remote-model";
-import { MERGE_LABEL, settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
+import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import {
   blockingFileOffers,
   copyConflicts,
@@ -442,7 +443,7 @@ function RepositorySettings({
             </FormSection>
           ))}
         {section === "general" && !remote && <ProjectRepositories key={project} project={project} phone={phone} sheet={repositorySheet} />}
-        {section === "general" && phone && <AboutCheckout model={model} />}
+        {section === "general" && phone && (view !== null || read.state === "loading") && <AboutCheckout project={project} model={model} />}
         {section === "agents" && <ClaudeAccounts project={project} show="agents" />}
         {section === "connectors" && <ConnectorsPage />}
         {section === "prompts" && (
@@ -749,7 +750,7 @@ function ProjectBand({
 }) {
   // Repository and owner come from the config but are not edited here; the
   // checkout's own facts are the registry's, shown whatever the config's state.
-  const facts = [...(model.fields ?? []).filter((field) => field.label === "Repository" || field.label === "Owner" || field.label === MERGE_LABEL), ...model.location.slice(0, 2)];
+  const facts = aboutFields(model);
   const nameProblems = problemsFor(problems, (field) => field.kind === "displayName");
   const branchProblems = problemsFor(problems, (field) => field.kind === "baseBranch");
   return (

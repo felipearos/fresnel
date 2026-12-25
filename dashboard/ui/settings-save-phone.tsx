@@ -24,7 +24,7 @@ const changes = (count: number): string => (count === 1 ? "1 change" : `${count}
 
 /** Brings the first problem of the draft on screen to the middle of it, with the focus. A setting that is a row opens its sheet. */
 function goToFirstProblem(): void {
-  const row = document.querySelector<HTMLElement>('[data-draft-rows] [data-setting-problem]');
+  const row = document.querySelector<HTMLElement>("[data-draft-rows] [data-setting-problem]");
   if (row !== null) {
     row.scrollIntoView({ block: "center" });
     row.click();

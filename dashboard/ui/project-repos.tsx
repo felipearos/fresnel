@@ -318,7 +318,7 @@ export function ProjectRepositories({ project, phone, sheet }: { project: string
     refresh();
     crew.refresh();
   });
-  const missing = useMissingWork(without, crew.refresh);
+  const missing = useMissingWork(view !== null && crew.read.state !== "loading" && crew.read.data != null, without, crew.refresh);
   const wide = (
     <FormSection
       title="Repositories"

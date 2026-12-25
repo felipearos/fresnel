@@ -31,8 +31,8 @@ export interface ChangePlan {
   /** The last plan made, also under a newer one being made, so the fields keep what they offer. */
   last: ProjectReposResult | null;
   making: boolean;
-  /** Null when the operator cancelled it. */
-  make: () => Promise<Exclude<CommandSettled<ProjectReposResult>, { kind: "cancelled" }> | null>;
+  /** Null when the operator cancelled it. `told`: a refusal is in `planned`; without it the plan is of a later asking, and the caller says it. */
+  make: () => Promise<(Exclude<CommandSettled<ProjectReposResult>, { kind: "cancelled" }> & { told: boolean }) | null>;
 }
 
 /**
@@ -80,8 +80,9 @@ export function useChangePlan(request: ProjectReposRequest | null): ChangePlan {
     setMaking(false);
     if (answer.kind === "cancelled") return null;
     // Not under another change that is being planned by now.
-    if (answer.kind === "refused" && ask === asked.current) setPlanned({ state: "refused", error: answer.error });
-    return answer;
+    const told = ask === asked.current;
+    if (answer.kind === "refused" && told) setPlanned({ state: "refused", error: answer.error });
+    return { ...answer, told };
   };
   return { planned, last, making, make };
 }
@@ -232,6 +233,8 @@ export const CAP_HELP = "At this many, no agent takes a new ticket until one clo
 
 /** The worktrees being made for the agents that lack one, and how the last run went. */
 export interface MissingWork {
+  /** Whether the agents and the repositories are read: until then none lacking says nothing. */
+  known: boolean;
   agents: readonly MissingCheckout[];
   /** The agent whose worktrees are being made. */
   making: string | null;
@@ -244,7 +247,7 @@ export interface MissingWork {
  * The agents a repository joined after, and the worktrees they need in it
  * (#927). One at a time: each runs its repository's setup steps.
  */
-export function useMissingWork(agents: readonly MissingCheckout[], onMade: () => void): MissingWork {
+export function useMissingWork(known: boolean, agents: readonly MissingCheckout[], onMade: () => void): MissingWork {
   const command = useCommand("/api/agents/checkout");
   const [making, setMaking] = useState<string | null>(null);
   const [answers, setAnswers] = useState<MissingWork["answers"]>([]);
@@ -259,7 +262,7 @@ export function useMissingWork(agents: readonly MissingCheckout[], onMade: () =>
     setMaking(null);
     setAnswers(found);
   };
-  return { agents, making, answers, disabled: command.disabled, make };
+  return { known, agents, making, answers, disabled: command.disabled, make };
 }
 
 /** The answers that say something is left to do. */
