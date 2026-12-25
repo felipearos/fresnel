@@ -2502,6 +2502,22 @@ identity, live presence, claims, journal, worktree actions, raw record) and
 **Cost**. The page falls back to the run's `timeline` when observe's presence
 cannot be attributed to the loop.
 
+On a phone the same page has another order (#1008): the header and alerts, what
+the loop is doing now, a summary strip in place of the four numbers, and then
+every section as a closed fold with one line of its state: Activity, Issues,
+Repositories, Plugins, Notifications, Raw log, Cost, Runs, Control history, Run.
+A section that does not apply to the loop has no row. The strip counts the
+repositories with no checkout and the plugins to fix, then gives the context in
+percent, the cost of 7 days and of this ticket, and the iteration, without those
+that are zero or unknown; a tap on one opens the fold it counts. How each fold
+was left is kept per loop for the browser's session. Only Repositories opens by
+itself, when the loop has a checkout but none of its repositories can take work:
+each has no checkout, cannot be seen, failed or is blocked. One that is only not
+running does not count, since Start brings it back. The plugin check still runs
+once when the page opens, as its answer is the row's summary.
+`ui/loop-folds-model.ts` decides the order, the summaries and the counters, and
+`ui/loop-folds.tsx` draws them.
+
 A roster loop with no discoverable checkout is reported as `unknown`, not as a
 healthy loop. Orphaned/prunable checkouts are reported under `reconciliation`,
 never as loop panels.
@@ -4302,7 +4318,8 @@ Close and Back. More tests cover what an address cannot reach: every view
 of All projects, each opened by a tap on its tab, and its Overview's counters,
 sheets and failed reads (#1024), and its Agents view in each grouping, folded and
 all open (#1025), with its last two hours and an agent's stretches (#1027); the
-loop page's Pause, Stop, their menus and Models; its Details, each row opened; the top of the Backlog
+loop page's Pause, Stop, their menus and Models; its folds, each opened, and its
+strip (#1008); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
 1280 px page without them); the Notifications
 page's confirmation before marking every alert read, opened at both widths,

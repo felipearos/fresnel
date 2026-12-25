@@ -137,8 +137,7 @@ function Automations({ project, opening }: { project: string; opening: ScopeFilt
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<AutomationDraft | null>(null);
   const [said, setSaid] = useState<Said>(null);
-  // Read here, not in the editor: its first answer is always false, and an
-  // editor that opened on it would draw the dialog and focus Name first.
+  // Read here, not in the editor, so both ways to open one get the same form.
   const phone = useIsMobile();
   const nowMs = Date.now();
 

@@ -551,7 +551,7 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
   const { read, data, error, reload } = recordOf(useLoopNotifications(loop));
   const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
   const [at, setAt] = useState(0);
-  // Read here, not in a row: its first answer is always false.
+  // Read once for the list, not in every row.
   const phone = useIsMobile();
   const sheet = useDetailSheet("loop-alerts");
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
