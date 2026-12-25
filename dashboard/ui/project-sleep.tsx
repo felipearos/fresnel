@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { ProjectSleepView } from "../contracts";
 import { send, useCommand, useCommandAvailability } from "./command";
@@ -366,9 +367,11 @@ export function ProjectSleepMenuItems({
  * Sleep… / Wake on a floor card: the visible way in, beside the rail's
  * right-click menu, so it works on touch and without knowing the menu is
  * there. Reads the sleep the page already has; draws nothing until it is
- * known, nor on the remote page, whose sleep route is local only.
+ * known, nor on the remote page, whose sleep route is local only. `inSheet` is
+ * a phone sheet's: a full button at the far end of its foot, away from the
+ * main one, and without the word Asleep, which the sheet says in full.
  */
-export function ProjectSleepButton({ project }: { project: string }) {
+export function ProjectSleepButton({ project, inSheet = false }: { project: string; inSheet?: boolean }) {
   const tf = useTimeFormat();
   const sleeps = useProjectSleeps();
   const read = sleeps.of(project);
@@ -378,18 +381,21 @@ export function ProjectSleepButton({ project }: { project: string }) {
   const [confirming, setConfirming] = useState(false);
   const [waking, setWaking] = useState(false);
   if (disabled || known === undefined) return null;
+  const size = inSheet ? "default" : "xs";
   if (known !== null) {
     return (
-      <span className="flex items-center gap-2">
-        <Tip content={asleepLine(known, tf.stamp, tf.zone)}>
-          <span className="inline-flex items-center gap-1 text-xs text-status-info">
-            <Moon aria-hidden className="size-3" />
-            Asleep
-          </span>
-        </Tip>
+      <span className={cn("flex items-center gap-2", inSheet && "ml-auto")}>
+        {!inSheet && (
+          <Tip content={asleepLine(known, tf.stamp, tf.zone)}>
+            <span className="inline-flex items-center gap-1 text-xs text-status-info">
+              <Moon aria-hidden className="size-3" />
+              Asleep
+            </span>
+          </Tip>
+        )}
         <Tip content="Let every agent go on with its next iteration">
           <Button
-            size="xs"
+            size={size}
             variant="outline"
             disabled={waking}
             onClick={() => {
@@ -407,7 +413,7 @@ export function ProjectSleepButton({ project }: { project: string }) {
   return (
     <>
       <Tip content="Pause every agent of the project at its next iteration boundary">
-        <Button size="xs" variant="ghost" onClick={() => setConfirming(true)}>
+        <Button size={size} variant={inSheet ? "outline" : "ghost"} className={cn(inSheet && "ml-auto")} onClick={() => setConfirming(true)}>
           <Moon />
           Sleep…
         </Button>

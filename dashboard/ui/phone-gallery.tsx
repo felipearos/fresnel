@@ -226,6 +226,9 @@ function RowForms() {
         <RecordRow title="A child" facts={["one level in"]} indent={1} />
         <RecordRow title="A child of the child" facts={["two levels in"]} indent={2} />
       </Example>
+      <Example name="record row · a link to a page">
+        <RecordRow title="A row that opens a page" href="/factory" facts={["ada"]} bar={{ value: 0.4, label: "Done" }} />
+      </Example>
       <Example name="record row · a strong title">
         <RecordRow title="A record nobody has read yet" strong facts={["ada", "4m"]} />
       </Example>

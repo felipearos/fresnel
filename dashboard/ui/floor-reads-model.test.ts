@@ -24,7 +24,16 @@ const overview = (generatedAt: string): DashboardOverview =>
 const older = overview("2026-12-22T09:00:00.000Z");
 const newer = overview("2026-12-22T10:00:00.000Z");
 
-const frontierAt = (readAt: string): FrontierRead => ({ readAt, view: null, problem: null, prs: [] });
+const frontierAt = (readAt: string): FrontierRead => ({
+  readAt,
+  view: {
+    ready: [], occupied: [], specs: [], inFlight: [], blocked: [], gates: [], stuck: [], tree: [], stuckReasons: [], untriaged: [],
+    triage: { staffing: 0, routing: 0, intake: 0, oversize: 0, rescue: 0 },
+    human: [], dropped: [],
+  },
+  problem: null,
+  prs: [],
+});
 const olderFrontier = frontierAt("2026-12-22T09:00:00.000Z");
 const newerFrontier = frontierAt("2026-12-22T10:00:00.000Z");
 
@@ -34,20 +43,41 @@ const held = (dashboard: DashboardOverview, frontier: FrontierRead | null = null
   outcome: { state: "read" },
   dashboard,
   frontier,
+  tickets: { state: "read" },
 });
 const ready = <T>(data: T): Read<T> => ({ state: "ready", data, at: AT, snapshotAt: null });
 const failed = <T>(data: T | null): Read<T> => ({ state: "error", message: "HTTP 500", status: 500, data });
 
+describe("what became of a project's tickets", () => {
+  const tickets = (read: Read<FrontierRead | null> | undefined, kept?: ProjectRead) => projectRead("acme", ready(newer), read, kept).tickets;
+  const unread: FrontierRead = { ...newerFrontier, view: null, problem: "the quota is spent" };
+
+  it("is read for a project that has no frontier, and unread for a good answer without one", () => {
+    expect(tickets(ready(null))).toEqual({ state: "read" });
+    expect(tickets(ready(newerFrontier))).toEqual({ state: "read" });
+    expect(tickets(ready(unread))).toEqual({ state: "failed", message: "the quota is spent" });
+  });
+
+  it("is loading or failed until the first answer, and stays read after it", () => {
+    expect(tickets({ state: "loading" })).toEqual({ state: "loading" });
+    expect(tickets(failed<FrontierRead | null>(null))).toEqual({ state: "failed", message: "HTTP 500" });
+    const kept = held(older, olderFrontier);
+    expect(tickets(failed<FrontierRead | null>(null), kept)).toEqual({ state: "read" });
+    expect(tickets({ state: "loading" }, kept)).toEqual({ state: "read" });
+    expect(tickets({ state: "loading" }, { ...kept, tickets: { state: "failed", message: "HTTP 500" } })).toEqual({ state: "failed", message: "HTTP 500" });
+  });
+});
+
 describe("a project's read", () => {
   it("is loading while its first read is pending, or has not been asked for", () => {
-    const loading = { id: "acme", outcome: { state: "loading" }, dashboard: null, frontier: null };
+    const loading = { id: "acme", outcome: { state: "loading" }, dashboard: null, frontier: null, tickets: { state: "loading" } };
     expect(projectRead("acme", { state: "loading" }, { state: "loading" }, nothing)).toEqual(loading);
     expect(projectRead("acme", undefined, undefined, nothing)).toEqual(loading);
   });
 
   it("is read once it answers, with the answer over what was kept", () => {
     const read = projectRead("acme", ready(newer), ready(newerFrontier), held(older, olderFrontier));
-    expect(read).toEqual({ id: "acme", outcome: { state: "read" }, dashboard: newer, frontier: newerFrontier });
+    expect(read).toEqual({ id: "acme", outcome: { state: "read" }, dashboard: newer, frontier: newerFrontier, tickets: { state: "read" } });
   });
 
   it("stays read through a rebind that starts loading again", () => {
@@ -73,6 +103,7 @@ describe("a project's read", () => {
       outcome: { state: "failed", message: "HTTP 500" },
       dashboard: null,
       frontier: null,
+      tickets: { state: "loading" },
     });
     expect(projectRead("acme", ready(newer), undefined, nothing).outcome).toEqual({ state: "read" });
   });

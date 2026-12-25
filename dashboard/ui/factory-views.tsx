@@ -172,7 +172,7 @@ export function AgentFace({ project, loop, className }: { project: string; loop:
 }
 
 /** The project's letters on its own hue, as its rail tile draws them. */
-function ProjectMark({ id }: { id: string }) {
+export function ProjectMark({ id }: { id: string }) {
   const mark = useContext(FloorContext).marks.get(id) ?? id.slice(0, 2).toUpperCase();
   const hue = projectHue(id);
   return (
@@ -281,7 +281,7 @@ function Empty({ children }: { children: ReactNode }) {
   return <p data-page-bleed className="rounded-xl border px-4 py-8 text-center text-sm text-muted-foreground">{children}</p>;
 }
 
-const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+export const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /* ---------------------------------------------------------------- counts */
 
@@ -447,7 +447,7 @@ const BAR_PARTS = [
 ] as const;
 
 /** The project's tickets as one bar: what is moving, waiting, queued and shipped. */
-function TicketBar({ project }: { project: ProjectSummary }) {
+export function TicketBar({ project }: { project: ProjectSummary }) {
   const { tickets } = project;
   const total = BAR_PARTS.reduce((sum, [key]) => sum + tickets[key], 0);
   if (total === 0) return <p className="text-xs text-muted-foreground">No tickets.</p>;
@@ -485,9 +485,39 @@ function DoingBadge({ agent, nowMs }: { agent: AgentLine; nowMs: number }) {
 /** A busy agent's ticket on a phone: under the agent and its badge, in full. */
 const PHONE_CARD_TITLE = "max-md:order-last max-md:col-span-2 max-md:break-words max-md:whitespace-normal";
 
-function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: number }) {
+/** A project's agents: the busy ones with their ticket, what they do and since when, then the quiet ones by name. */
+export function ProjectAgents({ project, nowMs }: { project: ProjectSummary; nowMs: number }) {
   const busy = project.agents.filter((agent) => !isQuiet(agent));
-  const quiet = project.agents.filter(isQuiet);
+  return (
+    <div className="space-y-3">
+      {busy.length > 0 && (
+        <ul className="space-y-2">
+          {busy.map((agent) => (
+            <li key={agent.key} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-0">
+              <InAppLink href={agent.href} className="inline-flex items-center gap-1.5 font-medium hover:underline">
+                <AgentFace project={agent.project} loop={agent.loop} />
+                {agent.loop}
+              </InAppLink>
+              <Tip content={<AgentCard agent={agent} />} card>
+                {agent.issueUrl ? (
+                  <a href={agent.issueUrl} target="_blank" rel="noreferrer" className={cn("truncate text-muted-foreground hover:underline", PHONE_CARD_TITLE)}>
+                    <span className="font-mono text-xs">#{agent.issue}</span> {agent.title}
+                  </a>
+                ) : (
+                  <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>{agent.title ?? ""}</span>
+                )}
+              </Tip>
+              <DoingBadge agent={agent} nowMs={nowMs} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <QuietAgents agents={project.agents.filter(isQuiet)} />
+    </div>
+  );
+}
+
+function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: number }) {
   const { outcome } = project;
   return (
     <Card size="sm" data-item-card data-project-card={project.id}>
@@ -513,30 +543,8 @@ function ProjectCard({ project, nowMs }: { project: ProjectSummary; nowMs: numbe
         <CardContent className="text-xs break-words text-muted-foreground">{outcome.message}</CardContent>
       )}
       {project.agents.length > 0 && (
-        <CardContent className="space-y-3">
-          {busy.length > 0 && (
-            <ul className="space-y-2">
-              {busy.map((agent) => (
-                <li key={agent.key} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 text-sm max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-0">
-                  <InAppLink href={agent.href} className="inline-flex items-center gap-1.5 font-medium hover:underline">
-                    <AgentFace project={agent.project} loop={agent.loop} />
-                    {agent.loop}
-                  </InAppLink>
-                  <Tip content={<AgentCard agent={agent} />} card>
-                    {agent.issueUrl ? (
-                      <a href={agent.issueUrl} target="_blank" rel="noreferrer" className={cn("truncate text-muted-foreground hover:underline", PHONE_CARD_TITLE)}>
-                        <span className="font-mono text-xs">#{agent.issue}</span> {agent.title}
-                      </a>
-                    ) : (
-                      <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>{agent.title ?? ""}</span>
-                    )}
-                  </Tip>
-                  <DoingBadge agent={agent} nowMs={nowMs} />
-                </li>
-              ))}
-            </ul>
-          )}
-          <QuietAgents agents={quiet} />
+        <CardContent>
+          <ProjectAgents project={project} nowMs={nowMs} />
         </CardContent>
       )}
       {outcome.state === "read" && (
@@ -2274,10 +2282,10 @@ export function Timeline({
  * view says "no agents" or a zero before it has read any.
  */
 
-const LOADING_LABEL = "Reading every project…";
+export const LOADING_LABEL = "Reading every project…";
 
 /** The ids a placeholder draws a row or card for: the known ones, or three unnamed while the project list itself loads. */
-const placeholderIds = (ids: readonly string[]): readonly (string | null)[] => (ids.length > 0 ? ids : [null, null, null]);
+export const placeholderIds = (ids: readonly string[]): readonly (string | null)[] => (ids.length > 0 ? ids : [null, null, null]);
 
 /**
  * A project's mark and name where it is known, placeholders of their size
