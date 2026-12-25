@@ -486,13 +486,11 @@ function AutomationBody({ automation, control }: { automation: AutomationView; c
       label: "Last run",
       value: (
         <>
-          <StatusMark status={lastRunMark(lastRun, nowMs)} />
-          {lastRun !== null && (
-            <>
-              <span className="text-muted-foreground"> · {tf.dayTime(lastRun.endedAt ?? runTime(lastRun))}</span>
-              <p className="mt-1 whitespace-pre-wrap">{lastRun.summary}</p>
-            </>
-          )}
+          <span className="flex flex-wrap items-center gap-x-1">
+            <StatusMark status={lastRunMark(lastRun, nowMs)} />
+            {lastRun !== null && <span className="text-muted-foreground"> · {tf.dayTime(lastRun.endedAt ?? runTime(lastRun))}</span>}
+          </span>
+          {lastRun !== null && <p className="mt-1 whitespace-pre-wrap">{lastRun.summary}</p>}
         </>
       ),
     },

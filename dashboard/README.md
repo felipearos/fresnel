@@ -1105,7 +1105,15 @@ full-height sheet of one column (#1046), with the timezone, grace, precheck and
 worktree folded into "More options", which opens by itself when a save fails on
 one of them. Only Cancel or a save closes the sheet; Escape and a tap outside do
 not. The page opens on every automation; its filter narrows it to one project or
-the factory-wide ones. The demo answers
+the factory-wide ones. Under 768 px both tabs are rows (#1047,
+`ui/automations-phone.tsx`): a failed automation first, then a missed one, then
+the soonest next run, with the paused ones in a closed fold, ten rows before
+"Show all". Each tab has a strip of counters, taken after the filter and the
+search, and a tap on one keeps just the rows it counts; failed and missed count
+active automations only. A row opens a sheet with all its table shows. An
+automation's sheet has Run now, Pause or Resume, and Edit in its foot, and
+Delete apart, which asks in the sheet's second view. The answer shows in the
+sheet, or over the list when the sheet is closed. The demo answers
 the read with a fixed fortnight of automations, a run in every status among
 them, and refuses the writes.
 
@@ -4413,7 +4421,8 @@ Settings (#1028); its Overview's counters,
 sheets and failed reads (#1024), and its Agents view in each grouping, folded and
 all open (#1025), with its last two hours and an agent's stretches (#1027), and
 its Pipeline in every stage, folded and all open, with a ticket and its pull
-request (#1026); the loop page's Pause, Stop, their menus and Models; its folds,
+request (#1026); the Automations settings, with every counter of both strips,
+the sheets, their actions and answers, and each state of the read (#1047); the loop page's Pause, Stop, their menus and Models; its folds,
 each opened, and its strip (#1008); its first screen in each state, with the
 sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
@@ -4437,7 +4446,7 @@ routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, the settings PRs (#1039), a setting of General, its agents without
 a worktree and a repository with its removal (#1040), the account
 of an agent and of all agents (#1043), and the automation editor, new and existing,
-with a loop action and with an agent prompt (#1046). The ticket and the pull
+with a loop action and with an agent prompt (#1046), an automation, one asked to delete, and a run (#1047). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
 opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
