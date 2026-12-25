@@ -1291,7 +1291,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     it("counts the unread alerts as the Notifications page and the sidebar do", async () => {
       await onStillPhone(async (page) => {
         await open(page, ofProject("/notifications"));
-        const said = await page.locator('[data-page-body] [data-slot="badge"]', { hasText: /^\d+ unread$/ }).innerText();
+        const said = `${/\d+/.exec(await page.locator("[data-page-body]").getByRole("button", { name: /^Mark all \d+ read$/ }).innerText())![0]} unread`;
         const count = barOf(page).locator("[data-bar-count]");
         await count.waitFor();
         expect(`${await count.innerText()} unread`).toBe(said);
