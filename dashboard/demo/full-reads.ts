@@ -748,7 +748,7 @@ function partsOf(context: DemoPageContext, number: number) {
 type Parts = ReturnType<typeof partsOf>;
 
 /** What only the full read says of a pull request; the rest is the backlog's. */
-type WrittenPull = Pick<PullDetailView, "body" | "createdAt" | "mergeState" | "assignees" | "reviewers" | "checks" | "commits" | "comments" | "threads" | "timeline"> & Partial<Pick<PullDetailView, "mergeable">>;
+type WrittenPull = Pick<PullDetailView, "body" | "createdAt" | "mergeState" | "assignees" | "reviewers" | "checks" | "commits" | "comments" | "threads" | "timeline"> & Partial<Pick<PullDetailView, "mergeable" | "problems">>;
 
 /** #7102: red, asked to change, and in a medic's hands. */
 function columnWidths({ at, checks, comment, commit, committed, event, labeled, reply, reviewer, said }: Parts): WrittenPull {
@@ -902,14 +902,14 @@ Press \`g\`, then \`r\`: the reports open. Type the same letters in a text field
         id: "9103101",
         ...anchorOn(PALETTE_SHORTCUTS, "web/command-palette.tsx", "if (isTyping(event.target)) return;"),
         outdated: false,
-        comments: [reply(9_103_101, 12, NOOR, "Does `esc` still close the palette while the search field has the focus?"), reply(9_103_102, 10, BOT, "Yes: the dialog closes itself on `esc`, before this runs.")],
+        comments: [reply(9_103_101, 12, NOOR, "Does `esc` still close the palette while the search field has the focus?"), reply(9_103_102, 10, BOT, "Yes: the dialog closes itself on `esc`, before this runs:\n\n```tsx\n<Dialog open={open} onOpenChange={(next) => (next ? show() : close())} aria-label=\"Command palette\">\n```")],
       },
     ],
     timeline: [...commits.map(committed), event("review-requested", 20, BOT, { subject: NOOR.login }), said(review), labeled("merge-handoff", 3.5), said(queued)],
   };
 }
 
-/** #7107: a big deletion, held as a draft until the operator decides. */
+/** #7107: a big deletion, held as a draft until the operator decides, and its review comments could not be read. */
 function dropV1({ at, checks, comment, commit, committed, event, reviewer, said }: Parts): WrittenPull {
   const commits = [commit(1, 88, "Answer 410 on the v1 export endpoint"), commit(2, 74, "Delete the v1 export and its fixture")];
   const held = comment(9_107_001, 48, BOT, "`gus` waits here for a decision.\n\nThis removes a public endpoint two partners still call. Ship it now, or wait for the deprecation window?\n\nThe code is ready and the checks are green. Nothing merges until somebody answers.");
@@ -939,7 +939,9 @@ Two partners still call the endpoint. A person has to say whether they get more 
     ]),
     commits,
     comments: [held],
-    threads: [],
+    // The one whose review comments GitHub did not give, which must not look like none.
+    threads: null,
+    problems: { timeline: null, threads: "gh api comments: HTTP 502: Bad Gateway" },
     timeline: [...commits.map(committed), event("review-requested", 69, BOT, { subject: NOOR.login }), event("assigned", 69, BOT, { subject: BOT.login }), said(held)],
   };
 }

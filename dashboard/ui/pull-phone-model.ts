@@ -1,15 +1,17 @@
 /**
  * A pull request on a phone (#1016): what stands between it and `main`, who
- * acts next, which checks need a look, and the one line each folded part says.
+ * acts next, which checks need a look, the order of its review threads, and the
+ * one line each folded part says.
  * `.tsx` has no tests, so these decisions are here. The backlog knows less of a
  * pull request than its full read does, so the sheet says what it can from the
  * row or the per-ticket status until that read arrives.
  */
 import { discountLeftoverRules, isQueueCheck } from "../check-reading";
-import type { PullCheckView, PullDetailView, PullRowView, PullState, PullStatusView } from "../contracts";
+import type { PullCheckView, PullCommentView, PullDetailView, PullRowView, PullState, PullStatusView, PullThreadView } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import { checksLine, type CheckTally, displayLogin, tallyChecks } from "./pull-detail-model";
 import { shortAge, type TicketRow } from "./side-panel-model";
+import { splitComments } from "./ticket-phone-model";
 
 /** One pull request, from whichever reads know it: `detail` wins over `row`, and `row` over `status`. */
 export interface KnownPull {
@@ -152,6 +154,45 @@ export function checksSummary(tally: CheckTally): string {
 export function restWord(tally: CheckTally, open: boolean): string {
   const kinds = [tally.pass > 0 ? "passed" : null, tally.other > 0 ? "skipped" : null].filter((kind) => kind !== null);
   return `${open ? "Hide" : "Show"} ${tally.pass + tally.other} ${kinds.join(" and ")}`;
+}
+
+/* ---------------------------------------------------------------- comments */
+
+/** The threads as given, those whose line is no longer in the diff last. */
+export function orderThreads(threads: readonly PullThreadView[]): PullThreadView[] {
+  return [...threads.filter((thread) => !thread.outdated), ...threads.filter((thread) => thread.outdated)];
+}
+
+/** How many answered a thread: its first comment is the one they answer. */
+export function repliesWord(thread: Pick<PullThreadView, "comments">): string {
+  const replies = Math.max(0, thread.comments.length - 1);
+  if (replies === 0) return "No replies";
+  return `${replies} ${replies === 1 ? "reply" : "replies"}`;
+}
+
+/** The folded comments: how many, who spoke last, and whether they start open. */
+export function commentsFold(
+  detail: Pick<PullDetailView, "comments" | "threads" | "review">,
+  nowMs: number,
+): { count: number | undefined; summary: string; startsOpen: boolean; tone: "warn" | undefined } {
+  // Open, so that what is missing is seen: a count without the threads would read as all there is.
+  if (detail.threads === null) return { count: undefined, summary: "Review comments could not be read", startsOpen: true, tone: "warn" };
+
+  const { latest, earlier, markers } = splitComments(detail.comments);
+  const shown = latest === null ? [] : [latest, ...earlier];
+  const count = shown.length + detail.threads.length;
+  const startsOpen = detail.review === "changes-requested";
+  if (count === 0) return { count, summary: markers > 0 ? "Only hidden markers" : "No comments yet", startsOpen, tone: undefined };
+
+  const timeOf = (comment: PullCommentView): number => {
+    const at = Date.parse(comment.at ?? "");
+    return Number.isNaN(at) ? -Infinity : at;
+  };
+  const all = [...shown, ...detail.threads.flatMap((thread) => thread.comments)];
+  const newest = all.reduce<PullCommentView | null>((best, comment) => (best === null || timeOf(comment) > timeOf(best) ? comment : best), null);
+  const author = newest?.author ? displayLogin(newest.author.login) : "someone";
+  const age = shortAge(newest?.at ?? null, nowMs);
+  return { count, summary: age === null ? author : `${author} · ${age}`, startsOpen, tone: undefined };
 }
 
 /* ----------------------------------------------------------------- details */
