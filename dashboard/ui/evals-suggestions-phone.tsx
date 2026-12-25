@@ -33,20 +33,21 @@ export function SuggestionsPhone({ phone, rows, onChanged }: {
   onChanged: () => void;
 }) {
   const tf = useTimeFormat();
-  const { sheet, onClosed, settled, refused, answer } = useListSheet("evals-suggestions", onChanged);
+  const { sheet, onClosed, settled, stays, answer } = useListSheet("evals-suggestions", onChanged);
   const adds = useRunSends<EvalSetWriteResult>("/api/evals/set/add");
   /** The forms as edited, by PR: Back, or a closed sheet, must not lose what was typed. */
   const [forms, setForms] = useState<ReadonlyMap<string, CaseAddForm>>(new Map());
 
-  const add = async (suggestion: EvalSuggestionView, body: unknown): Promise<void> => {
+  const add = async (suggestion: EvalSuggestionView, body: { repo: string; prs: number[] }): Promise<void> => {
     const id = suggestionLabel(suggestion);
     const result = await adds.send(id, body);
     if (result === null) return;
-    if (!result.ok || result.value?.ok === false) return refused(id, <AnswerLine>{writeNotice(result, "Not added", "")}</AnswerLine>);
+    if (!result.ok || result.value?.ok === false) return stays(id, <AnswerLine>{writeNotice(result, "Not added", "")}</AnswerLine>);
     setForms((last) => new Map([...last].filter(([key]) => key !== id)));
     // A queued remote add answers null: nothing is committed yet, so there is no id to name.
-    const as = result.value === null ? null : result.value.id;
-    settled(id, <AnswerLine className="text-status-good">{as === null ? "Added. It shows in the Test set and leaves these suggestions." : `Added ${id} as case ${as}. It shows in the Test set.`}</AnswerLine>);
+    const as = result.value === null ? "" : ` as case ${result.value.id}`;
+    // As sent: the form can name other pull requests than the suggestion's.
+    settled(id, <AnswerLine className="text-status-good">{`Added ${body.repo}#${body.prs.join(", #")}${as}. It shows in the Test set.`}</AnswerLine>);
   };
 
   const addView = (suggestion: EvalSuggestionView): SheetView => {

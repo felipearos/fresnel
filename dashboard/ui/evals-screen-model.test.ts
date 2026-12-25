@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { evalsScreen } from "./evals-screen-model";
+import { evalsScreen, knownRows } from "./evals-screen-model";
 import type { Read } from "./query-reads";
 
 interface View { items: string[]; problem: string | null; pending?: boolean }
@@ -63,5 +63,22 @@ describe("evalsScreen", () => {
 
   it("is no longer stale once the read is ready again", () => {
     expect([ready(FULL), failed(FULL), ready(FULL)].map((read) => screen(read).stale)).toEqual([false, true, false]);
+  });
+});
+
+describe("knownRows", () => {
+  const rows = (read: Read<View>) => knownRows(screen(read), (view) => view.items);
+
+  it("has the rows that were read, a stale read's and the last good ones beside a problem too", () => {
+    expect(rows(ready(FULL))).toEqual(["a"]);
+    expect(rows(failed(FULL))).toEqual(["a"]);
+    expect(rows(ready({ ...FULL, problem: "exited 1" }))).toEqual(["a"]);
+  });
+
+  it("says a list is empty only when that was read", () => {
+    expect(rows(ready(EMPTY))).toEqual([]);
+    expect(rows(failed(null))).toBeUndefined();
+    expect(rows(ready({ ...EMPTY, problem: "exited 1" }))).toBeUndefined();
+    expect(rows({ state: "loading" } as Read<View>)).toBeUndefined();
   });
 });

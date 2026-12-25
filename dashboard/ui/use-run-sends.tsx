@@ -1,4 +1,4 @@
-/** The sends of the run sheet's actions (#1053): a stop, a proposal, a verdict on a case. */
+/** The sends of the actions in Evals' sheets: on a run and its cases (#1053), a waiting run, a proposal, a suggested PR (#1055). */
 import { useRef, useState } from "react";
 
 import { useCommand } from "./command";
@@ -12,8 +12,8 @@ export interface HeldSend<T> {
 const IDLE = { state: "idle", answer: null } as const;
 
 /**
- * One command's sends about the runs, each under a key of its own (a run's
- * folder, or a case's name under it), kept by the page: the sheet can be
+ * One command's sends, each under a key of its own (a run's folder, a case's
+ * name under it, or the record's id), kept by the page: the sheet can be
  * closed, or on another run, when the answer comes.
  */
 export function useRunSends<T>(route: CommandPath, onAnswer?: () => void) {

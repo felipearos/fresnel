@@ -22,7 +22,7 @@ import { AnswerLine, useCommand } from "./command";
 import { InboxPhone } from "./evals-inbox-phone";
 import { dismissNotice, startNotice } from "./evals-list-parts";
 import { inboxCost } from "./evals-model";
-import { evalsScreen } from "./evals-screen-model";
+import { evalsScreen, knownRows } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonRows, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
@@ -145,7 +145,7 @@ export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void
       {screen.show === "empty" && (
         <Quiet>Nothing waiting. Agents and the Run screen's Add to inbox put runs here; nothing here starts by itself.</Quiet>
       )}
-      <InboxPhone phone={phone} rows={screen.show === "loading" ? undefined : entries} history={history} onChanged={changed} onOpenRun={onOpenRun} />
+      <InboxPhone phone={phone} rows={knownRows(screen, (view) => view.entries)} history={history} onChanged={changed} onOpenRun={onOpenRun} />
       {!phone && entries.length > 0 && (
         <Table>
           <TableHeader>

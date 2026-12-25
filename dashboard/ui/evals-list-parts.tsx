@@ -109,8 +109,8 @@ export function useListSheet(id: string, refresh: () => void) {
     if (open === null && then !== undefined) then();
     else say(answer);
   };
-  /** The record stays, and the sheet that asked says why. Closed since, it cannot, so the page does. */
-  const refused = (about: string, answer: ReactNode): void => {
+  /** The record stays, and the sheet that asked says the answer. Closed since, it cannot, so the page does. */
+  const stays = (about: string, answer: ReactNode): void => {
     refresh();
     if (now.current.open !== about) say(answer);
   };
@@ -119,7 +119,7 @@ export function useListSheet(id: string, refresh: () => void) {
     leave,
     onClosed,
     settled,
-    refused,
+    stays,
     /** Goes above the list. */
     answer: said !== null && (
       <div key={said.turn} ref={line} className="text-xs outline-none [overflow-wrap:anywhere]">{said.line}</div>

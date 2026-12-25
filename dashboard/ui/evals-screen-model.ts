@@ -29,3 +29,13 @@ export function evalsScreen<V extends { problem: string | null; pending?: boolea
   if (rows(view) > 0) return { show: "rows", view, stale };
   return { show: unread(view) > 0 ? "partial" : "empty", view, stale };
 }
+
+/**
+ * A list's rows for the sheet one of them is open in: undefined while no
+ * answered read says which there are. An unreadable list is an empty one in
+ * its view, and the sheet would take its record for one that is gone.
+ */
+export function knownRows<V, R>(screen: EvalsScreen<V>, rowsOf: (view: V) => readonly R[]): readonly R[] | undefined {
+  const rows = screen.view === null ? [] : rowsOf(screen.view);
+  return rows.length > 0 || screen.show === "empty" ? rows : undefined;
+}

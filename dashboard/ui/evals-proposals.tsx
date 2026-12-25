@@ -30,7 +30,7 @@ import { AnswerLine, useCommand } from "./command";
 import { openPrNotice } from "./evals-list-parts";
 import { isTestSetProposal, proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, type EvalsTab, type ProposalTone } from "./evals-model";
 import { ProposalsPhone } from "./evals-proposals-phone";
-import { evalsScreen } from "./evals-screen-model";
+import { evalsScreen, knownRows } from "./evals-screen-model";
 import { Quiet } from "./label";
 import { SkeletonRows, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
@@ -168,7 +168,7 @@ export function EvalProposalsScreen({ onOpenRun, onOpenTab }: { onOpenRun: (id: 
       {screen.show === "empty" && (
         <Quiet>No proposals yet: Improve quality or Cut cost under a finished test-set run's Analyst starts one.</Quiet>
       )}
-      <ProposalsPhone phone={phone} rows={screen.show === "loading" ? undefined : screen.show === "rows" ? screen.view.proposals : []} onOpenRun={onOpenRun} onOpenTab={onOpenTab} />
+      <ProposalsPhone phone={phone} rows={knownRows(screen, (view) => view.proposals)} onOpenRun={onOpenRun} onOpenTab={onOpenTab} />
       {!phone && screen.show === "rows" && (
         <Table>
           <TableHeader>

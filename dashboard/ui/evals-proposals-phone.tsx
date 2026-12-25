@@ -18,7 +18,7 @@ import {
   proposalMark,
   proposalNextTab,
   proposalOpensPr,
-  proposalStatus,
+  proposalStanding,
   proposalTitle,
   proposalVerdictSummary,
   settledSummary,
@@ -34,6 +34,9 @@ import { useRunSends } from "./use-run-sends";
 /** How many proposals of a group that waits show before "Show all". */
 const FIRST = 5;
 
+/** The link to the PR in an answer, tall enough for a thumb. */
+const LINKS = "[&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center";
+
 const noRefresh = (): void => {};
 
 export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
@@ -46,8 +49,12 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
 }) {
   const tf = useTimeFormat();
   // Nothing done here takes a proposal off the list, so there is nothing to read again.
-  const { sheet, leave, onClosed } = useListSheet("evals-proposals", noRefresh);
+  const { sheet, leave, onClosed, stays, answer } = useListSheet("evals-proposals", noRefresh);
   const opens = useRunSends<EvalOpenPrResult>("/api/evals/proposals/open-pr");
+  const openPr = async (id: string): Promise<void> => {
+    const result = await opens.send(id, { proposal: id });
+    if (result !== null) stays(id, <AnswerLine className={LINKS}>{openPrNotice(result)}</AnswerLine>);
+  };
   const groups = proposalGroups(rows ?? []);
   const project = screenProject();
   const draw = (row: EvalProposalRowView) => (
@@ -64,6 +71,7 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
   );
   return (
     <>
+      {answer}
       {phone && rows !== undefined && rows.length > 0 && (
         <PhoneRows>
           {list(groups.ready, `Ready for a PR ${groups.ready.length}`)}
@@ -96,7 +104,7 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
             title: proposalLabel(row),
             body: <ProposalBody row={row} onOpenRun={(id) => leave(() => onOpenRun(id))} />,
             foot: proposalOpensPr(row) ? (
-              <OpenPrFoot opens={opens} id={row.id} />
+              <OpenPrFoot opens={opens} id={row.id} onOpen={() => void openPr(row.id)} />
             ) : (
               next !== null && (
                 <Button
@@ -121,16 +129,16 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
   );
 }
 
-function OpenPrFoot({ opens, id }: { opens: ReturnType<typeof useRunSends<EvalOpenPrResult>>; id: string }) {
+function OpenPrFoot({ opens, id, onOpen }: { opens: ReturnType<typeof useRunSends<EvalOpenPrResult>>; id: string; onOpen: () => void }) {
   const { state, answer } = opens.of(id);
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
       {answer === null ? (
         <p className="text-xs text-muted-foreground">Opens a PR against ralph with this change and its evidence; it is never merged for you.</p>
       ) : (
-        <AnswerLine answer={answer} className="text-sm [overflow-wrap:anywhere] [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center">{openPrNotice(answer)}</AnswerLine>
+        <AnswerLine answer={answer} className={cn("text-sm [overflow-wrap:anywhere]", LINKS)}>{openPrNotice(answer)}</AnswerLine>
       )}
-      <Button type="button" className="h-11 w-full" disabled={opens.disabled || state !== "idle"} onClick={() => void opens.send(id, { proposal: id })}>
+      <Button type="button" className="h-11 w-full" disabled={opens.disabled || state !== "idle"} onClick={onOpen}>
         {state === "queued" ? "Waiting for the machine…" : state === "pending" ? "Opening…" : "Open PR"}
       </Button>
       {opens.why !== null && <p className="text-xs text-muted-foreground">{opens.why}</p>}
@@ -150,7 +158,7 @@ function ProposalBody({ row, onOpenRun }: { row: EvalProposalRowView; onOpenRun:
   return (
     <div className="space-y-3">
       <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-        <StatusMark status={{ tone: mark.tone, label: proposalStatus(row.status, row.kind).label }} />
+        <StatusMark status={{ tone: mark.tone, label: proposalStanding(row) }} />
         <span>{tf.stamp(row.createdAt)}</span>
       </p>
       {row.target !== undefined && <p className="text-sm font-medium [overflow-wrap:anywhere]">{row.target}</p>}
