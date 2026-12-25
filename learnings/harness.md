@@ -25,6 +25,7 @@ how learnings are split.
 - **Change:** split `dashboard/demo/phone-width.e2e.test.ts` so that a screen's phone tests sit in a file of their own, with the browser setup and helpers in one shared module, and each screen's rows for the sheets, budgets and audited pages declared beside its tests instead of in tables every ticket appends to. Keep every existing test, and the shard list in `test-support/test-shards.ts` correct.
 - **Verify:** the split suites together run the same tests, by name, as the one file did, and all pass; two branches that each add a phone block, a sheet row and a contract import for a different screen merge into each other with no conflict (`git merge-tree --write-tree` exits 0).
 - **Seen again:** 2026-12-25
+- **Seen again:** 2026-12-25
 
 ### The demo's browser-safe test times out in the merge queue (2026-12-25)
 <!-- learning: demo-browser-safe-timeout -->
