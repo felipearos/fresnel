@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compactTokens, usd } from "./usage-format";
+import { compactTokens, usagebarReadText, usagebarSentence, usd } from "./usage-format";
 
 describe("usd", () => {
   it("uses cents below ten dollars and mills below one dollar", () => {
@@ -32,5 +32,24 @@ describe("compactTokens", () => {
   it("keeps the decimal a chart tick needs", () => {
     expect(compactTokens(12_500_000, { exact: true })).toBe("12.5M");
     expect(compactTokens(25_000, { exact: true })).toBe("25k");
+  });
+});
+
+describe("what UsageBar's reading is, in words (#1034)", () => {
+  const NOW = Date.parse("2026-12-03T03:00:00Z");
+  const readAt = "2026-12-03T02:58:00Z";
+
+  it("says when it was read, or that it is being read", () => {
+    expect(usagebarReadText({ state: "read", readAt, providers: [] }, NOW)).toBe("Read 2m ago");
+    expect(usagebarReadText({ state: "reading" }, NOW)).toBe("Reading UsageBar…");
+    expect(usagebarReadText({ state: "unavailable", readAt, why: "gone" }, NOW)).toBeNull();
+    expect(usagebarReadText(undefined, NOW)).toBeNull();
+  });
+
+  it("explains a reading that adds no provider, and nothing else", () => {
+    expect(usagebarSentence({ state: "unavailable", readAt, why: "codexbar is not installed" })).toContain("UsageBar is not available: codexbar is not installed.");
+    expect(usagebarSentence({ state: "read", readAt, providers: [] })).toContain("UsageBar has no provider enabled");
+    expect(usagebarSentence({ state: "reading" })).toBeNull();
+    expect(usagebarSentence(undefined)).toBeNull();
   });
 });

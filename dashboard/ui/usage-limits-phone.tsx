@@ -9,7 +9,7 @@
 import { type ReactNode, useId } from "react";
 import { ChevronRight, RotateCw, TriangleAlert } from "lucide-react";
 
-import type { AccountUsageView, ProjectUsageReport, UsageBarView } from "../contracts";
+import type { AccountUsageView, ProjectUsageReport } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -20,7 +20,7 @@ import { RecordList, RecordRow } from "./record-row";
 import { TONE_TEXT } from "./shell-parts";
 import type { DetailSheetControl } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
-import { ago, newestAcross, unreadSentence, usagebarSentence } from "./usage-format";
+import { ago, newestAcross, unreadSentence, usagebarReadText, usagebarSentence } from "./usage-format";
 import type { LimitRow, LimitWindow } from "./usage-limits-model";
 import { explainingWindow, foldSummary, foldTitle, limitFacts, limitsShown, unreadLine } from "./usage-limits-phone-model";
 import { HarnessReading, LimitBar, ProviderMark, TONE_ICON } from "./usage-parts";
@@ -32,12 +32,6 @@ type Unread = AccountUsageView["unread"];
 
 const UNREAD = "unread";
 const providerKey = (row: LimitRow): string => `provider:${row.provider}`;
-
-/** When UsageBar was read; null when it was not, which the sentence under the rows says. */
-function readText(usagebar: UsageBarView | undefined, nowMs: number): string | null {
-  if (usagebar?.state === "read") return `Read ${ago(usagebar.readAt, nowMs)}`;
-  return usagebar?.state === "reading" ? "Reading UsageBar…" : null;
-}
 
 function Heading({ id, read = null, refresh }: { id: string; read?: string | null; refresh: ReactNode }) {
   return (
@@ -72,14 +66,16 @@ function LimitRecord({ row, sheet }: { row: LimitRow; sheet: DetailSheetControl 
       title={providerBrand(row.provider).name}
       strong
       value={
-        percent !== null && (
+        // The icon stays without a figure: a refusal with no reading is still red.
+        (percent !== null || Icon !== null) && (
           <span className={cn("inline-flex items-center gap-1 text-sm font-semibold tabular-nums", TONE_TEXT[row.state.tone])}>
             {Icon !== null && <Icon className="size-3.5 shrink-0" aria-hidden />}
-            {percent}%
+            {percent !== null && `${percent}%`}
           </span>
         )
       }
-      facts={[limitFacts(row)]}
+      // Said on the row too: a figure from a failed read must not pass for a fresh one.
+      facts={[limitFacts(row), row.readFailed && "read failed"]}
       factLines={2}
       {...(window !== null && percent !== null && { bar: { value: percent / 100, label: `${window.label} used` } })}
       {...sheet.row(providerKey(row))}
@@ -134,10 +130,11 @@ export function PhoneLimits({
   const usagebarSays = usagebarSentence(report.usagebar);
   return (
     <section aria-labelledby={id}>
-      <Heading id={id} read={readText(report.usagebar, nowMs)} refresh={onRefresh !== undefined && <RefreshButton onRefresh={onRefresh} />} />
+      <Heading id={id} read={usagebarReadText(report.usagebar, nowMs)} refresh={onRefresh !== undefined && <RefreshButton onRefresh={onRefresh} />} />
       <div data-page-bleed className="divide-y border-t">
         <LimitRecords rows={shown} sheet={sheet} />
         {rest.length > 0 && (
+          // One memory for every project: they all show the same account's plans.
           <Fold memory="usage-limits" title={foldTitle(rest.length)} summary={foldSummary(rest)} summaryWraps level={3} className={FOLD}>
             <LimitRecords rows={rest} sheet={sheet} />
           </Fold>

@@ -26,7 +26,7 @@ function resetMs(window: LimitWindow): number {
 
 /**
  * The window that explains the row's state, in the order `rowState` words it:
- * a spent window, one past 90%, a pace that runs dry before the reset, then
+ * a spent window, the one a loop was refused by, one past 90%, a pace that runs dry before the reset, then
  * the highest current percent (which is also the window past 75%).
  */
 export function explainingWindow(row: LimitRow): LimitWindow | null {
@@ -34,6 +34,9 @@ export function explainingWindow(row: LimitRow): LimitWindow | null {
   const spent = current.filter((window) => (window.percent ?? 0) >= 100);
   // With two windows spent, work starts again only when the later one resets.
   if (spent.length > 0) return spent.reduce((last, window) => (resetMs(window) > resetMs(last) ? window : last));
+  // Before any percentage: that window may have reset since, or its figure be older than the refusal,
+  // and the highest of the others would promise the wrong time.
+  if (row.refusedBy !== null) return row.refusedBy;
   const top = highest(current);
   if (top !== null && (top.percent ?? 0) >= 90) return top;
   // The first, not the highest: `rowState` counts its "Runs out … before reset" from this one.

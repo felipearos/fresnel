@@ -108,6 +108,8 @@ export interface LimitRow {
   note: { tone: Tone; text: string } | null;
   /** The provider's latest read failed, whatever the figures shown instead. */
   readFailed: boolean;
+  /** The window a loop was refused by, when it named one of these: the reason for the state whatever the percentages say. */
+  refusedBy: LimitWindow | null;
   /** Where the figures came from, for the row's footnote. */
   source:
     | { kind: "usagebar"; updatedAt: string | null; account: string | null }
@@ -244,9 +246,12 @@ function usagebarRow(provider: UsageBarProviderView, providerName: string, nowMs
     windows,
     note,
     readFailed: provider.error !== null,
+    refusedBy: null,
     source: { kind: "usagebar", updatedAt: provider.updatedAt, account: provider.account },
   };
 }
+
+const WINDOW_MINUTES: Record<string, number> = { five_hour: 300, seven_day: 10_080 };
 
 /** The harness status's say in a row's state: a rejection, a warning, or a status this page does not know. */
 function harnessStatus(plan: PlanUsageView): { rejected?: string; warning?: string; unknown?: string } {
@@ -266,6 +271,7 @@ function harnessRow(plan: PlanUsageView & { project?: string }, nowMs: number): 
     windows,
     note: null,
     readFailed: false,
+    refusedBy: plan.status !== "rejected" ? null : plan.limitingWindow === "five_hour" ? windows[0]! : plan.limitingWindow === "seven_day" ? windows[1]! : null,
     source: {
       kind: "harness",
       at: plan.at,
@@ -319,6 +325,7 @@ export function limitRows({
             windows: [],
             note: null,
             readFailed: false,
+            refusedBy: null,
             source: { kind: "none", text: `No rate-limit reading in any ${across}'s logs yet. Claude reports one as a loop runs.` },
           }
         : harnessRow(harnessPlan, nowMs);
@@ -338,9 +345,13 @@ export function limitRows({
     const status = harnessStatus(harnessPlan);
     const state = rowState(claude.windows, { ...status, stale: claudeRead.stale });
     const said = status.rejected ?? status.warning ?? status.unknown ?? harnessPlan.status;
+    // UsageBar names its windows for people, so the refusal's one is found by its length.
+    const minutes = harnessPlan.status !== "rejected" ? null : (WINDOW_MINUTES[harnessPlan.limitingWindow ?? ""] ?? null);
+    const refused = minutes === null ? -1 : claudeRead.windows.findIndex((window) => window.windowMinutes === minutes);
     rows[rows.indexOf(claude)] = {
       ...claude,
       state,
+      refusedBy: claude.windows[refused] ?? null,
       note: claude.note ?? { tone: state.tone === "bad" ? "bad" : "warn", text: `${harnessPlan.loop} reported "${said}" after UsageBar's reading.` },
     };
   }
@@ -353,6 +364,7 @@ export function limitRows({
       windows: [],
       note: null,
       readFailed: false,
+      refusedBy: null,
       source: { kind: "none", text: "The harness records Codex tokens, not Codex plan limits. Enable Codex in UsageBar to see them here." },
     });
   }

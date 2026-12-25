@@ -4577,7 +4577,7 @@ measures and drives them there.
   `filter`: one can be `chosen`, and a second tap clears it.
 - `Fold` (`ui/fold.tsx`): a section closed to one 48 px line with its title, count
   and summary, which can carry a `warn` or `bad` tone while closed. The summary
-  is cut to one line; `summaryWraps` gives it a second.
+  is cut to one line; `summaryWraps` gives it a second, and the header its height.
 - `RecordRow` (`ui/record-row.tsx`): a title of up to two lines, one line of
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one

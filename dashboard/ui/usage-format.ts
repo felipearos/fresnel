@@ -78,6 +78,12 @@ export function usagebarSentence(usagebar: UsageBarView | undefined): string | n
   return null;
 }
 
+/** When UsageBar was read, for the phone's heading; null when it was not, which `usagebarSentence` says. */
+export function usagebarReadText(usagebar: UsageBarView | undefined, nowMs: number): string | null {
+  if (usagebar?.state === "read") return `Read ${ago(usagebar.readAt, nowMs)}`;
+  return usagebar?.state === "reading" ? "Reading UsageBar…" : null;
+}
+
 /** What projects whose logs could not be read mean for the Claude reading. */
 export const unreadSentence = (count: number): string =>
   `Not read: ${count === 1 ? "1 project's logs" : `${count} projects' logs`}, so the Claude reading may be older than the newest one.`;
