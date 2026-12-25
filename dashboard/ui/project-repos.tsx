@@ -8,45 +8,48 @@
  * machine's page has any of this: the folders are its own.
  */
 import { ExternalLink, FolderGit2, Loader2, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import type { CreateCheckoutResult, ProjectReposRequest, ProjectReposResult, ProjectRepoView, PullCap } from "../contracts";
-import { checkoutNotice, type Notice } from "./agents-model";
-import { capCount, capHolds, capParts, countFor, typedCap } from "./cap-model";
-import { AnswerLine, CommandNotice, useCommand } from "./command";
-import { noticeText, type CommandError } from "./command-model";
-import { namesOf } from "./crew-model";
-import { readAnswer, settleCommand, settleWrite } from "./form-draft-session";
+import type { ProjectReposRequest, ProjectReposResult, ProjectRepoView, PullCap } from "../contracts";
+import { capCount, capHolds, capParts, countFor } from "./cap-model";
+import { AnswerLine, CommandNotice } from "./command";
 import { FormSection } from "./form-section";
+import { setupOf } from "./general-phone-model";
 import { lazyDialog } from "./lazy";
 import { SkeletonFields } from "./loading";
 import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
-import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, sentence, type AddDraft, type MissingCheckout } from "./project-repos-model";
+import { addBody, agentsWithout, EMPTY_ADD, offered, repoState, type AddDraft } from "./project-repos-model";
+import { RepositoriesPhone } from "./project-repos-phone";
+import {
+  CAP_HELP,
+  MissingAgents,
+  MissingAnswers,
+  nameHelp,
+  PlanLines,
+  troublesOf,
+  useChangePlan,
+  useMissingWork,
+  useProjectCap,
+  useProjectName,
+  type FileSetting,
+  type MissingWork,
+} from "./project-repos-shared";
 import { SetupPanel } from "./setup";
 import { Dot, TONE_TEXT } from "./shell-parts";
 import { Tip } from "./tip";
 import { toast } from "./toast";
+import type { DetailSheetControl } from "./use-detail-sheet";
 import { useDashboard, useProjectRepos, useProjects } from "./use-reads";
 
 const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
 
-/** How long after the last edit the plan is made again. */
-const PLAN_AFTER_MS = 600;
-
-type Planned = { state: "planning" } | { state: "ready"; plan: ProjectReposResult } | { state: "refused"; error: CommandError };
-
-/**
- * A change shown as what it will do, then made. `request` is planned as it is
- * and sent as it was planned; while a newer one is being planned nothing can
- * be confirmed.
- */
+/** A change shown as what it will do, then made. */
 function PlanDialog({
   title,
   blurb,
@@ -65,39 +68,10 @@ function PlanDialog({
   /** Fields that change the request, given the latest plan. */
   children?: (plan: ProjectReposResult | null) => React.ReactNode;
 }) {
-  const command = useCommand("/api/repos");
-  const { send } = command;
-  const [planned, setPlanned] = useState<Planned>({ state: "planning" });
-  // The last plan stays under a newer one being made, so the fields keep what they offer.
-  const [last, setLast] = useState<ProjectReposResult | null>(null);
-  const [making, setMaking] = useState(false);
-  const asked = useRef(0);
-  const body = JSON.stringify(request);
-  useEffect(() => {
-    const ask = ++asked.current;
-    setPlanned({ state: "planning" });
-    const timer = setTimeout(
-      () => {
-        void send<ProjectReposResult>({ ...(JSON.parse(body) as ProjectReposRequest), dryRun: true }).then((result) => {
-          const answer = settleCommand(result);
-          if (ask !== asked.current || answer.kind === "cancelled") return;
-          if (answer.kind === "refused") return setPlanned({ state: "refused", error: answer.error });
-          setLast(answer.value);
-          setPlanned({ state: "ready", plan: answer.value });
-        });
-      },
-      ask === 1 ? 0 : PLAN_AFTER_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [body, send]);
-
-  const make = async () => {
-    setMaking(true);
-    const answer = settleCommand(await send<ProjectReposResult>(JSON.parse(body)));
-    setMaking(false);
-    if (answer.kind === "cancelled") return;
-    if (answer.kind === "refused") setPlanned({ state: "refused", error: answer.error });
-    else onDone(answer.value);
+  const { planned, last, making, make } = useChangePlan(request);
+  const confirmed = async () => {
+    const answer = await make();
+    if (answer?.kind === "answered") onDone(answer.value);
   };
 
   return (
@@ -108,49 +82,12 @@ function PlanDialog({
           <DialogDescription>{blurb}</DialogDescription>
         </DialogHeader>
         {children?.(last)}
-        {planned.state === "refused" ? (
-          <Alert variant="destructive">
-            <AlertTitle>Not possible now</AlertTitle>
-            <AlertDescription className="break-words">
-              <div>
-                <CommandNotice error={planned.error} />
-              </div>
-            </AlertDescription>
-          </Alert>
-        ) : planned.state === "planning" ? (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 aria-hidden className="size-4 animate-spin" />
-            Checking what this changes…
-          </p>
-        ) : (
-          <div className="grid gap-3 text-sm" data-plan>
-            {planned.plan.steps.length === 0 ? (
-              <p className="text-muted-foreground">Nothing is left to do.</p>
-            ) : (
-              <ol className="list-decimal space-y-1 pl-5">
-                {planned.plan.steps.map((step) => (
-                  <li key={step} className="break-words">
-                    {sentence(step)}
-                  </li>
-                ))}
-              </ol>
-            )}
-            {planned.plan.notes.length > 0 && (
-              <ul className="space-y-1 border-l-2 border-status-warn/50 pl-3 text-xs text-muted-foreground">
-                {planned.plan.notes.map((note) => (
-                  <li key={note} className="break-words">
-                    {sentence(note)}.
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        <PlanLines planned={planned} />
         <DialogFooter>
           <Button type="button" variant="outline" disabled={making} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" disabled={planned.state !== "ready" || making} onClick={() => void make()}>
+          <Button type="button" disabled={planned.state !== "ready" || making} onClick={() => void confirmed()}>
             {making && <Loader2 className="animate-spin" />}
             {confirm}
           </Button>
@@ -200,42 +137,27 @@ function AddRepository({ path, unnamed, onClose, onDone }: { path: string; unnam
   );
 }
 
-/** The project's name, in its own file: saving the first one makes that file. */
-function ProjectName({ project, name, onSaved }: { project: string; name: string | null; onSaved: () => void }) {
-  const command = useCommand("/api/repos");
-  const [typed, setTyped] = useState<string | null>(null);
-  const [error, setError] = useState<CommandError | null>(null);
-  const shown = typed ?? name ?? project;
-  const changed = shown.trim() !== "" && shown.trim() !== (name ?? project);
+function ProjectName({ project, setting }: { project: string; setting: FileSetting }) {
   return (
     <form
       className="grid gap-1.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!changed) return;
-        setError(null);
-        void command.send<ProjectReposResult>({ action: "rename", name: shown.trim() }).then((result) => {
-          const answer = settleCommand(result);
-          if (answer.kind === "cancelled") return;
-          if (answer.kind === "refused") return setError(answer.error);
-          setTyped(null);
-          onSaved();
-          toast({ tone: "success", title: `Renamed to ${shown.trim()}`, key: "project-name" });
-        });
+        void setting.save();
       }}
     >
       <Label htmlFor="project-name">Project name</Label>
       <div className="flex gap-2">
-        <Input id="project-name" className="max-w-sm" value={shown} aria-describedby="project-name-note" onChange={(event) => setTyped(event.target.value)} />
-        <Button type="submit" variant="outline" disabled={!changed || command.pending || command.disabled}>
-          {command.pending && <Loader2 className="animate-spin" />}
+        <Input id="project-name" className="max-w-sm" value={setting.shown} aria-describedby="project-name-note" onChange={(event) => setting.type(event.target.value)} />
+        <Button type="submit" variant="outline" disabled={!setting.canSave}>
+          {setting.pending && <Loader2 className="animate-spin" />}
           Rename
         </Button>
       </div>
-      <div id="project-name-note" className={cn("text-xs", error === null ? "text-muted-foreground" : "text-status-bad")}>
-        {error === null ? `What the dashboard calls it. Its id stays ${project}.` : (
+      <div id="project-name-note" className={cn("text-xs", setting.error === null ? "text-muted-foreground" : "text-status-bad")}>
+        {setting.error === null ? nameHelp(project) : (
           <AnswerLine>
-            <CommandNotice error={error} />
+            <CommandNotice error={setting.error} />
           </AnswerLine>
         )}
       </div>
@@ -243,30 +165,15 @@ function ProjectName({ project, name, onSaved }: { project: string; name: string
   );
 }
 
-/** The most open pull requests the project's loops may have, beside how many there are (#928). */
-function PullRequestCap({ cap, count, onSaved }: { cap: number | null; count: PullCap | undefined; onSaved: () => void }) {
-  const command = useCommand("/api/repos");
-  const [typed, setTyped] = useState<string | null>(null);
-  const [error, setError] = useState<CommandError | null>(null);
-  const shown = typed ?? (cap === null ? "" : String(cap));
-  const next = typedCap(shown);
-  const changed = next !== undefined && next !== cap;
+/** The limit beside how many there are. */
+function PullRequestCap({ cap, count, setting }: { cap: number | null; count: PullCap | undefined; setting: FileSetting }) {
   const counted = countFor(cap, count);
   return (
     <form
       className="grid gap-1.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!changed) return;
-        setError(null);
-        void command.send<ProjectReposResult>({ action: "cap", max: next }).then((result) => {
-          const answer = settleCommand(result);
-          if (answer.kind === "cancelled") return;
-          if (answer.kind === "refused") return setError(answer.error);
-          setTyped(null);
-          onSaved();
-          toast({ tone: "success", title: next === null ? "No limit on open pull requests" : `At most ${next} open pull requests`, key: "project-cap" });
-        });
+        void setting.save();
       }}
     >
       <Label htmlFor="project-cap">Most open pull requests</Label>
@@ -276,13 +183,13 @@ function PullRequestCap({ cap, count, onSaved }: { cap: number | null; count: Pu
           className="w-28 tabular-nums"
           inputMode="numeric"
           placeholder="No limit"
-          value={shown}
-          aria-invalid={next === undefined}
+          value={setting.shown}
+          aria-invalid={setting.problem !== null}
           aria-describedby="project-cap-note"
-          onChange={(event) => setTyped(event.target.value)}
+          onChange={(event) => setting.type(event.target.value)}
         />
-        <Button type="submit" variant="outline" disabled={!changed || command.pending || command.disabled}>
-          {command.pending && <Loader2 className="animate-spin" />}
+        <Button type="submit" variant="outline" disabled={!setting.canSave}>
+          {setting.pending && <Loader2 className="animate-spin" />}
           Save
         </Button>
         {cap !== null &&
@@ -298,15 +205,13 @@ function PullRequestCap({ cap, count, onSaved }: { cap: number | null; count: Pu
             </Tip>
           ))}
       </div>
-      <div id="project-cap-note" className={cn("text-xs", error === null && next !== undefined ? "text-muted-foreground" : "text-status-bad")}>
-        {error !== null ? (
+      <div id="project-cap-note" className={cn("text-xs", setting.error === null && setting.problem === null ? "text-muted-foreground" : "text-status-bad")}>
+        {setting.error !== null ? (
           <AnswerLine>
-            <CommandNotice error={error} />
+            <CommandNotice error={setting.error} />
           </AnswerLine>
-        ) : next === undefined ? (
-          "A whole number of at least 1, or empty for no limit."
         ) : (
-          "At this many, no agent takes a new ticket until one closes. Drafts and people's own do not count."
+          (setting.problem ?? CAP_HELP)
         )}
       </div>
     </form>
@@ -316,8 +221,7 @@ function PullRequestCap({ cap, count, onSaved }: { cap: number | null; count: Pu
 function RepositoryRow({ repo, several, onRemove, onChanged }: { repo: ProjectRepoView; several: boolean; onRemove: () => void; onChanged: () => void }) {
   const state = repoState(repo);
   const [settingUp, setSettingUp] = useState(false);
-  // The project's page sets its first repository up; only another one's form is here.
-  const setup = !repo.home && repo.key !== null && repo.setup !== null && repo.setup.status !== "ready" ? repo.setup : null;
+  const setup = setupOf(repo);
   return (
     <li className="grid gap-3 py-3 first:pt-0 last:pb-0" data-repository={repo.key ?? "only"}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
@@ -368,58 +272,30 @@ function RepositoryRow({ repo, several, onRemove, onChanged }: { repo: ProjectRe
   );
 }
 
-/**
- * The agents a repository joined after, and the worktrees they need in it
- * (#927). One at a time: each runs its repository's setup steps.
- */
-function MissingCheckouts({ agents, onMade }: { agents: readonly MissingCheckout[]; onMade: () => void }) {
-  const command = useCommand("/api/agents/checkout");
-  const [making, setMaking] = useState<string | null>(null);
-  const [troubles, setTroubles] = useState<Notice[]>([]);
+function MissingCheckouts({ work }: { work: MissingWork }) {
+  const { agents, making } = work;
+  const troubles = troublesOf(work);
   if (agents.length === 0 && troubles.length === 0) return null;
-  const make = async () => {
-    const found: Notice[] = [];
-    for (const { loop } of agents) {
-      setMaking(loop);
-      const settled = settleWrite(await command.send<CreateCheckoutResult>({ name: loop }), readAnswer<CreateCheckoutResult>, onMade);
-      if (settled === null) break;
-      const notice: Notice = settled.ok ? checkoutNotice(settled.answer) : { tone: "bad", title: `${loop}'s worktrees were not made`, detail: noticeText(settled.error) };
-      if (notice.tone !== "good") found.push(notice);
-    }
-    setMaking(null);
-    setTroubles(found);
-  };
   return (
     <div className="grid gap-2 rounded-lg border p-3 text-sm" data-page-box data-missing-checkouts>
       {agents.length > 0 && (
         <>
-          <p className="text-muted-foreground">An agent takes a repository's tickets once it has a worktree there.</p>
-          <ul className="space-y-1">
-            {agents.map(({ loop, repos }) => (
-              <li key={loop}>
-                <span className="font-medium">{loop}</span> has none in {namesOf(repos)}
-              </li>
-            ))}
-          </ul>
+          <MissingAgents agents={agents} />
           <div>
-            <Button type="button" size="sm" disabled={making !== null || command.disabled} onClick={() => void make()}>
+            <Button type="button" size="sm" disabled={making !== null || work.disabled} onClick={() => void work.make()}>
               {making !== null && <Loader2 className="animate-spin" />}
               {making === null ? "Create their worktrees" : `Creating ${making}'s…`}
             </Button>
           </div>
         </>
       )}
-      {troubles.map(({ tone, title, detail }) => (
-        <div key={title} className="text-xs">
-          <p className={cn("font-medium", TONE_TEXT[tone])}>{title}</p>
-          <p className="break-words text-muted-foreground">{detail}</p>
-        </div>
-      ))}
+      <MissingAnswers answers={troubles} />
     </div>
   );
 }
 
-export function ProjectRepositories({ project }: { project: string }) {
+/** `phone` draws rows and `sheet` in place of the open fields (#1040); the page holds the sheet, whose save bar makes way for it. */
+export function ProjectRepositories({ project, phone, sheet }: { project: string; phone: boolean; sheet: DetailSheetControl }) {
   const { read, refresh } = useProjectRepos(project);
   useOldData(oldDataOf(read));
   // Adding a repository that was a project of its own takes it off the rail.
@@ -435,7 +311,15 @@ export function ProjectRepositories({ project }: { project: string }) {
   };
   const several = view !== null && view.repos.length > 1;
   const without = several && crew.read.state !== "loading" && crew.read.data != null ? agentsWithout(crew.read.data.loops, view.repos) : [];
-  return (
+  const count = crew.read.state === "loading" ? undefined : crew.read.data?.frontier?.view?.cap;
+  // Here for both widths, so a phone turned on its side keeps what is typed and what is on its way.
+  const name = useProjectName(project, view?.name ?? null, changed);
+  const cap = useProjectCap(view?.cap ?? null, () => {
+    refresh();
+    crew.refresh();
+  });
+  const missing = useMissingWork(view !== null && crew.read.state !== "loading" && crew.read.data != null, without, crew.refresh);
+  const wide = (
     <FormSection
       title="Repositories"
       blurb={several ? "One backlog and one crew for all of them. A ticket is built in the one its label names." : "Add another to work both from one backlog, with one crew."}
@@ -448,21 +332,14 @@ export function ProjectRepositories({ project }: { project: string }) {
         <SkeletonFields count={2} className="grid gap-4" />
       ) : (
         <div className="grid gap-5">
-          <ProjectName project={project} name={view.name} onSaved={changed} />
-          <PullRequestCap
-            cap={view.cap}
-            count={crew.read.state === "loading" ? undefined : crew.read.data?.frontier?.view?.cap}
-            onSaved={() => {
-              refresh();
-              crew.refresh();
-            }}
-          />
+          <ProjectName project={project} setting={name} />
+          <PullRequestCap cap={view.cap} count={count} setting={cap} />
           <ul className="divide-y border-t pt-4" aria-label="Repositories">
             {view.repos.map((repo) => (
               <RepositoryRow key={repo.key ?? repo.path} repo={repo} several={several} onRemove={() => setRemoving(repo)} onChanged={refresh} />
             ))}
           </ul>
-          {several && <MissingCheckouts agents={without} onMade={crew.refresh} />}
+          {several && <MissingCheckouts work={missing} />}
           <div>
             <Button type="button" size="sm" variant="outline" onClick={() => setPicking(true)}>
               <Plus />
@@ -471,6 +348,25 @@ export function ProjectRepositories({ project }: { project: string }) {
           </div>
         </div>
       )}
+    </FormSection>
+  );
+  return (
+    <>
+      {!phone && wide}
+      {/* Its sheet is drawn at any width: turned on its side, a phone keeps an open one. */}
+      <RepositoriesPhone
+        project={project}
+        phone={phone}
+        sheet={sheet}
+        view={view}
+        problem={read.state === "error" ? read.message : null}
+        count={count}
+        name={name}
+        cap={cap}
+        missing={missing}
+        onAdd={() => setPicking(true)}
+        onChanged={changed}
+      />
       <AddProjectDialog
         open={picking}
         into={project}
@@ -507,6 +403,6 @@ export function ProjectRepositories({ project }: { project: string }) {
           }}
         />
       )}
-    </FormSection>
+    </>
   );
 }
