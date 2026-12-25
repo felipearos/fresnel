@@ -1286,6 +1286,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
       const toggle = (page: Page): Locator => page.locator(`${HISTORY} h3 > button`);
 
+      /** Waits for the page's first poll to be kept: the next one is seconds away. */
+      async function firstPollKept(page: Page): Promise<void> {
+        await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, HISTORY_KEY), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+      }
+
       /**
        * Twenty minutes of polls, one a minute, of ten agents of a project that
        * is not on the page, so no poll of the page adds to them. The first agent
@@ -1318,6 +1323,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             const { width } = screen;
             await page.setViewportSize(screen);
             await page.goto(`${demo!.origin}/factory`, { timeout: RENDER_TIMEOUT_MS });
+            // Kept after the seed, it would take the seed's place.
+            await firstPollKept(page);
             await forget(page);
             await seedHistory(page);
             await page.reload({ timeout: RENDER_TIMEOUT_MS });
@@ -1361,6 +1368,17 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             problems.push(...(await faultsOf(page, "an agent's stretches", width)));
             await backOut(page);
             await waitFocus(lines.first(), "the line that opened the sheet");
+
+            // Back from the loop's page finds the sheet, and under it the whole list and the line.
+            const last = await lines.last().getAttribute("data-record");
+            await (await openSheet(page, lines.last())).getByRole("link", { name: "Open the loop" }).tap();
+            await page.waitForURL(/\/loops\//);
+            await page.locator(HISTORY).waitFor({ state: "detached" });
+            await page.goBack();
+            await sheetOn(page).waitFor();
+            await still(page);
+            await backOut(page);
+            await waitFocus(page.locator(`[data-record="${last}"]`), "the last line, past the first eight");
           }
           expect(problems, problems.join("\n")).toEqual([]);
         } finally {
@@ -1373,7 +1391,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         try {
           expect(await rendered(page)).toBe(true);
           // Still on the Overview: what the page saw is kept all the same.
-          await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, HISTORY_KEY), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+          await firstPollKept(page);
           await page.getByRole("tab", { name: "Agents" }).tap();
           await toggle(page).tap();
           await page.locator(HISTORY).getByText(EMPTY, { exact: true }).waitFor();
@@ -5387,6 +5405,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       // The longest project, and a reason's tickets behind "Show all" (#1024).
       { sheet: "floor project", path: "/factory", open: [(page) => page.locator(`[data-record="floor-project:${SHOWCASE_ID}"]`).click()], save: null },
       { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },
+      // One agent's stretches, from the demo's own first poll (#1027).
+      { sheet: "floor history", path: "/factory", open: [(page) => page.getByRole("tab", { name: "Agents" }).click(), press(/^Last 2 hours/), (page) => page.locator("[data-floor-history] li button").first().click()], save: null },
       // The agent held for a decision has the most in its sheet; the failed one has every notice.
       { sheet: "agent held for a decision", path: ofProject("/"), open: [press(/^gus Decision/)], save: null },
       { sheet: "agent that failed", path: ofProject("/"), open: [press(/^ivy Failed/)], save: null },

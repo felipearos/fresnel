@@ -14,6 +14,7 @@ import { duration } from "./backlog-model";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
 import { type Sample, segmentPlace, segmentWord, timelineAxis, type Track, tracks } from "./factory-views-model";
 import { AgentFace, LOADING_LABEL, NOTHING_WATCHED, plural, segmentLook, TimelineKey, TimelineNote } from "./factory-views";
+import { useShowAll } from "./floor-agents";
 import { useProjectName } from "./floor-phone";
 import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
@@ -160,6 +161,7 @@ export interface PhoneHistoryProps {
 export function PhoneHistory({ history, nowMs, windowMs, maxGapMs, loading }: PhoneHistoryProps) {
   const tf = useTimeFormat();
   const records = useDetailSheet("floor-history");
+  const [showAll, setShowAll] = useShowAll("history");
   // The kept history can be yesterday's until the first read answers, and a time without its day would mislead.
   const seen = useMemo(() => history.filter(({ at }) => at >= nowMs - windowMs), [history, nowMs, windowMs]);
   const all = useMemo(() => tracks(seen, nowMs, maxGapMs), [seen, nowMs, maxGapMs]);
@@ -182,6 +184,8 @@ export function PhoneHistory({ history, nowMs, windowMs, maxGapMs, loading }: Ph
                   groups={[{ items: all }]}
                   itemKey={(track) => track.key}
                   first={TRACKS_FIRST}
+                  all={showAll}
+                  onAll={setShowAll}
                   render={(track) => <TrackLine track={track} fromMs={fromMs} toMs={nowMs} {...records.row(track.key)} />}
                 />
                 <Clock ticks={ticks} />
