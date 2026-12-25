@@ -2121,8 +2121,16 @@ them, and refuses the writes.
   with its title, where it stands and who acts next, in the Backlog's words;
   then its pull requests, its description, its latest comment with the earlier
   ones behind a tap, and the rest in a closed Details fold. When the full read
-  is missing one notice says why, with Try again after a failure. A tablet or a
-  narrow window keeps the panel's look.
+  is missing one notice says why, with Try again after a failure. A pull request
+  there (`ui/pull-phone.tsx`, decided in `ui/pull-phone-model.ts`, #1016) is one
+  scroll under tabs that stay. It opens with its title, its state and who acts
+  next on the ticket it closes, then **In the way**: a row for each thing that
+  stops it from merging, or one row that says where it stands. A tap on a
+  checks or review row opens those checks or the comments. Below are the
+  description, the checks with the failed and running ones first, the comments
+  and a closed Details fold. Without the full read the same list comes from the
+  backlog. What the two share is in `ui/phone-parts.tsx`. A tablet or a narrow
+  window keeps the panel's look.
   The read is one tracker census, so the
   adapter serves it from a 60-second cache and `readAt` says how old the
   picture is. The overview draws it as the **Backlog** panel, its stuck tickets in
@@ -4298,7 +4306,8 @@ the review of a settings change, and the automation editor, new and existing,
 with a loop action and with an agent prompt (#1046). The ticket and the pull
 request open there too, by address, on the full reads of ticket 4102 and of each
 tab of pull request 7102 (#1014), the ticket once more with everything in it
-opened, and ticket 4097, whose full read the demo refuses (#1015). Each passes the same rules at both widths, and
+opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
+two for pull requests 7102 and 7096 (#1016). Each passes the same rules at both widths, and
 at 390 by 500 px, about what an open keyboard leaves, every field and the save
 button can be scrolled clear of whatever covers them. A new sheet gets a row in
 `SHEETS`. The remove button of

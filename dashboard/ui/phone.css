@@ -111,8 +111,8 @@
   [data-slot="sheet-content"][data-panel-sheet] {
     border-color: var(--background);
   }
-  /* Its bars hold the small buttons of the desktop's panel. */
-  [data-panel-sheet] :is(button, a[aria-label]) {
+  /* Its bars hold the small buttons of the desktop's panel. A row as tall as a thumb already keeps its own height. */
+  [data-panel-sheet] :is(button, a[aria-label]):not([class~="min-h-11"]) {
     min-width: 2rem;
     min-height: 2rem;
   }

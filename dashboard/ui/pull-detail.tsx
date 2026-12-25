@@ -93,7 +93,6 @@ import {
   type DiffFileStatus,
   visibleText,
 } from "./pull-detail-model";
-import { OpenBar } from "./open-bar";
 import { ReadNote } from "./read-note";
 import { pullHref, pullRepo, pullTab, repoPage, repositories, ticketRepo } from "./repositories";
 import type { PanelTab, TicketRow } from "./side-panel-model";
@@ -103,18 +102,20 @@ import { linkedPulls, type TicketPull } from "./ticket-phone-model";
 import { Tip } from "./tip";
 import { usePullDetail, usePullDiff, useTicketDetail } from "./use-reads";
 
-type DetailTab = "summary" | "timeline" | "code";
+export type DetailTab = "summary" | "timeline" | "code";
+/** The tab on show, and how to turn to another. */
+export type HeldTab = readonly [tab: DetailTab, setTab: (tab: DetailTab) => void];
 
 /* ------------------------------------------------------------------ looks */
 
-const STATUS_LOOK = {
+export const STATUS_LOOK = {
   open: { icon: GitPullRequestArrow, word: "Open", className: "border-status-good/40 bg-status-good/10 text-status-good" },
   draft: { icon: GitPullRequestDraft, word: "Draft", className: "border-border bg-muted text-muted-foreground" },
   merged: { icon: GitMerge, word: "Merged", className: "border-status-done/40 bg-status-done/10 text-status-done" },
   closed: { icon: GitPullRequestClosed, word: "Closed", className: "border-status-bad/40 bg-status-bad/10 text-status-bad" },
 } as const;
 
-const RESULT_LOOK: Record<PullCheckResult, { icon: LucideIcon; tone: string; word: string }> = {
+export const RESULT_LOOK: Record<PullCheckResult, { icon: LucideIcon; tone: string; word: string }> = {
   fail: { icon: CircleX, tone: "text-status-bad", word: "Failed" },
   pending: { icon: LoaderCircle, tone: "text-status-warn", word: "Running" },
   pass: { icon: CircleCheck, tone: "text-status-good", word: "Passed" },
@@ -122,7 +123,7 @@ const RESULT_LOOK: Record<PullCheckResult, { icon: LucideIcon; tone: string; wor
   neutral: { icon: CircleDashed, tone: "text-muted-foreground", word: "Neutral" },
 };
 
-const VERDICT_LOOK: Record<PullVerdict, { icon: LucideIcon; tone: string; word: string }> = {
+export const VERDICT_LOOK: Record<PullVerdict, { icon: LucideIcon; tone: string; word: string }> = {
   approved: { icon: CircleCheck, tone: "text-status-good", word: "Approved" },
   "changes-requested": { icon: FileDiff, tone: "text-status-bad", word: "Changes requested" },
   commented: { icon: MessageSquare, tone: "text-muted-foreground", word: "Commented" },
@@ -131,7 +132,7 @@ const VERDICT_LOOK: Record<PullVerdict, { icon: LucideIcon; tone: string; word: 
 };
 
 /** What GitHub's `mergeStateStatus` means to whoever would merge it. */
-const MERGE_WORD: Record<string, { word: string; tone: string }> = {
+export const MERGE_WORD: Record<string, { word: string; tone: string }> = {
   clean: { word: "Ready to merge", tone: "text-status-good" },
   has_hooks: { word: "Ready to merge", tone: "text-status-good" },
   unstable: { word: "Mergeable, checks not passing", tone: "text-status-warn" },
@@ -309,7 +310,7 @@ export function PullDetailPanel({
   linked,
   open,
   alone = false,
-  phone = false,
+  held,
 }: {
   project: string;
   number: number;
@@ -326,39 +327,36 @@ export function PullDetailPanel({
   open: (tab: PanelTab) => void;
   /** Whether it stands on its own, with no list behind it to go back to. */
   alone?: boolean;
-  /** Over a phone's whole screen, whose own bar has the number, Refresh and Close; the way out is at its foot. */
-  phone?: boolean;
+  /** The tab on show, for a caller that keeps it past this panel's life; its own when absent. */
+  held?: HeldTab;
 }) {
   const { read, refresh } = usePullDetail(project, number, repo);
-  const [tab, setTab] = useState<DetailTab>("summary");
+  const own = useState<DetailTab>("summary");
+  const [tab, setTab] = held ?? own;
   const detail = read.state === "loading" ? null : read.data;
   const href = detail?.url ?? pullHref(repoUrl, number, repo);
   const page = repoPage(repoUrl, repo);
   const busy = read.state === "loading";
-  // The numbers a pull request closes are this project's tickets only on GitHub.
-  const ticket = linked ? (detail?.closes ?? row?.closes ?? (status === null ? [] : [status.issue]))[0] : undefined;
 
   return (
     <>
-      {!phone && (
-        <DetailHeader
-          back={alone ? null : () => open({ kind: "pulls" })}
-          href={href}
-          crumb={
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              {page && <span className="truncate font-medium text-muted-foreground">{page.replace(/^https?:\/\/[^/]+\//, "")}</span>}
-              <span className="font-mono text-foreground">#{number}</span>
-            </span>
-          }
-        >
-          <Tip content="Read it again">
-            <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Refresh" onClick={refresh} disabled={busy}>
-              <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
-            </Button>
-          </Tip>
-        </DetailHeader>
-      )}
-      <PullHeader number={number} detail={detail} row={row} merged={status?.state === "merged"} pending={busy} repo={phone ? pullRepo(repo) : null} />
+      <DetailHeader
+        back={alone ? null : () => open({ kind: "pulls" })}
+        href={href}
+        crumb={
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            {page && <span className="truncate font-medium text-muted-foreground">{page.replace(/^https?:\/\/[^/]+\//, "")}</span>}
+            <span className="font-mono text-foreground">#{number}</span>
+          </span>
+        }
+      >
+        <Tip content="Read it again">
+          <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Refresh" onClick={refresh} disabled={busy}>
+            <RotateCw className={cn("size-3.5", busy && "animate-spin")} />
+          </Button>
+        </Tip>
+      </DetailHeader>
+      <PullHeader number={number} detail={detail} row={row} merged={status?.state === "merged"} pending={busy} />
       {/* Above the tabs, so old data does not pass for current on any of them. */}
       <div className="shrink-0 px-4 pb-3 empty:hidden">
         <ReadNote read={read} />
@@ -367,31 +365,14 @@ export function PullDetailPanel({
         read.status === NOT_RELAYED ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} linked={linked} open={open} />}
-            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} linkBelow={phone} />
+            <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} />
           </div>
         ) : (
-          <Unread message={read.message} where="GitHub" href={phone ? null : href} />
+          <Unread message={read.message} where="GitHub" href={href} />
         )
       ) : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="min-h-0 min-w-0 flex-1 gap-0">
-          <TabsList variant="line" className="h-9 w-full shrink-0 justify-start gap-3 border-b px-4">
-            <TabsTrigger value="summary" className="flex-none px-0 text-xs">
-              Summary
-            </TabsTrigger>
-            <TabsTrigger value="timeline" className="flex-none px-0 text-xs">
-              Timeline
-              {detail &&
-                (detail.timeline === null ? (
-                  <CircleAlert className="size-3 text-status-warn" role="img" aria-label="could not be read" />
-                ) : (
-                  <Count value={detail.timeline.length} />
-                ))}
-            </TabsTrigger>
-            <TabsTrigger value="code" className="flex-none px-0 text-xs">
-              Code
-              {(detail ?? row) && <Count value={detail?.changedFiles ?? null} />}
-            </TabsTrigger>
-          </TabsList>
+          <PullTabs detail={detail} known={detail !== null || row !== null} className="h-9 border-b" />
           <TabsContent value="summary" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             {detail === null ? <BodySkeleton /> : <Summary detail={detail} linked={linked} open={open} />}
           </TabsContent>
@@ -403,14 +384,31 @@ export function PullDetailPanel({
           </TabsContent>
         </Tabs>
       )}
-      {phone && (
-        <OpenBar
-          linked={ticket === undefined ? null : { label: `Ticket ${issueRef(ticket)}`, open: () => open({ kind: "ticket", number: ticket }) }}
-          href={href}
-          where="GitHub"
-        />
-      )}
     </>
+  );
+}
+
+/** The three tabs with their counts, in the panel and on a phone. `known`: whether any read knows the pull request. */
+export function PullTabs({ detail, known, className, tabClassName }: { detail: PullDetailView | null; known: boolean; className?: string; tabClassName?: string }) {
+  return (
+    <TabsList variant="line" className={cn("w-full shrink-0 justify-start gap-3 px-4", className)}>
+      <TabsTrigger value="summary" className={cn("flex-none px-0 text-xs", tabClassName)}>
+        Summary
+      </TabsTrigger>
+      <TabsTrigger value="timeline" className={cn("flex-none px-0 text-xs", tabClassName)}>
+        Timeline
+        {detail &&
+          (detail.timeline === null ? (
+            <CircleAlert className="size-3 text-status-warn" role="img" aria-label="could not be read" />
+          ) : (
+            <Count value={detail.timeline.length} />
+          ))}
+      </TabsTrigger>
+      <TabsTrigger value="code" className={cn("flex-none px-0 text-xs", tabClassName)}>
+        Code
+        {known && <Count value={detail?.changedFiles ?? null} />}
+      </TabsTrigger>
+    </TabsList>
   );
 }
 
@@ -477,11 +475,11 @@ function KnownPull({
 }
 
 /** Where to read what the hosted dashboard does not carry. Nothing failed, so nothing here looks like it did. */
-function ElsewhereNote({ what, where, href, linkBelow = false }: { what: string; where: string; href: string | null; /** The foot of a phone's sheet has the link already. */ linkBelow?: boolean }) {
+function ElsewhereNote({ what, where, href }: { what: string; where: string; href: string | null }) {
   return (
     <div className="space-y-3 border-t px-4 py-4">
       <p className="text-xs text-muted-foreground">{what} on the machine's own dashboard{href === null ? "." : `, and on ${where}.`}</p>
-      {href !== null && !linkBelow && <OpenOut where={where} href={href} />}
+      {href !== null && <OpenOut where={where} href={href} />}
     </div>
   );
 }
@@ -508,7 +506,7 @@ function Unread({ message, where, href }: { message: string; where: string; href
   );
 }
 
-function BodySkeleton() {
+export function BodySkeleton() {
   return (
     <div className="space-y-3 p-4">
       {[0, 1, 2, 3].map((index) => (
@@ -525,15 +523,12 @@ function PullHeader({
   row,
   merged,
   pending,
-  repo,
 }: {
   number: number;
   detail: PullDetailView | null;
   row: PullRowView | null;
   merged: boolean;
   pending: boolean;
-  /** Its repository, where nothing above the header names it. */
-  repo: string | null;
 }) {
   const now = useNow();
   const title = headerTitle(detail?.title || row?.title || null, pending, `#${number}`);
@@ -552,7 +547,6 @@ function PullHeader({
             {look.word}
           </Badge>
         )}
-        <RepoChip repo={repo} />
         {detail?.author ? <Who actor={detail.author} /> : row?.author ? <span className="font-medium text-foreground">{row.author}</span> : null}
         {updated && (
           <>
@@ -586,8 +580,7 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
   const check = CHECK_LOOK[detail.state];
   const review = detail.review ? REVIEW_LOOK[detail.review] : null;
   const merge = detail.status === "open" && detail.mergeState ? MERGE_WORD[detail.mergeState] : undefined;
-  // Null while the review comments are unread: the comments alone would undercount.
-  const conversation = detail.threads === null ? null : detail.comments.length + detail.threads.length;
+  const conversation = conversationCount(detail);
   return (
     <>
       <div className="space-y-0.5 px-4 py-3">
@@ -666,21 +659,28 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
         <ChecksList checks={detail.checks} />
       </SectionBlock>
       <SectionBlock title="Comments" count={conversation ?? undefined}>
-        {conversation === 0 ? (
-          <p className="text-xs text-muted-foreground">No comments yet.</p>
-        ) : (
-          <div className="space-y-3">
-            {detail.threads === null && <PartUnread what="The review comments" reason={detail.problems.threads} />}
-            {detail.comments.map((comment) => (
-              <CommentCard key={`c:${comment.id}`} comment={comment} />
-            ))}
-            {detail.threads?.map((thread) => (
-              <ThreadCard key={`t:${thread.id}`} thread={thread} showPath />
-            ))}
-          </div>
-        )}
+        <Conversation detail={detail} />
       </SectionBlock>
     </>
+  );
+}
+
+/** Null while the review comments are unread: the comments alone would undercount. */
+export const conversationCount = (detail: PullDetailView): number | null => (detail.threads === null ? null : detail.comments.length + detail.threads.length);
+
+/** Every comment and review thread, each a card. */
+export function Conversation({ detail }: { detail: PullDetailView }) {
+  if (conversationCount(detail) === 0) return <p className="text-xs text-muted-foreground">No comments yet.</p>;
+  return (
+    <div className="space-y-3">
+      {detail.threads === null && <PartUnread what="The review comments" reason={detail.problems.threads} />}
+      {detail.comments.map((comment) => (
+        <CommentCard key={`c:${comment.id}`} comment={comment} />
+      ))}
+      {detail.threads?.map((thread) => (
+        <ThreadCard key={`t:${thread.id}`} thread={thread} showPath />
+      ))}
+    </div>
   );
 }
 
@@ -832,7 +832,7 @@ function timelineItems(events: readonly PullEventView[]): TimelineItem[] {
   return items;
 }
 
-function Timeline({ detail }: { detail: PullDetailView }) {
+export function Timeline({ detail }: { detail: PullDetailView }) {
   const now = useNow();
   const items = useMemo(() => timelineItems(detail.timeline ?? []), [detail.timeline]);
   if (detail.timeline === null) {
@@ -1019,9 +1019,9 @@ function EventItem({ event, now }: { event: PullEventView; now: number }) {
 const OPEN_LINES = 400;
 
 /** One shared list, so a render without threads does not place them again on every file. */
-const NO_THREADS: readonly PullThreadView[] = [];
+export const NO_THREADS: readonly PullThreadView[] = [];
 
-function Code({
+export function Code({
   project,
   number,
   repo,

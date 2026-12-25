@@ -203,7 +203,7 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "/settings/connectors sheet add connector": 2.5,
   // 5 px under one screen with the suite's fonts: a line that wraps on another host would be over it.
   "/backlog?ticket=4102 sheet ticket": 1.1,
-  "/backlog?pull=7102 sheet pull request, Summary": 4,
+  "/backlog?pull=7102 sheet pull request, Summary": 3.3,
   "/backlog?pull=7102 sheet pull request, Timeline": 2,
   "/backlog?pull=7102 sheet pull request, Code": 5,
 };
@@ -2622,17 +2622,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("the ticket on a phone (#1015)", () => {
+  describe("the ticket and the pull request on a phone (#1015, #1016)", () => {
     const sheetOf = (page: Page): Locator => page.locator("[data-panel-sheet]");
 
-    /** Ticket `number` over `screen`, at rest, without the demo's own bar, which no phone has. */
-    async function onTicket(number: number, screen: { width: number; height: number }, check: (page: Page, sheet: Locator) => Promise<void>): Promise<void> {
+    /** The ticket or pull request `query` names over `screen`, at rest, without the demo's own bar, which no phone has. */
+    const onTicket = (number: number, screen: { width: number; height: number }, check: (page: Page, sheet: Locator) => Promise<void>): Promise<void> => onSheet(`ticket=${number}`, screen, check);
+    const onPull = (number: number, screen: { width: number; height: number }, check: (page: Page, sheet: Locator) => Promise<void>): Promise<void> => onSheet(`pull=${number}`, screen, check);
+
+    async function onSheet(query: string, screen: { width: number; height: number }, check: (page: Page, sheet: Locator) => Promise<void>): Promise<void> {
       const context = await stillPhone();
       try {
         const page = await context.newPage();
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.setViewportSize(screen);
-        await page.goto(`${demo!.origin}${ofProject(`/backlog?ticket=${number}`)}`);
+        await page.goto(`${demo!.origin}${ofProject(`/backlog?${query}`)}`);
         expect(await rendered(page)).toBe(true);
         await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
         await sheetOf(page).waitFor();
@@ -2787,6 +2790,166 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheet.locator("[data-open-bar]").waitFor({ state: "detached" });
         expect(await code.getAttribute("aria-selected")).toBe("true");
       });
+    });
+
+    /** The rows of "In the way", in the order drawn. */
+    const wayOf = (sheet: Locator): Locator => sheet.locator("[data-in-the-way] > li");
+    /** Waits for the full read, which alone knows the reviewer's name or the merge state. */
+    const wayIs = async (sheet: Locator, rows: readonly (string | RegExp)[]): Promise<void> => {
+      for (const row of rows) await wayOf(sheet).filter({ hasText: row }).waitFor();
+      expect(await wayOf(sheet).count()).toBe(rows.length);
+    };
+    /** Whether it is in sight between the tabs, which stay, and the action bar. */
+    const underTabs = async (sheet: Locator, part: Locator): Promise<boolean> => {
+      const box = await boxOf(part);
+      const tabs = await boxOf(sheet.getByRole("tablist"));
+      return box.y >= tabs.y + tabs.height && box.y + box.height <= (await boxOf(sheet.locator("[data-open-bar]"))).y;
+    };
+
+    it.each(SCREENS)("lists what is in a pull request's way, in order, on the first screen, at $width px", async (screen) => {
+      await onPull(7102, screen, async (_page, sheet) => {
+        const reasons = ["2 checks failed", "Changes requested · example-noor", "1 check running"];
+        await wayIs(sheet, reasons);
+        expect(await wayOf(sheet).allInnerTexts()).toEqual(reasons);
+        for (const row of await wayOf(sheet).all()) {
+          expect(await onFirstScreen(sheet, row)).toBe(true);
+          expect((await boxOf(row)).height).toBeGreaterThanOrEqual(44);
+        }
+        for (const tab of await sheet.getByRole("tab").all()) expect((await boxOf(tab)).height).toBeGreaterThanOrEqual(44);
+        // The state, who wrote it, how old it is and its size, on one line.
+        expect(await said(sheet.locator("h2 + p").first())).toMatch(/^Open · example-bot · \d+m · \+\d+ −\d+$/);
+      });
+    });
+
+    it.each([
+      [7103, "In the merge queue"],
+      [7099, "Merged 1h ago"],
+    ] as const)("says in one row where pull request %i stands", async (number, words) => {
+      await onPull(number, SCREENS[0], async (_page, sheet) => {
+        await sheet.getByRole("button", { name: /^Details/ }).waitFor();
+        await wayIs(sheet, [words]);
+        expect(await onFirstScreen(sheet, wayOf(sheet))).toBe(true);
+        expect(await wayOf(sheet).getByRole("button").count()).toBe(0);
+      });
+    });
+
+    it.each(SCREENS)("goes from a reason to its checks and to the comments, and opens them, at $width px", async (screen) => {
+      await onPull(7102, screen, async (page, sheet) => {
+        await wayIs(sheet, ["2 checks failed", "Changes requested · example-noor", "1 check running"]);
+        const checks = sheet.getByRole("button", { name: /^Checks/ });
+        const comments = sheet.getByRole("button", { name: /^Comments/ });
+        const under = await page.evaluate(() => window.scrollY);
+        for (const [fold, reason, first] of [
+          [checks, /^2 checks failed/, sheet.locator("[data-checks] > li").first()],
+          [comments, /^Changes requested/, sheet.locator("article header").first()],
+        ] as const) {
+          // Closed by hand first: the tap has to open it, not only go there.
+          await fold.tap();
+          expect(await fold.getAttribute("aria-expanded")).toBe("false");
+          await sheet.getByRole("button", { name: reason }).tap();
+          expect(await fold.getAttribute("aria-expanded")).toBe("true");
+          expect(await underTabs(sheet, fold)).toBe(true);
+          expect(await underTabs(sheet, first)).toBe(true);
+        }
+        // The sheet scrolled, and the page behind it did not.
+        expect(await page.evaluate(() => window.scrollY)).toBe(under);
+      });
+    });
+
+    it("draws the failed and running checks first, the rest after one tap, and each opens its own page", async () => {
+      await onPull(7102, SCREENS[0], async (_page, sheet) => {
+        const rows = sheet.locator("[data-checks] > li");
+        await rows.first().waitFor();
+        expect(await rows.count()).toBe(3);
+        expect(await rows.getByRole("img").evaluateAll((icons) => icons.map((icon) => icon.getAttribute("aria-label")))).toEqual(["Failed", "Failed", "Running"]);
+        await sheet.getByRole("button", { name: "Show 11 passed and skipped" }).tap();
+        await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(14);
+        const links = await rows.getByRole("link").evaluateAll((all) => all.map((link) => link.getAttribute("href") ?? ""));
+        expect(new Set(links).size).toBe(14);
+        for (const link of links) expect(link).toMatch(/\/actions\/runs\/\d+\/job\/\d+$/);
+      });
+    });
+
+    it("keeps Checks closed when all of them passed, and Details closed with every fact in it", async () => {
+      await onPull(7099, SCREENS[0], async (_page, sheet) => {
+        const checks = sheet.getByRole("button", { name: /^Checks/ });
+        await checks.waitFor();
+        expect(await checks.getAttribute("aria-expanded")).toBe("false");
+        expect(await said(checks)).toMatch(/^Checks (All \d+ passed|\d+ passed, \d+ skipped)$/);
+      });
+      await onPull(7102, SCREENS[0], async (_page, sheet) => {
+        const details = sheet.getByRole("button", { name: /^Details/ });
+        await details.waitFor();
+        expect(await details.getAttribute("aria-expanded")).toBe("false");
+        expect(await said(details)).toBe("Details 2 labels · 2 reviewers");
+        await details.tap();
+        const facts = sheet.locator("dl");
+        await facts.waitFor();
+        expect(await facts.locator("dt").allInnerTexts()).toEqual(["Reviewers", "Labels", "Assignees", "Merge", "Author", "Closes", "Repository", "Into", "From", "Size"]);
+        const text = await said(facts);
+        for (const fact of ["example-noor", "Review requested", "medi-wip", "Blocked by branch rules", "#4102", "example-org/", "main", "bo/4102-remember-the-table-s-column-widths", "4 files"]) expect(text).toContain(fact);
+      });
+    });
+
+    it.each(SCREENS)("keeps the bar and the tabs while the title scrolls away, on each tab, at $width px", async (screen) => {
+      await onPull(7102, screen, async (page, sheet) => {
+        await sheet.locator("article").last().scrollIntoViewIfNeeded();
+        const tabs = sheet.getByRole("tablist");
+        const at = (await boxOf(tabs)).y;
+        expect(at).toBeLessThanOrEqual(50);
+        for (const name of [/^Timeline/, /^Code/]) {
+          await sheet.getByRole("tab", { name }).tap();
+          await still(page);
+          expect((await boxOf(tabs)).y).toBe(at);
+          // It starts at its top, not where the tab before it was read to.
+          expect((await boxOf(sheet.getByRole("tabpanel"))).y).toBeGreaterThanOrEqual(at);
+        }
+      });
+    });
+
+    it.each(SCREENS)("says what the backlog knows of a pull request whose full read is refused, at $width px", async (screen) => {
+      await onPull(7096, screen, async (_page, sheet) => {
+        const notice = sheet.getByText(/^The pull request could not be read in full:/);
+        await notice.waitFor();
+        await wayIs(sheet, ["Changes requested", "Checks running"]);
+        for (const part of [...(await wayOf(sheet).all()), notice, sheet.getByRole("button", { name: "Try again" })]) expect(await onFirstScreen(sheet, part)).toBe(true);
+        expect(await said(sheet.locator("h2 + p").first())).toMatch(/^Open · example-bot · 1h · \+188 −20$/);
+        await sheet.locator("[data-open-bar]").getByRole("button", { name: "Ticket #4096" }).waitFor();
+        await sheet.getByRole("button", { name: /^Details/ }).tap();
+        expect(await said(sheet.locator("dl"))).toContain("Checks running");
+      });
+    });
+
+    it("names who acts next on a pull request in its ticket's words", async () => {
+      let words = "";
+      await onTicket(4094, SCREENS[0], async (_page, sheet) => {
+        words = await said(sheet.getByText(/^You decide, then take/));
+      });
+      await onPull(7094, SCREENS[0], async (_page, sheet) => {
+        expect(await said(sheet.getByText(/^You decide, then take/))).toBe(words);
+      });
+      // A merged one leaves nobody to act.
+      await onPull(7099, SCREENS[0], async (_page, sheet) => {
+        await sheet.getByRole("button", { name: /^Details/ }).waitFor();
+        expect(await sheet.getByText(/^(You|Waiting)\b/).count()).toBe(0);
+      });
+    });
+
+    it("leaves the pull request at 1280 px as it was", async () => {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto(`${demo!.origin}${ofProject("/backlog?pull=7102")}`);
+        await page.getByText("Reviewers", { exact: true }).waitFor();
+        await expect.poll(() => page.locator("article").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(12);
+        expect(await page.locator("[data-open-bar], [data-in-the-way]").count()).toBe(0);
+        // Every check a row, with none behind a button.
+        expect(await page.locator('a[href*="/actions/runs/"]').count()).toBe(14);
+      } finally {
+        await context.close();
+      }
     });
 
     it("leaves the ticket beside the page at 1280 px as it was", async () => {
@@ -4411,6 +4574,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "ticket without its full read", path: ofProject("/backlog?ticket=4097"), open: [(page) => page.getByRole("button", { name: "Try again" }).waitFor()], save: null },
       // A thread is an article, and so is each comment in it.
       { sheet: "pull request, Summary", path: ofProject("/backlog?pull=7102"), open: [full("article", 12, "Good, thank you.")], save: null },
+      { sheet: "pull request, all of it open", path: ofProject("/backlog?pull=7102"), open: [full("article", 12, "Good, thank you."), press(/^Show 11 passed/), press(/^Details/)], save: null },
+      { sheet: "pull request without its full read", path: ofProject("/backlog?pull=7096"), open: [(page) => page.getByRole("button", { name: "Try again" }).waitFor(), press(/^Details/)], save: null },
       // Three commits in a row are one event.
       { sheet: "pull request, Timeline", path: ofProject("/backlog?pull=7102"), open: [tab(/^Timeline/), full('[role="tabpanel"] > ol > li', 10, /has this pull request now/)], save: null },
       // The threads in the patch come with the other read, so they are waited for too.
