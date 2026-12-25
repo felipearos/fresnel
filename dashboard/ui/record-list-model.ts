@@ -7,6 +7,8 @@ import type { ReactNode } from "react";
 
 export interface RecordGroup<T> {
   heading?: string;
+  /** The heading's own id, for a page that jumps to the group. */
+  id?: string;
   items: readonly T[];
 }
 

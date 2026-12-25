@@ -4,6 +4,7 @@ import type { FrontierTreeGroup, FrontierTreeNode, FrontierView, ParkReason, Pul
 import { type FactSources, ticketFacts } from "./backlog-facts";
 import { type BacklogLoop, HUMAN_TITLE } from "./backlog-model";
 import { ticketActors } from "./blocked-model";
+import { setTrackerLinks } from "./issue-link";
 import { setRepositories } from "./repositories";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
@@ -209,11 +210,21 @@ describe("a ticket's blockers", () => {
 });
 
 describe("a ticket's pull request", () => {
-  afterEach(() => setRepositories(null));
+  afterEach(() => {
+    setRepositories(null);
+    setTrackerLinks(null);
+  });
 
   it("is the one that closes it", () => {
     const closing = pull(1, 50);
     expect(factsOf(1, { tree: [group(null, [node(1)])] }, { prs: [pull(2, 51), closing] })?.pull).toEqual({ pr: 50, standing: closing });
+  });
+
+  it("is only the one its block names on another tracker, whose tickets no PR closes", () => {
+    setTrackerLinks({ kind: "linear", prefix: "ACME-", link: null });
+    const prs = [pull(1, 50)];
+    expect(factsOf(1, { tree: [group(null, [node(1)])] }, { prs })?.pull).toBeNull();
+    expect(factsOf(1, { stuckReasons: [stuck(1, { pr: 50 })] }, { prs })?.pull).toEqual({ pr: 50, standing: prs[0] });
   });
 
   it("is the one its block names first, even one that closes another ticket", () => {

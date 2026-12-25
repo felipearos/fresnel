@@ -170,10 +170,10 @@ import { setRepositories } from "./repositories";
 import { useDefaultLayout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Kbd, PanelSheet, ProjectSidePanel, usePanelState, type TrackerState } from "./side-panel";
-import { PanelLink, PanelOpenerContext } from "./panel-link";
+import { type OpenHow, PanelLink, PanelOpenerContext } from "./panel-link";
 import { typingOrBusy } from "./key-guard";
 import { openTab, PAGE_MIN_SIZE, pageHasPanel, PANEL_SIZE, tabKey, type PanelState } from "./side-panel-model";
-import { keptSheetState } from "./detail-sheet-model";
+import { keptSheetState, sheetEntry } from "./detail-sheet-model";
 import { addressTab, showsTab, withAddressTab, type AddressTab } from "./panel-address";
 import {
   type Tone,
@@ -2476,7 +2476,7 @@ const OVER_PAGE = "panelOverPage";
  * change it. Opening over the page adds a history entry, so Back closes it;
  * going from one to another, or closing one a link opened, rewrites the entry.
  */
-function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) => void; close: () => void } {
+function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab, how?: OpenHow) => void; close: () => void } {
   const router = useRouter();
   const search = useRouterState({ select: committedSearch });
   const named = addressTab(search);
@@ -2490,14 +2490,14 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
   }, [tab]);
 
   const show = useCallback(
-    (next: AddressTab | null, replace: boolean, overPage: boolean) => {
+    (next: AddressTab | null, replace: boolean, overPage: boolean, leavesSheet = false) => {
       // Not `go`: that scrolls to the top, and the page under the sheet stays where it was read.
       const options = {
         href: withAddressTab(router.state.location.href, next),
         replace,
         resetScroll: false,
-        // A detail sheet the ticket was opened from stays open under it (#993).
-        state: { ...keptSheetState(router.state.location.state, next !== null), ...(overPage && { [OVER_PAGE]: true }) },
+        // A detail sheet the ticket was opened from stays open under it (#993), unless it asked to be left.
+        state: { ...(!leavesSheet && keptSheetState(router.state.location.state, next !== null)), ...(overPage && { [OVER_PAGE]: true }) },
       };
       // A built string is no typed route, as in `usePreloadHref`.
       void router.navigate(options as unknown as Parameters<typeof router.navigate>[0]);
@@ -2506,11 +2506,13 @@ function usePanelAddress(): { tab: AddressTab | null; open: (tab: AddressTab) =>
   );
   const overPage = useCallback(() => OVER_PAGE in router.state.location.state, [router]);
   const open = useCallback(
-    (next: AddressTab) => {
-      if (tab === null) show(next, false, true);
+    (next: AddressTab, how: OpenHow = {}) => {
+      // In the place of the sheet's own entry: Back from the ticket is then the list. Under a second view there are two.
+      if (tab === null && how.leavesSheet === true && sheetEntry(router.state.location.state)?.view === null) show(next, true, true, true);
+      else if (tab === null) show(next, false, true);
       else show(next, true, overPage());
     },
-    [tab, show, overPage],
+    [tab, show, overPage, router],
   );
   const close = useCallback(() => {
     if (tab === null || closing.current === tab) return;

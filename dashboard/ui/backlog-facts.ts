@@ -14,6 +14,7 @@ import type {
 } from "../contracts";
 import { type BacklogLoop, droppedByNumber, foreignByNumber, holdingForeign, HUMAN_TITLE, inFlightTip, since, withoutBlocked } from "./backlog-model";
 import { type NextActor, parkText, type TicketActor } from "./blocked-model";
+import { trackerKind } from "./issue-link";
 import { awayRepo } from "./repositories";
 
 export interface TicketPullFact {
@@ -115,7 +116,8 @@ function blockersOf(issue: number, view: FrontierView, { heading, node, parent, 
 function pullOf({ number, reason, repo }: TicketActor, prs: readonly PullStatusView[] | null): TicketPullFact | null {
   const named = reason?.pr ?? null;
   if (named === null) {
-    const closing = prs?.find((pull) => pull.issue === number);
+    // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
+    const closing = trackerKind() === "github" ? prs?.find((pull) => pull.issue === number) : undefined;
     return closing === undefined ? null : pullFact(closing.pr, closing.repo, closing);
   }
   // By PR and repository, not by ticket: two tickets can name one PR, and two
