@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### Phone pull requests knock each other out of the merge queue over one test file (2026-12-25)
+<!-- learning: phone-suite-one-file-conflicts -->
+- **Seen:** 2026-12-25, PR #1142 (#1052). Green three times, and three times in conflict with `main` in `dashboard/demo/phone-width.e2e.test.ts` only: after #1136, after #1132, and after #1130 with #1116 and #1117. Mergify removed it from the queue twice with `CONFLICT_WITH_BASE_BRANCH` (16:07Z, 17:31Z). Eleven phone pull requests changed that file on `main` that day; each adds its block and its rows in the same places of one file of over 7,700 lines.
+- **Workaround:** rebase and keep both sides: the sibling's `describe`, then yours; both sets of rows in "the sheets"; the union of the names in the import from `../contracts`. Rebase right before you enqueue. `git merge-tree --write-tree --name-only origin/main HEAD` shows the conflict without touching the worktree.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1155
+- **Change:** split `dashboard/demo/phone-width.e2e.test.ts` so that a screen's phone tests sit in a file of their own, with the browser setup and helpers in one shared module, and each screen's rows for the sheets, budgets and audited pages declared beside its tests instead of in tables every ticket appends to. Keep every existing test, and the shard list in `test-support/test-shards.ts` correct.
+- **Verify:** the split suites together run the same tests, by name, as the one file did, and all pass; two branches that each add a phone block, a sheet row and a contract import for a different screen merge into each other with no conflict (`git merge-tree --write-tree` exits 0).
+
 ### The demo's browser-safe test times out in the merge queue (2026-12-25)
 <!-- learning: demo-browser-safe-timeout -->
 - **Seen:** 2026-12-25, `dashboard/demo/browser-safe.test.ts` timed out at 5000ms in `suite 4/4` of two merge queue builds of different pull requests: runs 51791274802 and 51795656340 (the second dequeued #1130, queued with #1125). The file took 10.9s and 12.3s there, and 1.8s on the loop host. It passed on the same merged tree locally.
