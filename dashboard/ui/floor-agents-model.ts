@@ -25,13 +25,12 @@ export const WIDE_VIEWS = [
 ] as const;
 export type WideView = (typeof WIDE_VIEWS)[number][0];
 
-export type PhoneView = "overview" | "agents" | "pipeline" | "timeline";
+export type PhoneView = "overview" | "agents" | "pipeline";
 
 export const PHONE_VIEWS: readonly (readonly [PhoneView, string])[] = [
   ["overview", "Overview"],
   ["agents", "Agents"],
   ["pipeline", "Pipeline"],
-  ["timeline", "Timeline"],
 ];
 
 /**
@@ -40,7 +39,7 @@ export const PHONE_VIEWS: readonly (readonly [PhoneView, string])[] = [
  * holds what it showed.
  */
 export function phoneView(remembered: string): PhoneView {
-  if (remembered === "matrix" || remembered === "lanes") return "agents";
+  if (remembered === "matrix" || remembered === "lanes" || remembered === "timeline") return "agents";
   return PHONE_VIEWS.find(([id]) => id === remembered)?.[0] ?? "overview";
 }
 

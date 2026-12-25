@@ -16,6 +16,7 @@ import { HUMAN_WHY, type NextActor, type TicketActor, ticketActors, yours } from
 import { capHeld, capOf } from "./cap-model";
 import {
   AGENT_STATES,
+  AGENT_WORD,
   type AgentCell,
   type AgentState,
   agentCell,
@@ -879,3 +880,27 @@ export function tracks(history: readonly Sample[], nowMs: number, maxGapMs: numb
     })
     .sort((a, b) => a.project.localeCompare(b.project) || a.loop.localeCompare(b.loop));
 }
+
+/** Where the timeline's axis starts, its five ticks (the last is now), and when the page started watching. */
+export function timelineAxis(history: readonly Sample[], nowMs: number, windowMs: number): { firstMs: number; fromMs: number; ticks: number[] } {
+  const firstMs = history[0]?.at ?? nowMs;
+  // The axis spans what the page has seen, up to the window: a fresh page is not a long empty bar.
+  const fromMs = Math.max(nowMs - windowMs, Math.min(firstMs, nowMs - 10 * 60_000));
+  const ticks = Array.from({ length: 5 }, (_, index) => fromMs + ((nowMs - fromMs) * index) / 4);
+  return { firstMs, fromMs, ticks };
+}
+
+/** A segment's place on the axis, in percent of its width. */
+export function segmentPlace(segment: Pick<Segment, "from" | "to">, fromMs: number, toMs: number): { left: number; width: number } {
+  const span = Math.max(toMs - fromMs, 1);
+  const start = Math.max(segment.from, fromMs);
+  return {
+    left: ((start - fromMs) / span) * 100,
+    // A segment seen by one poll still gets a sliver, so a short phase is not invisible.
+    width: Math.max(((segment.to - start) / span) * 100, 0.4),
+  };
+}
+
+/** What a segment is called: a working agent's phase, else its state. */
+export const segmentWord = ({ state, phase }: Pick<Segment, "state" | "phase">): string =>
+  state === "working" ? (phase ?? "working") : AGENT_WORD[state];

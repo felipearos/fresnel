@@ -25,8 +25,11 @@ import {
   projectSummaries,
   remember,
   sampleOf,
+  segmentPlace,
+  segmentWord,
   ticketAsks,
   type Sample,
+  timelineAxis,
   tracks,
   chipTrail,
   ticketNow,
@@ -498,6 +501,40 @@ describe("the timeline", () => {
       ["review", 8, 7],
       ["review", 1, 0],
     ]);
+  });
+
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const seen = (at: number): Sample => ({ at, agents: {} });
+
+  it("spans ten minutes on a fresh page, in five ticks that end now", () => {
+    const fresh = {
+      firstMs: NOW,
+      fromMs: NOW - 10 * MINUTE,
+      ticks: [10, 7.5, 5, 2.5, 0].map((minutes) => NOW - minutes * MINUTE),
+    };
+    expect(timelineAxis([seen(NOW)], NOW, 2 * HOUR)).toEqual(fresh);
+    expect(timelineAxis([], NOW, 2 * HOUR)).toEqual(fresh);
+  });
+
+  it("starts where the page started watching, and is cut at the window", () => {
+    expect(timelineAxis([seen(NOW - HOUR), seen(NOW)], NOW, 2 * HOUR)).toMatchObject({ firstMs: NOW - HOUR, fromMs: NOW - HOUR });
+    expect(timelineAxis([seen(NOW - 3 * HOUR), seen(NOW)], NOW, 2 * HOUR)).toMatchObject({ firstMs: NOW - 3 * HOUR, fromMs: NOW - 2 * HOUR });
+  });
+
+  it("places a segment in percent of the axis", () => {
+    const place = (from: number, to: number) => segmentPlace({ from: NOW - from * MINUTE, to: NOW - to * MINUTE }, NOW - 100 * MINUTE, NOW);
+    expect(place(75, 25)).toEqual({ left: 25, width: 50 });
+    // Begun before the axis: only the part on it is drawn.
+    expect(place(150, 60)).toEqual({ left: 0, width: 40 });
+    // Seen by one poll.
+    expect(place(50, 50)).toEqual({ left: 50, width: 0.4 });
+  });
+
+  it("calls a working segment by its phase, and any other by its state", () => {
+    expect(segmentWord({ state: "working", phase: "review" })).toBe("review");
+    expect(segmentWord({ state: "working", phase: null })).toBe("working");
+    expect(segmentWord({ state: "paused", phase: "review" })).toBe("paused");
   });
 });
 
