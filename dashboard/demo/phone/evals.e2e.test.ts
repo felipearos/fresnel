@@ -1030,6 +1030,312 @@ phoneSuite(SCREEN, () => {
     });
   });
 
+  describe("the test set (#1056)", () => {
+    const { EVALS, sheetOf, footOf, foldOf, said, onRuns, sideways, answerWrite, letAnswer, sent } = evalRuns();
+    const body = (page: Page): Locator => page.locator("[data-page-body]");
+    const cases = (page: Page): Locator => body(page).locator('[data-record^="evals-set:case:"]');
+    const suggested = (page: Page): Locator => body(page).locator('[data-record^="evals-set:suggested:"]');
+    const chip = (page: Page, name: RegExp): Locator => body(page).locator("[data-slot=summary-strip]").getByRole("button", { name });
+    const section = (page: Page, title: string): Locator => body(page).locator("[data-slot=fold]").filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`^${title}`) }) });
+    /** The foot in sight: the first view's stays under the second's, hidden. */
+    const button = (page: Page, name: string): Locator => footOf(page).filter({ visible: true }).getByRole("button", { name, exact: true });
+    const idOf = async (row: Locator): Promise<string> => (await row.getAttribute("data-record"))!.replace(/^evals-set:[a-z]+:/, "");
+    const chosenTab = (page: Page): Locator => page.locator('[role="tab"][aria-selected="true"]');
+
+    const onSet = (screen: { width: number; height: number }, check: (page: Page) => Promise<void>, before?: (page: Page) => Promise<void>): Promise<void> =>
+      onRuns(screen, async (page) => {
+        await page.getByRole("tab", { name: /^Test set/ }).tap();
+        await cases(page).first().waitFor();
+        await check(page);
+      }, before);
+    async function openWith(page: Page, opener: Locator): Promise<void> {
+      await opener.tap();
+      await sheetOf(page).waitFor();
+      await still(page);
+    }
+    const closed = (page: Page): Promise<void> => sheetOf(page).waitFor({ state: "detached" });
+    /** Changes the set the page reads, from its first read on: the demo puts its `fetch` on the window as it boots, so that one is wrapped. */
+    const withSet = (how: "fresh, nothing to calibrate" | "three cases") => (page: Page): Promise<void> =>
+      page.addInitScript((wanted) => {
+        let current = window.fetch;
+        Object.defineProperty(window, "fetch", {
+          configurable: true,
+          get: () => current,
+          set: (answered: typeof window.fetch) => {
+            current = (async (input: RequestInfo | URL, init?: RequestInit) => {
+              const answer = await answered(input, init);
+              const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+              if (!/^\/api\/(.*\/)?evals\/set$/.test(pathname)) return answer;
+              const set = (await answer.json()) as { cases: unknown[]; calibrationSuggestions: unknown[]; noiseFloor: { state: string } };
+              if (wanted === "three cases") set.cases = set.cases.slice(0, 3);
+              else {
+                set.calibrationSuggestions = [];
+                set.noiseFloor.state = "fresh";
+              }
+              return Response.json(set, { status: answer.status });
+            }) as typeof window.fetch;
+          },
+        });
+      }, how);
+
+    it.each(SCREENS)("says what it needs first, then lists its cases, with no table, at $width px", async (screen) => {
+      await onSet(screen, async (page) => {
+        await body(page).getByText(/^38 cases, set \w{7}$/).waitFor();
+        expect((await body(page).locator("[data-slot=summary-strip] button").allInnerTexts()).map(said)).toEqual([
+          "5 suggested", expect.stringMatching(/^\d+ to calibrate$/), "7 saturated", "Noise floor stale",
+        ]);
+        expect(await body(page).locator("table").count()).toBe(0);
+        const folds = body(page).locator("[data-slot=fold] h3 button");
+        expect((await folds.allInnerTexts()).map(said)).toEqual([
+          "Suggested by the improver 5", expect.stringMatching(/^Calibrate next \d+$/), expect.stringMatching(/^Get this set ready \d of 4 done$/),
+        ]);
+        expect(await folds.evaluateAll((all) => all.map((fold) => fold.getAttribute("aria-expanded")))).toEqual(["true", "true", "false"]);
+        expect(await suggested(page).count()).toBe(3);
+        await section(page, "Suggested").getByRole("button", { name: "Show all 5", exact: true }).tap();
+        await expect.poll(() => suggested(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(5);
+        expect(await section(page, "Calibrate next").getByRole("listitem").count()).toBeLessThanOrEqual(3);
+        expect(await cases(page).count()).toBe(8);
+        await body(page).getByRole("button", { name: "Show all 38", exact: true }).tap();
+        await expect.poll(() => cases(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(38);
+        const marks = (await cases(page).allInnerTexts()).map((text) => /\b(Saturated|Retired)\b/.exec(text)?.[1] ?? "none");
+        expect(marks.filter((mark) => mark === "Saturated")).toHaveLength(7);
+        expect(new Set(marks)).toEqual(new Set(["Saturated", "Retired", "none"]));
+        expect(said(await cases(page).first().innerText())).toMatch(/#\d+ · .* · (run \w+ \d+|never run)$/);
+      });
+    });
+
+    it("goes to a fold from the strip, open again if it was closed", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        for (const [name, title] of [[/suggested$/, "Suggested"], [/to calibrate$/, "Calibrate next"]] as const) {
+          const header = section(page, title).getByRole("heading", { level: 3 }).getByRole("button");
+          await header.tap();
+          expect(await header.getAttribute("aria-expanded")).toBe("false");
+          await chip(page, name).tap();
+          await expect.poll(() => header.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+          expect(await header.evaluate((at) => at === document.activeElement)).toBe(true);
+        }
+      });
+    });
+
+    it("shows the saturated cases alone, and all of them after a second tap", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await chip(page, /saturated$/).tap();
+        await body(page).getByText("Saturated 7", { exact: true }).waitFor();
+        expect(await cases(page).count()).toBe(7);
+        expect(await chip(page, /saturated$/).getAttribute("aria-pressed")).toBe("true");
+        await chip(page, /saturated$/).tap();
+        await body(page).getByText("Cases 38", { exact: true }).waitFor();
+        expect(await cases(page).count()).toBe(8);
+      });
+    });
+
+    it("leaves a zero out of the strip, and opens the noise floor when it is fresh too", async () => {
+      await onSet(SCREENS[1], async (page) => {
+        expect((await body(page).locator("[data-slot=summary-strip] button").allInnerTexts()).map(said)).toEqual(["5 suggested", "7 saturated", "Noise floor fresh"]);
+        expect(await section(page, "Calibrate next").count()).toBe(0);
+        await openWith(page, chip(page, /^Noise floor/));
+        await sheetOf(page).getByText(/^Measured .* objective /).waitFor();
+        expect((await boxOf(button(page, "Measure noise floor"))).height).toBeGreaterThanOrEqual(44);
+      }, withSet("fresh, nothing to calibrate"));
+    });
+
+    it("has the checklist open while the set has too few cases, with its actions and Hide", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        const fold = section(page, "Get this set ready");
+        expect(await fold.getByRole("heading", { level: 3 }).getByRole("button").getAttribute("aria-expanded")).toBe("true");
+        await openWith(page, fold.getByRole("button", { name: "Add case", exact: true }));
+        await sheetOf(page).getByLabel("Merged PRs").waitFor();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await openWith(page, fold.getByRole("button", { name: "Measure", exact: true }));
+        await sheetOf(page).getByLabel(/^Identical arms/).waitFor();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await fold.getByRole("button", { name: "Hide", exact: true }).tap();
+        await fold.waitFor({ state: "detached" });
+      }, withSet("three cases"));
+    });
+
+    it("opens the run that contested a case, in its own sheet on Runs", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await section(page, "Calibrate next").getByRole("listitem").first().getByRole("button").tap();
+        await foldOf(page, "Run details").waitFor();
+        expect(await chosenTab(page).textContent()).toBe("Runs");
+        expect(await sheetOf(page).count()).toBe(1);
+      });
+    });
+
+    it("confirms a suggestion with the set's own write, and says so above the list", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await answerWrite(page, "/evals/set/add", { ok: true, id: "c-new", sha: "0000000" });
+        await openWith(page, suggested(page).filter({ hasText: "New case" }).first());
+        await button(page, "Confirm").tap();
+        await closed(page);
+        const answer = await boxOf(body(page).getByText("Added. It shows in the set below.", { exact: true }));
+        expect(answer.y + answer.height).toBeLessThanOrEqual((await boxOf(suggested(page).first())).y);
+        expect(await sent(page)).toEqual([expect.objectContaining({ prs: [828], reason: expect.any(String) })]);
+      });
+    });
+
+    it.each(SCREENS)("has every field of a case in its sheet, and its actions at the bottom with Retire apart, at $width px", async (screen) => {
+      await onSet(screen, async (page) => {
+        await openWith(page, cases(page).filter({ hasText: "Saturated" }).first());
+        const labels = await sheetOf(page).locator("dt").allInnerTexts();
+        expect(labels).toEqual(expect.arrayContaining(["Status", "Graders", "Tags", "Last run", "Reason"]));
+        await sheetOf(page).getByText(/^Saturated: every arm passed it in its last 3 set runs/).waitFor();
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        const [retire, keep, edit, check] = await Promise.all(["Retire", "Keep", "Edit", "Attach check"].map((name) => boxOf(button(page, name))));
+        for (const { height } of [retire!, keep!, edit!, check!]) expect(height).toBeGreaterThanOrEqual(44);
+        expect(retire!.y + retire!.height).toBeLessThanOrEqual(keep!.y);
+        expect(keep!.y + keep!.height).toBeLessThanOrEqual(edit!.y);
+        expect(edit!.y).toBe(check!.y);
+        expect(edit!.y + edit!.height).toBeLessThanOrEqual(screen.height);
+      });
+    });
+
+    it("offers a retired case only Edit", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await openWith(page, cases(page).filter({ hasText: "Retired" }).first());
+        expect(await footOf(page).getByRole("button").allInnerTexts()).toEqual(["Edit"]);
+      });
+    });
+
+    it("retires a case only once asked, and its sheet says what came of it", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await answerWrite(page, "/evals/set/retire", { ok: true, id: "c", sha: "0000000" });
+        const row = cases(page).filter({ hasText: "Saturated" }).first();
+        const id = await idOf(row);
+        await openWith(page, row);
+        await button(page, "Retire").tap();
+        expect(await button(page, "Keep").isDisabled()).toBe(true);
+        await button(page, "Cancel").tap();
+        expect(await button(page, "Retire").evaluate((at) => at === document.activeElement)).toBe(true);
+        expect(await sent(page)).toEqual([]);
+        await button(page, "Retire").tap();
+        await button(page, "Confirm retire").tap();
+        await footOf(page).getByText("Retired. No run samples it from now on.", { exact: true }).waitFor();
+        expect(await sent(page)).toEqual([{ case: id }]);
+      });
+    });
+
+    it("says above the list what Keep answered after its sheet was closed", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await answerWrite(page, "/evals/set/keep", { ok: false, why: "The set is being changed." }, true);
+        await openWith(page, cases(page).filter({ hasText: "Saturated" }).first());
+        await button(page, "Keep").tap();
+        await button(page, "Keeping…").waitFor();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await letAnswer(page);
+        await body(page).getByText(/Not kept: The set is being changed\.$/).waitFor();
+      });
+    });
+
+    it("edits a case and attaches a check in the same sheet, which keep what was typed over Back and a close", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        const row = cases(page).first();
+        const id = await idOf(row);
+        const tags = sheetOf(page).getByLabel("Tags (comma-separated)");
+        const back = sheetOf(page).getByRole("button", { name: "Back", exact: true });
+        await openWith(page, row);
+        await button(page, "Edit").tap();
+        await tags.waitFor();
+        await still(page);
+        expect(await sheetOf(page).count()).toBe(1);
+        expect(await button(page, "Save").isDisabled()).toBe(true);
+        await tags.fill("import, retry");
+        await back.tap();
+        await tags.waitFor({ state: "detached" });
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await openWith(page, row);
+        await button(page, "Edit").tap();
+        await tags.waitFor();
+        expect(await tags.inputValue()).toBe("import, retry");
+        await answerWrite(page, "/evals/set/edit", { ok: true, id, sha: "0000000" });
+        await button(page, "Save").tap();
+        await footOf(page).getByText("Saved.", { exact: true }).waitFor();
+        expect(await button(page, "Save").isDisabled()).toBe(true);
+        expect(await sent(page)).toEqual([{ case: id, tags: ["import", "retry"] }]);
+        await still(page);
+        await back.tap();
+        await tags.waitFor({ state: "detached" });
+        await still(page);
+
+        await answerWrite(page, "/evals/set/check", { ok: false, why: "It passes on the base." });
+        await button(page, "Attach check").tap();
+        const test = sheetOf(page).getByRole("textbox", { name: "Test file" });
+        await test.fill("src/a.test.ts");
+        await still(page);
+        await button(page, "Attach check").tap();
+        await footOf(page).getByText("Not attached: It passes on the base.", { exact: true }).waitFor();
+        expect(await test.inputValue()).toBe("src/a.test.ts");
+        expect(await sent(page)).toEqual([{ case: id, test: "src/a.test.ts" }]);
+      });
+    });
+
+    it("adds a case from the bar above the bottom bar, in a sheet with one title and no card", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        const bar = page.locator("[data-action-bar]").getByRole("button", { name: "Add case", exact: true });
+        const box = await boxOf(bar);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.y + box.height).toBeLessThanOrEqual((await boxOf(page.locator("[data-bottom-bar]"))).y);
+        await openWith(page, bar);
+        expect(await sheetOf(page).getByRole("heading").allInnerTexts()).toEqual(["Add a case"]);
+        expect(await sheetOf(page).locator("[data-slot=card]").count()).toBe(0);
+        await answerWrite(page, "/evals/set/add", { ok: true, id: "c-new", sha: "0000000" });
+        await sheetOf(page).getByLabel("Merged PRs").fill("77");
+        await sheetOf(page).getByLabel("Reason").fill("Retries without a cap");
+        await button(page, "Add").tap();
+        await closed(page);
+        await body(page).getByText("Added. It shows in the set below.", { exact: true }).waitFor();
+        expect(await sent(page)).toEqual([expect.objectContaining({ prs: [77], reason: "Retries without a cap" })]);
+      });
+    });
+
+    it("opens the noise floor run it started", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await openWith(page, chip(page, /^Noise floor/));
+        expect(await sheetOf(page).getByRole("heading").allInnerTexts()).toEqual(["Noise floor"]);
+        expect(await sheetOf(page).locator("[data-slot=card]").count()).toBe(0);
+        await answerWrite(page, "/evals/start", { ok: true, id: "eval-59" });
+        await button(page, "Measure noise floor").tap();
+        await foldOf(page, "Run details").waitFor();
+        expect(await chosenTab(page).textContent()).toBe("Runs");
+        expect(await sent(page)).toEqual([{ plan: expect.objectContaining({ noiseFloor: { measuredAt: expect.any(String) } }) }]);
+      });
+    });
+
+    it("comes back to its open sheet after a reload", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        await openWith(page, cases(page).first());
+        const title = await sheetOf(page).getByRole("heading").first().innerText();
+        await page.reload({ timeout: RENDER_TIMEOUT_MS });
+        await sheetOf(page).locator("dt").first().waitFor();
+        expect(await chosenTab(page).textContent()).toMatch(/^Test set/);
+        expect(await sheetOf(page).getByRole("heading").first().innerText()).toBe(title);
+      });
+    });
+
+    it("stays a table on a desktop, with its toolbar", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${EVALS}`, { timeout: RENDER_TIMEOUT_MS });
+        await page.getByRole("tab", { name: /^Test set/ }).click();
+        await body(page).getByRole("columnheader", { name: "Graders" }).waitFor();
+        expect(await body(page).getByRole("row").getByRole("button", { name: "Edit", exact: true }).count()).toBe(38);
+        await body(page).getByRole("button", { name: "Measure noise floor", exact: true }).waitFor();
+        await body(page).getByRole("button", { name: "Needs attention" }).waitFor();
+        expect(await cases(page).count()).toBe(0);
+        expect(await page.locator("[data-slot=summary-strip]").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
   describe("a case of an eval run (#1054)", () => {
     const { sheetOf, foldOf, headerOf, said, onRuns, openRun, closeRun, boxIn, sideways, answerWrite, letAnswer, sent } = evalRuns();
     /** The foot of the view in sight: the run's own stays in the document under a case. */

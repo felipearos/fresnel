@@ -367,7 +367,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
                   groups={[{ items: suggested }]}
                   first={FIRST_WAITING}
                   itemKey={(row) => row.id}
-                  render={(row) => <RecordRow className="px-4" title={proposalTitle(row)} facts={[suggestionWhy(row)]} {...sheet.row(suggestionRecord(row.id))} />}
+                  render={(row) => <RecordRow className="px-4" title={proposalTitle(row)} facts={[suggestionWhy(row)]} factLines={2} {...sheet.row(suggestionRecord(row.id))} />}
                 />
               </Fold>
             )}
@@ -378,7 +378,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
                   first={FIRST_WAITING}
                   itemKey={(row) => row.id}
                   render={(row) => (
-                    <RecordRow className="px-4" title={row.title} facts={[calibrationAxes(row), calibrationCountLabel(row.calibrations) ?? "no verdict yet"]} firstGives onOpen={() => onOpenRun(row.run)} />
+                    <RecordRow className="px-4" title={row.title} facts={[calibrationAxes(row), calibrationCountLabel(row.calibrations) ?? "no verdict yet"]} factLines={2} onOpen={() => onOpenRun(row.run)} />
                   )}
                 />
               </Fold>

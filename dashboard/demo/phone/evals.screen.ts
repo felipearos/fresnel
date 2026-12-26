@@ -19,7 +19,7 @@ const screen: Screen = {
   budget: {
     "/evals": 1.5,
     "/evals tab Runs": 1.5,
-    "/evals tab Test set": 15,
+    "/evals tab Test set": 2.2,
     "/evals tab Suggestions": 1.5,
     "/evals tab Inbox": 1.5,
     "/evals tab Proposals": 1.7,
@@ -61,6 +61,13 @@ const screen: Screen = {
     { sheet: "eval proposal that waits in the Inbox", path: ofProject("/evals"), open: evalRow("Proposals", "In Inbox"), save: /^Go to Inbox$/, asksNothing: true },
     { sheet: "eval suggestion", path: ofProject("/evals"), open: evalRow("Suggestions", "+5"), save: /^Add to test set$/, asksNothing: true },
     { sheet: "eval suggestion, being added", path: ofProject("/evals"), open: [...evalRow("Suggestions", "+5"), press("Add to test set"), (page) => page.getByLabel("Merged PRs").waitFor()], save: /^Add$/ },
+    { sheet: "test-set case", path: ofProject("/evals"), open: evalRow("Test set", "Saturated"), save: /^Keep$/, asksNothing: true },
+    { sheet: "test-set case, asked to retire", path: ofProject("/evals"), open: [...evalRow("Test set", "Saturated"), press(/^Retire$/)], save: /^Confirm retire$/, asksNothing: true },
+    { sheet: "test-set case, being edited", path: ofProject("/evals"), open: [...evalRow("Test set", "Saturated"), press(/^Edit$/), (page) => page.getByLabel("Notes").waitFor()], save: /^Save$/ },
+    { sheet: "test-set case, getting a check", path: ofProject("/evals"), open: [...evalRow("Test set", "Saturated"), press(/^Attach check$/), (page) => page.getByRole("textbox", { name: "Test file" }).waitFor()], save: /^Attach check$/ },
+    { sheet: "test-set suggestion", path: ofProject("/evals"), open: evalRow("Test set", "Retire suggestion"), save: /^Confirm$/, asksNothing: true },
+    { sheet: "test-set form for a case", path: ofProject("/evals"), open: [(page) => page.getByRole("tab", { name: /^Test set/ }).click(), press(/^Add case$/)], save: /^Add$/ },
+    { sheet: "noise floor", path: ofProject("/evals"), open: [(page) => page.getByRole("tab", { name: /^Test set/ }).click(), press(/^Noise floor/)], save: /^Measure noise floor$/ },
     { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
     { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
     {
