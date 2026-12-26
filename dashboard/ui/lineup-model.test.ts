@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { changedCount, changedFields, effortName, harnessVersion, stageGroups, type StageValues } from "./lineup-model";
+import { changedCount, changedFields, discardQuestion, effortName, harnessVersion, stageGroups, stageLine, type StageValues } from "./lineup-model";
 
 const stage = (over: Partial<StageValues> = {}): StageValues => ({
   runner: "codex",
@@ -30,6 +30,16 @@ describe("lineup table words", () => {
     expect(harnessVersion("2.1.318 (Claude Code)")).toBe("2.1.318");
     expect(harnessVersion("codex-cli 0.165.0")).toBe("0.165.0");
     expect(harnessVersion(null)).toBeNull();
+  });
+
+  it("says what a closed stage runs, and that it has no model when none is picked", () => {
+    expect(stageLine("Claude Code", "Sonnet 5.6")).toBe("Claude Code, Sonnet 5.6");
+    expect(stageLine("OpenCode", "")).toBe("OpenCode, no model picked");
+  });
+
+  it("asks before a discard with how much goes", () => {
+    expect(discardQuestion(1)).toBe("Discard 1 change?");
+    expect(discardQuestion(3)).toBe("Discard 3 changes?");
   });
 });
 

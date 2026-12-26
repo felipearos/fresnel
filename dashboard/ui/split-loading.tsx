@@ -13,6 +13,7 @@ import { Plus, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePhone } from "@/hooks/use-mobile";
 import { LocalOnlyNote } from "./command";
 import { Loading } from "./loading";
 
@@ -48,6 +49,8 @@ const NAME_WIDTHS = ["w-24", "w-32", "w-20", "w-28", "w-24"] as const;
  * so the rows are placeholders; five is what a coder's lineup shows.
  */
 export function LineupLoading() {
+  const phone = usePhone();
+  if (phone) return <PhoneLineupLoading />;
   return (
     <Loading label="Loading the lineup…">
       <div className="space-y-5">
@@ -96,5 +99,54 @@ export function LineupLoading() {
         </div>
       </div>
     </Loading>
+  );
+}
+
+/**
+ * The same on a phone: a line for whose lineup it is, a coder's two groups of
+ * three closed rows, and the bar's one line over its buttons. Its own status
+ * element, not `Loading`: every box down to the bar has to be as tall as the
+ * sheet, or the bar would start under the rows and then drop to the foot.
+ */
+function PhoneLineupLoading() {
+  return (
+    <div role="status" aria-busy="true" aria-live="polite" className="flex flex-1 flex-col">
+      <span className="sr-only">Loading the lineup…</span>
+      <div aria-hidden="true" className="flex flex-1 flex-col gap-3">
+        <div className="flex h-8 flex-col justify-center gap-1.5">
+          <Skeleton className="h-3 w-full" />
+          <Skeleton className="h-3 w-1/3" />
+        </div>
+        <div className="border">
+          {["w-14", "w-24"].map((heading) => (
+            <div key={heading}>
+              <div className="px-3 pt-2 pb-0.5">
+                <Skeleton className={`my-0.5 h-3 ${heading}`} />
+              </div>
+              {NAME_WIDTHS.slice(0, 3).map((width) => (
+                <div key={width} className="flex h-12 flex-col justify-center gap-1.5 border-b border-border/50 px-3 last:border-b-0">
+                  <Skeleton className={`h-3.5 ${width}`} />
+                  <Skeleton className="h-3 w-40" />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="sticky bottom-0 -mx-4 mt-auto -mb-4 border-t bg-background px-4 pt-1 pb-3">
+          <div className="flex h-8 items-center">
+            <Skeleton className="h-3.5 w-32" />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="ghost" className="h-9 flex-1" disabled>
+              <RotateCcw />
+              Discard
+            </Button>
+            <Button size="sm" className="h-9 flex-1" disabled>
+              Save lineup
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

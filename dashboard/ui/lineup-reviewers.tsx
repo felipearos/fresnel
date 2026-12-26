@@ -64,7 +64,7 @@ export function ReviewersSection({
   onChange: (blockKey: string, entries: ReviewerEntry[] | null) => void;
 }) {
   return (
-    <section className="space-y-3" aria-label="Reviewers">
+    <section className="space-y-3 max-md:space-y-2" aria-label="Reviewers">
       <div>
         <h3 className="text-sm font-semibold">Reviewers</h3>
         <p className="text-xs text-muted-foreground">Who reviews each pull request before it ships, and on which axes.</p>
@@ -74,7 +74,7 @@ export function ReviewersSection({
         const entries = isObject(node) ? reviewersOf(node) : null;
         return (
           <div key={block.key} className="border" role="group" aria-label={`${block.title} reviewers`}>
-            <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-xs max-md:py-0.5">
               <span className="font-semibold">{block.title}</span>
               {entries === null ? (
                 <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => onChange(block.key, addReviewer([]))}>
@@ -89,7 +89,7 @@ export function ReviewersSection({
               )}
             </div>
             {entries === null ? (
-              <p className="px-3 py-2.5 text-xs text-muted-foreground">No panel of its own: {block.inherits}.</p>
+              <p className="px-3 py-2.5 text-xs text-muted-foreground max-md:py-1.5">No panel of its own: {block.inherits}.</p>
             ) : (
               <div className="divide-y">
                 {entries.map((entry, index) => (
@@ -217,29 +217,29 @@ function ReviewerRow({
         <span className="self-center px-2 text-xs text-muted-foreground">No effort</span>
       )}
       <div className="flex items-center gap-0.5">
-        <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(-1)}>
+        <Button type="button" variant="ghost" size="icon" className="size-7 max-md:size-8" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(-1)}>
           <ArrowUp className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => onMove(1)}>
+        <Button type="button" variant="ghost" size="icon" className="size-7 max-md:size-8" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => onMove(1)}>
           <ArrowDown className="size-3.5" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={`Remove ${label}`} onClick={onRemove}>
+        <Button type="button" variant="ghost" size="icon" className="size-7 max-md:size-8" aria-label={`Remove ${label}`} onClick={onRemove}>
           <X className="size-3.5" />
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs sm:col-span-5">
         <span className="text-muted-foreground">Reviews for</span>
         {REVIEW_AXES.map((axis) => (
-          <label key={axis} className="inline-flex items-center gap-1.5">
+          <label key={axis} className="inline-flex items-center gap-1.5 max-md:min-h-8 max-md:min-w-8">
             <input type="checkbox" checked={axesOf(entry).includes(axis)} onChange={() => toggleAxis(axis)} />
             {axis}
           </label>
         ))}
-        <label className="inline-flex min-w-0 flex-1 items-center gap-2">
+        <label className="inline-flex min-w-0 flex-1 items-center gap-2 max-md:basis-full max-md:flex-col max-md:items-start max-md:gap-1">
           <span className="shrink-0 text-muted-foreground">Fallback</span>
           <Input
             aria-label={`Fallback models for ${label}`}
-            className="h-7 text-xs"
+            className="h-7 text-xs max-md:h-8 max-md:placeholder:text-xs"
             placeholder={`up to ${MAX_REVIEWER_FALLBACK} model ids, comma-separated`}
             value={fallbackText}
             onChange={(event) => setFallbackText(event.target.value)}
