@@ -4874,6 +4874,22 @@ the repository that lists it. The groups and the words are in `ui/reconciliation
 from `md` up the page keeps its table. The copy button is `ui/copy-foot.tsx`,
 which the Labels sheet uses too.
 
+The Factory's Claude accounts (`ui/claude-accounts-phone.tsx`) use the strip, the
+rows, the fold and the sheet (#1048): the registry's problems, "1 out of usage", "1 not
+logged in" and "5 found", then the accounts, out of usage first, then not logged in, then
+available. An account's sheet has every field and the action its state asks for ("Try
+again now", or "Log in…" with "Copy command"), and Remove, which asks in the same
+sheet with one group of agents for each outcome (`removalGroups`). What a command
+answered stays in the sheet, or stands over the list when the sheet is closed; "Register
+all found" answers under the list. While the accounts cannot be read, an open sheet goes
+on by the last good list and says so. The logins found on the machine
+are in a closed fold, each with a sheet to rename and register it. That sheet, and the one of
+"New account", becomes the account's own once a read has it, so the login is the next
+tap. The order, the counts and the words are in `ui/claude-accounts-model.ts`; from
+`md` up the page keeps its table. On the remote page the section says "Local
+dashboard only". On a phone the Factory's sections say "applies to every project"
+behind the header's help button.
+
 Ownership (`ui/ownership-phone.tsx`) puts the tickets in four folds (#1064):
 Contested and Unknown, open, then Expired and Active, closed (Active is open when
 it is the only one). A row is the ticket's title, then who has it in words. Its
