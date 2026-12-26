@@ -11,20 +11,7 @@ how learnings are split.
 - **Workaround:** if the diff does not touch the automation editor, run that test on the head merged with `main`; when it is green, re-queue the unchanged head once with `@mergifyio requeue`.
 - **Fix:** https://github.com/felipearos/fresnel/issues/1202
 
-### Shard 4 of the full suite runs past its time limit (2026-12-25)
-<!-- learning: phone-suite-near-shard-limit -->
-- **Seen:** 2026-12-25, merge queue run 51829124084 (PR #1156) and run 51854405605 (PR #1181): `suite 4/4` was cancelled with "exceeded the maximum execution time of 20m0s" while `dashboard/demo/phone-width.e2e.test.ts` had not finished, with no failed test in the second. #1181 raised the limit of a suite part to 30 minutes, and on 2026-12-26 that was passed too: merge queue run 51880188056 (PR #1185) was cancelled at 30 minutes with no failed test, after 27 minutes for the same shard on the pull request's own green run 51876977510. `SECONDS` in `test-support/test-shards.ts` still counts the file as 100 s.
-- **Workaround:** check whether PR #1200 (#1155), which splits the file, has merged. If it has, rebase and move your phone tests into the screen's own file under `dashboard/demo/phone/`; its shard 4 took 6 minutes. If it has not, a re-queue of a phone pull request can run out of time again, so let #1200 go first. A branch cut before #1181 has only 20 minutes: rebase it. `ci-log.ts` shows the job as cancelled and does not name the limit. The supervisor's CI wait is 25 minutes, less than the shard may take: if it ends by time with the check still running, hand the wait back.
-- **Fix:** https://github.com/felipearos/fresnel/issues/1155
-- **Change:** split `dashboard/demo/phone-width.e2e.test.ts` by screen (#1155), and give each new file its measured CI seconds in `SECONDS`, so the parts spread over the four shards. One file cannot be spread, so a new figure alone does not shorten it. Then put `timeout-minutes` of the suite job back to 20.
-- **Verify:** in a full run on GitHub Actions no shard takes more than about 10 minutes, and every test name of the old file still runs.
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-26
-- **Seen again:** 2026-12-26
+
 
 
 
@@ -183,6 +170,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -233,6 +222,7 @@ how learnings are split.
 | The demo's browser-safe test times out in the merge queue | #1203 |
 | The token cap stops no session when the host's process list is over 1 MB | #1199 |
 | Phone pull requests knock each other out of the merge queue over one test file | #1200 |
+| Shard 4 of the full suite runs past its time limit | #1200 |
 
 ## Operator notes
 
