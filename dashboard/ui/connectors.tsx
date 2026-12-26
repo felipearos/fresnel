@@ -6,10 +6,12 @@
  * token goes into the host connector store and, when the project's config
  * does not read it yet, a setup PR opens; a connected one disconnects the
  * same two ways back. Its Create with agent card (#167) opens a fresh agent
- * chat here, which writes a Custom connector. Every decision is in `connectors-model.ts` and
+ * chat here, which writes a Custom connector. A phone lists the Slots as rows
+ * (`connectors-phone.tsx`, #1044). Every decision is in `connectors-model.ts` and
  * `add-connector-model.ts`; this file only draws.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CircleCheck, Plus, RotateCw, TriangleAlert } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,19 +19,24 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { AddConnectorDialog, type CreateWithAgentStart } from "./add-connector";
 import { isRemote } from "./api";
 import { ChatSheet, TalkButton, useCreateChat } from "./chat";
 import type { TalkState } from "./chat-model";
 import { ConnectorMark } from "./connector-marks";
+import { ConnectorsSheet, SlotRows } from "./connectors-phone";
 import { connectorsPage, type ConnectorRow } from "./connectors-model";
 import { Quiet } from "./label";
 import { Loading, SkeletonCard } from "./loading";
 import { PageProse, useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { LOCAL_ONLY } from "./remote-model";
+import { useDetailSheet } from "./use-detail-sheet";
 import { useConnectors } from "./use-reads";
+
+const TOKENS = "Tokens are kept on this machine, for this project only.";
 
 function State({ row }: { row: ConnectorRow }) {
   if (row.tone === "good") {
@@ -79,14 +86,16 @@ function Row({ row }: { row: ConnectorRow }) {
  * and says whether its agent is answering. The next press, or leaving the
  * page, unmounts it, which ends the chat (`useCreateChat`). `onStatus` tells
  * the page how it stands, so a press can ask before ending a running one.
+ * The button goes in `spot`: the phone has it somewhere else, and a phone
+ * turned on its side would end a chat that moved with it.
  */
-function CreateChat({ start, onStatus }: { start: CreateWithAgentStart; onStatus: (status: TalkState) => void }) {
+function CreateChat({ start, spot, onStatus }: { start: CreateWithAgentStart; spot: HTMLElement | null; onStatus: (status: TalkState) => void }) {
   const { open, setOpen, chat, status } = useCreateChat({ app: start.app, slot: start.slot });
   useEffect(() => setOpen(true), [setOpen]);
   useEffect(() => onStatus(status), [onStatus, status]);
   return (
     <>
-      <TalkButton label={start.title} status={status} onClick={() => setOpen(true)} />
+      {spot !== null && createPortal(<TalkButton label={start.title} status={status} onClick={() => setOpen(true)} className="max-md:min-h-11 max-md:w-full" />, spot)}
       <ChatSheet chat={chat} create={start} live={false} open={open} onOpenChange={setOpen} />
     </>
   );
@@ -105,11 +114,14 @@ export function ConnectorsPage() {
  * not every five seconds. An error after a good read keeps it on screen.
  */
 function ConnectorsList() {
+  const phone = useIsMobile();
   const { read, refresh, busy } = useConnectors();
   useOldData(oldDataOf(read));
+  const sheet = useDetailSheet("connectors");
   const [adding, setAdding] = useState(false);
   // The started Create with agent chat, with a fresh key per press.
   const [creating, setCreating] = useState<(CreateWithAgentStart & { key: number }) | null>(null);
+  const [chatSpot, setChatSpot] = useState<HTMLElement | null>(null);
   const presses = useRef(0);
   // How the current Create chat stands; a ref, as only the next press reads it.
   const createStatus = useRef<TalkState>("none");
@@ -138,59 +150,69 @@ function ConnectorsList() {
   const page = view === null ? null : connectorsPage(view);
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <PageProse className="text-xs text-muted-foreground" text="Tokens are kept on this machine, for this project only." />
-        {creating !== null && (
-          <span className="ml-auto">
-            <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} onStatus={onCreateStatus} />
-          </span>
-        )}
-        <Button size="sm" variant="outline" className={creating === null ? "ml-auto" : undefined} disabled={view === null} onClick={() => setAdding(true)}>
-          <Plus className="size-3.5" />
-          Add connector
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh}>
-          <RotateCw className="size-3.5" />
-          Refresh
-        </Button>
-      </div>
-      {view !== null && <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />}
-      {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
-      {page === null && <SlotCardsPlaceholder />}
-      {page !== null && page.problems.length > 0 && (
-        <Alert className="bg-transparent">
-          <TriangleAlert />
-          <AlertTitle>Some Connectors could not be read</AlertTitle>
-          <AlertDescription>
-            {page.problems.map((problem) => (
-              <p key={problem} className="text-xs">
-                {problem}
-              </p>
-            ))}
-          </AlertDescription>
-        </Alert>
+      {phone ? (
+        <>
+          <PageProse text={TOKENS} />
+          <SlotRows view={view} sheet={sheet} chat={creating !== null && <div ref={setChatSpot} />} />
+        </>
+      ) : (
+        <>
+          <div className="flex items-center gap-3">
+            <PageProse className="text-xs text-muted-foreground" text={TOKENS} />
+            {creating !== null && <span ref={setChatSpot} className="ml-auto" />}
+            <Button size="sm" variant="outline" className={creating === null ? "ml-auto" : undefined} disabled={view === null} onClick={() => setAdding(true)}>
+              <Plus className="size-3.5" />
+              Add connector
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy || loading} onClick={refresh}>
+              <RotateCw className="size-3.5" />
+              Refresh
+            </Button>
+          </div>
+          {stale !== null && <p className="text-xs text-status-warn">The last refresh failed ({stale}); these are the Connectors from the read before it.</p>}
+          {page === null && <SlotCardsPlaceholder />}
+          {page !== null && page.problems.length > 0 && (
+            <Alert className="bg-transparent">
+              <TriangleAlert />
+              <AlertTitle>Some Connectors could not be read</AlertTitle>
+              <AlertDescription>
+                {page.problems.map((problem) => (
+                  <p key={problem} className="text-xs">
+                    {problem}
+                  </p>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
+          {page !== null && page.empty && page.problems.length === 0 && <Quiet>No Connectors could be read.</Quiet>}
+          {page?.slots.map((slot) => (
+            <Card key={slot.id} className="gap-4 py-5 shadow-none">
+              <CardHeader className="px-5">
+                <CardTitle className="text-sm">
+                  {slot.title}
+                  <Badge variant="secondary" className="ml-2 tabular-nums">
+                    {slot.connected} connected
+                  </Badge>
+                  {slot.several && <span className="ml-2 text-xs font-normal text-muted-foreground">Several can be on at once</span>}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="px-5">
+                <ul className="divide-y">
+                  {slot.rows.map((row) => (
+                    <Row key={row.id} row={row} />
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          ))}
+        </>
       )}
-      {page !== null && page.empty && page.problems.length === 0 && <Quiet>No Connectors could be read.</Quiet>}
-      {page?.slots.map((slot) => (
-        <Card key={slot.id} className="gap-4 py-5 shadow-none">
-          <CardHeader className="px-5">
-            <CardTitle className="text-sm">
-              {slot.title}
-              <Badge variant="secondary" className="ml-2 tabular-nums">
-                {slot.connected} connected
-              </Badge>
-              {slot.several && <span className="ml-2 text-xs font-normal text-muted-foreground">Several can be on at once</span>}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-5">
-            <ul className="divide-y">
-              {slot.rows.map((row) => (
-                <Row key={row.id} row={row} />
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      ))}
+      {/* From here on at any width: a phone turned on its side keeps its open sheet and its running chat. */}
+      {view !== null && <AddConnectorDialog open={adding} onOpenChange={setAdding} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />}
+      <ConnectorsSheet sheet={sheet} view={view} refresh={refresh} onCreateWithAgent={createWithAgent} />
+      {creating !== null && (
+        <CreateChat key={creating.key} start={{ app: creating.app, slot: creating.slot, title: creating.title }} spot={chatSpot} onStatus={onCreateStatus} />
+      )}
     </div>
   );
 }
