@@ -4882,9 +4882,10 @@ the Inbox is under Settled; only the reason the CLI words says so (`wasDismissed
 The Test set (`ui/evals-set-phone.tsx`, #1056) first says what it needs: a strip without zeros (suggested, to
 calibrate, saturated, then the noise floor, which is there when fresh too, since it is also the way to measure),
 the improver's suggestions and the cases to calibrate, 3 rows each, the setup checklist closed to "2 of 4 done"
-(open by itself only under 5 cases), and then the cases, 8 rows. Saturated filters the cases. One sheet
+(open by itself only under 5 cases, and closed again at 5), and then the cases, 8 rows. Saturated filters the cases. One sheet
 (`evals-set`) holds a case, a suggestion and the two forms, each under a record name of its own, so a sheet never
-opens on a sheet. Edit and Attach check are a case's second view, and what was typed there is held by the page. A
+opens on a sheet. Edit and Attach check are a case's second view, and what was typed there is held by the page; the form says so
+when the case was changed elsewhere meanwhile. The sheet and its answers are `useListSheet`'s, as in the lists above. A
 case stays in the list after Keep and Retire, so its sheet stays and says the answer. The form fields that this
 sheet and the desktop's page draw alike are in `ui/evals-set-parts.tsx`.
 

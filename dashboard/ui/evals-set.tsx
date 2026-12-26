@@ -36,6 +36,7 @@ import {
   buildCaseAdd,
   buildCaseCheck,
   buildCaseEdit,
+  calibrationAxes,
   calibrationCountLabel,
   calibrationVerdictLabel,
   caseEditForm,
@@ -44,7 +45,7 @@ import {
   defaultNoiseFloorArms,
   estimate,
   EVAL_AXIS_LABELS,
-  isTestSetProposal,
+  suggestedForSet,
   lastRunLabel,
   noiseFloorForm,
   noiseFloorPlan,
@@ -63,7 +64,7 @@ import {
 } from "./evals-model";
 import { evalsScreen, knownRows } from "./evals-screen-model";
 import { SetPhone } from "./evals-set-phone";
-import { CASE_ADD_INTRO, CaseAddFields, CaseCheckInputs, CaseEditInputs, NOISE_FLOOR_ABOUT, NoiseArmsField, StepIcon, STEP_MARK, writeNotice } from "./evals-set-parts";
+import { CASE_ADD_INTRO, CaseAddFields, CaseCheckInputs, CaseEditInputs, NOISE_FLOOR_ABOUT, NoiseArmsField, keepWords, RETIRE_WORDS, StepIcon, STEP_MARK, writeNotice } from "./evals-set-parts";
 import { Quiet } from "./label";
 import { SkeletonFields, SkeletonRows, SkeletonTable } from "./loading";
 import { ReadNote } from "./read-note";
@@ -303,7 +304,7 @@ function RetireConfirm({ row, onChanged, onNotice, onCancel }: { row: EvalSetRow
     const result = await retire.send<EvalSetWriteResult>({ case: row.id });
     onCancel();
     onChanged();
-    onNotice(writeNotice(result, "Not retired", "Retired. No run samples it from now on."));
+    onNotice(writeNotice(result, RETIRE_WORDS.refused, RETIRE_WORDS.done));
   };
 
   return (
@@ -321,13 +322,13 @@ function RetireConfirm({ row, onChanged, onNotice, onCancel }: { row: EvalSetRow
 /** Keep a saturated case (#860): one click, since it only clears the suggestion until more runs flag it again. */
 function KeepAction({ row, onChanged, onNotice }: { row: EvalSetRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void }) {
   const keep = useCommand("/api/evals/set/keep");
-  const runs = row.saturation?.window ?? 0;
+  const words = keepWords(row);
 
   const submit = async (): Promise<void> => {
     onNotice(null);
     const result = await keep.send<EvalSetWriteResult>({ case: row.id });
     onChanged();
-    onNotice(writeNotice(result, "Not kept", `Kept. It is flagged again only after ${runs} more set run${runs === 1 ? "" : "s"} that every arm passes.`));
+    onNotice(writeNotice(result, words.refused, words.done));
   };
 
   return (
@@ -375,7 +376,7 @@ function CalibrateNextSection({ suggestions }: { suggestions: EvalCalibrationSug
             <li key={suggestion.id}>
               <span className="font-medium">{suggestion.title}</span>
               <span className="text-xs text-muted-foreground">
-                {" · "}{suggestion.contested.map((item) => `${EVAL_AXIS_LABELS[item.axis]} (${item.arms.join(" vs ")})`).join("; ")}
+                {" · "}{calibrationAxes(suggestion)}
                 {" · "}<span className="font-mono">{suggestion.run}</span>
                 {" · "}{calibrationCountLabel(suggestion.calibrations) ?? "no verdict yet"}
               </span>
@@ -513,7 +514,7 @@ function SuggestedRow({ row, onChanged }: { row: EvalProposalRowView; onChanged:
 
 /** The improver's suggestions for the set (#878), waiting on an operator: shown only when there is one. */
 function SuggestedSection({ proposals, onChanged }: { proposals: EvalProposalRowView[]; onChanged: () => void }) {
-  const suggested = proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested");
+  const suggested = suggestedForSet(proposals);
   if (suggested.length === 0) return null;
   return (
     <section className="space-y-2 text-xs">
@@ -671,7 +672,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
             <span className="font-medium">Needs attention ({attention})</span>
             <span className="text-xs text-muted-foreground">
               {[
-                proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested").length > 0 && "improver suggestions",
+                suggestedForSet(proposals).length > 0 && "improver suggestions",
                 (view?.calibrationSuggestions ?? []).length > 0 && "cases to calibrate",
                 saturatedCount > 0 && `${saturatedCount} saturated`,
               ].filter(Boolean).join(" · ")}
@@ -696,7 +697,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
         view={view}
         answered={answered}
         rows={knownRows(screen, (set) => set.cases)}
-        proposals={proposalsRead.state === "loading" ? undefined : proposalsRead.data?.proposals}
+        proposals={knownRows(evalsScreen(proposalsRead, (all) => all.proposals.length, (all) => all.problems.length), (all) => all.proposals)}
         evals={evals}
         steps={steps}
         onHide={hideChecklist}

@@ -1,7 +1,7 @@
 /**
- * What the Inbox, Proposals and Suggestions screens of Evals share: the words
- * of an answer, drawn alike at both widths, and on a phone (#1055) the hold on
- * the sheet a row opens. That one is of the screen and not of the sheet, since
+ * What the Inbox, Proposals, Suggestions and, on a phone, Test set screens of
+ * Evals share: the words of an answer, drawn alike at both widths, and on a
+ * phone (#1055) the hold on the sheet a row opens. That one is of the screen and not of the sheet, since
  * an answer can come after the sheet is closed.
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";

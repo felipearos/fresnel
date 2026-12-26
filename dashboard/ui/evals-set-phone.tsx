@@ -50,7 +50,7 @@ import {
   type CaseEditForm,
   type SetupStep,
 } from "./evals-model";
-import { CASE_ADD_INTRO, CaseAddFields, CaseCheckInputs, CaseEditInputs, NOISE_FLOOR_ABOUT, NoiseArmsField, StepIcon, STEP_MARK, writeNotice } from "./evals-set-parts";
+import { CASE_ADD_INTRO, CaseAddFields, CaseCheckInputs, CaseEditInputs, NOISE_FLOOR_ABOUT, NoiseArmsField, keepWords, RETIRE_WORDS, StepIcon, STEP_MARK, writeNotice } from "./evals-set-parts";
 import { Fold, useFold } from "./fold";
 import { Quiet } from "./label";
 import { SkeletonFields } from "./loading";
@@ -186,13 +186,17 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
     if (draft === undefined && !remote && caseRead.state === "error") {
       return { title, form: true, body: <p className="text-sm text-status-warn [overflow-wrap:anywhere]">The case's notes could not be read: {caseRead.message}</p> };
     }
-    const base: EditBase = draft?.base ?? (!remote && caseRead.state === "ready"
+    const fresh: EditBase = !remote && caseRead.state === "ready"
       ? { id: row.id, tags: caseRead.data.tags, notes: caseRead.data.notes }
-      : { id: row.id, tags: row.tags, ...(view?.details === true && row.notes !== undefined ? { notes: row.notes } : {}) });
+      : { id: row.id, tags: row.tags, ...(view?.details === true && row.notes !== undefined ? { notes: row.notes } : {}) };
+    const base = draft?.base ?? fresh;
     const notesKnown = draft?.notesKnown ?? base.notes !== undefined;
     const form = draft?.form ?? caseEditForm(base);
     const built = buildCaseEdit(base, form, notesKnown);
     const said = edits.of(record).answer;
+    // A draft outlives its sheet, so the case may have been edited elsewhere. Not after a send: the read is then behind this page's own save.
+    const overtaken = draft !== undefined && built.ok && said === null && edits.of(record).state === "idle" && (remote || caseRead.state === "ready")
+      && buildCaseEdit(fresh, caseEditForm(base), base.notes !== undefined && fresh.notes !== undefined).ok;
     const save = async (): Promise<void> => {
       if (!built.ok) return;
       const { tags, notes } = built.body;
@@ -221,7 +225,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
         </FormFields>
       ),
       foot: (
-        <FormFoot sends={edits} id={record} said={said !== null && <AnswerLine answer={said} className={SAID}>{writeNotice(said, "Not saved", "Saved.")}</AnswerLine>} label="Save" pending="Saving…" ready={built.ok} blocker={said === null && !built.ok ? "Nothing changed" : null} quiet onSend={() => void save()} />
+        <FormFoot sends={edits} id={record} said={said !== null && <AnswerLine answer={said} className={SAID}>{writeNotice(said, "Not saved", "Saved.")}</AnswerLine>} label="Save" pending="Saving…" ready={built.ok} blocker={overtaken ? "The case was changed since you began. Save puts what is here in its place." : said === null && !built.ok ? "Nothing changed" : null} quiet={!overtaken} onSend={() => void save()} />
       ),
     };
   };
@@ -368,7 +372,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
       {phone && (
         <PhoneRows>
           <div className="divide-y border-y empty:hidden">
-            {suggested !== undefined && suggested.length > 0 && (
+            {answered !== null && suggested !== undefined && suggested.length > 0 && (
               <Fold fold={suggestedFold} level={3} memory={`${project}-evals-set-suggested`} title="Suggested by the improver" count={suggested.length} startsOpen>
                 <RecordList
                   groups={[{ items: suggested }]}
@@ -436,12 +440,6 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
   );
 }
 
-const RETIRE_WORDS = { refused: "Not retired", done: "Retired. No run samples it from now on." };
-const keepWords = (row: EvalSetRowView): { refused: string; done: string } => {
-  const runs = row.saturation?.window ?? 0;
-  return { refused: "Not kept", done: `Kept. It is flagged again only after ${runs} more set run${runs === 1 ? "" : "s"} that every arm passes.` };
-};
-
 function startWords(result: NonNullable<HeldSend<EvalStartResult>["answer"]>): ReactNode {
   if (!result.ok) return <CommandNotice error={result.error} />;
   if (result.value !== null && !result.value.ok) return <span>Not started: {result.value.why}</span>;
@@ -492,6 +490,7 @@ function CaseBody({ row }: { row: EvalSetRowView }) {
       <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{caseLabel(row)}</p>
       <DetailFields
         fields={[
+          { label: "Graders", value: row.graders.join(", ") || "None" },
           {
             label: "Status",
             value: (
@@ -501,7 +500,6 @@ function CaseBody({ row }: { row: EvalSetRowView }) {
               </>
             ),
           },
-          { label: "Graders", value: row.graders.join(", ") || "None" },
           ...(row.tags.length === 0 ? [] : [{ label: "Tags", value: <span className="flex flex-wrap gap-1 pt-0.5">{row.tags.map((tag) => <Badge key={tag} variant="outline" className="max-w-full whitespace-normal">{tag}</Badge>)}</span> }]),
           { label: "Last run", value: lastRunLabel(row, tf.date) },
           ...(row.reason ? [{ label: "Reason", value: row.reason }] : []),
@@ -524,19 +522,21 @@ function CaseBody({ row }: { row: EvalSetRowView }) {
 
 /** Keep, Edit and Attach check under the thumb; Retire apart from them, and it asks. */
 function CaseFoot({ row, keeps, retires, onKeep, onRetire, onEdit, onCheck }: { row: EvalSetRowView; keeps: Writes; retires: Writes; onKeep: () => void; onRetire: () => void; onEdit: () => void; onCheck: () => void }) {
-  const [asking, setAsking] = useState(false);
+  const [asked, setAsking] = useState(false);
   const retireButton = useRef<HTMLButtonElement>(null);
   const record = caseRecord(row.id);
   const keep = keeps.of(record);
   const retire = retires.of(record);
   const retired = row.status === "retired";
+  // Retired from elsewhere meanwhile: the question is gone, and must not hold Edit back.
+  const asking = asked && !retired;
   const retiring = retire.state !== "idle";
   const busy = keep.state !== "idle" || retiring;
   const why = retires.why ?? keeps.why;
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
-      {keep.answer !== null && <AnswerLine answer={keep.answer} className="text-xs [overflow-wrap:anywhere]">{writeNotice(keep.answer, "Not kept", keepWords(row).done)}</AnswerLine>}
-      {retire.answer !== null && <AnswerLine answer={retire.answer} className="text-xs [overflow-wrap:anywhere]">{writeNotice(retire.answer, RETIRE_WORDS.refused, RETIRE_WORDS.done)}</AnswerLine>}
+      {keep.answer !== null && <AnswerLine answer={keep.answer} className={SAID}>{writeNotice(keep.answer, "Not kept", keepWords(row).done)}</AnswerLine>}
+      {retire.answer !== null && <AnswerLine answer={retire.answer} className={SAID}>{writeNotice(retire.answer, RETIRE_WORDS.refused, RETIRE_WORDS.done)}</AnswerLine>}
       {!retired && (asking || retiring ? (
         <div className="flex gap-2">
           <Button
@@ -601,8 +601,9 @@ function SuggestionBody({ row }: { row: EvalProposalRowView }) {
 /** The setup checklist, closed to a line; open by itself only while the set has too few cases to mean much. */
 function SetupFold({ steps, memory, onAdd, onMeasure, onHide }: { steps: SetupStep[]; memory: string; onAdd: () => void; onMeasure: () => void; onHide: () => void }) {
   const { line, few } = setupSummary(steps);
+  // A memory for each: a fold never closes by itself, and this one should once there are enough cases.
   return (
-    <Fold level={3} memory={memory} title="Get this set ready" summary={line} startsOpen={few}>
+    <Fold level={3} memory={few ? `${memory}-few` : memory} title="Get this set ready" summary={line} startsOpen={few}>
       <div className="space-y-1 px-4 pb-3">
         <ol className="space-y-1 text-sm">
           {steps.map((step, index) => (

@@ -9,12 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import type { EvalSetWriteResult } from "../contracts";
+import type { EvalSetRowView, EvalSetWriteResult } from "../contracts";
 import { CommandNotice, type useCommand } from "./command";
 import { MAX_ARMS, MIN_NOISE_FLOOR_ARMS, type CaseAddForm, type CaseCheckForm, type CaseEditForm, type SetupStep } from "./evals-model";
 import { Quiet } from "./label";
 
-export const Field = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
+const Field = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
   <label className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)}>
     <span>{label}</span>
     {children}
@@ -28,6 +28,13 @@ export function writeNotice(result: Awaited<ReturnType<ReturnType<typeof useComm
   if (value !== null && !value.ok) return <span>{refused}: {value.why}</span>;
   return <span className="text-status-good">{done}</span>;
 }
+
+/** What Retire and Keep answer, at both widths. */
+export const RETIRE_WORDS = { refused: "Not retired", done: "Retired. No run samples it from now on." };
+export const keepWords = (row: Pick<EvalSetRowView, "saturation">): { refused: string; done: string } => {
+  const runs = row.saturation?.window ?? 0;
+  return { refused: "Not kept", done: `Kept. It is flagged again only after ${runs} more set run${runs === 1 ? "" : "s"} that every arm passes.` };
+};
 
 /** What a case is, over the form that adds one. */
 export const CASE_ADD_INTRO = "A case is one or more merged PRs whose ticket a run replays. It is committed to the set with why it belongs.";

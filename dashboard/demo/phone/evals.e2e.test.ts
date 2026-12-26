@@ -1067,8 +1067,9 @@ phoneSuite(SCREEN, () => {
               const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
               if (!/^\/api\/(.*\/)?evals\/set$/.test(pathname)) return answer;
               const set = (await answer.json()) as { cases: unknown[]; calibrationSuggestions: unknown[]; noiseFloor: { state: string } };
-              if (wanted === "three cases") set.cases = set.cases.slice(0, 3);
-              else {
+              if (wanted === "three cases") {
+                if ((window as Window & { __wholeSet?: boolean }).__wholeSet !== true) set.cases = set.cases.slice(0, 3);
+              } else {
                 set.calibrationSuggestions = [];
                 set.noiseFloor.state = "fresh";
               }
@@ -1156,6 +1157,48 @@ phoneSuite(SCREEN, () => {
       }, withSet("three cases"));
     });
 
+    it("closes the checklist by itself once the set has enough cases", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        const header = section(page, "Get this set ready").getByRole("heading", { level: 3 }).getByRole("button");
+        expect(await header.getAttribute("aria-expanded")).toBe("true");
+        await page.evaluate(() => { (window as Window & { __wholeSet?: boolean }).__wholeSet = true; });
+        // A write reads the set again at once.
+        await answerWrite(page, "/evals/set/keep", { ok: true, id: "c", sha: "0000000" });
+        await openWith(page, cases(page).filter({ hasText: "Saturated" }).first());
+        await button(page, "Keep").tap();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await expect.poll(() => header.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("false");
+      }, withSet("three cases"));
+    });
+
+    it("says that a case was changed elsewhere before an old draft is saved over it", async () => {
+      await onSet(SCREENS[0], async (page) => {
+        const row = cases(page).first();
+        const tags = sheetOf(page).getByLabel("Tags (comma-separated)");
+        await openWith(page, row);
+        await button(page, "Edit").tap();
+        await tags.fill("import");
+        const warning = footOf(page).getByText(/^The case was changed since you began\./);
+        expect(await warning.count()).toBe(0);
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await page.evaluate(() => {
+          const real = window.fetch;
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const answer = await real(input, init);
+            const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+            return pathname.endsWith("/evals/set/case") ? Response.json({ ...(await answer.json()), tags: ["elsewhere"] }) : answer;
+          }) as typeof window.fetch;
+        });
+        await openWith(page, row);
+        await button(page, "Edit").tap();
+        await warning.waitFor();
+        expect(await tags.inputValue()).toBe("import");
+        expect(await button(page, "Save").isEnabled()).toBe(true);
+      });
+    });
+
     it("opens the run that contested a case, in its own sheet on Runs", async () => {
       await onSet(SCREENS[0], async (page) => {
         await section(page, "Calibrate next").getByRole("listitem").first().getByRole("button").tap();
@@ -1181,7 +1224,7 @@ phoneSuite(SCREEN, () => {
       await onSet(screen, async (page) => {
         await openWith(page, cases(page).filter({ hasText: "Saturated" }).first());
         const labels = await sheetOf(page).locator("dt").allInnerTexts();
-        expect(labels).toEqual(expect.arrayContaining(["Status", "Graders", "Tags", "Last run", "Reason"]));
+        expect(labels.slice(0, 6)).toEqual(["Graders", "Status", "Tags", "Last run", "Reason", "Notes"]);
         await sheetOf(page).getByText(/^Saturated: every arm passed it in its last 3 set runs/).waitFor();
         expect(await sideways(page)).toBeLessThanOrEqual(0);
         const [retire, keep, edit, check] = await Promise.all(["Retire", "Keep", "Edit", "Attach check"].map((name) => boxOf(button(page, name))));

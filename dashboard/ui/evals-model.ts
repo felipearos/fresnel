@@ -751,7 +751,7 @@ export function caseMark(row: Parameters<typeof saturationNote>[0]): ProposalMar
   return row.status === "saturated" || saturationNote(row) !== null ? { label: "Saturated", tone: "warn" } : null;
 }
 
-/** What a test-set case says under its title on a phone: its PRs, its tags when it has any, and the day it last ran (`day` is `tf.date`). */
+/** What a test-set case says under its title on a phone: its PRs, its tags when it has any, and the day it last ran (`day` is `tf.day`). */
 export function setCaseFacts(row: Pick<EvalSetRowView, "prs" | "tags" | "lastRun">, day: (iso: string) => string): string[] {
   return [
     row.prs.map((pr) => `#${pr}`).join(", "),
