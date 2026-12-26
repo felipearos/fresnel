@@ -445,7 +445,7 @@ function GateFields({
         <Label htmlFor={`${id}-command`}>Command</Label>
         <Textarea
           id={`${id}-command`}
-          className="min-h-11 font-mono [overflow-wrap:anywhere]"
+          className="min-h-11 resize-none font-mono [overflow-wrap:anywhere]"
           rows={1}
           autoComplete="off"
           autoCapitalize="none"
