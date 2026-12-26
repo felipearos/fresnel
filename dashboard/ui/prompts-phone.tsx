@@ -62,15 +62,14 @@ function PromptRows({ title, rows, count, none, sheet }: { title: string; /** Nu
             <li key={row.id}>
               <RecordRow
                 className="px-4"
-                title={row.title}
-                second={
-                  (row.path !== null || row.broken !== null) && (
-                    <span className="block text-xs leading-5 text-muted-foreground">
-                      {row.path !== null && <span className="block truncate font-mono">{row.path}</span>}{" "}
-                      {row.broken !== null && <span className={cn("line-clamp-2 [overflow-wrap:anywhere]", TONE_TEXT.bad)}>{row.broken}</span>}
-                    </span>
-                  )
+                title={
+                  <>
+                    {row.title}
+                    {row.path !== null && <span className="font-mono text-xs text-muted-foreground"> {row.path}</span>}
+                  </>
                 }
+                // One line of it, for the page's length: the sheet has the whole message.
+                second={row.broken !== null && <span className={cn("block truncate text-xs leading-5", TONE_TEXT.bad)}>{row.broken}</span>}
                 {...sheet.row(row.id)}
               />
             </li>
