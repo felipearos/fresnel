@@ -382,6 +382,15 @@ export interface SpendKpi {
 
 export const rangeLabel = (days: number): string => (days === 1 ? "Today" : `Last ${days} days`);
 
+/** One average everywhere: per calendar day of the range, as the chart's average line. */
+export const dailyAverage = (ov: SpendOverview): number => ov.costUsd / ov.range;
+
+/** The daily average in words: `$10.00 a day`, starred for an estimate. */
+export const dailyAverageText = (ov: SpendOverview, estimate: boolean): string => `${usd(dailyAverage(ov))}${estimate ? "*" : ""} a day`;
+
+/** What the range's last day cost: today, when the range ends today. */
+export const todayCost = (ov: SpendOverview): number => ov.days[ov.days.length - 1]?.totalCost ?? 0;
+
 /**
  * The strip at the top of the Spend card: the range's total first, then the
  * trailing windows the runners report, each with the hint that gives it a
@@ -390,8 +399,7 @@ export const rangeLabel = (days: number): string => (days === 1 ? "Today" : `Las
  */
 export function spendKpis(ov: SpendOverview, windows: SpendWindows | null, estimate = false): SpendKpi[] {
   const active = ov.activeDays.length;
-  // One average everywhere: per calendar day of the range, as the chart's average line.
-  const perDay = ov.costUsd / ov.range;
+  const perDay = dailyAverage(ov);
   const star = estimate ? "*" : "";
   const kpis: SpendKpi[] = [
     {
@@ -402,7 +410,7 @@ export function spendKpis(ov: SpendOverview, windows: SpendWindows | null, estim
           ? "Nothing ran"
           : ov.range === 1
             ? null
-            : `${active} active day${active === 1 ? "" : "s"} · ${usd(perDay)}${star} a day`,
+            : `${active} active day${active === 1 ? "" : "s"} · ${dailyAverageText(ov, estimate)}`,
       hintTone: "neutral",
     },
   ];
@@ -413,7 +421,7 @@ export function spendKpis(ov: SpendOverview, windows: SpendWindows | null, estim
       (top, day) => (top === null || day.totalCost > top.totalCost ? day : top),
       null,
     );
-    const today = ov.days[ov.days.length - 1]?.totalCost ?? 0;
+    const today = todayCost(ov);
     kpis.push(
       { label: "Busiest day", value: busiest === null ? "—" : `${usd(busiest.totalCost)}${star}`, hint: busiest === null ? null : calendarDay(busiest.date), hintTone: "neutral" },
       { label: "Today", value: `${usd(today)}${star}`, ...againstAverage(today, perDay, ov.range) },
@@ -433,11 +441,14 @@ export function spendKpis(ov: SpendOverview, windows: SpendWindows | null, estim
   return kpis;
 }
 
+/** Whether a day's spend stands out: 1.5 times the range's daily average or more. A one-day range has no average to compare with. */
+export const aboveAverage = (value: number, perDay: number, range: number): boolean => range > 1 && perDay > 0 && value / perDay >= 1.5;
+
 /** A day's spend against the range's daily average: a spike of 3× or more is worth a look. */
 function againstAverage(value: number, perDay: number, range: number): Pick<SpendKpi, "hint" | "hintTone"> {
   if (range <= 1 || perDay <= 0) return { hint: null, hintTone: "neutral" };
   const ratio = value / perDay;
-  if (ratio >= 1.5) return { hint: `${ratio.toFixed(1)}× the daily average`, hintTone: ratio >= 3 ? "warn" : "neutral" };
+  if (aboveAverage(value, perDay, range)) return { hint: `${ratio.toFixed(1)}× the daily average`, hintTone: ratio >= 3 ? "warn" : "neutral" };
   if (ratio <= 0.5) return { hint: "Below the daily average", hintTone: "neutral" };
   return { hint: "Near the daily average", hintTone: "neutral" };
 }

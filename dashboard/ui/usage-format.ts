@@ -44,6 +44,9 @@ export function compactTokens(value: number, { exact = false }: { exact?: boolea
   return `${scaled.toFixed(decimals(scaled)).replace(/\.0$/, "")}${unit[1]}`;
 }
 
+/** A fraction as a percentage with one decimal: `97.9%`. */
+export const pct = (fraction: number): string => `${(Number.isFinite(fraction) ? fraction * 100 : 0).toFixed(1)}%`;
+
 /** How long, in words: `under a minute`, `14m`, `3h 20m`, `2d 4h`. */
 export function span(ms: number): string {
   const minutes = Math.max(0, Math.round(ms / 60_000));

@@ -47,17 +47,20 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  wide = false,
 }: {
   label: string;
   options: readonly { value: T; label: string; title?: string }[];
   value: T;
   onChange: (value: T) => void;
+  /** The full width in equal parts, 44px high, for a phone. */
+  wide?: boolean;
 }) {
   return (
     <ToggleGroup
       type="single"
       size="sm"
-      className="inline-flex border p-0.5"
+      className={cn("inline-flex border p-0.5", wide && "flex w-full")}
       aria-label={label}
       value={value}
       // Radix reports "" when the active item is clicked again: the choice stays.
@@ -67,7 +70,7 @@ export function Segmented<T extends string>({
       }}
     >
       {options.map((option) => (
-        <ToggleGroupItem key={option.value} value={option.value} className={ITEM} {...(option.title === undefined ? {} : { title: option.title })}>
+        <ToggleGroupItem key={option.value} value={option.value} className={cn(ITEM, wide && "h-11 min-w-0 flex-1 px-0 text-sm")} {...(option.title === undefined ? {} : { title: option.title })}>
           {option.label}
         </ToggleGroupItem>
       ))}
