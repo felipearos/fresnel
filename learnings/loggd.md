@@ -12,6 +12,7 @@ split.
 - **Fix:** https://github.com/felipearos/loggd/issues/6007
 - **Seen again:** 2026-12-23
 - **Seen again:** 2026-12-24
+- **Seen again:** 2026-12-26
 
 
 
