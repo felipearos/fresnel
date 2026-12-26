@@ -65,9 +65,11 @@ import { useTimeFormat } from "./use-reads";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import {
+  activeBacklogFilters,
   type BacklogLoop,
   type BacklogNote,
   countNodes,
+  countStateRows,
   type DrawnNode,
   type ForYouGroup,
   backlogNotes,
@@ -75,10 +77,10 @@ import {
   HUMAN_TITLE,
   HUMAN_WORD,
   inRepository,
-  NO_REPO,
   PULL_LOOK,
   type RowSources,
   repoChoices,
+  repoWord,
   repositoryNotes,
   droppedByNumber,
   foreignByNumber,
@@ -90,9 +92,13 @@ import {
   matchCount,
   nestHeld,
   openBlockers,
+  resultCount,
   rootIndexOf,
+  searchStateRows,
+  SHOW_LABEL,
   STANDALONE_PER_PAGE,
   STATE_WORD,
+  stateRows,
   standaloneRoots,
   forYouGroups,
   forYouRows,
@@ -109,6 +115,7 @@ import {
 } from "./backlog-model";
 import { closedFacts, ticketFacts } from "./backlog-facts";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
+import { focusFilterButton, PhoneSearch, PhoneSearchLoading } from "./backlog-search-phone";
 import { PhoneStates, type StateList, useStateJump } from "./backlog-state-phone";
 import { PHONE_MARK_HELP, PhoneTree, type TreeJump, useTreeJump } from "./backlog-tree-phone";
 import { flashRow } from "./flash-row";
@@ -422,9 +429,8 @@ function SendToRepository({ issue }: { issue: number }) {
 /** Which repository's tickets the page shows, in a project of several. */
 function RepositoryFilter({ choices, value, onChange }: { choices: string[]; value: string; onChange: (choice: string) => void }) {
   if (choices.length === 0) return null;
-  const word = (choice: string): string => (choice === EVERY_REPO ? "All repositories" : choice === NO_REPO ? "No repository" : choice);
   return (
-    <FilterChips label="Show the tickets of" value={value} onChange={onChange} options={choices.map((choice) => ({ value: choice, label: word(choice) }))} />
+    <FilterChips label="Show the tickets of" value={value} onChange={onChange} options={choices.map((choice) => ({ value: choice, label: repoWord(choice) }))} />
   );
 }
 
@@ -1337,14 +1343,32 @@ function TreeGroupView({
 /** Finished specs a page of their folded section draws. */
 const FINISHED_PER_PAGE = 15;
 
-const SHOW_LABEL: Record<TreeShow, string> = { open: "Open", blocked: "Blocked", you: "For you", all: "All" };
-
 /** What both views of a phone draw their rows from. */
 interface PhoneRows {
   sheet: DetailSheetControl;
   named: boolean;
   /** Off the whole backlog, as a ticket's sheet is: the repository filter keeps a blocker of another repository, but not what is known of it. */
   sources: RowSources;
+  searching: boolean;
+  /** Said when nothing passes the search and the filters. */
+  nothing: React.ReactNode;
+}
+
+/** Said in place of the tickets when none matches, with the way back when there is one. */
+function NoMatch({ onEverything }: { onEverything: (() => void) | null }) {
+  return (
+    <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+      No open ticket matches.
+      {onEverything !== null && (
+        <>
+          {" "}
+          <button type="button" className="underline underline-offset-2 hover:text-foreground max-md:min-h-8" onClick={onEverything}>
+            Show everything
+          </button>
+        </>
+      )}
+    </p>
+  );
 }
 
 function Tree({
@@ -1407,22 +1431,23 @@ function Tree({
   // Nest before paging, so a held ticket stays under its holder at a page break.
   const standalonePage = paginate(nestHeld(standalone), standaloneAt, STANDALONE_PER_PAGE);
   const counts = (value: TreeShow) => matchCount(open, query, value, mine);
+  const empty = live.length === 0 && standalone.length === 0;
+  if (phone !== null) {
+    return (
+      <PhoneTree
+        {...phone}
+        project={screenProject() ?? ""}
+        live={live}
+        whole={whole}
+        standalone={standalone}
+        wholeStandalone={standaloneRoots(open)}
+        finished={finished}
+        mine={new Set(yours(phone.sources.actors).map((ticket) => ticket.number))}
+        nothing={empty && phone.nothing}
+      />
+    );
+  }
   if (view.tree.length === 0) return <Quiet>No specs or tickets to draw.</Quiet>;
-  const nothing = live.length === 0 && standalone.length === 0 && (
-    <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-      No open ticket matches.{" "}
-      <button
-        type="button"
-        className="underline underline-offset-2 hover:text-foreground max-md:min-h-8"
-        onClick={() => {
-          onShow("all");
-          onQuery("");
-        }}
-      >
-        Show everything
-      </button>
-    </p>
-  );
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -1446,81 +1471,71 @@ function Tree({
           label="Search the backlog"
         />
       </div>
-      {phone !== null ? (
-        <PhoneTree
-          {...phone}
-          project={screenProject() ?? ""}
-          live={live}
-          whole={whole}
-          standalone={standalone}
-          wholeStandalone={standaloneRoots(open)}
-          finished={finished}
-          mine={new Set(yours(phone.sources.actors).map((ticket) => ticket.number))}
-          searching={query.trim() !== ""}
-          nothing={nothing}
-        />
-      ) : (
-        <>
-          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <MarkKey />
-          </p>
-          <div data-page-bleed id={id} className="rounded-xl border">
-            {nothing}
-            <ul className="divide-y">
-              {live.map((group) => (
-                <TreeGroupView
-                  key={group.spec!.number}
-                  group={group}
-                  whole={whole.get(group.spec!.number)}
-                  repoUrl={repoUrl}
-                  reasons={reasons}
-                  dropped={dropped}
-                />
-              ))}
-              {standalone.length > 0 && (
-                <li className="py-1.5">
-                  <p className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
-                    <span className="font-medium">Standalone</span>
-                    <span className={ROW_NOTE}>
-                      {standalone.length} ticket{standalone.length === 1 ? "" : "s"} with no spec
-                    </span>
-                  </p>
-                  <ul className="mt-0.5">
-                    {standalonePage.rows.map((node, index, drawn) => (
-                      <TreeRow
-                        key={node.number}
-                        node={node}
-                        guides={[]}
-                        last={index === drawn.length - 1}
-                        repoUrl={repoUrl}
-                        reasons={reasons}
-                        dropped={dropped}
-                      />
-                    ))}
-                  </ul>
-                  <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5" />
-                </li>
-              )}
-            </ul>
-          </div>
-          {finished.length > 0 && (
-            <Section title="Finished specs" detail="every child has closed" count={finished.length}>
-              <ul className="divide-y">
-                {finishedPage.rows.map((group) => (
-                  <TreeGroupView
-                    key={group.spec?.number ?? "solo"}
-                    group={group}
-                    whole={view.tree.find((full) => full.complete && full.spec?.number === group.spec?.number)}
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <MarkKey />
+      </p>
+      <div data-page-bleed id={id} className="rounded-xl border">
+        {empty && (
+          <NoMatch
+            onEverything={() => {
+              onShow("all");
+              onQuery("");
+            }}
+          />
+        )}
+        <ul className="divide-y">
+          {live.map((group) => (
+            <TreeGroupView
+              key={group.spec!.number}
+              group={group}
+              whole={whole.get(group.spec!.number)}
+              repoUrl={repoUrl}
+              reasons={reasons}
+              dropped={dropped}
+            />
+          ))}
+          {standalone.length > 0 && (
+            <li className="py-1.5">
+              <p className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
+                <span className="font-medium">Standalone</span>
+                <span className={ROW_NOTE}>
+                  {standalone.length} ticket{standalone.length === 1 ? "" : "s"} with no spec
+                </span>
+              </p>
+              <ul className="mt-0.5">
+                {standalonePage.rows.map((node, index, drawn) => (
+                  <TreeRow
+                    key={node.number}
+                    node={node}
+                    guides={[]}
+                    last={index === drawn.length - 1}
                     repoUrl={repoUrl}
                     reasons={reasons}
                     dropped={dropped}
                   />
                 ))}
               </ul>
-              <Pager page={finishedPage} onPage={setFinishedAt} noun="specs" className="border-t px-4 py-2" />
-            </Section>
+              <Pager page={standalonePage} onPage={onStandaloneAt} noun="tickets" className="mt-1 border-t px-3 pt-1.5" />
+            </li>
           )}
-        </>
+        </ul>
+      </div>
+      {finished.length > 0 && (
+        <Section title="Finished specs" detail="every child has closed" count={finished.length}>
+          <ul className="divide-y">
+            {finishedPage.rows.map((group) => (
+              <TreeGroupView
+                key={group.spec?.number ?? "solo"}
+                group={group}
+                whole={view.tree.find((full) => full.complete && full.spec?.number === group.spec?.number)}
+                repoUrl={repoUrl}
+                reasons={reasons}
+                dropped={dropped}
+              />
+            ))}
+          </ul>
+          <Pager page={finishedPage} onPage={setFinishedAt} noun="specs" className="border-t px-4 py-2" />
+        </Section>
       )}
     </div>
   );
@@ -1570,8 +1585,9 @@ export function BacklogLoading() {
     <section className="space-y-3">
       <BacklogIntro />
       {/* Hidden from outside: each has a status role of its own, and only one may be announced. */}
-      <div className="md:hidden">
+      <div className="space-y-3 md:hidden">
         <SkeletonStrip labels={STRIP.map(({ label }) => label)} />
+        <PhoneSearchLoading />
       </div>
       <div className="max-md:hidden">
         <SkeletonStats labels={["ready", "in flight", "occupied", "blocked", "for you"]} />
@@ -1668,9 +1684,17 @@ export function Backlog({
   const toPanel = (target: string) => () => setJump(target);
   const stateJump = useStateJump();
   const toList = (list: StateList) => () => {
-    // Drawn before the jump: the other view has no list to open.
-    if (mode !== "buckets") flushSync(() => choose("buckets"));
+    // Drawn before the jump: the other view has no list to open, and a search leaves out those without a match.
+    flushSync(() => {
+      if (mode !== "buckets") choose("buckets");
+      setQuery("");
+    });
     stateJump[list].reveal();
+  };
+  const toForYou = (group?: ForYouGroup["id"]) => {
+    // A search hides For you.
+    flushSync(() => setQuery(""));
+    forYouJump.to(group);
   };
   const inGroup = (id: ForYouGroup["id"]): number => groups.find((group) => group.id === id)?.items.length ?? 0;
   const counts: Record<(typeof STRIP)[number]["id"], number> = {
@@ -1685,7 +1709,7 @@ export function Backlog({
   const counters = STRIP.map((counter): Counter => ({
     ...counter,
     count: counts[counter.id],
-    onJump: counter.at === "panel" ? () => forYouJump.to(FOR_YOU_GROUP[counter.id]) : toList(counter.id),
+    onJump: counter.at === "panel" ? () => toForYou(FOR_YOU_GROUP[counter.id]) : toList(counter.id),
   }));
   const [firstNote, ...moreNotes] = frontier === null ? [] : backlogNotes(frontier, (iso) => tf.time(iso));
   // What the By spec tree draws: closed tickets hidden by default, since they
@@ -1707,6 +1731,7 @@ export function Backlog({
     }
   };
   const [query, setQuery] = useState("");
+  const searching = query.trim() !== "";
   const [standaloneAt, setStandaloneAt] = useState(0);
   // A blocker's number jumps to its row, which only the tree draws: from the
   // By state view it switches to the tree and scrolls once it has drawn.
@@ -1724,18 +1749,44 @@ export function Backlog({
       if (!inRepo) setChosen(EVERY_REPO);
       const open = (inRepo && view !== null ? view : whole).tree.filter((group) => !group.complete);
       const mine = new Set(yours(inRepo ? actors : everyActor).map((ticket) => ticket.number));
-      if (!treeNumbers(filterTree(open, query, show, mine)).has(issue)) {
-        setShow("all");
+      const draws = (text: string, state: TreeShow): boolean => treeNumbers(filterTree(open, text, state, mine)).has(issue);
+      if (!draws(query, show)) {
         setQuery("");
+        // Only as much of Show as hides it: another choice is a chip the operator did not ask for.
+        if (!draws("", show)) setShow(draws("", "open") ? "open" : "all");
       }
     });
     treeJump.to(issue);
   };
+  const filtered = searching || activeBacklogFilters({ repo, show, mode }).length > 0;
+  const clearFilters = () => {
+    setQuery("");
+    setChosen(EVERY_REPO);
+    chooseShow("open");
+  };
+  const lists = useMemo(() => (phone && view !== null ? stateRows(view, repo) : null), [phone, view, repo]);
+  const found = lists && searchStateRows(lists, query);
   const phoneRows: PhoneRows | null =
     phone && whole !== null
       ? {
           sheet,
           named: repo === EVERY_REPO,
+          searching,
+          nothing:
+            whole.tree.length === 0 && !searching ? (
+              <Quiet>No specs or tickets to draw.</Quiet>
+            ) : (
+              <NoMatch
+                onEverything={
+                  filtered
+                    ? () => {
+                        clearFilters();
+                        focusFilterButton();
+                      }
+                    : null
+                }
+              />
+            ),
           sources: {
             actors: everyActor,
             running: runningTickets(whole, loops),
@@ -1812,14 +1863,31 @@ export function Backlog({
               </p>
             )}
             <SummaryStrip label="Backlog" counters={counters} className="md:hidden" />
-            <RepositoryFilter
-              choices={choices}
-              value={repo}
-              onChange={(next) => {
-                setChosen(next);
-                setStandaloneAt(0);
-              }}
-            />
+            {phone ? (
+              <PhoneSearch
+                query={query}
+                onQuery={setQuery}
+                repos={choices}
+                repo={repo}
+                onRepo={setChosen}
+                show={show}
+                onShow={chooseShow}
+                showCount={(value) => resultCount(view.tree.filter((group) => !group.complete), query, value, new Set(yours(actors).map((ticket) => ticket.number)))}
+                mode={mode}
+                onMode={choose}
+                stateCount={found === null ? 0 : countStateRows(found)}
+                onClear={clearFilters}
+              />
+            ) : (
+              <RepositoryFilter
+                choices={choices}
+                value={repo}
+                onChange={(next) => {
+                  setChosen(next);
+                  setStandaloneAt(0);
+                }}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-x-8 gap-y-2 max-md:hidden">
               <Count label="ready" value={readyCount} tone="good" onJump={toBucket("ready")} />
               <Count label="in flight" value={view.inFlight.length} tone="info" onJump={toBucket("in-flight")} />
@@ -1840,7 +1908,10 @@ export function Backlog({
             </div>
 
             {phone ? (
-              <PhoneWaits groups={groups} waiting={waiting} jump={forYouJump} sheet={sheet} named={repo === EVERY_REPO} project={screenProject() ?? ""} />
+              // A search is about one ticket, and each of these is in the lists below too.
+              !searching && (
+                <PhoneWaits groups={groups} waiting={waiting} jump={forYouJump} sheet={sheet} named={repo === EVERY_REPO} project={screenProject() ?? ""} />
+              )
             ) : (
               <>
                 <Stuck groups={stuck} repoUrl={repoUrl} view={view} loops={loops} anchor={anchor} />
@@ -1887,11 +1958,10 @@ export function Backlog({
 
             {/* One block, so that the phone's last line is not the section's
                 last child: hidden there, it would still give the lists above
-                it a bottom margin on a wide screen. */}
-            <div className="max-md:space-y-3">
-              <div className="md:hidden">
-                <ViewToggle mode={mode} onChange={choose} />
-              </div>
+                it a bottom margin on a wide screen. While a phone searches it is
+                at least a screen high: a page that got shorter would scroll
+                back, and move the search box above it under the typing. */}
+            <div className={cn("max-md:space-y-3", searching && "max-md:min-h-dvh")}>
               {mode === "tree" ? (
                 <Tree
                   view={view}
@@ -1905,8 +1975,8 @@ export function Backlog({
                   onStandaloneAt={setStandaloneAt}
                   phone={phoneRows && { ...phoneRows, jump: treeJump }}
                 />
-              ) : phoneRows !== null ? (
-                <PhoneStates {...phoneRows} jump={stateJump} project={screenProject() ?? ""} view={view} />
+              ) : phoneRows !== null && found !== null ? (
+                <PhoneStates {...phoneRows} jump={stateJump} project={screenProject() ?? ""} rows={found} />
               ) : (
                 <div className="space-y-3">
                   <Section id={anchor("ready")} title="Ready now" detail="one agent per group, in parallel" count={readyCount} open>

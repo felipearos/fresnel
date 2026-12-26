@@ -2223,9 +2223,19 @@ them, and refuses the writes.
   (`backlogNotes` in `ui/backlog-model.ts`: "No new claims: 6 of 6 open · +2",
   heaviest first, and a tap shows each whole) and the counts as a
   `SummaryStrip`, what waits for the operator first. A count opens the section
-  it goes to. The key to the marks is behind the header's `?`, and "Read 1m
-  ago" is the last line of the page.
-  Below them (#1002, `ui/backlog-phone.tsx`) **For you** takes the place of the
+  it goes to, and clears the search first. The key to the marks is behind the
+  header's `?`, and "Read 1m ago" is the last line of the page.
+  Under the strip is one row (#1006, `ui/backlog-search-phone.tsx`): the search
+  box and a Filter button (`FilterSheet`), whose sheet holds Repository (in a
+  project of several), Show (By spec only) and Group by. Each filter that is on
+  is a chip under the row (`activeBacklogFilters` in `ui/backlog-model.ts`), and
+  a tap takes that one off; Group by hides nothing, so it is none. While the
+  search has text, For you and Waiting are not drawn, and the folds with a match
+  are open with every match in them, in both views. By state cuts its lists with
+  `searchStateRows`, and a search there adds a fold **Not queued** for the open
+  tickets and specs that no list has. When nothing matches, "Show everything" clears the search, Show
+  and the repository.
+  Below that (#1002, `ui/backlog-phone.tsx`) **For you** takes the place of the
   stuck panels: record rows under Needs a migration, Stuck, Pull requests and To
   decide (`forYouGroups`), five at first. The stuck tickets somebody else moves
   on are in the closed **Waiting, not on you** (`waitingRows`), so each stuck
@@ -2240,8 +2250,7 @@ them, and refuses the writes.
   for you, else what blocks or holds it, else who works on it), both in
   `ui/backlog-model.ts`, and opens the same sheet. A blocker in the sheet that
   has a row closes the sheet and goes to it, opening its fold and clearing a
-  filter that hides it. While the search has text, the folds with a match are
-  open.
+  search or a filter that hides it.
   By state is folds of the same rows (#1005, `ui/backlog-state-phone.tsx`, from
   `stateRows`): Ready now, In flight, Occupied, Blocked, and Specs and stuck
   when there are any, all closed, each with its count and ten rows before "Show
@@ -4464,9 +4473,10 @@ or slow read (#1034); its Spend in every scope and range, with the way from the
 chart to the days, the fold, and each state of the read (#1035); the tickets that wait for you there, their sheet and
 the way back from a ticket opened in it (#1002); its By spec folds, all of them
 open, and the way from a blocker to its row (#1004); its By state folds, all of
-them open, and the way to them from a counter (#1005); the Notifications
-page's confirmation before marking every alert read, opened at both widths,
-an alert's sheet, its actions and the way back to the list (#1020), the way
+them open, and the way to them from a counter (#1005); its search row, typed in
+key by key, its filter sheet and chips, and a search with no match (#1006); the
+Notifications page's confirmation before marking every alert read, opened at
+both widths, an alert's sheet, its actions and the way back to the list (#1020), the way
 through the alerts with Next and a mark, a mark that fails, and an alert raised
 under the confirmation (#1022), and its
 sections, search and filters, with the page loading, failing and empty (#1021);

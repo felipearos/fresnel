@@ -63,7 +63,8 @@ function placed(view: FrontierView, ago: (ms: number) => string): FrontierView {
     stuck: [...view.stuck, { ...own(4156), label: "wes-blocked" }].map(place),
     stuckReasons: [...view.stuckReasons, stuck].map(place),
     tree: [
-      ...view.tree,
+      // The home backlog has it too, as `inFlight` above: a ticket is in the tree once.
+      ...view.tree.filter((group) => !group.roots.some((root) => root.number === 4155)),
       lone(node(4155, { state: "in-flight", detail: "wes-wip" })),
       lone(node(4156, { state: "blocked", stuck: "wes-blocked" })),
       ...unplaced.map(([number, detail]) => lone(node(number, { human: "no-repository", detail }))),
