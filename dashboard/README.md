@@ -768,9 +768,24 @@ wraps but stays one line of text; **Run** or **Stop** at the foot; and **Remove
 gate**, which only edits the draft. **Add gate** offers what `package.json` has,
 or a blank one. Required CI checks and Files that block startup are a row each,
 with their chips in a sheet. A row of the draft has no name of its own while one
-is typed, so `ui/gates-phone-model.ts` gives each an id. The run's text is in
+is typed, so `ui/draft-row-ids.ts` gives each an id. The run's text is in
 `ui/gate-run-model.ts`; both widths share the run (`ui/use-gate-run.tsx`) and the
 two lists (`ui/gate-lists.tsx`).
+
+On a phone Worktrees (`ui/worktrees-phone.tsx`, #1042) opens on the registrations
+whose folder is gone, in one amber row: its sheet names the paths, asks before
+it cleans up and then lists what was pruned or skipped. **Agent worktrees
+folder** is a row whose sheet says while you type whether the folder can be
+used, with **Reset to default** apart. Each setup step is a row (its number,
+name, time limit and command, and a mark on the dependency install), edited,
+moved and removed in its sheet; **Add step** offers what the main checkout
+suggests, or a custom one, and one line says how much of the 150 s is left.
+**Worktrees on this machine** is a fold, closed each time the page opens, whose
+line counts every use; it lists the strays first, eight and then all. The order
+and the counts are in `ui/settings-model.ts`, the steps' marks and time in
+`ui/worktrees-phone-model.ts`. Both widths share the folder and the clean-up
+(`ui/worktrees-shared.tsx`); a step's sheet shares its fields with a gate's
+(`ui/draft-sheet-parts.tsx`).
 
 On a phone a project's Agents section (`ui/agent-accounts-phone.tsx`, #1043)
 opens on a card per spent account, with who waits, **Switch them** and **Try

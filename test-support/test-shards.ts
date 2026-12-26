@@ -60,6 +60,8 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/demo/phone/settings-changes.e2e.test.ts": 42,
   // Its tests of #1041 came later: an estimate, from a run on a loop's host.
   "dashboard/demo/phone/settings-gates.e2e.test.ts": 40,
+  // An estimate, from a run beside the Gates suite's on a loop's host (#1042).
+  "dashboard/demo/phone/settings-worktrees.e2e.test.ts": 40,
   "dashboard/demo/phone/settings-agents.e2e.test.ts": 29,
   "dashboard/demo/phone/pages.e2e.test.ts": 27,
   "dashboard/demo/phone/labels.e2e.test.ts": 27,
