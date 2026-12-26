@@ -5118,6 +5118,12 @@ cannot name anybody, so it exits 3 with nothing on stdout and a line on stderr
 instead of printing an empty list; pr-medic's gate reads that as a failed read
 (adopts nothing, hands nothing back) and `push.ts` refuses (#287).
 
+A read for one run (`--run`, and every `loop-state.ts status`) opens only the
+event logs that can be that run's, told by the pid and the start time in their
+names, or by its age for a log with another name, so a loop with no log yet
+normally costs one directory listing (#1205). A run id that does not end in a
+start time and a pid is looked for in every log.
+
 Use the timeline to correlate stages and the failure record to distinguish a
 runner denial, provider outage, timeout, or model-level stop. Absence of a signal
 is unknown state, not successful execution. A turn that ends in an error of its
