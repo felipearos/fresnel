@@ -608,6 +608,17 @@ cost, the token split, and where the figures come from. What the section says
 is decided in `ui/spend-phone-model.ts`, from the same figures as the desktop's
 strip.
 
+The tables are the section **Where it went** on a phone (#1036,
+`ui/usage-tables-phone.tsx`): the same tabs, with one line for the time the
+costs cover, and a row per record with its cost at the right. A tab opens with
+five rows. **Show all** draws the rest, or 50 more at a time in a longer list.
+A tap on a task, a loop, a project or a day opens a sheet with what the
+desktop's columns and tips say; a model's row is complete, so it opens nothing.
+A task's sheet links to its ticket and its loop. With more than ten tasks there
+is a search box, and a Filter button for the loop. The **Cost** section of an
+agent's page draws its tasks with the same rows. What they say, and the search
+and the order both widths share, is decided in `ui/usage-tables-phone-model.ts`.
+
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR
 from `ralph-setup` is open, `needs-setup` when that PR list reads and finds

@@ -96,7 +96,7 @@ const wordsOf = async (locator: Locator): Promise<string> => (await locator.inne
 
 phoneSuite(SCREEN, () => {
   describe("the limits of Usage (#1034)", () => {
-    const rowsOf = (page: Page): Locator => page.locator('button[data-slot="record-row"]');
+    const rowsOf = (page: Page): Locator => page.locator('button[data-slot="record-row"][data-record^="usage-limits:"]');
     const rowOf = (page: Page, provider: string): Locator => page.locator(`button[data-record="usage-limits:provider:${provider}"]`);
     const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
     const foldOf = (page: Page): Locator => page.getByRole("button", { name: /^5 more providers/ });
@@ -460,7 +460,7 @@ phoneSuite(SCREEN, () => {
           };
           await expect.poll(inView, { timeout: RENDER_TIMEOUT_MS, message: scope }).toBe(true);
           expect(await days.evaluate((tab) => tab === document.activeElement)).toBe(true);
-          expect(await page.getByRole("columnheader", { name: "Day", exact: true }).isVisible()).toBe(true);
+          expect(await page.locator('button[data-record^="usage-costs:day:"]').first().isVisible()).toBe(true);
         });
       }
     });
@@ -595,6 +595,251 @@ phoneSuite(SCREEN, () => {
         },
         { without: ["account", "machineSpend"] },
       );
+    });
+  });
+
+  describe("where the money of Usage went (#1036)", () => {
+    const sectionOf = (page: Page): Locator => page.locator("[data-tables-phone]");
+    const rowsOf = (page: Page): Locator => sectionOf(page).locator('[data-slot="record-row"]');
+    const tabOf = (page: Page, name: string): Locator => sectionOf(page).getByRole("tab", { name: new RegExp(`^${name}`) });
+    const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const searchOf = (page: Page): Locator => sectionOf(page).getByRole("searchbox", { name: "Search tasks" });
+    const buttonOf = (page: Page, name: string | RegExp): Locator => sectionOf(page).getByRole("button", { name, exact: true });
+
+    async function pickTab(page: Page, name: string): Promise<void> {
+      await tabOf(page, name).tap();
+      await expect.poll(() => tabOf(page, name).getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+    }
+
+    /** The label over each value of the open sheet, and the name beside each of its figures. */
+    const fieldsOf = (page: Page): Promise<Record<string, string>> =>
+      sheetOf(page).evaluate((sheet) =>
+        Object.fromEntries([...sheet.querySelectorAll("dt")].map((term) => [term.textContent!.trim(), (term.nextElementSibling as HTMLElement).innerText.trim()])),
+      );
+
+    async function closeSheet(page: Page): Promise<void> {
+      await sheetOf(page).getByRole("button", { name: "Close", exact: true }).tap();
+      await sheetOf(page).waitFor({ state: "detached" });
+    }
+
+    const COST = String.raw`(?:<?\$[\d,.]+)`;
+    const TOKENS = String.raw`[\d.]+[kMB]? tokens`;
+    const AGO = String.raw`(?:just now|[\dhdm ]+ ago)`;
+    const TABS_OF = [
+      { scope: null, tab: "Tasks", caption: "All logs", row: new RegExp(`^(?:#\\d+|No issue) ${COST} [a-z]+ · \\d+ iterations? · ${AGO}(?: · pending)?$`) },
+      { scope: null, tab: "Loops", caption: "All logs", row: new RegExp(`^[a-z]+ ${COST} ${COST} in 7 days · \\d+ runs?(?: · ${COST} a run)?$`) },
+      { scope: null, tab: "Models", caption: "Last 30 days", row: new RegExp(`^\\S+ (?:${COST} [\\d.]+% of cost · ${TOKENS}|no cost reported ${TOKENS})$`) },
+      { scope: null, tab: "Days", caption: "Last 30 days", row: new RegExp(`^[A-Z][a-z]{2} \\d+ (?:${COST}|no cost reported) ${TOKENS}$`) },
+      { scope: "All projects", tab: "Projects", caption: "Last 7 days", row: new RegExp(`^\\S+ ${COST} ${COST} in 24 hours · ${COST} in 5 hours$`) },
+      { scope: "This machine", tab: "Models", caption: "Last 30 days", row: new RegExp(`^\\S+ (?:${COST} [\\d.]+% of cost · ${TOKENS}|no cost reported ${TOKENS})$`) },
+    ] as const;
+
+    it.each(SCREENS)("draws every tab as at most five rows with their cost in sight, and then all of them, at $width px", async (screen) => {
+      await openUsage(screen, async (page) => {
+        for (const { scope, tab, caption, row } of TABS_OF) {
+          if (scope !== null) await pickSpendScope(page, scope);
+          await pickTab(page, tab);
+          const total = Number((await tabOf(page, tab).innerText()).replace(/\D/g, ""));
+          expect(total, tab).toBeGreaterThan(0);
+          expect(await sectionOf(page).getByText(caption, { exact: true }).isVisible(), tab).toBe(true);
+          expect(await page.locator("table").count(), tab).toBe(0);
+          await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS, message: tab }).toBe(Math.min(5, total));
+          if (total > 5) {
+            const all = buttonOf(page, `Show all ${total}`);
+            expect((await boxOf(all)).height).toBeGreaterThanOrEqual(44);
+            await all.tap();
+            await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS, message: tab }).toBe(total);
+          }
+          const drawn = await rowsOf(page).evaluateAll((rows) =>
+            rows.map((each) => {
+              const box = each.getBoundingClientRect();
+              return { words: (each as HTMLElement).innerText.replace(/\s+/g, " ").trim(), wide: box.left === 0 && box.right === document.documentElement.clientWidth, cut: each.scrollWidth > each.clientWidth, button: each.tagName === "BUTTON" };
+            }),
+          );
+          for (const { words, ...rest } of drawn) {
+            expect(words, tab).toMatch(row);
+            // A model's row is complete, so it opens nothing.
+            expect(rest, words).toEqual({ wide: true, cut: false, button: tab !== "Models" });
+          }
+          if (total > 5) {
+            await buttonOf(page, "Show fewer").tap();
+            await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS, message: tab }).toBe(5);
+          }
+        }
+      });
+    });
+
+    it.each(SCREENS)("opens a task with what the desktop's columns and tips say, its ticket and its loop, at $width px", async (screen) => {
+      await openUsage(screen, async (page) => {
+        const pending = rowsOf(page).filter({ hasText: "pending" });
+        const issue = (await pending.innerText()).match(/#\d+/)![0];
+        await pending.tap();
+        await sheetOf(page).getByText(/^An iteration of this task has not reported its cost yet/).waitFor();
+        const fields = await fieldsOf(page);
+        expect(fields).toMatchObject({ Cost: "$7.15", Loop: "ada", Iterations: "2", executor: "$5.29", "review.spec": "$1.86" });
+        expect(fields["Last activity"]).toMatch(/ago · .*\d{4}/);
+        expect(Object.values(fields).filter((value) => /^[\d,]+ tokens$/.test(value))).toHaveLength(1);
+
+        // Usage carries no ticket panel at any width, so the ticket opens where it is tracked, as the desktop's number does.
+        const ticket = sheetOf(page).getByRole("link", { name: `Open ${issue}`, exact: true });
+        expect(await ticket.getAttribute("target")).toBe("_blank");
+        expect(await ticket.getAttribute("href")).toMatch(new RegExp(`/issues/${issue.slice(1)}$`));
+        expect((await boxOf(ticket)).height).toBeGreaterThanOrEqual(44);
+        await closeSheet(page);
+
+        // The costliest stage is first, whatever the report's order.
+        await rowsOf(page).nth(2).tap();
+        await sheetOf(page).waitFor();
+        const stages = await sheetOf(page).getByRole("region", { name: "Stages", exact: true }).locator("dd").allInnerTexts();
+        const costs = stages.map((text) => Number(text.replace(/[$,]/g, "")));
+        expect(costs.length).toBeGreaterThan(1);
+        expect(costs).toEqual([...costs].sort((left, right) => right - left));
+        await closeSheet(page);
+
+        await buttonOf(page, /^Show all/).tap();
+        await rowsOf(page).filter({ hasText: "No issue" }).first().tap();
+        await sheetOf(page).getByText("No ledger label names the issue these runs worked on.", { exact: true }).waitFor();
+        expect(await sheetOf(page).getByRole("link").allInnerTexts()).toEqual(["Open bo"]);
+        await sheetOf(page).getByRole("link", { name: "Open bo", exact: true }).tap();
+        await expect.poll(() => new URL(page.url()).pathname, { timeout: RENDER_TIMEOUT_MS }).toBe(ofProject("/loops/bo"));
+      });
+    });
+
+    it.each(SCREENS)("opens a loop, a day and a project with every column of the desktop, at $width px", async (screen) => {
+      await openUsage(screen, async (page) => {
+        await pickTab(page, "Days");
+        await rowsOf(page).first().tap();
+        await sheetOf(page).waitFor();
+        expect(Object.keys(await fieldsOf(page))).toEqual(["Claude", "Codex", "OpenCode Go", "Total", "Tokens"]);
+        await closeSheet(page);
+
+        await pickSpendScope(page, "All projects");
+        await pickTab(page, "Projects");
+        await rowsOf(page).first().tap();
+        await sheetOf(page).waitFor();
+        const project = await fieldsOf(page);
+        expect(Object.keys(project)).toEqual(["Last 5 hours", "Last 24 hours", "Last 7 days", "All logs"]);
+        for (const [label, value] of Object.entries(project)) expect(value, label).toMatch(/^\$[\d,.]+$/);
+        await closeSheet(page);
+
+        await pickSpendScope(page, "This project");
+        await pickTab(page, "Loops");
+        await rowsOf(page).filter({ hasText: "ada" }).tap();
+        await sheetOf(page).waitFor();
+        expect(Object.keys(await fieldsOf(page))).toEqual(["All logs", "Last 7 days", "Runs", "Per run", "Codex tokens", "Unpriced tokens"]);
+        await sheetOf(page).getByRole("link", { name: "Open ada", exact: true }).tap();
+        await expect.poll(() => new URL(page.url()).pathname, { timeout: RENDER_TIMEOUT_MS }).toBe(ofProject("/loops/ada"));
+      });
+    });
+
+    it("keeps the sheet open on its own task when a refresh moves it and changes its cost", async () => {
+      await openUsage(SCREENS[0], async (page) => {
+        const issue = Number((await rowsOf(page).nth(2).innerText()).match(/#(\d+)/)![1]);
+        await rowsOf(page).nth(2).tap();
+        await sheetOf(page).waitFor();
+        await page.evaluate((changed) => {
+          const real = window.fetch;
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const response = await real(input, init);
+            if (!/\/usage$/.test(new URL(input instanceof Request ? input.url : input, window.location.href).pathname)) return response;
+            const report = (await response.json()) as ProjectUsageReport;
+            return Response.json({ ...report, tasks: report.tasks.map((task) => (task.issue === changed ? { ...task, costUsd: 99.99 } : task)).reverse() });
+          }) as typeof window.fetch;
+          // Under the sheet, where no finger reaches: it stands in for the page's own poll.
+          document.querySelector<HTMLElement>('button[aria-label="Refresh"]')!.click();
+        }, issue);
+        await expect.poll(async () => (await fieldsOf(page)).Cost, { timeout: RENDER_TIMEOUT_MS }).toBe("$99.99");
+        expect(await sheetOf(page).getByRole("heading").first().innerText()).toBe(`#${issue}`);
+      });
+    });
+
+    it.each(SCREENS)("finds a task past the first five by a search and by its loop, and Clear brings all back, at $width px", async (screen) => {
+      await openUsage(screen, async (page) => {
+        const filter = sectionOf(page).locator('[data-slot="filter-button"]');
+        const [search, button] = [await boxOf(searchOf(page)), await boxOf(filter)];
+        expect([search.height, button.height]).toEqual([44, 44]);
+        expect(Math.abs(search.y - button.y)).toBeLessThanOrEqual(1);
+
+        expect(await rowsOf(page).filter({ hasText: "No issue" }).count()).toBe(0);
+        await searchOf(page).fill("no issue");
+        await sectionOf(page).getByText("2 of 12 tasks", { exact: true }).waitFor();
+        expect(await rowsOf(page).count()).toBe(2);
+
+        await searchOf(page).fill("nothing like it");
+        await sectionOf(page).getByText("No task matches.", { exact: true }).waitFor();
+        await buttonOf(page, "Clear").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(5);
+        expect(await searchOf(page).inputValue()).toBe("");
+        expect(await searchOf(page).evaluate((field) => field === document.activeElement)).toBe(true);
+
+        await filter.tap();
+        await sheetOf(page).getByRole("radio", { name: "eli", exact: true }).tap();
+        await sheetOf(page).getByRole("button", { name: "Show 1", exact: true }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await sectionOf(page).getByText("1 of 12 tasks", { exact: true }).waitFor();
+        expect(await wordsOf(rowsOf(page))).toMatch(/ eli · /);
+        await filter.tap();
+        await sheetOf(page).getByRole("button", { name: "Clear", exact: true }).tap();
+        await sheetOf(page).getByRole("button", { name: "Show 12", exact: true }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await buttonOf(page, "Show all 12").waitFor();
+      });
+    });
+
+    it.each(SCREENS)("draws an agent's tasks with the same rows, without its name, at $width px", async (screen) => {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${ofProject("/loops/ada")}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        await page.locator('[data-slot="fold"]').getByRole("button", { name: /^Cost/ }).tap();
+        const rows = page.locator('button[data-record^="loop-task-costs:"]');
+        await rows.first().waitFor();
+        expect(await rows.count()).toBe(3);
+        for (const row of await rows.all()) expect(await wordsOf(row)).toMatch(new RegExp(`^#\\d+ ${COST} \\d+ iterations? · ${AGO}(?: · pending)?$`));
+        await rows.first().tap();
+        await sheetOf(page).waitFor();
+        expect(await fieldsOf(page)).toMatchObject({ Cost: "$7.15", Iterations: "2" });
+        // It is the loop's own page: only the ticket is somewhere else.
+        expect(await sheetOf(page).getByRole("link").allInnerTexts()).toEqual([expect.stringMatching(/^Open #\d+$/)]);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("leaves a desktop its five tables and its pager", async () => {
+      await onWideUsage(async (page) => {
+        expect(await sectionOf(page).count()).toBe(0);
+        const heads = page.locator('[data-report-page] [role="tabpanel"][data-state="active"] thead th');
+        const tab = (name: string): Locator => page.getByRole("tab", { name: new RegExp(`^${name}`) });
+        const shows = async (names: string[]): Promise<void> => {
+          await expect.poll(() => heads.allInnerTexts(), { timeout: RENDER_TIMEOUT_MS }).toEqual(names);
+        };
+        await shows(["Task", "Loop", "Cost", "Where it went", "Unpriced tokens", "Iterations", "Last activity"]);
+        expect(await page.locator("tbody tr").count()).toBe(10);
+        await tab("Loops").click();
+        await shows(["Loop", "All logs", "Last 7 days", "Runs", "Per run", "Codex tokens", "Unpriced tokens"]);
+        await tab("Models").click();
+        await shows(["Model", "Cost", "Share", "Tokens"]);
+        await tab("Days").click();
+        await shows(["Day", "Claude", "Codex", "OpenCode Go", "Total", "Tokens"]);
+        await page.getByRole("radio", { name: "All projects", exact: true }).click();
+        await tab("Projects").click();
+        await shows(["Project", "Last 7 days", "Last 5 hours", "Last 24 hours", "All logs"]);
+      });
+    });
+
+    it.each(SCREENS)("holds the place of five rows under its tabs while the first read is out, at $width px", async (screen) => {
+      await onFirstRead("held", async (page) => {
+        await page.setViewportSize(screen);
+        const loading = sectionOf(page).getByRole("status").filter({ hasText: "Loading tasks…" });
+        await loading.waitFor();
+        expect(await sectionOf(page).getByRole("tab").allInnerTexts()).toEqual(["Tasks", "Loops", "Models", "Days"]);
+        expect(await loading.locator('[data-slot="skeleton"]').count()).toBe(15);
+        expect(await page.locator("table").count()).toBe(0);
+      });
     });
   });
 });

@@ -97,7 +97,7 @@ function Rows<T>({ items, itemKey, render }: { items: readonly T[]; itemKey: (it
         ))}
       </ul>
       {button !== null && (
-        <Button type="button" variant="link" className="h-11 w-full" onClick={() => setLimit(button.next)}>
+        <Button type="button" variant="link" aria-expanded={shown > FIRST_ROWS} className="h-11 w-full" onClick={() => setLimit(button.next)}>
           {button.text}
         </Button>
       )}

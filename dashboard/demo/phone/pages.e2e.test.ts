@@ -337,6 +337,9 @@ phoneSuite(null, () => {
               problems.push(...(await lengthOf(page, budgetLine(ofProject(path), { tab: tabs[at]! }))));
             }
             await unfold(page);
+            // The rows Usage holds back: every one is measured.
+            const rest = page.locator("[data-tables-phone]").getByRole("button", { name: /^Show all \d+$/ });
+            if ((await rest.count()) > 0) await rest.tap();
             for (const screen of SCREENS) {
               await page.setViewportSize(screen);
               await settled(page, screen.width);
@@ -442,8 +445,9 @@ phoneSuite(null, () => {
         const page = await context.newPage();
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.setViewportSize(SCREENS[1]);
-        await page.goto(`${demo!.origin}${ofProject("/usage")}`);
+        await page.goto(`${demo!.origin}${ofProject("/evals")}`);
         expect(await rendered(page)).toBe(true);
+        await page.locator(TABS).filter({ hasText: "Test set" }).tap();
         const seen = await page.locator('[data-report-page] [data-slot="table-container"]').first().evaluate((box) => {
           const first = box.querySelector("tbody td")!;
           const before = first.getBoundingClientRect().left;
