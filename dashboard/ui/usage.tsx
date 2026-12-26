@@ -754,6 +754,7 @@ export function UsageOverview({
   const machineSpend = report.machineSpend;
   const machine = scope === "machine" && machineSpend !== undefined;
   const scopes = scopeOptions({ projects: account !== undefined, machine: machineSpend !== undefined });
+  const shownScope: SpendScope = machine ? "machine" : all ? "all" : "project";
   const daily = machine ? (machineSpend.state === "read" ? machineSpend.daily : []) : all ? account.daily : (report.daily ?? []);
   const today = localDay(report.generatedAt);
   const ov = useMemo(() => spendOverview(daily, range, today), [daily, range, today]);
@@ -817,7 +818,7 @@ export function UsageOverview({
           ov={ov}
           windows={windows}
           scopes={scopes}
-          scope={machine ? "machine" : all ? "all" : "project"}
+          scope={shownScope}
           onScope={setScope}
           range={range}
           onRange={setRange}
@@ -844,9 +845,9 @@ export function UsageOverview({
         />
       )}
       {pending === null && phone && (
-        <PhoneTables ref={tables} tabs={tabs} tab={tab} onTab={setTab} range={range} report={report} ov={ov} sheet={costSheet} nowMs={nowMs} />
+        <PhoneTables ref={tables} tabs={tabs} tab={tab} onTab={setTab} range={range} report={report} scope={shownScope} ov={ov} sheet={costSheet} nowMs={nowMs} />
       )}
-      <PhoneTablesSheet report={report} ov={ov} sheet={costSheet} nowMs={nowMs} repoUrls={repoUrls} />
+      <PhoneTablesSheet report={report} scope={shownScope} ov={ov} sheet={costSheet} nowMs={nowMs} repoUrls={repoUrls} />
       {pending === null && !phone && (
         <Breakdown
           tabs={tabs}

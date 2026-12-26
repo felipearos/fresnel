@@ -16,12 +16,13 @@ import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
 import { FilterSheet } from "./filter-sheet";
 import { InAppLink } from "./in-app-link";
 import { issueHref, issueRef } from "./issue-link";
+import { Quiet } from "./label";
 import { Loading } from "./loading";
 import { SearchBox } from "./pager";
 import { PanelLink } from "./panel-link";
 import { RecordRow } from "./record-row";
-import type { SpendOverview, SpendRange } from "./spend-model";
-import { DetailList, textRows } from "./spend-phone";
+import type { SpendDay, SpendOverview, SpendRange } from "./spend-model";
+import { DetailList, type SpendScope, textRows } from "./spend-phone";
 import { TabStrip } from "./tab-strip";
 import { calendarDay } from "./time-format";
 import { usd } from "./usage-format";
@@ -74,8 +75,6 @@ function LoopName({ loop }: { loop: string }) {
     </>
   );
 }
-
-const Quiet = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
 
 /** What a row takes from its record. Its facts wrap: a figure cut in half says nothing. */
 const rowOf = ({ value, facts }: PhoneRecord) => ({
@@ -188,24 +187,29 @@ export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly 
   );
 }
 
-function PhoneDays({ ov, sheet }: { ov: SpendOverview; sheet: DetailSheetControl }) {
+/** With its scope: the page goes back to the first scope on a reload, and an open day must not take that one's figures. */
+const dayMark = (scope: SpendScope, day: SpendDay): string => markOf("day", `${scope}:${dayKey(day)}`);
+
+function PhoneDays({ ov, scope, sheet }: { ov: SpendOverview; scope: SpendScope; sheet: DetailSheetControl }) {
   return (
     <Rows
       items={ov.activeDays}
       itemKey={dayKey}
-      render={(day) => <RecordRow {...rowOf(dayRow(day, ov))} title={calendarDay(day.date)} {...sheet.row(markOf("day", dayKey(day)))} />}
+      render={(day) => <RecordRow {...rowOf(dayRow(day))} title={calendarDay(day.date)} {...sheet.row(dayMark(scope, day))} />}
     />
   );
 }
 
 interface TablesProps {
   report: ProjectUsageReport;
+  /** Whose spend `ov` is. */
+  scope: SpendScope;
   ov: SpendOverview;
   sheet: DetailSheetControl;
   nowMs: number;
 }
 
-function TabBody({ tab, report, ov, sheet, nowMs }: TablesProps & { tab: BreakdownTab }) {
+function TabBody({ tab, report, scope, ov, sheet, nowMs }: TablesProps & { tab: BreakdownTab }) {
   if (tab === "tasks") return <PhoneTasks tasks={report.tasks} sheet={sheet} showLoop nowMs={nowMs} />;
   if (tab === "loops") {
     if (report.loops.length === 0) return <Quiet>No loop has reported a cost yet.</Quiet>;
@@ -231,7 +235,7 @@ function TabBody({ tab, report, ov, sheet, nowMs }: TablesProps & { tab: Breakdo
     );
   }
   if ((tab === "models" ? ov.models : ov.activeDays).length === 0) return <Quiet>Nothing ran in this range.</Quiet>;
-  if (tab === "days") return <PhoneDays ov={ov} sheet={sheet} />;
+  if (tab === "days") return <PhoneDays ov={ov} scope={scope} sheet={sheet} />;
   return (
     <Rows
       items={ov.models}
@@ -321,12 +325,15 @@ export function PhoneTablesLoading() {
         <Caption>{phoneCaption("tasks", 30)}</Caption>
         <Loading label="Loading tasks…" data-page-bleed className="divide-y border-y">
           {Array.from({ length: FIRST_ROWS }, (_, row) => (
-            <div key={row} className="space-y-2 px-4 py-3">
-              <div className="flex justify-between">
+            <div key={row} className="px-4 py-2">
+              {/* As tall as a row's two lines, so nothing moves when the rows land. */}
+              <div className="flex h-5 items-center justify-between">
                 <Skeleton className="h-3.5 w-16" />
                 <Skeleton className="h-3.5 w-14" />
               </div>
-              <Skeleton className="h-3 w-48" />
+              <div className="flex h-5 items-center">
+                <Skeleton className="h-3 w-48" />
+              </div>
             </div>
           ))}
         </Loading>
@@ -339,7 +346,7 @@ export function PhoneTablesLoading() {
 
 function TaskBody({ task, nowMs }: { task: TaskCostView; nowMs: number }) {
   const tf = useTimeFormat();
-  const { stages, unpriced, iterations, lastActivity, meanings } = taskSheet(task, nowMs);
+  const { stages, unpricedTotal, unpriced, iterations, lastActivity, meanings } = taskSheet(task, nowMs);
   return (
     <div className="space-y-4">
       {meanings.length > 0 && (
@@ -355,6 +362,7 @@ function TaskBody({ task, nowMs }: { task: TaskCostView; nowMs: number }) {
           { label: "Loop", value: <LoopName loop={task.loop} /> },
           iterations,
           { label: lastActivity.label, value: `${lastActivity.value} · ${tf.stamp(lastActivity.at)}` },
+          ...(unpricedTotal === null ? [] : [unpricedTotal]),
         ]}
       />
       {stages.length > 0 && <DetailList title="Stages" rows={textRows(stages)} />}
@@ -403,7 +411,7 @@ export function PhoneTaskSheet({ tasks, sheet, repoUrl, nowMs }: { tasks: readon
 }
 
 /** The one sheet of the section. The page mounts it beside the section, not in it, so it outlives a turn to a wide screen. */
-export function PhoneTablesSheet({ report, ov, sheet, nowMs, repoUrls }: TablesProps & { repoUrls: Record<string, string | null> }) {
+export function PhoneTablesSheet({ report, scope, ov, sheet, nowMs, repoUrls }: TablesProps & { repoUrls: Record<string, string | null> }) {
   const find = (mark: string): SheetRecord | null => {
     const key = mark.slice(mark.indexOf(":") + 1);
     switch (mark.slice(0, mark.indexOf(":"))) {
@@ -420,7 +428,7 @@ export function PhoneTablesSheet({ report, ov, sheet, nowMs, repoUrls }: TablesP
         return project && { title: project.project, body: <DetailFields fields={projectSheet(project)} /> };
       }
       case "day": {
-        const day = recordOf(ov.activeDays, dayKey, key);
+        const day = ov.activeDays.find((each) => dayMark(scope, each) === mark) ?? null;
         return day && { title: calendarDay(day.date), body: <DetailFields fields={daySheet(day, ov)} /> };
       }
       default:

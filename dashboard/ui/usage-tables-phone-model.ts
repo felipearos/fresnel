@@ -119,17 +119,11 @@ export function modelRow(model: SpendModel, ov: SpendOverview): PhoneRecord {
   return { key: modelKey(model), value: usd(model.costUsd), facts: [`${pct(share)} of cost`, tokens] };
 }
 
-/**
- * The day's total. A provider priced elsewhere in the range did not price a
- * day it never ran on, so only the providers with tokens that day count.
- */
-function dayTotal(day: SpendDay, ov: SpendOverview): string {
-  const reported = day.totalCost > 0 || ov.providers.some((provider, index) => provider.priced && (day.tokens[index] ?? 0) > 0);
-  return reported ? usd(day.totalCost) : NO_COST;
-}
+/** An active day with no cost ran only on what reports none: its zero is no figure. */
+const dayTotal = (day: SpendDay): string => (day.totalCost > 0 ? usd(day.totalCost) : NO_COST);
 
-export function dayRow(day: SpendDay, ov: SpendOverview): PhoneRecord {
-  return { key: dayKey(day), value: dayTotal(day, ov), facts: [`${compactTokens(day.totalTokens)} tokens`] };
+export function dayRow(day: SpendDay): PhoneRecord {
+  return { key: dayKey(day), value: dayTotal(day), facts: [`${compactTokens(day.totalTokens)} tokens`] };
 }
 
 /* --------------------------------------------------------------- sheets */
@@ -142,7 +136,9 @@ export interface SheetField {
 export interface TaskSheet {
   /** Where the cost went, costliest first; one that cost nothing stays, as in the desktop's tip. */
   stages: SheetField[];
-  /** Exact tokens of each model that reported no cost. */
+  /** The task's own total, null at none: a model with a cost for only some of its runs is not in `unpriced`. */
+  unpricedTotal: SheetField | null;
+  /** Exact tokens of each model that reported no cost at all. */
   unpriced: SheetField[];
   iterations: SheetField;
   /** `at` is the instant, for the UI to print in the reader's time format. */
@@ -158,6 +154,7 @@ const stagesByCost = (stages: readonly StageSpendView[]): StageSpendView[] =>
 export function taskSheet(task: TaskCostView, nowMs: number): TaskSheet {
   return {
     stages: stagesByCost(task.stages).map((stage) => ({ label: stage.stage, value: usd(stage.costUsd) })),
+    unpricedTotal: task.unpricedTokens > 0 ? { label: "Unpriced tokens", value: compactTokens(task.unpricedTokens) } : null,
     unpriced: task.models
       .filter((model) => model.costUsd === null && totalTokens(model) > 0)
       .map((model) => ({ label: model.model, value: exactTokens(totalTokens(model)) })),
@@ -195,7 +192,7 @@ export function daySheet(day: SpendDay, ov: SpendOverview): SheetField[] {
       label: providerBrand(provider.provider).name,
       value: provider.priced ? usd(day.cost[index] ?? 0) : `${compactTokens(day.tokens[index] ?? 0)} tokens`,
     })),
-    { label: "Total", value: dayTotal(day, ov) },
+    { label: "Total", value: dayTotal(day) },
     { label: "Tokens", value: compactTokens(day.totalTokens) },
   ];
 }

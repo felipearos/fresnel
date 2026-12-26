@@ -90,6 +90,13 @@ describe("tasks", () => {
     expect(stages).toEqual(given);
   });
 
+  it("gives the unpriced total of a model that reported a cost for only some runs", () => {
+    const sheet = taskSheet(task({ unpricedTokens: 2_000_000, models: [model("opencode-go/glm", 1, 3_000_000)] }), NOW);
+    expect(sheet.unpricedTotal).toEqual({ label: "Unpriced tokens", value: "2M" });
+    expect(sheet.unpriced).toEqual([]);
+    expect(taskSheet(task({}), NOW).unpricedTotal).toBeNull();
+  });
+
   it("gives exact tokens for the models that reported no cost", () => {
     const models = [model("claude-opus-5", 3.5, 900), model("gpt-5", null, 1_234_567), model("gpt-idle", null)];
     expect(taskSheet(task({ models }), NOW).unpriced).toEqual([
@@ -218,10 +225,10 @@ describe("models and days", () => {
     ]);
   });
 
-  it("gives a day its total, and tells no report from a cost of nothing", () => {
-    expect(dayRow(today!, ov)).toEqual({ key: TODAY, value: "$40.00", facts: ["393M tokens"] });
-    expect(dayRow(unpriced!, ov)).toEqual({ key: "2026-12-01", value: "no cost reported", facts: ["44M tokens"] });
-    expect(dayRow(free!, ov)).toEqual({ key: "2026-11-30", value: "$0.000", facts: ["1k tokens"] });
+  it("gives a day its total, or says that none was reported", () => {
+    expect(dayRow(today!)).toEqual({ key: TODAY, value: "$40.00", facts: ["393M tokens"] });
+    expect(dayRow(unpriced!)).toEqual({ key: "2026-12-01", value: "no cost reported", facts: ["44M tokens"] });
+    expect(dayRow(free!)).toEqual({ key: "2026-11-30", value: "no cost reported", facts: ["1k tokens"] });
   });
 
   it("lists every provider of the range in a day's sheet", () => {
