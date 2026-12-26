@@ -35,6 +35,7 @@ how learnings are split.
 - **Verify:** the split suites together run the same tests, by name, as the one file did, and all pass; two branches that each add a phone block, a sheet row and a contract import for a different screen merge into each other with no conflict (`git merge-tree --write-tree` exits 0).
 - **Seen again:** 2026-12-25
 - **Seen again:** 2026-12-25
+- **Seen again:** 2026-12-26
 
 ### The demo's browser-safe test times out in the merge queue (2026-12-25)
 <!-- learning: demo-browser-safe-timeout -->
