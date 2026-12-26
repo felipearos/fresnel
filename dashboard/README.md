@@ -753,6 +753,18 @@ A repository's sheet has its folder, what is wrong, its setup form, and
 **Remove from project**, which shows the plan first. What a row says is in
 `ui/general-phone-model.ts`; what both widths do is in `ui/project-repos-shared.tsx`.
 
+On a phone Gates (`ui/gates-phone.tsx`, #1041) opens on how the last run went,
+"Failed at test, 2 of 5 passed", with **Run all** or **Stop** beside it, then a
+row per gate in run order. A gate's sheet has its state, exit code and time; its
+output, open at the last lines when it failed; the name and the command, which
+wraps but stays one line of text; **Run** or **Stop** at the foot; and **Remove
+gate**, which only edits the draft. **Add gate** offers what `package.json` has,
+or a blank one. Required CI checks and Files that block startup are a row each,
+with their chips in a sheet. A row of the draft has no name of its own while one
+is typed, so `ui/gates-phone-model.ts` gives each an id. The run's text is in
+`ui/gate-run-model.ts`; both widths share the run (`ui/use-gate-run.tsx`) and the
+two lists (`ui/gate-lists.tsx`).
+
 On a phone a project's Agents section (`ui/agent-accounts-phone.tsx`, #1043)
 opens on a card per spent account, with who waits, **Switch them** and **Try
 again now**; its answer stays there after the alert is gone. Then come the

@@ -27,7 +27,8 @@ function goToFirstProblem(): void {
   const row = document.querySelector<HTMLElement>("[data-draft-rows] [data-setting-problem]");
   if (row !== null) {
     row.scrollIntoView({ block: "center" });
-    row.click();
+    // The mark is on the row itself, or on the item that holds it.
+    (row instanceof HTMLButtonElement ? row : row.querySelector("button"))?.click();
     return;
   }
   // Only the draft's own fields: another form of the page can be wrong too, and does not hold this up.

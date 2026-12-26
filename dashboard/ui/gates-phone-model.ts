@@ -40,7 +40,7 @@ type GateRows = readonly { name: string; command: string }[];
  * the next pass: a row being renamed must not take the id of the gate whose
  * name it equals for a moment.
  */
-export function gateIds(last: { gates: GateRows; ids: string[] } | null, gates: GateRows): string[] {
+export function gateIds(last: { gates: GateRows; ids: readonly string[] } | null, gates: GateRows): string[] {
   const lastGates = last?.gates ?? [];
   const lastIds = last?.ids ?? [];
   const claimed = new Set<number>();
