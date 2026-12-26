@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### The automation editor's phone test sometimes misses the empty cron line (2026-12-26)
+<!-- learning: automation-editor-cron-problem-flake -->
+- **Seen:** 2026-12-26, merge queue run 51870669781 (PR #1185), `suite 4/4`, 1 of 5101 tests: `dashboard/demo/phone-width.e2e.test.ts` > the automation editor (#1046) > "opens More options on a problem in it, and keeps its foot above a keyboard with every problem listed". The list had three problems, without "A cron line". The pull request touches neither that test nor `dashboard/ui/automations.tsx`. The test passed 3 of 3 on its head, and once on that head merged with `main`. Not proven: the test empties the cron field right after it picks Custom, and never checks that the field is empty before it presses Create.
+- **Workaround:** if the diff does not touch the automation editor, run that test on the head merged with `main`; when it is green, re-queue the unchanged head once with `@mergifyio requeue`.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1202
+
 ### Shard 4 of the full suite runs close to its 20 minute limit (2026-12-25)
 <!-- learning: phone-suite-near-shard-limit -->
 - **Seen:** 2026-12-25, merge queue run 51829124084 (PR #1156) and run 51854405605 (PR #1181): `suite 4/4` was cancelled with "exceeded the maximum execution time of 20m0s" while `dashboard/demo/phone-width.e2e.test.ts` had not finished, with no failed test in the second. By #1181 that file alone took 18 to 19 minutes on CI. Since #1181 merged, a suite part has 30 minutes (`timeout-minutes` in `.github/workflows/ci.yml`), so the limit is no longer that close, but the file still grows with every phone ticket. `SECONDS` in `test-support/test-shards.ts` still counts the file as 100 s.
