@@ -74,9 +74,12 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
   const ready = view !== null && draft !== null && !broken;
   // The same list until the settings are read again: the ids are kept by it.
   const seed = useMemo(() => (view === null ? NONE : settingsDraftFromView(view).gates.gates), [view]);
+  const drafted: readonly Gate[] = ready ? draft.gates.gates : NONE;
+  // Of the draft, locked or not: a lock comes and goes with the bridge, and an open sheet must find its gate after it.
+  const { ids: draftIds, idsOf } = useGateIds(ready ? drafted : null);
   // Locked, the rows and their sheets both say what the loops read.
-  const gates: readonly Gate[] = !ready ? NONE : readOnly ? seed : draft.gates.gates;
-  const { ids, idsOf } = useGateIds(ready ? gates : null);
+  const gates: readonly Gate[] = ready && readOnly ? seed : drafted;
+  const ids = readOnly ? idsOf(seed) : draftIds;
   const offers = ready && !readOnly ? gateOffers(suggestions, gates) : [];
   const lists = ready ? gateLists({ view, draft, change, problems, readOnly, suggestions }) : [];
 
@@ -100,9 +103,9 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
     document.querySelector<HTMLElement>("[data-gate-add] button")?.focus({ preventScroll: true });
   };
 
-  const gateAt = (index: number) => {
-    const gate = gates[index]!;
-    const row: RowState = readOnly ? "same" : gateRowState(gate, seed);
+  const gateAt = (index: number, gate: Gate = gates[index]!) => {
+    // Locked, a saved gate is drawn as saved: only one of the draft alone is not.
+    const row: RowState = readOnly && gate === seed[index] ? "same" : gateRowState(gate, seed);
     const wrong = (part: "name" | "command"): string[] =>
       readOnly ? [] : problems.filter(({ field }) => field.kind === "gate" && field.index === index && field.part === part).map((problem) => problem.text);
     return {
@@ -123,15 +126,27 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
     if (record === ADD) return { sheet: addSheet };
     const list = lists.find(({ key }) => key === record);
     if (list !== undefined) return { sheet: () => listSheet(list, readOnly, sheet) };
-    const index = ids.findIndex((id) => gateRecord(id) === record);
+    const saved = ids.findIndex((id) => gateRecord(id) === record);
+    // Locked with the sheet of a gate that only the draft has: it stays, to read.
+    const index = saved === -1 && readOnly ? draftIds.findIndex((id) => gateRecord(id) === record) : saved;
     if (index === -1) return null;
-    const at = gateAt(index);
+    const at = gateAt(index, saved === -1 ? drafted[index] : gates[index]);
+    const mark = markOf(at);
     return {
       sheet: () => ({
         title: at.gate.name.trim() === "" ? "New gate" : at.gate.name,
         body: (
           <div className="space-y-4">
-            {at.row === "same" && commands.canRun && <GateState mark={markOf(at)} result={at.result} live={commands.inFlight && run?.gate === at.gate.name} />}
+            {at.row !== "same" && mark !== null && <StatusMark status={mark} />}
+            {at.row === "same" && commands.canRun && (
+              <GateState
+                mark={mark}
+                result={at.result}
+                // With no run read, the sheet says what the run line says.
+                none={run === null ? gateRunLine({ ...gateRun, now: commands.now }).text : "Not in the last run"}
+                live={commands.inFlight && run?.gate === at.gate.name}
+              />
+            )}
             <GateFields
               gate={at.gate}
               nameProblems={at.nameProblems}
@@ -342,8 +357,9 @@ function GateFoot({ gate, row, running, commands }: { gate: string; row: RowStat
   );
 }
 
-function GateState({ mark, result, live }: { mark: ReturnType<typeof gateMark>; result: GateRunResult | null; live: boolean }) {
-  if (result === null) return <p className="text-sm text-muted-foreground">Not in the last run.</p>;
+/** `none`: what to say without a result. */
+function GateState({ mark, result, none, live }: { mark: ReturnType<typeof gateMark>; result: GateRunResult | null; none: string; live: boolean }) {
+  if (result === null) return <p className="text-sm text-muted-foreground">{none}</p>;
   const facts = [result.exit, result.duration, result.started === null ? null : `started ${result.started}`].filter((fact) => fact !== null);
   return (
     <div className="space-y-2">
@@ -446,7 +462,8 @@ function GateFields({
         <Textarea
           id={`${id}-command`}
           className="min-h-11 resize-none font-mono [overflow-wrap:anywhere]"
-          rows={1}
+          // For a browser that cannot size a field by its text, which ignores this where it can: about 30 letters fit a line.
+          rows={Math.max(1, Math.ceil(gate.command.length / 30))}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}

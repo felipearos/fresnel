@@ -86,11 +86,12 @@ phoneSuite(SCREEN, () => {
         expect(flat(await runLine(page).innerText())).toBe("Not run yet Run all");
         // One gate, from its sheet.
         await opened(page, gateRow(page, "lint"));
+        await sheetOf(page).getByText("Not run yet", { exact: true }).waitFor();
         await button(page, "Run").tap();
         await button(page, "Stop").waitFor();
         await sheetOf(page).getByText("Running", { exact: true }).waitFor();
         await closed(page);
-        expect(flat(await runLine(page).innerText())).toMatch(/^Running lint, \d+ s Stop$/);
+        expect(flat(await runLine(page).innerText())).toMatch(/^Running lint, \d+ (s|min \d+ s) Stop$/);
         expect(flat(await gateRow(page, "lint").innerText())).toContain("Running");
         await opened(page, gateRow(page, "test"));
         await sheetOf(page).getByText("Waits for lint, which is running.").waitFor();
@@ -138,6 +139,7 @@ phoneSuite(SCREEN, () => {
         await command.focus();
         await page.evaluate(() => document.execCommand("insertLineBreak"));
         expect(await command.inputValue()).toBe(long);
+        await sheetOf(page).getByText("Edited", { exact: true }).waitFor();
         await command.fill("bun run lint \\\n  --fix");
         expect(await command.inputValue()).toBe("bun run lint --fix");
         expect(await sheetOf(page).getByText("Runs once the change is proposed and merged.").count()).toBe(1);

@@ -4550,6 +4550,7 @@ screens do not edit the same one:
 | `pages.e2e.test.ts` | what holds for every page: the walk, the tabs, the routes, the budgets, and the rules on planted faults |
 | `screens.ts` | the screens put together; it finds the `.screen.ts` files by name, so there is no list to add to |
 | `screen.ts`, `suite.ts` | the shape of a screen with the openers of sheets; the browser and the helpers that several screens use |
+| `gate-runner.ts` | a gate runner that ends as a test asks, for the Gates screen: the demo's own ends another way every three minutes |
 
 A new screen is a new `<screen>.screen.ts`, with its `<screen>.e2e.test.ts` once
 it has a sheet or a test. A helper that one screen uses stays in its file. A test

@@ -87,7 +87,7 @@ export function commandText(text: string, inputType?: string): string | null {
   return lines.replace(/[ \t]*(?:\n[ \t]*)+/g, (found: string, at: number) => (at === 0 || at + found.length === lines.length ? "" : " "));
 }
 
-/** Under "Add a gate": how many the project's scripts offer, or null for none. */
+/** Under "Add gate": how many the project's scripts offer, or null for none. */
 export function addGateDetail(offers: number): string | null {
   return offers === 0 ? null : `${offers} found in package.json`;
 }

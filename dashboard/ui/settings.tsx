@@ -1099,8 +1099,6 @@ function GatesBand({
                   size="sm"
                   variant="outline"
                   aria-label={`Add gate ${offer.name}`}
-                  // Name and command wrap on a phone: a long command ran out of the card.
-                  className="max-md:h-auto max-md:min-h-8 max-md:max-w-full max-md:shrink max-md:py-1 max-md:text-left max-md:whitespace-normal"
                   onClick={() => setGates([...gates, offer])}
                 >
                   <Plus />

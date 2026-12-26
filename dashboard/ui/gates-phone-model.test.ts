@@ -90,6 +90,15 @@ describe("gateIds", () => {
     expect(through(first, ["c", "a", "b"], first).at(-1)).toEqual(first);
   });
 
+  it("finds the saved gates by the draft's ids, for a page locked over an unsaved draft", () => {
+    const [, , ids] = through(["lint", "test"], ["lint", "tests"], ["lint", "tests", ""]);
+    expect(ids).toEqual(["lint", "test", "row-2"]);
+    const draft = { gates: rows("lint", "tests", "linty"), ids: ids! };
+    expect(gateIds(draft, rows("lint", "test"))[0]).toBe("lint");
+    // The draft's own ids are asked of the draft, so the lock changes none of them.
+    expect(gateIds(draft, draft.gates)).toEqual(ids);
+  });
+
   it("gives the same ids for the same input", () => {
     const last = { gates: rows("a", "b"), ids: ["a", "b"] };
     expect(gateIds(last, rows("b", "", "c"))).toEqual(gateIds(last, rows("b", "", "c")));

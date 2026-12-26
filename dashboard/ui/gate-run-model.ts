@@ -177,8 +177,8 @@ function elapsedWords(startedAt: string, now: number): string {
 }
 
 /**
- * The project's last run in one line, for the phone's row that opens the
- * gates. `known`: a read has answered, so no run means none yet; `problem`:
+ * The project's last run in one line, above the gates on a phone.
+ * `known`: a read has answered, so no run means none yet; `problem`:
  * the read failed.
  */
 export function gateRunLine({ run, known, problem, now }: {
