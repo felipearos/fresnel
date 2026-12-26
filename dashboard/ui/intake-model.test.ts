@@ -4,8 +4,11 @@ import type { IntakeMetricsRow, IntakeTicketView } from "../contracts";
 import {
   ALL,
   applyFilters,
+  BOARD_ORDER,
   changesOf,
+  clearFilters,
   duration,
+  filterChoices,
   filterOptions,
   modeNote,
   modeNotice,
@@ -18,12 +21,18 @@ import {
   reporterLabel,
   rowDate,
   rowNumber,
+  sortGroups,
+  sortTickets,
   testReports,
+  TICKET_SORT_CHOICES,
+  TICKET_SORTS,
   ticketCount,
   ticketFields,
   ticketNumbers,
   ticketsOf,
   valuableRate,
+  type TicketSort,
+  type TicketSortColumn,
   computedAtLabel,
   loginProblem,
   metricsLocked,
@@ -200,11 +209,141 @@ describe("the filters", () => {
     expect(applyFilters(TICKETS, { ...NO_FILTERS, text: "#51" }).map((t) => t.key)).toEqual(["OAI-4"]);
   });
 
+  it("keep naming a chosen value that no ticket has any more", () => {
+    expect(filterChoices("app", ["pwa"], "pwa")).toEqual([{ value: ALL, label: "Todos" }, { value: "pwa", label: "pwa" }]);
+    expect(filterChoices("app", ["pwa"], ALL)).toHaveLength(2);
+    expect(filterChoices("app", ["pwa"], NONE).at(-1)).toEqual({ value: NONE, label: "Sin dato" });
+    expect(filterChoices("difficulty", [], "hard").at(-1)).toEqual({ value: "hard", label: "Difícil" });
+  });
+
   it("label values in Spanish", () => {
     expect(optionLabel("difficulty", "hard")).toBe("Difícil");
     expect(optionLabel("assignee", "persona")).toBe("Persona");
     expect(optionLabel("status", ALL)).toBe("Todos");
     expect(optionLabel("app", NONE)).toBe("Sin dato");
+  });
+
+  it("clear all four at once and keep the text", () => {
+    const filters = { text: "beto", status: "Movido", app: "pwa", difficulty: NONE, assignee: "agente" };
+    expect(clearFilters(filters)).toEqual({ ...NO_FILTERS, text: "beto" });
+    expect(filters.app).toBe("pwa");
+  });
+});
+
+describe("the sort of a phone's rows", () => {
+  /** One ticket per value, keyed by its place, so an expected order reads as places. */
+  const sorted = (by: TicketSortColumn, values: Partial<IntakeTicketView>[]) => {
+    const tickets = values.map((over, index) => ticket(String(index), over));
+    const keys = (direction: "asc" | "desc") => sortTickets(tickets, { by, direction }).map((t) => t.key).join(" ");
+    return { asc: keys("asc"), desc: keys("desc") };
+  };
+
+  it("offers the desktop's columns under their headings, Fecha and Hora as one", () => {
+    expect(TICKET_SORTS.map((sort) => sort.label)).toEqual([
+      "Seguimiento",
+      "Tickets",
+      "Resumen",
+      "App",
+      "Tipo",
+      "Prioridad",
+      "Dificultad",
+      "Puntos",
+      "Asignado a",
+      "Reportado por",
+      "Fecha y hora",
+      "Cerrado",
+    ]);
+  });
+
+  it("offers a direction only when a column is chosen, and a pick of one keeps the other", () => {
+    const groups = (sort: TicketSort) => {
+      const picks: TicketSort[] = [];
+      return { picks, groups: sortGroups(TICKET_SORT_CHOICES, "board", sort, (next) => picks.push(next)) };
+    };
+    const pick = (made: ReturnType<typeof groups>, id: string, value: string) => {
+      const group = made.groups.find((each) => each.id === id)!;
+      if (group.kind === "sort") group.onChange(value);
+      return made.picks;
+    };
+    expect(groups(BOARD_ORDER).groups.map(({ id, kind }) => [id, kind])).toEqual([["sort", "sort"]]);
+    expect(groups(BOARD_ORDER).groups[0]!.choices[0]).toEqual({ value: "board", label: "Orden del tablero" });
+    const byApp: TicketSort = { by: "app", direction: "desc" };
+    expect(groups(byApp).groups.map(({ id }) => id)).toEqual(["sort", "direction"]);
+    expect(pick(groups(byApp), "sort", "type")).toEqual([{ by: "type", direction: "desc" }]);
+    expect(pick(groups(byApp), "direction", "asc")).toEqual([{ by: "app", direction: "asc" }]);
+    expect(pick(groups(byApp), "sort", "no such column")).toEqual([]);
+  });
+
+  it("leaves the board's order alone, whatever the direction", () => {
+    const tickets = [ticket("OAI-2"), ticket("OAI-3"), ticket("OAI-1")];
+    expect(sortTickets(tickets, BOARD_ORDER)).toEqual(tickets);
+    expect(sortTickets(tickets, BOARD_ORDER)).not.toBe(tickets);
+    expect(sortTickets(tickets, { by: "board", direction: "desc" })).toEqual(tickets);
+  });
+
+  it("puts Seguimiento by how far the report got, then by what the cell says", () => {
+    const intake = { kind: "intake", key: "OAI-7", url: null, status: "Por confirmar", at: null } as const;
+    const pr = (number: number) => ({ kind: "pr", repo: "example-org/acme-pwa", number, url: "https://gh/pull", state: "abierto", at: null }) as const;
+    const slack = { kind: "slack", url: null, at: null, reporter: null } as const;
+    const team = { kind: "team", key: "OA-1", url: null, status: "En curso", held: false, at: null } as const;
+    expect(sorted("trail", [{ trail: [] }, { trail: [intake, pr(10)] }, { trail: [intake] }, { trail: [pr(9)] }, { trail: [slack] }, { trail: [intake, team] }])).toEqual({
+      asc: "4 2 5 3 1 0",
+      desc: "1 3 5 2 4 0",
+    });
+  });
+
+  it("puts Tickets by number, 9 before 10, and by the next number when the first is the same", () => {
+    const tickets = [ticket("INT-10"), ticket("INT-9", { movedTo: "OA-2" }), ticket("INT-9", { movedTo: "OA-1" })];
+    const shown = (direction: "asc" | "desc") => sortTickets(tickets, { by: "numbers", direction }).map((t) => `${t.key} ${t.movedTo ?? ""}`.trim());
+    expect(shown("asc")).toEqual(["INT-9 OA-1", "INT-9 OA-2", "INT-10"]);
+    expect(shown("desc")).toEqual(["INT-10", "INT-9 OA-2", "INT-9 OA-1"]);
+  });
+
+  it("puts text in Spanish order, a missing or empty one last in both directions", () => {
+    expect(sorted("summary", [{ summary: "" }, { summary: "Zona" }, { summary: "Árbol" }, { summary: "Botón" }])).toEqual({ asc: "2 3 1 0", desc: "1 3 2 0" });
+    for (const field of ["app", "type", "reporter"] as const) {
+      expect(sorted(field, [{ [field]: null }, { [field]: "Zeta" }, { [field]: " " }, { [field]: "Ágora" }, { [field]: "beta" }]), field).toEqual({
+        asc: "3 4 1 0 2",
+        desc: "1 4 3 0 2",
+      });
+    }
+  });
+
+  it("puts Prioridad and Dificultad by rank, an unknown value after the known ones and before a missing one", () => {
+    expect(sorted("priority", [{ priority: null }, { priority: "Blocker" }, { priority: "Low" }, { priority: "Highest" }, { priority: "Sin Prioridad" }, { priority: "High" }])).toEqual({
+      asc: "3 5 2 4 1 0",
+      desc: "4 2 5 3 1 0",
+    });
+    expect(sorted("difficulty", [{ difficulty: null }, { difficulty: "epic" }, { difficulty: "hard" }, { difficulty: "easy" }, { difficulty: "medium" }])).toEqual({
+      asc: "3 4 2 1 0",
+      desc: "2 4 3 1 0",
+    });
+  });
+
+  it("puts Puntos by number, where zero is a value", () => {
+    expect(sorted("storyPoints", [{ storyPoints: null }, { storyPoints: 13 }, { storyPoints: 0 }, { storyPoints: 5 }])).toEqual({ asc: "2 3 1 0", desc: "1 3 2 0" });
+  });
+
+  it("puts Asignado a by the label shown", () => {
+    expect(sorted("assignee", [{ assignee: null }, { assignee: "persona" }, { assignee: "agente" }])).toEqual({ asc: "2 1 0", desc: "1 2 0" });
+  });
+
+  it("puts dates by instant and not by their text, an unreadable one last with the missing", () => {
+    for (const field of ["created", "closedAt"] as const) {
+      // Place 3 is 14:30 UTC, before place 2, though its text reads later.
+      const values = [null, "ayer", "2026-10-20T15:00:00.000Z", "2026-10-20T16:30:00.000+02:00", "2026-10-21T09:00:00.000Z"];
+      expect(sorted(field, values.map((value) => ({ [field]: value }))), field).toEqual({ asc: "3 2 4 0 1", desc: "4 2 3 0 1" });
+    }
+  });
+
+  it("keeps the order given for equal tickets, in both directions", () => {
+    expect(sorted("app", [{ app: "pwa" }, { app: "Backoffice" }, { app: "pwa" }, { app: "Backoffice" }])).toEqual({ asc: "1 3 0 2", desc: "0 2 1 3" });
+  });
+
+  it("never changes the array it was given", () => {
+    const tickets = [ticket("OAI-3"), ticket("OAI-1"), ticket("OAI-2")];
+    sortTickets(tickets, { by: "numbers", direction: "asc" });
+    expect(tickets.map((t) => t.key)).toEqual(["OAI-3", "OAI-1", "OAI-2"]);
   });
 });
 

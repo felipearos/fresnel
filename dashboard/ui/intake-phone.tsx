@@ -4,6 +4,7 @@
  * first. The table of `intake.tsx` is the wider screen's. Spanish throughout,
  * the shared pieces' own words included.
  */
+import { useRef } from "react";
 import { ArrowUpRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,27 @@ import { cn } from "@/lib/utils";
 
 import type { IntakeTicketView, IntakeView } from "../contracts";
 import { DetailFields, DetailSheet, type DetailSheetTexts } from "./detail-sheet";
-import { computedAtLabel, modeNote, ownershipLabel, rowDate, rowNumber, ticketCount, ticketFields, ticketNumbers, type IntakeTab } from "./intake-model";
+import { FilterSheet } from "./filter-sheet";
+import {
+  ALL,
+  clearFilters,
+  computedAtLabel,
+  FILTER_FIELDS,
+  filterChoices,
+  modeNote,
+  ownershipLabel,
+  rowDate,
+  rowNumber,
+  sortGroups,
+  TICKET_SORT_CHOICES,
+  ticketCount,
+  ticketFields,
+  ticketNumbers,
+  type filterOptions,
+  type IntakeFilters,
+  type IntakeTab,
+  type TicketSort,
+} from "./intake-model";
 import { IntakeSignalIcon } from "./intake-signal";
 import { intakeSignal } from "./intake-signal-model";
 import { trailEntries, type TrailEntry } from "./intake-trail";
@@ -33,6 +54,12 @@ const SHEET_TEXTS: DetailSheetTexts = {
   missing: "Este ticket ya no está en la lista.",
   loading: "Cargando…",
 };
+
+/** What a tab, or the filter sheet, says when the search or a filter left no ticket. */
+const NO_MATCH = "Ningún ticket coincide.";
+
+/** The history's name for the filter sheet: the page follows it, as it does the ticket's. */
+export const INTAKE_FILTERS_SHEET = "intake-filters";
 
 const external = { target: "_blank", rel: "noreferrer noopener" } as const;
 
@@ -61,6 +88,71 @@ function TicketFacts({ ticket, tab }: { ticket: IntakeTicketView; tab: IntakeTab
       )}{" "}
       {date !== null && <span className="ml-auto shrink-0 pl-1 tabular-nums">{date}</span>}
     </span>
+  );
+}
+
+/** The page's filters and the order of its rows, behind one button beside the search. */
+export function IntakeFiltersPhone({
+  filters,
+  options,
+  sort,
+  count,
+  empty,
+  onFilters,
+  onSort,
+  onChanged,
+}: {
+  filters: IntakeFilters;
+  options: ReturnType<typeof filterOptions>;
+  sort: TicketSort;
+  /** The tickets of the open tab that are left; null while the first read is out. */
+  count: number | null;
+  /** What the open tab says when it holds no ticket at all; null when it does. */
+  empty: string | null;
+  onFilters: (filters: IntakeFilters) => void;
+  onSort: (sort: TicketSort) => void;
+  /** After a sheet in which something was picked is gone. */
+  onChanged: () => void;
+}) {
+  const picked = useRef(false);
+  const pickFilters = (next: IntakeFilters): void => {
+    picked.current = true;
+    onFilters(next);
+  };
+  return (
+    <FilterSheet
+      id={INTAKE_FILTERS_SHEET}
+      count={count ?? 0}
+      groups={[
+        ...FILTER_FIELDS.map(({ field, label }) => ({
+          id: field,
+          label,
+          kind: "one" as const,
+          rest: ALL,
+          value: filters[field],
+          choices: filterChoices(field, options[field], filters[field]),
+          onChange: (value: string) => pickFilters({ ...filters, [field]: value }),
+        })),
+        ...sortGroups(TICKET_SORT_CHOICES, "board", sort, (next) => {
+          picked.current = true;
+          onSort(next);
+        }),
+      ]}
+      onClear={() => pickFilters(clearFilters(filters))}
+      onClosed={() => {
+        if (picked.current) onChanged();
+        picked.current = false;
+      }}
+      texts={{
+        ...SHEET_TEXTS,
+        filter: "Filtros",
+        active: (on) => `${on} ${on === 1 ? "activo" : "activos"}`,
+        title: "Filtros",
+        show: (left) => `Ver ${ticketCount(left)}`,
+        none: count === null ? SHEET_TEXTS.loading : (empty ?? NO_MATCH),
+        clear: "Limpiar filtros",
+      }}
+    />
   );
 }
 
@@ -120,7 +212,7 @@ export function IntakeTicketsPhone({
         </div>
       ) : (
         <div className="py-6 text-center text-sm text-muted-foreground">
-          <p>{empty ?? "Ningún ticket coincide."}</p>
+          <p>{empty ?? NO_MATCH}</p>
           {empty === null && (
             <Button variant="outline" className="mt-3 h-11" onClick={onClear}>
               Limpiar búsqueda y filtros

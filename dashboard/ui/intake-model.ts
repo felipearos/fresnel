@@ -3,9 +3,11 @@
  * tickets each tab holds, what the filters offer and keep, and how numbers
  * read. Spanish throughout: the page is the team's, as the canvas is.
  */
-import { chileDate, chileDateTime, chileDayMonth, chileTime } from "./chile-time";
+import { chileDate, chileDateTime, chileDayMonth, chileTime, instantMs } from "./chile-time";
 import type { CommandError } from "./command-model";
+import type { FilterGroup } from "./filter-sheet-model";
 import { workflowState } from "./intake-signal-model";
+import { latestRank, latestStep, stepLabel } from "./intake-trail";
 import type { IntakeAssignee, IntakeMetricsRow, IntakeMetricsView, IntakeSessionView, IntakeTicketView, IntakeView } from "../contracts";
 
 export type IntakeTab = "recientes" | "backlog" | "por-decidir" | "no-se-hace" | "historial" | "todos";
@@ -116,11 +118,29 @@ export interface IntakeFilters {
 
 export const NO_FILTERS: IntakeFilters = { text: "", status: ALL, app: ALL, difficulty: ALL, assignee: ALL };
 
-type Field = "status" | "app" | "difficulty" | "assignee";
+/** The four filters off. The text stays: it is typed in the page's search box, not in the filter sheet. */
+export const clearFilters = (filters: IntakeFilters): IntakeFilters => ({ ...NO_FILTERS, text: filters.text });
+
+/** The filters of the page beside its search, in the order they are drawn. */
+export const FILTER_FIELDS = [
+  { field: "status", label: "Estado" },
+  { field: "app", label: "App" },
+  { field: "difficulty", label: "Dificultad" },
+  { field: "assignee", label: "Asignado a" },
+] as const;
+
+type Field = (typeof FILTER_FIELDS)[number]["field"];
 
 const valueOf = (ticket: IntakeTicketView, field: Field): string => ticket[field] ?? NONE;
 
-const DIFFICULTY_ORDER = ["easy", "medium", "hard"];
+export const PRIORITY_ORDER: readonly string[] = ["Highest", "High", "Medium", "Low", "Lowest", "Sin Prioridad"];
+export const DIFFICULTY_ORDER: readonly string[] = ["easy", "medium", "hard"];
+
+/** Where a value stands in its order; one the order does not know, or none, comes after all of it. */
+export const ranked = (order: readonly string[], value: string | null): number => {
+  const at = value === null ? -1 : order.indexOf(value);
+  return at === -1 ? order.length : at;
+};
 
 /** The values each filter offers: those the tickets carry, in a stable order, "sin dato" last. */
 export function filterOptions(tickets: readonly IntakeTicketView[]): Record<Field, string[]> {
@@ -161,6 +181,17 @@ export function optionLabel(field: Field, value: string): string {
   return value;
 }
 
+/**
+ * What a filter offers, "Todos" first. The chosen value stays on offer after a
+ * refresh in which no ticket has it: it still filters, and has to be named in
+ * the page's words to be taken off.
+ */
+export function filterChoices(field: Field, options: readonly string[], chosen: string): { value: string; label: string }[] {
+  const values = [ALL, ...options];
+  if (!values.includes(chosen)) values.push(chosen);
+  return values.map((value) => ({ value, label: optionLabel(field, value) }));
+}
+
 export const difficultyLabel = (value: string | null): string => (value === null ? "-" : (DIFFICULTY_LABELS[value] ?? value));
 
 const PRIORITY_LABELS: Record<string, string> = {
@@ -175,6 +206,149 @@ const PRIORITY_LABELS: Record<string, string> = {
 export const priorityLabel = (value: string | null): string => (value === null ? "-" : (PRIORITY_LABELS[value] ?? value));
 
 export const assigneeLabel = (value: IntakeAssignee | null): string => (value === "agente" ? "Agente" : value === "persona" ? "Persona" : "-");
+
+/** The columns the desktop table sorts by, in its order. Its Fecha and Hora sort by the same instant, so they are one choice. */
+export const TICKET_SORTS = [
+  { by: "trail", label: "Seguimiento" },
+  { by: "numbers", label: "Tickets" },
+  { by: "summary", label: "Resumen" },
+  { by: "app", label: "App" },
+  { by: "type", label: "Tipo" },
+  { by: "priority", label: "Prioridad" },
+  { by: "difficulty", label: "Dificultad" },
+  { by: "storyPoints", label: "Puntos" },
+  { by: "assignee", label: "Asignado a" },
+  { by: "reporter", label: "Reportado por" },
+  { by: "created", label: "Fecha y hora" },
+  { by: "closedAt", label: "Cerrado" },
+] as const;
+
+export type TicketSortColumn = (typeof TICKET_SORTS)[number]["by"];
+export type SortDirection = "asc" | "desc";
+
+export interface TicketSort {
+  by: TicketSortColumn | "board";
+  direction: SortDirection;
+}
+
+/** The order the tickets came in, which is the board's own. */
+export const BOARD_ORDER: TicketSort = { by: "board", direction: "asc" };
+
+/** What "Ordenar por" offers for the tickets. */
+export const TICKET_SORT_CHOICES = [{ by: "board", label: "Orden del tablero" }, ...TICKET_SORTS] as const;
+
+/**
+ * The sort of a list, as the filter sheet's last groups; Métricas is to use it
+ * for its own columns (#1072). `unsorted` is the
+ * choice that keeps the list's own order, which has no direction to choose.
+ * The direction comes under the columns, so its arrival moves none of them.
+ */
+export function sortGroups<By extends string>(
+  choices: readonly { by: By; label: string }[],
+  unsorted: By,
+  sort: { by: By; direction: SortDirection },
+  onChange: (sort: { by: By; direction: SortDirection }) => void,
+): FilterGroup[] {
+  const by: FilterGroup = {
+    id: "sort",
+    label: "Ordenar por",
+    kind: "sort",
+    value: sort.by,
+    choices: choices.map((choice) => ({ value: choice.by, label: choice.label })),
+    onChange: (value) => {
+      const choice = choices.find((each) => each.by === value);
+      if (choice !== undefined) onChange({ ...sort, by: choice.by });
+    },
+  };
+  if (sort.by === unsorted) return [by];
+  return [
+    by,
+    {
+      id: "direction",
+      label: "Dirección",
+      kind: "sort",
+      value: sort.direction,
+      choices: [
+        { value: "asc", label: "Ascendente" },
+        { value: "desc", label: "Descendente" },
+      ],
+      onChange: (value) => onChange({ ...sort, direction: value === "desc" ? "desc" : "asc" }),
+    },
+  ];
+}
+
+/** Numeric, so INT-9 comes before INT-10; one for all, since making a collator is the slow part of a comparison. */
+const COLLATOR = new Intl.Collator("es", { numeric: true });
+
+/** What a ticket sorts by in one column. The direction turns `values` around, never `group`. */
+interface SortKey {
+  /** 0 a value the column knows, 1 one outside its order, 2 none. */
+  group: 0 | 1 | 2;
+  /** Compared in turn; the same kinds for every ticket of a column. */
+  values: readonly (string | number)[];
+}
+
+const MISSING: SortKey = { group: 2, values: [] };
+const textKey = (value: string | null): SortKey => (value === null || value.trim() === "" ? MISSING : { group: 0, values: [value] });
+const numberKey = (value: number | null): SortKey => (value === null || !Number.isFinite(value) ? MISSING : { group: 0, values: [value] });
+const rankKey = (order: readonly string[], value: string | null): SortKey => {
+  if (value === null || value.trim() === "") return MISSING;
+  const at = ranked(order, value);
+  return { group: at === order.length ? 1 : 0, values: [at] };
+};
+
+function sortKey(ticket: IntakeTicketView, by: TicketSortColumn): SortKey {
+  switch (by) {
+    case "trail": {
+      const step = latestStep(ticket.trail);
+      return step === null ? MISSING : { group: 0, values: [latestRank(ticket.trail), stepLabel(step)] };
+    }
+    case "numbers":
+      return textKey(ticketNumbers(ticket).map((number) => number.label).join(" "));
+    case "priority":
+      return rankKey(PRIORITY_ORDER, ticket.priority);
+    case "difficulty":
+      return rankKey(DIFFICULTY_ORDER, ticket.difficulty);
+    case "storyPoints":
+      return numberKey(ticket.storyPoints);
+    case "assignee":
+      return textKey(ticket.assignee === null ? null : assigneeLabel(ticket.assignee));
+    case "created":
+    case "closedAt":
+      return numberKey(instantMs(ticket[by]));
+    case "summary":
+    case "app":
+    case "type":
+    case "reporter":
+      return textKey(ticket[by]);
+  }
+}
+
+function compareValues(a: SortKey["values"], b: SortKey["values"]): number {
+  for (const [index, left] of a.entries()) {
+    const right = b[index];
+    const order = typeof left === "number" && typeof right === "number" ? left - right : COLLATOR.compare(String(left), String(right));
+    if (order !== 0) return order;
+  }
+  return 0;
+}
+
+/**
+ * The tickets in the order chosen on a phone, as a new array. A ticket with no
+ * value goes last in both directions: a phone's row does not show most
+ * columns, so blanks first would look like no sort at all. Equal tickets keep
+ * the order given in both directions, which is why descending turns the
+ * comparison around and not the result.
+ */
+export function sortTickets(tickets: readonly IntakeTicketView[], sort: TicketSort): IntakeTicketView[] {
+  const { by } = sort;
+  if (by === "board") return [...tickets];
+  const sign = sort.direction === "asc" ? 1 : -1;
+  return tickets
+    .map((ticket) => ({ ticket, key: sortKey(ticket, by) }))
+    .sort((a, b) => a.key.group - b.key.group || sign * compareValues(a.key.values, b.key.values))
+    .map(({ ticket }) => ticket);
+}
 
 /** A rate as a whole percent; a rate with nothing under it is a dash, never NaN. */
 export const percent = (rate: number | null): string => (rate === null || !Number.isFinite(rate) ? "-" : `${Math.round(rate * 100)}%`);
