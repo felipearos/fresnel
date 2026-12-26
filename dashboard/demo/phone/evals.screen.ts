@@ -7,6 +7,11 @@ const evalCase = (run: string, words: RegExp): readonly Opener[] => [
   (page) => page.locator("[data-detail-sheet] [data-slot=record-list] li button").first().click(),
   (page) => page.locator("[data-detail-sheet]").getByText(words).first().waitFor(),
 ];
+/** The first row of another tab of Evals that has `words`. */
+const evalRow = (name: string, words: string): readonly Opener[] => [
+  (page) => page.getByRole("tab", { name: new RegExp(`^${name}`) }).click(),
+  (page) => page.locator("[data-page-body] [data-record]").filter({ hasText: words }).first().click(),
+];
 
 const screen: Screen = {
   pages: [ofProject("/evals")],
@@ -15,10 +20,9 @@ const screen: Screen = {
     "/evals": 1.5,
     "/evals tab Runs": 1.5,
     "/evals tab Test set": 15,
-    "/evals tab Suggestions": 8.5,
-    "/evals tab Inbox": 4.5,
-    // 6.98 screens with one host's arrow and 7.01 with another's, as on CI: `budget` in `screen.ts` says why.
-    "/evals tab Proposals": 7.5,
+    "/evals tab Suggestions": 1.5,
+    "/evals tab Inbox": 1.5,
+    "/evals tab Proposals": 1.7,
   },
   sheets: [
     { sheet: "running eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click()], save: /^Stop \(resumable\)$/, asksNothing: true },
@@ -51,6 +55,12 @@ const screen: Screen = {
       open: [...evalCase("eval-55", /this one is not in the set\.$/), press("Add this case to the test set"), (page) => page.locator("[data-case-form]").getByPlaceholder("2731, 2740").waitFor()],
       save: /^Add$/,
     },
+    { sheet: "eval inbox entry", path: ofProject("/evals"), open: evalRow("Inbox", "PR #870"), save: /^Start$/, asksNothing: true },
+    { sheet: "eval inbox entry, asked to dismiss", path: ofProject("/evals"), open: [...evalRow("Inbox", "PR #870"), press("Dismiss")], save: /^Confirm dismiss$/, asksNothing: true },
+    { sheet: "eval proposal", path: ofProject("/evals"), open: evalRow("Proposals", "Passed"), save: /^Open PR$/, asksNothing: true },
+    { sheet: "eval proposal that waits in the Inbox", path: ofProject("/evals"), open: evalRow("Proposals", "In Inbox"), save: /^Go to Inbox$/, asksNothing: true },
+    { sheet: "eval suggestion", path: ofProject("/evals"), open: evalRow("Suggestions", "+5"), save: /^Add to test set$/, asksNothing: true },
+    { sheet: "eval suggestion, being added", path: ofProject("/evals"), open: [...evalRow("Suggestions", "+5"), press("Add to test set"), (page) => page.getByLabel("Merged PRs").waitFor()], save: /^Add$/ },
     { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
     { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
     {

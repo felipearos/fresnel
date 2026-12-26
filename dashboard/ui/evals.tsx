@@ -12,7 +12,7 @@
  * and `evals-screen-model.ts`.
  */
 import { ChevronRight, CircleAlert } from "lucide-react";
-import { useRouterState } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -401,10 +401,15 @@ const TABS: readonly EvalsTab[] = ["runs", "set", "suggestions", "inbox", "propo
 /** On a phone the strip scrolls, so what waits for an answer comes before what is set up once. */
 const PHONE_TABS: readonly EvalsTab[] = ["runs", "inbox", "proposals", "set", "suggestions"];
 
+/** The tab of each list's own sheet; any other sheet of the page is of Runs. */
+const SHEET_TABS: Readonly<Record<string, EvalsTab | undefined>> = { "evals-inbox": "inbox", "evals-proposals": "proposals", "evals-suggestions": "suggestions" };
+
 /** The Evals tab: Runs (the default), the Test set they sample (#856), the merged PRs suggested for it (#858), the recommended runs waiting in the Inbox (#872), and the improver's Proposals (#874). */
 export function EvalsPage({ repoUrls }: { repoUrls: Record<string, string | null> }) {
   // Controlled, so a proposal's run link can switch to Runs (#874).
-  const [tab, setTab] = useState<EvalsTab>("runs");
+  const router = useRouter();
+  // A page that is reloaded has its open sheet in the history still, so it opens on the tab the sheet is of.
+  const [tab, setTab] = useState<EvalsTab>(() => SHEET_TABS[sheetEntry(router.history.location.state)?.sheet ?? ""] ?? "runs");
   const [highlight, setHighlight] = useState<string | null>(null);
   // On a phone a run opens in its sheet: the one asked for and not in the list yet, and the one that never came.
   const [wanted, setWanted] = useState<string | null>(null);
