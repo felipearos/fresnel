@@ -56,7 +56,6 @@ export function FloorMenu({
   floorPath,
   onClose,
   onAdd,
-  onSettings,
 }: {
   rail: RailView;
   floorPath: string;
@@ -64,8 +63,6 @@ export function FloorMenu({
   onClose: () => void;
   /** Closes the sheet and opens the dialog, which cannot be in here: the sheet's content goes with it. */
   onAdd: () => void;
-  /** Keeps the sheet open, for the Settings menu it turns into. */
-  onSettings: () => void;
 }) {
   const addLock = useCommandAvailability("/api/projects");
   return (
@@ -107,7 +104,7 @@ export function FloorMenu({
         </button>
         {/* Under the words of the row, not its icon. */}
         <LocalOnlyNote route="/api/projects" className="block pr-2 pb-2 pl-11" />
-        <InAppLink href="/settings/general" className={TAP} onClick={(event) => isPlainClick(event) && onSettings()}>
+        <InAppLink href="/settings/general" className={TAP} onClick={(event) => isPlainClick(event) && onClose()}>
           <Settings aria-hidden className={ICON} />
           Settings
         </InAppLink>

@@ -6,7 +6,8 @@
  * a change never lands somewhere the operator did not expect.
  *
  * The open project starts expanded; the others expand on a click and stay as
- * left while Settings is open.
+ * left while Settings is open. A phone never draws it: there the header's title
+ * opens the same pages in a sheet (`settings-menu-phone.tsx`).
  */
 import { useState, type CSSProperties } from "react";
 import { Link as RouterLink } from "@tanstack/react-router";
@@ -38,23 +39,23 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
-  useSidebar,
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { ProjectView } from "../contracts";
 import { projectName } from "./project-model";
 import { projectHue, projectMarks } from "./project-rail-model";
+import type { SettingsPlace } from "./settings-menu-model";
 import { FACTORY_SECTIONS, PROJECT_SECTIONS, type FactorySectionId, type ProjectSectionId } from "./settings-sections";
 import { Tip } from "./tip";
 
-const FACTORY_ICONS: Record<FactorySectionId, LucideIcon> = {
+export const FACTORY_ICONS: Record<FactorySectionId, LucideIcon> = {
   general: SlidersHorizontal,
   accounts: KeyRound,
   automations: CalendarClock,
   notifications: BellRing,
 };
 
-const PROJECT_ICONS: Record<ProjectSectionId, LucideIcon> = {
+export const PROJECT_ICONS: Record<ProjectSectionId, LucideIcon> = {
   general: SlidersHorizontal,
   gates: ShieldCheck,
   worktrees: FolderGit2,
@@ -63,17 +64,6 @@ const PROJECT_ICONS: Record<ProjectSectionId, LucideIcon> = {
   prompts: FileText,
   danger: TriangleAlert,
 };
-
-/** Where the page on screen sits: a Factory section, or a section of one project. */
-export type SettingsPlace = { scope: "factory"; section: string } | { scope: "project"; project: string; section: string };
-
-/** Closes the sheet on a phone after a pick, as the project sidebar's links do. */
-function useCloseOnPick(): () => void {
-  const { isMobile, setOpenMobile } = useSidebar();
-  return () => {
-    if (isMobile) setOpenMobile(false);
-  };
-}
 
 export function SettingsNav({
   place,
@@ -88,7 +78,6 @@ export function SettingsNav({
   /** Unsent edits per section of the open project's draft, flagged beside its pages. */
   changes: Partial<Record<ProjectSectionId, number>>;
 }) {
-  const closeOnPick = useCloseOnPick();
   const ids = projects?.map((entry) => entry.id) ?? [project];
   const marks = projectMarks(ids);
   const current = place.scope === "project" ? place.project : project;
@@ -106,7 +95,7 @@ export function SettingsNav({
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild className="text-muted-foreground">
-              <RouterLink to="/p/$project/" params={{ project }} onClick={closeOnPick}>
+              <RouterLink to="/p/$project/" params={{ project }}>
                 <ArrowLeft />
                 <span>Back to {projectName(projects, project)}</span>
               </RouterLink>
@@ -128,7 +117,7 @@ export function SettingsNav({
                 return (
                   <SidebarMenuItem key={section.id}>
                     <SidebarMenuButton asChild isActive={place.scope === "factory" && place.section === section.id}>
-                      <RouterLink to="/settings/$section" params={{ section: section.id }} onClick={closeOnPick}>
+                      <RouterLink to="/settings/$section" params={{ section: section.id }}>
                         <Icon />
                         <span>{section.title}</span>
                       </RouterLink>
@@ -171,7 +160,7 @@ export function SettingsNav({
                           return (
                             <SidebarMenuSubItem key={section.id}>
                               <SidebarMenuSubButton asChild isActive={active} className={cn(section.id === "danger" && "text-status-bad hover:text-status-bad")}>
-                                <RouterLink to="/p/$project/settings/$section" params={{ project: id, section: section.id }} onClick={closeOnPick}>
+                                <RouterLink to="/p/$project/settings/$section" params={{ project: id, section: section.id }}>
                                   <Icon />
                                   <span>{section.title}</span>
                                   {unsent > 0 && (
