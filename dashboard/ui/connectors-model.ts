@@ -62,3 +62,63 @@ export function connectorsPage(view: ConnectorsView): ConnectorsPage {
     });
   return { slots, problems: view.problems, empty: slots.length === 0 };
 }
+
+/** One Slot as the phone lists it: a line that says how it stands, and its Connectors behind it. */
+export interface SlotRow {
+  id: string;
+  title: string;
+  /** Of the line and its mark. */
+  tone: ConnectorTone;
+  line: string;
+  /** In the Slot's order, each with the problems that explain why it could not be read. */
+  connectors: (ConnectorRow & { problem: string | null })[];
+}
+
+export interface ConnectorsPhone {
+  rows: SlotRow[];
+  /** The problems no unreadable Connector's row shows. */
+  problems: string[];
+}
+
+function slotLine(rows: ConnectorRow[]): { tone: ConnectorTone; line: string } {
+  // Unreadable is told before connected: it is the one state that asks for a fix.
+  const unknown = rows.filter((row) => row.tone === "warn");
+  if (unknown.length > 0) {
+    const others = unknown.length > 1 ? ` and ${unknown.length - 1} more` : "";
+    return { tone: "warn", line: `${unknown[0]!.name}${others} could not be read` };
+  }
+  const connected = rows.filter((row) => row.tone === "good");
+  if (connected.length === 0) return { tone: "muted", line: "Not connected" };
+  const [first] = connected;
+  if (connected.length === 1 && first!.as !== null) return { tone: "good", line: `${first!.name} as ${first!.as}` };
+  return { tone: "good", line: connected.map((row) => row.name).join(", ") };
+}
+
+/** Whether a problem names a Connector as a whole word, so "Slack" is not found in "Slackbot". */
+function names(problem: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(problem);
+}
+
+export function connectorsPhone(page: ConnectorsPage): ConnectorsPhone {
+  // Only a problem some row shows leaves the list, so none is ever lost.
+  const shown = new Set<string>();
+  const problemOf = (row: ConnectorRow): string | null => {
+    if (row.tone !== "warn") return null;
+    const own = page.problems.filter((problem) => names(problem, row.name));
+    for (const problem of own) shown.add(problem);
+    return own.length > 0 ? own.join("\n") : null;
+  };
+  const rows = page.slots.map(
+    (slot): SlotRow => ({
+      id: slot.id,
+      title: slot.title,
+      ...slotLine(slot.rows),
+      connectors: slot.rows.map((row) => ({ ...row, problem: problemOf(row) })),
+    }),
+  );
+  return {
+    rows: [...rows.filter((row) => row.tone === "warn"), ...rows.filter((row) => row.tone !== "warn")],
+    problems: page.problems.filter((problem) => !shown.has(problem)),
+  };
+}

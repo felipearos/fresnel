@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ProjectPromptsView } from "../contracts";
-import { fragmentBody, promptsModel, renderBody } from "./prompts-model";
+import { fragmentBody, MISSING_FRAGMENT, promptsModel, promptsPhone, renderBody } from "./prompts-model";
 
 function view(overrides: Partial<ProjectPromptsView> = {}): ProjectPromptsView {
   return {
@@ -64,5 +64,40 @@ describe("promptsModel", () => {
       kind: "problem",
       text: "The prompt could not be rendered",
     });
+  });
+});
+
+describe("promptsPhone", () => {
+  it("lists the broken fragments first, in the view's order, each with why", () => {
+    expect(promptsPhone(view()).fragments).toEqual([
+      { id: "fragment:coder", title: "Coder fragment", path: ".ralph/coder.md", broken: MISSING_FRAGMENT, body: { kind: "missing" } },
+      { id: "fragment:plan", title: "Plan", path: "PLAN.md", broken: "EACCES: permission denied", body: { kind: "problem", text: "EACCES: permission denied" } },
+      { id: "fragment:prompt", title: "Prompt fragment", path: ".ralph/prompt.md", broken: null, body: { kind: "text", text: "# Prompt\n" } },
+    ]);
+    expect(MISSING_FRAGMENT).toBe("missing: the config names this file, but it does not exist");
+  });
+
+  it("keeps the view's order when nothing is broken", () => {
+    const fragments = view().fragments.map((fragment) => ({ ...fragment, text: "x", missing: false, problem: null }));
+    expect(promptsPhone(view({ fragments })).fragments.map((row) => row.id)).toEqual(["fragment:prompt", "fragment:coder", "fragment:plan"]);
+  });
+
+  it("tells two fragments of one kind apart by path, whatever their order", () => {
+    const plan = (path: string) => ({ kind: "plan" as const, path, text: "x", missing: false, problem: null });
+    const ids = (paths: string[]) => promptsPhone(view({ fragments: paths.map(plan) })).fragments.map((row) => row.id);
+    expect(ids(["a.md", "b.md"])).toEqual(["fragment:plan:a.md", "fragment:plan:b.md"]);
+    expect(ids(["b.md", "a.md"])).toEqual(["fragment:plan:b.md", "fragment:plan:a.md"]);
+  });
+
+  it("lists the renders in the view's order, a failed one with its error", () => {
+    const renders = [...view().renders].reverse();
+    expect(promptsPhone(view({ renders })).renders).toEqual([
+      { id: "render:triager", title: "triager, as tria", path: null, broken: "render failed: no such loop", body: { kind: "problem", text: "render failed: no such loop" } },
+      { id: "render:coder", title: "coder, as rafa", path: null, broken: null, body: { kind: "text", text: "You are rafa" } },
+    ]);
+  });
+
+  it("passes the problems through", () => {
+    expect(promptsPhone(view({ problems: ["config: invalid JSON"] })).problems).toEqual(["config: invalid JSON"]);
   });
 });
