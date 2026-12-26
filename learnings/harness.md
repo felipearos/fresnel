@@ -5,6 +5,12 @@ how learnings are split.
 
 ## Open: fix these
 
+### A phone PR cut before the test split conflicts once with it (2026-12-26)
+<!-- learning: open-phone-prs-conflict-with-split -->
+- **Seen:** 2026-12-26, PR #1200 (#1155) merged as 2fd1ca88f and removed `dashboard/demo/phone-width.e2e.test.ts`. PRs #1185 and #1209 were open then and still edit that file, so each conflicts with `main`.
+- **Workaround:** a new phone ticket edits only its screen's `dashboard/demo/phone/<screen>.screen.ts` and `<screen>.e2e.test.ts`. For an open PR, never bring the old file back: follow `/home/faros/.local/share/ralph/workspaces/software-factory/rubi-loop/.ralph/logs/phone-split/README.md` (on the loops' host), which rebases to 2fd1ca88f^, then splits your copy of the file with `split.ts`. The script writes the shared parts of `suite.ts` and `pages.e2e.test.ts` from templates, so a change your PR made outside its own describe and rows (the shared sheet test, the walk) is lost and the test names do not show it: look for one with `git diff -U0 2fd1ca88f^ <your squashed commit> -- dashboard/demo/phone-width.e2e.test.ts` and carry it over by hand. If the script is gone, move your describe and rows by hand into the screen's two files. On 2fd1ca88f the script also rewords one comment about 6.98 screens in `evals.screen.ts`; restore it unless your PR changed it.
+- **Fix:** https://github.com/felipearos/fresnel/pull/1185 and https://github.com/felipearos/fresnel/pull/1209; close this entry when both have merged or closed.
+
 ### The automation editor's phone test sometimes misses the empty cron line (2026-12-26)
 <!-- learning: automation-editor-cron-problem-flake -->
 - **Seen:** 2026-12-26, merge queue run 51870669781 (PR #1185), `suite 4/4`, 1 of 5101 tests: `dashboard/demo/phone-width.e2e.test.ts` > the automation editor (#1046) > "opens More options on a problem in it, and keeps its foot above a keyboard with every problem listed". The list had three problems, without "A cron line". The pull request touches neither that test nor `dashboard/ui/automations.tsx`. The test passed 3 of 3 on its head, and once on that head merged with `main`. Not proven: the test empties the cron field right after it picks Custom, and never checks that the field is empty before it presses Create.
