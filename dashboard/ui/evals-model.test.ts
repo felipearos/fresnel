@@ -4,6 +4,7 @@ import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusVi
 import type { EvalProposalRowView, EvalsView } from "../contracts";
 import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runAnswer, runDecision, runHeadline, runMark, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
 import { armContested, armFacts, caseArmFacts, caseFacts, caseOrder, contestedLine, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
+import { calibrationAxes, caseMark, setCaseFacts, setNeeds, setupSummary, suggestedForSet, suggestionWhy } from "./evals-model";
 import { conditionsMet, inboxShortCost, proposalGroups, proposalMark, proposalNextTab, proposalStanding, proposalTitle, settledSummary, signalsLine, signalWord, verdictConditions } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
@@ -1442,6 +1443,67 @@ describe("attentionCount and openablePrCount", () => {
 
   it("counts the proposals that passed and still open a PR", () => {
     expect(openablePrCount([{ kind: "prompt-overlay", status: "passed" }, { kind: "case", status: "passed" }, { kind: "lineup", status: "failed" }] as unknown as EvalProposalRowView[])).toBe(1);
+  });
+});
+
+describe("the test set on a phone (#1056)", () => {
+  const saturated = { saturated: true, passes: 3, window: 3 };
+  const proposals = [
+    { id: "p1", kind: "retire-suggestion", status: "suggested" },
+    { id: "p2", kind: "prompt-overlay", status: "suggested" },
+    { id: "p3", kind: "check", status: "confirmed" },
+    { id: "p4", kind: "case", status: "suggested" },
+    { id: "p5", kind: "check", status: "suggested" },
+  ] satisfies Pick<EvalProposalRowView, "id" | "kind" | "status">[];
+
+  it("keeps the test-set suggestions still to confirm, in the read's order", () => {
+    expect(suggestedForSet(proposals).map((entry) => entry.id)).toEqual(["p1", "p4", "p5"]);
+    expect(suggestedForSet([])).toEqual([]);
+  });
+
+  it("counts each need on its own", () => {
+    const view: Parameters<typeof setNeeds>[0] = {
+      cases: [row({ saturation: saturated }), row(), row({ status: "retired", saturation: saturated })],
+      calibrationSuggestions: [{ id: "c1", title: "One", contested: [], run: "r", calibrations: 0 }, { id: "c2", title: "Two", contested: [], run: "r", calibrations: 1 }],
+      noiseFloor: { state: "fresh", floor: null, drift: null, staleShare: 0.2 },
+    };
+    expect(setNeeds(view, proposals)).toEqual({ suggested: 3, calibrate: 2, saturated: 1, noise: { value: "fresh", warn: false } });
+  });
+
+  it("warns on a noise floor that is stale, missing, or absent from an older host's snapshot", () => {
+    const noise = (noiseFloor: EvalNoiseStatusView | undefined) =>
+      setNeeds({ cases: [], calibrationSuggestions: [], noiseFloor } as unknown as EvalSetView, []).noise;
+    expect(noise({ state: "stale", floor: null, drift: null, staleShare: 0.2 })).toEqual({ value: "stale", warn: true });
+    expect(noise({ state: "missing", floor: null, drift: null, staleShare: 0.2 })).toEqual({ value: "not measured", warn: true });
+    expect(noise(undefined)).toEqual({ value: "not measured", warn: true });
+  });
+
+  it("marks a retired or a saturated case, and leaves an active one unmarked", () => {
+    expect(caseMark(row({ status: "retired", saturation: saturated }))).toEqual({ label: "Retired", tone: "quiet" });
+    expect(caseMark(row({ saturation: saturated }))).toEqual({ label: "Saturated", tone: "warn" });
+    expect(caseMark(row({ status: "saturated" }))).toEqual({ label: "Saturated", tone: "warn" });
+    expect(caseMark(row())).toBeNull();
+  });
+
+  it("lists a case's PRs, tags and last run's day", () => {
+    expect(setCaseFacts(row({ prs: [12, 13], tags: ["ui", "api"], lastRun: { run: "r", startedAt: "2026-12-24" } }), DAY)).toEqual(["#12, #13", "ui, api", "run day 2026-12-24"]);
+    expect(setCaseFacts(row({ tags: [] }), DAY)).toEqual(["#12", "never run"]);
+  });
+
+  it("says why a change is suggested, or nothing without its details", () => {
+    expect(suggestionWhy({ suggestion: { kind: "case", repo: "acme/app", prs: [7], reason: "flaky", tags: [] } })).toBe("flaky");
+    expect(suggestionWhy({ suggestion: { kind: "retire-suggestion", case: "c1", reason: "saturated" } })).toBe("saturated");
+    expect(suggestionWhy({ suggestion: { kind: "check", case: "c1", test: "app.test.ts" } })).toBe("test app.test.ts");
+    expect(suggestionWhy({})).toBeNull();
+  });
+
+  it("names the contested axes and their arms", () => {
+    expect(calibrationAxes({ contested: [{ axis: "maintainability", arms: ["a", "b"] }, { axis: "review", arms: ["a", "c"] }] })).toBe("Fit (a vs b); Review (a vs c)");
+  });
+
+  it("sums the checklist up, and says when the set has too few cases", () => {
+    expect(setupSummary([{ key: "cases", state: "done" }, { key: "checks", state: "partial" }, { key: "noise", state: "done" }, { key: "run", state: "todo" }])).toEqual({ line: "2 of 4 done", few: false });
+    expect(setupSummary([{ key: "cases", state: "partial" }, { key: "checks", state: "done" }, { key: "noise", state: "todo" }, { key: "run", state: "todo" }])).toEqual({ line: "1 of 4 done", few: true });
   });
 });
 

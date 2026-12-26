@@ -12,9 +12,10 @@
  * on the host unless the project relays details: the local page reads them
  * for the edit form from the local-only case route, and the remote page of a
  * summary-only project edits notes blind. Every decision is in `evals-model.ts`
- * and `evals-screen-model.ts`.
+ * and `evals-screen-model.ts`. On a phone it is rows with a sheet
+ * (`evals-set-phone.tsx`).
  */
-import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Ellipsis, Plus } from "lucide-react";
+import { ChevronRight, CircleAlert, Ellipsis, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -23,11 +24,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { EvalCalibrationSuggestionView, EvalProposalRowView, EvalSetRowView, EvalSetView, EvalSetWriteResult, EvalsView, EvalStartResult } from "../contracts";
 import { isRemote } from "./api";
@@ -36,6 +36,7 @@ import {
   buildCaseAdd,
   buildCaseCheck,
   buildCaseEdit,
+  calibrationAxes,
   calibrationCountLabel,
   calibrationVerdictLabel,
   caseEditForm,
@@ -44,10 +45,8 @@ import {
   defaultNoiseFloorArms,
   estimate,
   EVAL_AXIS_LABELS,
-  isTestSetProposal,
+  suggestedForSet,
   lastRunLabel,
-  MAX_ARMS,
-  MIN_NOISE_FLOOR_ARMS,
   noiseFloorForm,
   noiseFloorPlan,
   noiseStatusLabel,
@@ -63,57 +62,15 @@ import {
   setupChecklist,
   type SetupStep,
 } from "./evals-model";
-import { evalsScreen } from "./evals-screen-model";
+import { evalsScreen, knownRows } from "./evals-screen-model";
+import { SetPhone } from "./evals-set-phone";
+import { CASE_ADD_INTRO, CaseAddFields, CaseCheckInputs, CaseEditInputs, NOISE_FLOOR_ABOUT, NoiseArmsField, keepWords, RETIRE_WORDS, StepIcon, STEP_MARK, writeNotice } from "./evals-set-parts";
 import { Quiet } from "./label";
-import { SkeletonFields, SkeletonTable } from "./loading";
+import { SkeletonFields, SkeletonRows, SkeletonTable } from "./loading";
 import { ReadNote } from "./read-note";
 import { screenProject } from "./screen-project";
 import { useEvalProposals, useEvalSet, useEvalSetCase, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
-
-const Field = ({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) => (
-  <label className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)}>
-    <span>{label}</span>
-    {children}
-  </label>
-);
-
-/** A write's answer as the notice beside its button: the transport error, the CLI's refusal verbatim, or `done`. Results' "I disagree" (#876) answers the same way. */
-export function writeNotice(result: Awaited<ReturnType<ReturnType<typeof useCommand>["send"]>>, refused: string, done: string): React.ReactNode {
-  if (!result.ok) return <CommandNotice error={result.error} />;
-  const value = result.value as EvalSetWriteResult | null;
-  if (value !== null && !value.ok) return <span>{refused}: {value.why}</span>;
-  return <span className="text-status-good">{done}</span>;
-}
-
-/** What a case is, over the form that adds one. */
-export const CASE_ADD_INTRO = "A case is one or more merged PRs whose ticket a run replays. It is committed to the set with why it belongs.";
-
-/** The add form's fields alone: `AddCaseCard` frames them on a page, and a phone's sheet (#1055) has its title and its Add in its own places. */
-export function CaseAddFields({ form, onChange }: { form: CaseAddForm; onChange: (form: CaseAddForm) => void }) {
-  const set = (patch: Partial<CaseAddForm>) => onChange({ ...form, ...patch });
-  return (
-    <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Field label="Repository (owner/name)">
-          <Input value={form.repo} onChange={(event) => set({ repo: event.target.value })} placeholder="acme/app" />
-        </Field>
-        <Field label="Merged PRs">
-          <Input value={form.prs} onChange={(event) => set({ prs: event.target.value })} placeholder="2731, 2740" />
-        </Field>
-        <Field label="Tags (comma-separated)">
-          <Input value={form.tags} onChange={(event) => set({ tags: event.target.value })} placeholder="ui, migration" />
-        </Field>
-      </div>
-      <Field label="Reason">
-        <Input value={form.reason} onChange={(event) => set({ reason: event.target.value })} placeholder="Why this case belongs in the set" />
-      </Field>
-      <Field label="Notes (optional)">
-        <Textarea value={form.notes} onChange={(event) => set({ notes: event.target.value })} rows={2} />
-      </Field>
-    </>
-  );
-}
 
 /**
  * The add form. The Suggestions screen (#858) opens it under a suggestion with
@@ -211,19 +168,8 @@ function NoiseFloorSection({ view, evals, onStarted, onOpenRun }: { view: EvalSe
         <p className={cn("text-xs", view.noiseFloor?.state === "fresh" ? "text-muted-foreground" : "text-status-warn")}>{noiseStatusLabel(view.noiseFloor, false, tf.date)}</p>
       </CardHeader>
       <CardContent className="space-y-4 px-5">
-        <p className="text-xs text-muted-foreground">
-          Identical arms on the live lineup replay every active case; how far they drift apart is the gap a later run must beat to count.
-        </p>
-        <Field label={`Identical arms (${MIN_NOISE_FLOOR_ARMS}–${MAX_ARMS})`} className="w-40">
-          <Input
-            type="number"
-            min={MIN_NOISE_FLOOR_ARMS}
-            max={MAX_ARMS}
-            step={1}
-            value={Number.isNaN(arms) ? "" : arms}
-            onChange={(event) => setArms(event.target.value === "" ? Number.NaN : Number(event.target.value))}
-          />
-        </Field>
+        <p className="text-xs text-muted-foreground">{NOISE_FLOOR_ABOUT}</p>
+        <NoiseArmsField arms={arms} onChange={setArms} />
         <p className="text-xs text-muted-foreground">{cost.text}</p>
         {!built.ok && <p className="text-xs text-status-warn">{built.why}</p>}
         {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
@@ -296,13 +242,7 @@ function EditCaseFields({ current, notesKnown, onClose, onChanged }: {
 
   return (
     <div className="space-y-3">
-      <Field label="Tags (comma-separated)">
-        <Input value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} />
-      </Field>
-      <Field label="Notes">
-        <Textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} rows={3} />
-      </Field>
-      {!baselineNotesKnown && <Quiet>Notes stay on the host for this project: a blank field leaves them as they are, and text typed here replaces them.</Quiet>}
+      <CaseEditInputs form={form} notesKnown={baselineNotesKnown} onChange={setForm} />
       {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       <div className="flex items-center gap-3">
         <DisabledTip why={edit.why ?? (built.ok ? undefined : "Nothing changed")} disabled={!built.ok || edit.disabled || edit.pending}>
@@ -339,18 +279,7 @@ function CheckCaseForm({ row, onClose, onChanged }: { row: EvalSetRowView; onClo
 
   return (
     <div className="space-y-3">
-      <div className="inline-flex gap-1">
-        <Button size="sm" variant={form.kind === "test" ? "secondary" : "ghost"} onClick={() => setForm({ ...form, kind: "test" })}>Test file</Button>
-        <Button size="sm" variant={form.kind === "command" ? "secondary" : "ghost"} onClick={() => setForm({ ...form, kind: "command" })}>Command</Button>
-      </div>
-      <Input
-        value={form.value}
-        onChange={(event) => setForm({ ...form, value: event.target.value })}
-        aria-label={form.kind === "test" ? "Test file" : "Command"}
-        placeholder={form.kind === "test" ? "src/feature.test.ts" : "bun test src/feature.test.ts"}
-        className="font-mono"
-      />
-      <Quiet>Accepted only if it fails on the case's base and passes on its reference. Running it takes a few minutes.</Quiet>
+      <CaseCheckInputs form={form} onChange={setForm} />
       {!built.ok && form.value.trim() !== "" && <p className="text-xs text-status-warn">{built.why}</p>}
       {notice !== null && <AnswerLine className="text-xs">{notice}</AnswerLine>}
       <div className="flex items-center gap-3">
@@ -375,7 +304,7 @@ function RetireConfirm({ row, onChanged, onNotice, onCancel }: { row: EvalSetRow
     const result = await retire.send<EvalSetWriteResult>({ case: row.id });
     onCancel();
     onChanged();
-    onNotice(writeNotice(result, "Not retired", "Retired. No run samples it from now on."));
+    onNotice(writeNotice(result, RETIRE_WORDS.refused, RETIRE_WORDS.done));
   };
 
   return (
@@ -393,13 +322,13 @@ function RetireConfirm({ row, onChanged, onNotice, onCancel }: { row: EvalSetRow
 /** Keep a saturated case (#860): one click, since it only clears the suggestion until more runs flag it again. */
 function KeepAction({ row, onChanged, onNotice }: { row: EvalSetRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void }) {
   const keep = useCommand("/api/evals/set/keep");
-  const runs = row.saturation?.window ?? 0;
+  const words = keepWords(row);
 
   const submit = async (): Promise<void> => {
     onNotice(null);
     const result = await keep.send<EvalSetWriteResult>({ case: row.id });
     onChanged();
-    onNotice(writeNotice(result, "Not kept", `Kept. It is flagged again only after ${runs} more set run${runs === 1 ? "" : "s"} that every arm passes.`));
+    onNotice(writeNotice(result, words.refused, words.done));
   };
 
   return (
@@ -447,7 +376,7 @@ function CalibrateNextSection({ suggestions }: { suggestions: EvalCalibrationSug
             <li key={suggestion.id}>
               <span className="font-medium">{suggestion.title}</span>
               <span className="text-xs text-muted-foreground">
-                {" · "}{suggestion.contested.map((item) => `${EVAL_AXIS_LABELS[item.axis]} (${item.arms.join(" vs ")})`).join("; ")}
+                {" · "}{calibrationAxes(suggestion)}
                 {" · "}<span className="font-mono">{suggestion.run}</span>
                 {" · "}{calibrationCountLabel(suggestion.calibrations) ?? "no verdict yet"}
               </span>
@@ -585,7 +514,7 @@ function SuggestedRow({ row, onChanged }: { row: EvalProposalRowView; onChanged:
 
 /** The improver's suggestions for the set (#878), waiting on an operator: shown only when there is one. */
 function SuggestedSection({ proposals, onChanged }: { proposals: EvalProposalRowView[]; onChanged: () => void }) {
-  const suggested = proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested");
+  const suggested = suggestedForSet(proposals);
   if (suggested.length === 0) return null;
   return (
     <section className="space-y-2 text-xs">
@@ -596,17 +525,6 @@ function SuggestedSection({ proposals, onChanged }: { proposals: EvalProposalRow
     </section>
   );
 }
-
-const STEP_MARK: Record<SetupStep["state"], { Icon: typeof Circle; className: string }> = {
-  done: { Icon: CircleCheck, className: "text-status-good" },
-  partial: { Icon: CircleDashed, className: "" },
-  todo: { Icon: Circle, className: "text-muted-foreground" },
-};
-
-const StepIcon = ({ state }: { state: SetupStep["state"] }) => {
-  const { Icon } = STEP_MARK[state];
-  return <Icon aria-hidden="true" className="size-3.5" />;
-};
 
 /** Where a project remembers its set was ready once: a checklist that came back over a stale floor would only nag. */
 const readyKey = (project: string | null): string => `ralph.evals.setReady.${project ?? "_"}`;
@@ -673,6 +591,7 @@ const CASE_COLUMNS = ["Case", "Tags", "Graders", "Last run", "Status"] as const;
  */
 export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
   const tf = useTimeFormat();
+  const phone = usePhone();
   const { read, refresh } = useEvalSet();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
   const { read: proposalsRead, refresh: refreshProposals } = useEvalProposals();
@@ -708,7 +627,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
   const answered = screen.show === "empty" || screen.show === "rows" ? screen.view : null;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      {!phone && <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {loading && (
           <>
             <Skeleton className="h-4 w-40" />
@@ -735,7 +654,7 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
         <span className="flex-1" />
         {(loading || view !== null) && <Button size="sm" variant="outline" disabled={loading} onClick={() => setSheet("noise")}>Measure noise floor</Button>}
         <Button size="sm" disabled={loading} onClick={() => setSheet("add")}><Plus /> Add case</Button>
-      </div>
+      </div>}
       {screen.stale && <ReadNote read={read} />}
       {screen.show === "problem" && (
         <Alert className="bg-transparent">
@@ -745,15 +664,15 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
         </Alert>
       )}
       {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
-      {steps !== null && <SetupChecklist steps={steps} onAdd={() => setSheet("add")} onMeasure={() => setSheet("noise")} onHide={hideChecklist} />}
-      {attention > 0 && (
+      {!phone && steps !== null && <SetupChecklist steps={steps} onAdd={() => setSheet("add")} onMeasure={() => setSheet("noise")} onHide={hideChecklist} />}
+      {!phone && attention > 0 && (
         <Collapsible open={attentionOpen} onOpenChange={setAttentionOpen} className="rounded-md border border-status-warn/40 px-4 py-2">
           <CollapsibleTrigger className="group flex w-full items-center gap-1.5 text-left text-sm">
             <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
             <span className="font-medium">Needs attention ({attention})</span>
             <span className="text-xs text-muted-foreground">
               {[
-                proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested").length > 0 && "improver suggestions",
+                suggestedForSet(proposals).length > 0 && "improver suggestions",
                 (view?.calibrationSuggestions ?? []).length > 0 && "cases to calibrate",
                 saturatedCount > 0 && `${saturatedCount} saturated`,
               ].filter(Boolean).join(" · ")}
@@ -768,11 +687,24 @@ export function EvalSetScreen({ onOpenRun }: { onOpenRun: (id: string) => void }
           </CollapsibleContent>
         </Collapsible>
       )}
-      {loading && <SkeletonTable columns={CASE_COLUMNS} rows={5} className="rounded-none border-0" />}
+      {loading && (phone ? <SkeletonRows count={5} /> : <SkeletonTable columns={CASE_COLUMNS} rows={5} className="rounded-none border-0" />)}
       {screen.show === "empty" && (
         <Quiet>No case in the set yet. Add case takes merged PRs; Suggestions lists the ones the loops struggled with.</Quiet>
       )}
-      {screen.show === "rows" && (
+      <SetPhone
+        phone={phone}
+        loading={loading}
+        view={view}
+        answered={answered}
+        rows={knownRows(screen, (set) => set.cases)}
+        proposals={knownRows(evalsScreen(proposalsRead, (all) => all.proposals.length, (all) => all.problems.length), (all) => all.proposals)}
+        evals={evals}
+        steps={steps}
+        onHide={hideChecklist}
+        onChanged={() => { refresh(); refreshProposals(); refreshEvals(); }}
+        onOpenRun={onOpenRun}
+      />
+      {!phone && screen.show === "rows" && (
         <Table>
           <TableHeader>
             <TableRow>
