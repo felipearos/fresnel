@@ -31,7 +31,7 @@
  * dialog closes, since a team pick re-tests with it, and is sent nowhere but
  * the tracker test and save routes.
  */
-import { useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, Plus, Search } from "lucide-react";
 
 import type {
@@ -268,15 +268,30 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <ConnectorMark id="sentry" className="size-5 shrink-0" />
-        <h3 className="text-sm font-medium">Connect Sentry</h3>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={onBack}>
-          Back
-        </Button>
-      </div>
-      {notice !== null && <SaveBanner notice={notice} />}
+    <ConnectForm
+      id="sentry"
+      title="Connect Sentry"
+      onBack={onBack}
+      notice={notice}
+      why={test.why}
+      actions={
+        !done && (
+          <>
+            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
+              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
+                {busy === "test" ? "Testing…" : "Test"}
+              </Button>
+            </DisabledTip>
+            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
+              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
+                {busy === "connect" ? "Connecting…" : "Connect"}
+              </Button>
+            </DisabledTip>
+            <LocalOnlyNote route="/api/connectors/test" />
+          </>
+        )
+      }
+    >
       {!done && (
         <>
           <Field
@@ -318,22 +333,9 @@ function SentryConnect({ onBack, onChanged }: { onBack: () => void; onChanged: (
             error={shown("loop")}
             onChange={(value) => edit("loop", value)}
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
-              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
-                {busy === "test" ? "Testing…" : "Test"}
-              </Button>
-            </DisabledTip>
-            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
-              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
-                {busy === "connect" ? "Connecting…" : "Connect"}
-              </Button>
-            </DisabledTip>
-            <LocalOnlyNote route="/api/connectors/test" />
-          </div>
         </>
       )}
-    </div>
+    </ConnectForm>
   );
 }
 
@@ -347,6 +349,65 @@ function FormHead({ id, title, onBack }: { id: string; title: string; onBack: ()
         Back
       </Button>
     </div>
+  );
+}
+
+/** Where a form stands: in the wide page's dialog, or in the phone's sheet, which has the title and the way back itself (#1044). */
+const FormPlace = createContext<"dialog" | "sheet">("dialog");
+
+/** One connect form: its fields, then its buttons, which the sheet keeps under the thumb while the fields scroll. */
+function ConnectForm({
+  id,
+  title,
+  onBack,
+  notice = null,
+  why = null,
+  wrapped = true,
+  actions,
+  children,
+}: {
+  id: string;
+  title: string;
+  onBack: () => void;
+  notice?: SaveNotice | null;
+  /** Why the main button waits: a line in the sheet, where nothing hovers. */
+  why?: string | null;
+  /** Whether the dialog puts the buttons in a row of their own. */
+  wrapped?: boolean;
+  /** False once the form is done. */
+  actions: ReactNode;
+  children: ReactNode;
+}) {
+  const place = useContext(FormPlace);
+  const fields = useRef<HTMLDivElement>(null);
+  // The answer to the button in the foot comes in at the top of the fields.
+  useLayoutEffect(() => {
+    if (notice !== null && fields.current !== null) fields.current.scrollTop = 0;
+  }, [notice]);
+  if (place === "dialog") {
+    return (
+      <div className="space-y-4">
+        <FormHead id={id} title={title} onBack={onBack} />
+        {notice !== null && <SaveBanner notice={notice} />}
+        {children}
+        {actions !== false && (wrapped ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : actions)}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div ref={fields} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
+        {notice !== null && <SaveBanner notice={notice} />}
+        {children}
+      </div>
+      {actions !== false && (
+        <div data-sheet-foot className="shrink-0 space-y-2 border-t px-4 py-3">
+          {why !== null && <p className="text-xs text-muted-foreground">{why}</p>}
+          {/* A button that waits sits in a span with its reason. */}
+          <div className="flex flex-wrap items-center gap-2 [&>button]:flex-1 [&>span:has(button)]:flex-1 [&>span>button]:w-full">{actions}</div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -433,9 +494,30 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
   };
 
   return (
-    <div className="space-y-4">
-      <FormHead id="posthog" title="Connect PostHog" onBack={onBack} />
-      {notice !== null && <SaveBanner notice={notice} />}
+    <ConnectForm
+      id="posthog"
+      title="Connect PostHog"
+      onBack={onBack}
+      notice={notice}
+      why={test.why}
+      actions={
+        !done && (
+          <>
+            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
+              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
+                {busy === "test" ? "Testing…" : "Test"}
+              </Button>
+            </DisabledTip>
+            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
+              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
+                {busy === "connect" ? "Connecting…" : "Connect"}
+              </Button>
+            </DisabledTip>
+            <LocalOnlyNote route="/api/connectors/test" />
+          </>
+        )
+      }
+    >
       {!done && (
         <>
           <Field
@@ -477,22 +559,9 @@ function PostHogConnect({ onBack, onChanged }: { onBack: () => void; onChanged: 
             error={shown("loop")}
             onChange={(value) => edit("loop", value)}
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
-              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
-                {busy === "test" ? "Testing…" : "Test"}
-              </Button>
-            </DisabledTip>
-            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
-              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
-                {busy === "connect" ? "Connecting…" : "Connect"}
-              </Button>
-            </DisabledTip>
-            <LocalOnlyNote route="/api/connectors/test" />
-          </div>
         </>
       )}
-    </div>
+    </ConnectForm>
   );
 }
 
@@ -525,13 +594,15 @@ function TrackerAdd({ project, kind, name, onBack, onChanged }: { project: strin
   };
 
   return (
-    <div className="space-y-4">
-      <FormHead id={kind} title={`Connect ${name}`} onBack={onBack} />
-      {notice !== null && <SaveBanner notice={notice} />}
-      {!done && (
-        <>
-          <TrackerConnect kind={kind} draft={draft} onDraft={setDraft} saved={saved} onSaved={setSaved} />
-          <div className="flex flex-wrap items-center gap-2">
+    <ConnectForm
+      id={kind}
+      title={`Connect ${name}`}
+      onBack={onBack}
+      notice={notice}
+      why={hold !== null ? `First ${hold}.` : propose.why}
+      actions={
+        !done && (
+          <>
             <DisabledTip why={hold !== null ? `First ${hold}.` : propose.why} disabled={hold !== null || propose.disabled || propose.pending}>
               <Button size="sm" disabled={hold !== null || propose.disabled || propose.pending} onClick={open}>
                 {shared ? (propose.pending ? "Saving…" : "Save for every repository") : propose.pending ? "Opening…" : "Open setup PR"}
@@ -539,10 +610,12 @@ function TrackerAdd({ project, kind, name, onBack, onChanged }: { project: strin
             </DisabledTip>
             {shared && <span className="text-xs text-muted-foreground">One tracker for the whole project; no pull request.</span>}
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
-          </div>
-        </>
-      )}
-    </div>
+          </>
+        )
+      }
+    >
+      {!done && <TrackerConnect kind={kind} draft={draft} onDraft={setDraft} saved={saved} onSaved={setSaved} />}
+    </ConnectForm>
   );
 }
 
@@ -567,23 +640,27 @@ function DopplerAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
   };
 
   return (
-    <div className="space-y-4">
-      <FormHead id="doppler" title="Connect Doppler" onBack={onBack} />
-      {notice !== null && <SaveBanner notice={notice} />}
-      {!done && (
-        <>
-          <DopplerConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />
-          <div className="flex flex-wrap items-center gap-2">
+    <ConnectForm
+      id="doppler"
+      title="Connect Doppler"
+      onBack={onBack}
+      notice={notice}
+      why={body === null ? "First pick the Doppler project and config." : propose.why}
+      actions={
+        !done && (
+          <>
             <DisabledTip why={body === null ? "First pick the Doppler project and config." : propose.why} disabled={body === null || propose.disabled || propose.pending}>
               <Button size="sm" disabled={body === null || propose.disabled || propose.pending} onClick={open}>
                 {propose.pending ? "Opening…" : "Open setup PR"}
               </Button>
             </DisabledTip>
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
-          </div>
-        </>
-      )}
-    </div>
+          </>
+        )
+      }
+    >
+      {!done && <DopplerConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />}
+    </ConnectForm>
   );
 }
 
@@ -608,23 +685,27 @@ function OnePasswordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: 
   };
 
   return (
-    <div className="space-y-4">
-      <FormHead id="1password" title="Connect 1Password" onBack={onBack} />
-      {notice !== null && <SaveBanner notice={notice} />}
-      {!done && (
-        <>
-          <OnePasswordConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />
-          <div className="flex flex-wrap items-center gap-2">
+    <ConnectForm
+      id="1password"
+      title="Connect 1Password"
+      onBack={onBack}
+      notice={notice}
+      why={body === null ? "First pick the 1Password vault and name the item." : propose.why}
+      actions={
+        !done && (
+          <>
             <DisabledTip why={body === null ? "First pick the 1Password vault and name the item." : propose.why} disabled={body === null || propose.disabled || propose.pending}>
               <Button size="sm" disabled={body === null || propose.disabled || propose.pending} onClick={open}>
                 {propose.pending ? "Opening…" : "Open setup PR"}
               </Button>
             </DisabledTip>
             <LocalOnlyNote route={CONNECTOR_ROUTE} />
-          </div>
-        </>
-      )}
-    </div>
+          </>
+        )
+      }
+    >
+      {!done && <OnePasswordConnect value={scope} onChange={(patch) => setScope((current) => ({ ...current, ...patch }))} />}
+    </ConnectForm>
   );
 }
 
@@ -740,9 +821,30 @@ function TokenAdd<K extends string>({
   };
 
   return (
-    <div className="space-y-4">
-      <FormHead id={id} title={`Connect ${name}`} onBack={onBack} />
-      {notice !== null && <SaveBanner notice={notice} />}
+    <ConnectForm
+      id={id}
+      title={`Connect ${name}`}
+      onBack={onBack}
+      notice={notice}
+      why={test.why}
+      actions={
+        !done && (
+          <>
+            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
+              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
+                {busy === "test" ? "Testing…" : "Test"}
+              </Button>
+            </DisabledTip>
+            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
+              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
+                {busy === "connect" ? "Connecting…" : "Connect"}
+              </Button>
+            </DisabledTip>
+            <LocalOnlyNote route="/api/connectors/test" />
+          </>
+        )
+      }
+    >
       {!done && (
         <>
           {fields.map((field) => (
@@ -758,22 +860,9 @@ function TokenAdd<K extends string>({
               onChange={(value) => edit(field.key, value)}
             />
           ))}
-          <div className="flex flex-wrap items-center gap-2">
-            <DisabledTip why={test.why} disabled={busy !== null || test.disabled}>
-              <Button size="sm" variant="outline" disabled={busy !== null || test.disabled} onClick={runTest}>
-                {busy === "test" ? "Testing…" : "Test"}
-              </Button>
-            </DisabledTip>
-            <DisabledTip why={test.why} disabled={!tested || busy !== null || test.disabled}>
-              <Button size="sm" disabled={!tested || busy !== null || test.disabled} onClick={connect}>
-                {busy === "connect" ? "Connecting…" : "Connect"}
-              </Button>
-            </DisabledTip>
-            <LocalOnlyNote route="/api/connectors/test" />
-          </div>
         </>
       )}
-    </div>
+    </ConnectForm>
   );
 }
 
@@ -878,17 +967,57 @@ function DiscordAdd({ onBack, onChanged }: { onBack: () => void; onChanged: () =
 /** GitHub Actions: nothing to paste, it reads through this host's gh login; the panel re-reads the card. */
 function GithubActionsAdd({ detail, onBack, refresh }: { detail: string; onBack: () => void; refresh: () => void }) {
   return (
-    <div className="space-y-4">
-      <FormHead id="github-actions" title="Connect GitHub Actions" onBack={onBack} />
+    <ConnectForm
+      id="github-actions"
+      title="Connect GitHub Actions"
+      onBack={onBack}
+      wrapped={false}
+      actions={
+        <Button size="sm" variant="outline" onClick={refresh}>
+          Check again
+        </Button>
+      }
+    >
       <p className="text-sm">
         GitHub Actions uses this host's <code>gh</code> login; nothing is stored. Run <code>gh auth login</code> on this host, then check again.
       </p>
       <p className="text-xs text-muted-foreground">{detail}</p>
-      <Button size="sm" variant="outline" onClick={refresh}>
-        Check again
-      </Button>
-    </div>
+    </ConnectForm>
   );
+}
+
+interface ConnectorFormProps {
+  id: string;
+  /** From the catalog, so a form titles itself from it and not from a guess. */
+  name: string;
+  project: string;
+  /** Of the latest read, so Check again shows what changed. */
+  detail: string;
+  onBack: () => void;
+  refresh: () => void;
+}
+
+/** The form that connects each app, by its id in the catalog. */
+const FORMS: Record<string, (props: ConnectorFormProps) => ReactNode> = {
+  sentry: ({ onBack, refresh }) => <SentryConnect onBack={onBack} onChanged={refresh} />,
+  posthog: ({ onBack, refresh }) => <PostHogConnect onBack={onBack} onChanged={refresh} />,
+  linear: ({ project, name, onBack, refresh }) => <TrackerAdd key="linear" project={project} kind="linear" name={name} onBack={onBack} onChanged={refresh} />,
+  jira: ({ project, name, onBack, refresh }) => <TrackerAdd key="jira" project={project} kind="jira" name={name} onBack={onBack} onChanged={refresh} />,
+  doppler: ({ onBack, refresh }) => <DopplerAdd onBack={onBack} onChanged={refresh} />,
+  vercel: ({ onBack, refresh }) => <VercelAdd onBack={onBack} onChanged={refresh} />,
+  netlify: ({ onBack, refresh }) => <NetlifyAdd onBack={onBack} onChanged={refresh} />,
+  buildkite: ({ onBack, refresh }) => <BuildkiteAdd onBack={onBack} onChanged={refresh} />,
+  slack: ({ onBack, refresh }) => <SlackAdd onBack={onBack} onChanged={refresh} />,
+  discord: ({ onBack, refresh }) => <DiscordAdd onBack={onBack} onChanged={refresh} />,
+  "github-actions": ({ detail, onBack, refresh }) => <GithubActionsAdd detail={detail} onBack={onBack} refresh={refresh} />,
+  "1password": ({ onBack, refresh }) => <OnePasswordAdd onBack={onBack} onChanged={refresh} />,
+};
+
+/** Whether an app is connected with a form here. */
+export const hasForm = (id: string): boolean => Object.hasOwn(FORMS, id);
+
+export function ConnectorForm({ inSheet = false, ...form }: ConnectorFormProps & { inSheet?: boolean }) {
+  return <FormPlace value={inSheet ? "sheet" : "dialog"}>{FORMS[form.id]?.(form)}</FormPlace>;
 }
 
 /** What the inline confirm asks before each Disconnect. */
@@ -908,10 +1037,16 @@ const CONFIRM: Record<string, string> = {
 };
 
 /** A reporter key the sentinel no longer reads is only removed: its confirm says so, not that the sentinel goes off. */
-const confirmText = (card: AppCard): string =>
+export const confirmText = (card: AppCard): string =>
   (card.id === "sentry" || card.id === "posthog") && !switchesSentinelOff(card)
     ? `Remove the stored ${card.name} key from this host? The sentinel does not read it.`
     : (CONFIRM[card.id] ?? `Disconnect ${card.name}?`);
+
+interface DisconnectProps {
+  card: AppCard;
+  onChanged: () => void;
+  onNotice: (notice: SaveNotice) => void;
+}
 
 /**
  * A connected card's Disconnect, confirmed inline. Sentry and PostHog: the sentinel
@@ -926,7 +1061,7 @@ const confirmText = (card: AppCard): string =>
  * settings while it is open; only when the base branch already has it off
  * are they removed. GitHub Actions: a notice, no request.
  */
-function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: () => void; onNotice: (notice: SaveNotice) => void }) {
+export function useDisconnect({ card, onChanged, onNotice }: DisconnectProps) {
   const remove = useCommand("/api/connectors/remove");
   const [confirming, setConfirming] = useState(false);
   const reporter = async (connector: "sentry" | "posthog") => {
@@ -999,6 +1134,12 @@ function Disconnect({ card, onChanged, onNotice }: { card: AppCard; onChanged: (
     setConfirming(false);
     onChanged();
   };
+  return { remove, confirming, setConfirming, run };
+}
+
+function Disconnect(props: DisconnectProps) {
+  const { card } = props;
+  const { remove, confirming, setConfirming, run } = useDisconnect(props);
   if (!confirming) {
     return (
       <DisabledTip why={remove.why} disabled={remove.disabled}>
@@ -1068,15 +1209,16 @@ export type CreateWithAgentStart = Omit<Extract<CreateAgentDraft, { ok: true }>,
  * the page opens a fresh agent chat that writes the Connector. Nothing it
  * writes shows here until its PR is merged, and the card says so.
  */
-function CreateWithAgent({ onStart }: { onStart: (start: CreateWithAgentStart) => void }) {
+export function CreateWithAgent({ onStart, onBack }: { onStart: (start: CreateWithAgentStart) => void; /** In the phone's sheet, where it is a form like the others. */ onBack?: () => void }) {
   const [app, setApp] = useState("");
   const [slot, setSlot] = useState("");
   const draft = createAgentDraft(app, slot);
   const start = () => {
     if (draft.ok) onStart({ app: draft.app, slot: draft.slot, title: draft.title });
   };
-  return (
-    <div className="space-y-3 rounded-md border p-3">
+  const said = !draft.ok && (app !== "" || slot !== "") ? draft.why : null;
+  const fields = (
+    <>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="create-agent-app">App name</Label>
@@ -1100,14 +1242,31 @@ function CreateWithAgent({ onStart }: { onStart: (start: CreateWithAgentStart) =
         </div>
       </div>
       <p className="text-xs text-muted-foreground">An agent writes the Connector as harness code and opens a PR; it appears here only once that PR is merged.</p>
-      <div className="flex items-center gap-2">
+    </>
+  );
+  const press = (
         <DisabledTip why={draft.ok ? undefined : draft.why} disabled={!draft.ok}>
           <Button size="sm" disabled={!draft.ok} onClick={start}>
             <Bot className="size-3.5" />
             Create with agent
           </Button>
         </DisabledTip>
-        {!draft.ok && (app !== "" || slot !== "") && <span className="text-xs text-muted-foreground">{draft.why}</span>}
+  );
+  if (onBack !== undefined) {
+    return (
+      <FormPlace value="sheet">
+        <ConnectForm id="custom" title="Create with agent" onBack={onBack} why={said} actions={press}>
+          {fields}
+        </ConnectForm>
+      </FormPlace>
+    );
+  }
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      {fields}
+      <div className="flex items-center gap-2">
+        {press}
+        {said !== null && <span className="text-xs text-muted-foreground">{said}</span>}
       </div>
     </div>
   );
@@ -1132,7 +1291,6 @@ export function AddConnectorDialog({
   // Which form shows in place of the cards; remounted on each open so a closed dialog keeps no token.
   // The card's name rides along, so a form titles itself from the catalog, not a guess.
   const [adding, setAdding] = useState<{ id: string; name: string } | null>(null);
-  const trackerKind = adding?.id === "linear" ? "linear" : adding?.id === "jira" ? "jira" : null;
   const [notice, setNotice] = useState<SaveNotice | null>(null);
   const all = appCards(view);
   const cards = filterCards(all, search, slot);
@@ -1160,28 +1318,8 @@ export function AddConnectorDialog({
           </DialogTitle>
           <DialogDescription>A Connector's token is stored on this host; its project settings land through a setup PR.</DialogDescription>
         </DialogHeader>
-        {adding?.id === "sentry" ? (
-          <SentryConnect onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "posthog" ? (
-          <PostHogConnect onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding !== null && trackerKind !== null ? (
-          <TrackerAdd key={trackerKind} project={view.project} kind={trackerKind} name={adding.name} onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "doppler" ? (
-          <DopplerAdd onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "vercel" ? (
-          <VercelAdd onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "netlify" ? (
-          <NetlifyAdd onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "buildkite" ? (
-          <BuildkiteAdd onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "slack" ? (
-          <SlackAdd onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "discord" ? (
-          <DiscordAdd onBack={() => setAdding(null)} onChanged={refresh} />
-        ) : adding?.id === "github-actions" ? (
-          <GithubActionsAdd detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
-        ) : adding?.id === "1password" ? (
-          <OnePasswordAdd onBack={() => setAdding(null)} onChanged={refresh} />
+        {adding !== null && hasForm(adding.id) ? (
+          <ConnectorForm id={adding.id} name={adding.name} project={view.project} detail={addingCard?.detail ?? ""} onBack={() => setAdding(null)} refresh={refresh} />
         ) : (
           <div className="space-y-4">
             {notice !== null && <SaveBanner notice={notice} />}

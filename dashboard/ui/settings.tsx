@@ -81,6 +81,7 @@ import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
 import { AnswerLine, CommandNotice, useCommand, useCommandAvailability } from "./command";
 import { ConnectorsPage } from "./connectors";
+import { RefreshConnectors } from "./connectors-phone";
 import { DangerPhone } from "./danger-phone";
 import { useFormDraft } from "./form-draft";
 import { FormSection, SettingsHeading } from "./form-section";
@@ -135,7 +136,8 @@ import {
   type SettingsDraft,
   type SetupForm,
 } from "./settings-form-model";
-import { promptsModel, type PromptBody } from "./prompts-model";
+import { MISSING_FRAGMENT, promptsModel, type PromptBody } from "./prompts-model";
+import { PromptsPhone } from "./prompts-phone";
 import { LOCAL_ONLY } from "./remote-model";
 import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import {
@@ -392,7 +394,7 @@ function RepositorySettings({
         scope={phone ? undefined : <ProjectScope project={project} repo={draftSection ? view?.repo : undefined} via={SECTION_VIA[section]} />}
       />
       {phone ? (
-        <SettingsTopLine via={draftSection && readOnly ? "read" : SECTION_VIA[section]} chooser={chooser} />
+        <SettingsTopLine via={draftSection && readOnly ? "read" : SECTION_VIA[section]} chooser={chooser} action={section === "connectors" && !remote ? <RefreshConnectors /> : undefined} />
       ) : (
         chooser !== null && <RepositoryChooser {...chooser} />
       )}
@@ -528,7 +530,8 @@ function RepositorySettings({
         {section === "general" && phone && (view !== null || read.state === "loading") && <AboutCheckout project={project} model={model} />}
         {section === "agents" && <ClaudeAccounts project={project} show="agents" />}
         {section === "connectors" && <ConnectorsPage />}
-        {section === "prompts" && (
+        {section === "prompts" && <PromptsPhone phone={phone} project={project} repo={repo} />}
+        {section === "prompts" && !phone && (
           <FormSection title="Prompt fragments" blurb="From the project's .ralph folder, and the prompt they render to." icon={FileText}>
             <Prompts project={project} repo={repo} />
           </FormSection>
@@ -1761,7 +1764,7 @@ function PromptSource({ title, path, body }: { title: string; path: string | nul
       <div className="rounded-md border px-3 py-2 text-xs">
         {heading}
         {body.kind === "missing" ? (
-          <p className={cn("mt-1 font-medium", TONE_TEXT.bad)}>missing: the config names this file, but it does not exist</p>
+          <p className={cn("mt-1 font-medium", TONE_TEXT.bad)}>{MISSING_FRAGMENT}</p>
         ) : (
           <p className={cn("mt-1 whitespace-pre-wrap", TONE_TEXT.bad)}>{body.text}</p>
         )}

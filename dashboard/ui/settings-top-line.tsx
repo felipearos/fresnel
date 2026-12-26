@@ -3,7 +3,7 @@
  * one line at the top of every section (#1038), in place of the title, the
  * intro and the chip of a wide page, which are in the header and its help.
  */
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import type { ProjectSettingsView } from "../contracts";
 import { cn } from "@/lib/utils";
@@ -68,13 +68,14 @@ export function RepositoryChooser(choice: RepositoryChoice) {
 }
 
 /** The phone's top line. `chooser` is null in a section that is of no one repository. */
-export function SettingsTopLine({ via, chooser }: { via: Via; chooser: RepositoryChoice | null }) {
+export function SettingsTopLine({ via, chooser, action }: { via: Via; chooser: RepositoryChoice | null; /** A button of the section, last in the line. */ action?: ReactNode }) {
   const choice = chooser !== null && chooser.repos.length > 1 ? chooser : null;
   return (
     <div data-settings-top-line>
       <div className="flex h-11 items-center gap-3">
         {choice !== null && <ScrollingChips {...choice} />}
         <span className={cn("ml-auto shrink-0 text-xs whitespace-nowrap", via === "pr" ? "text-status-good" : "text-muted-foreground")}>{VIA_WORDS[via]}</span>
+        {action}
       </div>
       {choice?.held === true && <p data-held className="text-xs text-muted-foreground">{HELD_PHONE}</p>}
     </div>
