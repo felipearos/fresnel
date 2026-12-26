@@ -180,13 +180,13 @@ phoneSuite(SCREEN, () => {
     it("opens on the counters, what needs you and the first project, and its counters go to what they count", async () => {
       await onEachScreen("/factory", async (page, width) => {
         const counters = await page.locator(`${STRIP} button`).allInnerTexts();
-        expect(counters.slice(0, 2)).toEqual(["3 agents stopped", "19 tickets need you"]);
+        expect(counters.slice(0, 2)).toEqual(["3 agents stopped", "20 tickets need you"]);
         for (const text of counters) expect(text).toMatch(/^[1-9]\d* \S/);
 
         const needs = page.locator("section").filter({ has: heading(page, "Needs you") }).last();
         const rows = needs.locator(ROW);
         expect(await rows.count()).toBe(5);
-        const showAll = needs.getByRole("button", { name: "Show all 13" });
+        const showAll = needs.getByRole("button", { name: "Show all 14" });
         if (width === SCREENS[0].width) {
           const ends = async (part: Locator): Promise<number> => {
             const { y, height } = await boxOf(part);
@@ -223,7 +223,7 @@ phoneSuite(SCREEN, () => {
 
         await counter(page, "tickets need you").tap();
         await needs.getByRole("button", { name: "Show fewer" }).waitFor();
-        expect(await rows.count()).toBe(13);
+        expect(await rows.count()).toBe(14);
         const firstTicket = needs.locator("li > div").filter({ has: page.locator(`button${ROW}`) }).first();
         await waitFocus(firstTicket, "the first ticket");
         await expectUnderHeader(firstTicket);
@@ -291,7 +291,7 @@ phoneSuite(SCREEN, () => {
           expect(await page.evaluate(() => (window as unknown as Steered).__sent)).toEqual([]);
           await backOut(page);
 
-          const showAll = page.getByRole("button", { name: "Show all 13" });
+          const showAll = page.getByRole("button", { name: "Show all 14" });
           if (await showAll.isVisible()) await showAll.tap();
           const reason = await openSheet(page, page.locator(ROW).filter({ hasText: "5 tickets stuck on a blocked label" }));
           const tickets = await reason.locator("li").evaluateAll((all) => all.map((ticket) => ticket.querySelector("p")?.textContent ?? ""));
@@ -1133,7 +1133,7 @@ phoneSuite(SCREEN, () => {
         // The figures stand over the tabs, each a number and its label.
         const figures = page.locator("[data-page-body] .text-2xl + span");
         expect(await figures.allTextContents()).toEqual(["working", "waiting on CI", "idle", "need you", "queued", "shipped 24h"]);
-        await page.getByRole("button", { name: /^13\s*need you$/ }).waitFor();
+        await page.getByRole("button", { name: /^14\s*need you$/ }).waitFor();
         expect(await page.locator("[data-project-card]").count()).toBeGreaterThan(0);
         expect(await page.locator(`${STRIP}, ${ROW}`).count()).toBe(0);
         await page.getByRole("tab", { name: "Timeline" }).click();

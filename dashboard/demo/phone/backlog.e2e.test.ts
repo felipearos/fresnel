@@ -385,8 +385,8 @@ phoneSuite(SCREEN, () => {
           expect(seen).toHaveLength(5);
           expect(seen.filter(Boolean).length).toBeGreaterThanOrEqual(4);
 
-          expect(await showAllForYou(page)).toBe(17);
-          expect(new Set(await ticketsIn(forYouFold(page))).size).toBe(17);
+          expect(await showAllForYou(page)).toBe(18);
+          expect(new Set(await ticketsIn(forYouFold(page))).size).toBe(18);
         });
       });
 
@@ -452,7 +452,7 @@ phoneSuite(SCREEN, () => {
               await expect.poll(() => scrollOf(page), { timeout: RENDER_TIMEOUT_MS, message: `${name}, then ${way}` }).toBe(at);
               const { pathname, search } = new URL(page.url());
               expect(pathname + search).toBe(ofProject("/backlog"));
-              expect(await ticketRows(forYouFold(page)).count()).toBe(17);
+              expect(await ticketRows(forYouFold(page)).count()).toBe(18);
             }
           }
         });
@@ -808,7 +808,7 @@ phoneSuite(SCREEN, () => {
             { lines: ["Ready now", "8", "one agent per group, in parallel"], open: false },
             { lines: ["In flight", expect.stringMatching(/^[1-9]\d*$/), "claimed by a loop, an assignee or a PR"], open: false },
             { lines: ["Occupied", "3", "unblocked, but their staffing group is taken"], open: false },
-            { lines: ["Blocked", "9", "open blockers, claimed ones included"], open: false },
+            { lines: ["Blocked", "10", "open blockers, claimed ones included"], open: false },
             { lines: ["Specs and stuck", expect.stringMatching(/^[1-9]\d*$/), "containers, not work; and tickets wedged off the queue"], open: false },
           ]);
           await settled(page, screen.width);

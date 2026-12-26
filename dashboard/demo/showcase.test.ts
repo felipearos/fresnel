@@ -35,6 +35,8 @@ import {
 import { STOP_CONFIRMATIONS } from "../control-adapter";
 import { historyView, mergeFeeds, notificationFeed } from "../records";
 import { ACTOR_KINDS, ticketActors, yours } from "../ui/blocked-model";
+import { overviewOf } from "../overview";
+import { cardLabel, cardStatus, pipeline, stoppedTickets } from "../ui/factory-views-model";
 import { demoConnectors } from "./connectors";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 import { NIGHT_BATCH_ID, STATUS_PAGE_ID, nightBatchFacts, statusPageFacts } from "./quiet";
@@ -130,10 +132,10 @@ describe("the showcase project", () => {
   });
 
   it("shows every answer to who acts next, by every way of reaching the operator (#942)", () => {
-    const actors = ticketActors(frontier, facts.snapshot.frontier!.prs, dashboard.loops, NOW);
+    const actors = ticketActors(frontier, facts.snapshot.frontier!.prs, dashboard.loops, NOW, facts.snapshot.frontier!.tickets);
     const said = [...actors.values()].flatMap((entry) => (entry.actor === null ? [] : [entry.actor]));
     covers(said.map((actor) => actor.who), ACTOR_KINDS);
-    covers(yours(actors).map((entry) => entry.actor.because), ["human", "block", "park", "pull"] as const);
+    covers(yours(actors).map((entry) => entry.actor.because), ["human", "block", "park", "pull", "assigned"] as const);
     // A medic at work and one that may come, a loop that is down, and a wait whose PR is known.
     covers(said.map((actor) => actor.running), [true, false, null]);
     expect(actors.get(4102)!.actor).toMatchObject({ who: "medic", name: "medi", running: true });
@@ -143,6 +145,18 @@ describe("the showcase project", () => {
     expect(actors.get(4166)!.actor).toMatchObject({ who: "doctor", name: "doc" });
     // Both blocked shapes keep their open PR.
     for (const number of [4160, 4161]) expect(actors.get(number)!.actor).toMatchObject({ who: "you", because: "block" });
+  });
+
+  it("fills both lists above the Pipeline, and draws every tone a card has", () => {
+    const rows = pipeline([{ id: "kitchen-sink", outcome: { state: "read" }, dashboard: overviewOf(dashboard), frontier: facts.snapshot.frontier! }], NOW);
+    const { you, nobody } = stoppedTickets(rows, NOW);
+    // The operator's own ticket leads: another waits behind it.
+    expect(you.slice(0, 2).map(({ chip }) => chip.number)).toEqual([4094, 4169]);
+    expect(nobody.length).toBeGreaterThan(0);
+    const chips = Object.values(rows[0]!.columns).flat();
+    covers(chips.map((chip) => cardStatus(chip, NOW).tone), ["bad", "warn", "muted", "info"] as const);
+    expect(chips.find((chip) => chip.number === 4170)!.behind).toEqual({ number: 4169, yours: true });
+    expect(chips.some((chip) => cardLabel(chip.labels) !== null)).toBe(true);
   });
 
   it("has several repositories, one of each standing, and the states only they make possible (#925)", () => {

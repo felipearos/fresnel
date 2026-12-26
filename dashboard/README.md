@@ -2110,7 +2110,10 @@ them, and refuses the writes.
 - `GET /api/ownership` — the machine-wide ownership map on its own.
 - `GET /api/frontier` — the project's backlog as the loops' frontier buckets
   it (`frontier/next-tasks.ts --dry-run --json`, run from the first root):
-  `{ readAt, view, problem, failedAt, prs, pulls, pullsProblem, trails }`.
+  `{ readAt, view, problem, failedAt, prs, pulls, pullsProblem, trails, tickets }`.
+  `tickets` has every open ticket's `labels` and `mine`, whether it is assigned
+  to the project's `owner`, off the same open-issue list as the claims; null when
+  that list could not be read.
   `trails` (`ticket-trails.ts`) has one entry per `inFlight` ticket: its
   `iterations` since the claim, from the speed ledger in the git common
   directory (`loop/speed.ts`), its `waits` (each CI or merge wait on its open
@@ -2125,16 +2128,24 @@ them, and refuses the writes.
   project row opens it into cards (one row at a time, a click outside folds
   it), its queue split into ready next and held by why. Each column of an open
   row scrolls on its own, and a click on a list's "+n more" shows the whole
-  list in place ("Show fewer" folds it). Each card in flight
-  draws its PR on one line on the clock from the claim: CI runs and merge-queue
-  waits where they fell, a tick where each new try began, and a pulsing tail
-  for the PR's live state since its last record (a wait is only recorded once
-  it ends), with a card per piece on hover. Under it, where the PR stands now
-  (`ticketNow`) and, only when something went wrong, what (`ticketWrong`: no
-  agent for hours, a queue timeout, CI reds and their checks); the border turns
-  amber for slow and red for stuck (`ticketVerdict`). A click on a chip
+  list in place ("Show fewer" folds it). A card is three
+  lines: the number, the first label that says what the ticket is about
+  (`cardLabel`) and the time on it; the title; and where it stands, in one line
+  (`cardStatus`, which follows `whoActs`). Red is only for a ticket that stays
+  stopped until a person moves: the operator's own blocked ones ("Blocked, needs
+  you"), the ones that hold others up ("holds up 3"), and the ones nobody has.
+  One a medic, or its own loop, will take by itself is amber. Above the
+  table, on anything wider than a phone, two lists hold
+  those tickets from every project (`stoppedTickets`), the ones in most others'
+  way first: **Waiting on you** (blocked for the operator, handed to them, or
+  assigned to them on the tracker, but not one they put on `hold`) and **Stuck,
+  nobody on it**. A click on a chip
   or card opens the drawer: the side panel's ticket and PR views, and a
-  Pipeline tab with the trail and the ticket's label edits in words
+  Pipeline tab with what went wrong (`ticketWrong`: no agent for hours, a queue
+  timeout, CI reds and their checks), the PR on one line on the clock from the
+  claim (CI runs and merge-queue waits where they fell, a tick where each new
+  try began, and a pulsing tail for its live state since its last record), the
+  trail and the ticket's label edits in words
   (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block);
   Left and Right (wrapping), Home and End move between its tabs. `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
@@ -2390,7 +2401,7 @@ them, and refuses the writes.
   | 8 | its open PR has `waits-on-pr` and the wait is not over | the other PR |
   | 9 | its open PR is a draft with `merge-handoff` | you |
   | 10 | its open PR, not handed over nor queued, has its own coder's `<loop>-done`, or is not red and has a medic's while its coder is not running | you: merge it |
-  | 11 | claimed by a `-wip` label or an assignee | that loop or person |
+  | 11 | claimed by a `-wip` label or an assignee | that loop or person; you, when it is assigned to the project's `owner` and no loop claims it |
   | 12 | red PR with `merge-rescue` or `merge-handoff`, a pr-medic running | a medic |
   | 13 | red, ready PR on no running coder's branch, a pr-medic running | a medic may |
   | 14 | any other red PR | nobody, and what is known of why |

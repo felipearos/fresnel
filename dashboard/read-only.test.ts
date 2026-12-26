@@ -917,7 +917,7 @@ describe("the declared read surfaces are a closed list", () => {
       "runtime.claims": { script: "claims/claim-lease.ts", args: ["status", "--json"] },
       "runtime.github": {
         command: "gh",
-        args: ["issue", "list", "--state", "open", "--limit", "1000", "--json", "number,title,labels"],
+        args: ["issue", "list", "--state", "open", "--limit", "1000", "--json", "number,title,labels,assignees"],
       },
       "runtime.trackerIssues": { script: "tracker/tracker.ts", args: ["list", "--json", "--limit", "1000"] },
       "runtime.pullsOpen": {

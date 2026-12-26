@@ -263,6 +263,11 @@ describe("who acts next", () => {
     ["11: a loop nobody knows", claimed("gone-wip", "gone"), "loop | gone-wip | works on it"],
     ["11: a claim label with no loop read off it", claimed("gone-wip"), "loop | gone-wip | works on it"],
     ["11: a person", claimed("assigned to octocat"), "person | octocat | works on it"],
+    ["11: the operator's own", { ...claimed("assigned to octocat"), mine: true }, "you | You | assigned to you"],
+    ["11: the operator's own, with a red PR a medic may take", { ...pr([]), mine: true }, "you | You | assigned to you"],
+    ["11: the operator's own, claimed by a loop", { ...claimed("rafa-wip", "rafa"), mine: true }, "loop | rafa | works on it"],
+    ["11: the operator's own, claimed by a loop nobody knows", { ...claimed("gone-wip"), mine: true }, "loop | gone-wip | works on it"],
+    ["11: the operator's own, behind another ticket", { mine: true, behind: true }, null],
     ["11: only a PR", claimed("PR #50"), null],
     ["11: only a branch", claimed("branch rafa/7-x"), null],
     // 12 and 13: a medic
@@ -297,6 +302,14 @@ describe("who acts next", () => {
 
   it.each(TABLE)("%s", (_name, ticket, expected, loops) => {
     expect(said(ticket, loops)).toBe(expected);
+  });
+
+  it("names the loop that takes a red PR nobody has, and none for one that stays", () => {
+    expect(act(pr([], { branch: "rafa/7-x" }))!.next).toBe("rafa");
+    expect(act(pr(["merge-rescue"], { branch: "rafa/7-x" }), MEDIC_DOWN)!.next).toBe("rafa");
+    // Its loop does not take a draft back, and a stopped one takes nothing.
+    expect(act(pr([], { draft: true, branch: "rafa/7-x" }))!.next).toBeUndefined();
+    expect(act(pr([], { branch: "rita/7-x" }), NO_MEDIC)!.next).toBeUndefined();
   });
 
   const node = (number: number, state: FrontierTreeNode["state"], over: Partial<FrontierTreeNode> = {}): FrontierTreeNode => ({

@@ -275,7 +275,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
       project,
       repoUrl: loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null,
       data: frontier,
-      tickets: frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs) : null,
+      tickets: frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs, frontier.tickets) : null,
       linked,
       open,
       phone: true,

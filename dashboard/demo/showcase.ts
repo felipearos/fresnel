@@ -51,6 +51,7 @@ import {
   type TimelineActivityView,
   type TreeState,
   type UsageView,
+  type TicketFactsView,
 } from "../contracts";
 import type { ControlStatusRead, ControlStatusView } from "../control-adapter";
 import { HOME_ONLY_ROLES } from "../crew-view";
@@ -234,7 +235,7 @@ export function showcaseFacts(nowMs: number): DemoProjectFacts {
       prunable: [`/home/demo/worktrees/${SHOWCASE_ID}/rex-loop`, `/home/demo/worktrees/${SHOWCASE_ID}/tmp-bisect`],
     },
     claims: { leases, github },
-    frontier: inRepositories({ readAt: minutesAgo(1), view: frontierView(ago, ahead), problem: null, prs: pullStates(ago), pulls: pullRows(ago), pullsProblem: null }, REPO_URL, ago),
+    frontier: inRepositories({ readAt: minutesAgo(1), view: frontierView(ago, ahead), problem: null, prs: pullStates(ago), pulls: pullRows(ago), pullsProblem: null, tickets: TICKET_FACTS }, REPO_URL, ago),
     ciHealthOf: repositoriesCi(nowMs, ago),
     following: { readAt: now, view: { version: 1, watches: watchesOf(ago, ahead) }, problem: null },
     learnings: learningsOf(),
@@ -912,6 +913,8 @@ export const TITLES: Readonly<Record<number, string>> = {
   4166: "Flaky: e2e/search.spec.ts > keeps the filter",
   4167: "Show the plan's renewal date",
   4168: "Replace the date picker",
+  4169: "Choose how long the trial lasts",
+  4170: "Show the trial's end date",
   4153: "Show the plan's price in the app and the API",
   4094: "Add the audit_log table",
   4095: "Sync the billing plan from the provider",
@@ -989,6 +992,23 @@ const PR_ONLY: readonly { issue: number; pr: number; branch: string; state: Pull
   { issue: 4167, pr: 7167, branch: "sam/renewal-date", state: "green", labels: ["hold"] },
 ];
 
+/**
+ * What the issue list adds for the Pipeline's cards: labels that say what a
+ * ticket is about, one ticket with more than a card shows, one with a long
+ * name, and the operator's own: one they took, one its loop blocked.
+ */
+const TICKET_FACTS: TicketFactsView[] = [
+  { number: 4101, labels: ["ready-for-agent", "ada-wip", "enhancement"], mine: false },
+  { number: 4102, labels: ["bug", "ready-for-agent"], mine: false },
+  { number: 4107, labels: ["ready-for-agent", "gus-wip", "breaking-change-for-integrators"], mine: false },
+  { number: 4116, labels: ["ready-for-agent", "enhancement", "reports", "difficulty:easy", "documentation"], mine: false },
+  { number: 4138, labels: ["bo-blocked", "ci-health"], mine: false },
+  { number: 4160, labels: ["ready-for-agent", "ada-blocked"], mine: false },
+  { number: 4161, labels: ["ready-for-agent", "cleo-blocked", "enhancement"], mine: true },
+  { number: 4164, labels: ["bug", "ready-for-agent"], mine: false },
+  { number: 4169, labels: [], mine: true },
+];
+
 /** The backlog: every bucket filled, and a by-spec tree with nesting, sub-specs and a finished spec. */
 function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string): FrontierView {
   const node = (number: number, state: TreeState, over: Partial<FrontierTreeNode> = {}): FrontierTreeNode => ({ ...ticket(number), state, stuck: null, detail: null, otherBlockers: [], heldBy: null, frees: 0, human: null, children: [], ...over });
@@ -997,6 +1017,8 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
     // A claim label no roster loop owns: a loop that was removed, or another checkout's.
     { ...ticket(4112), loop: null, claim: "zed-wip", queued: false },
     { ...ticket(4168), loop: null, claim: "assigned to sam", queued: false },
+    // The operator's own, with a ticket waiting behind it.
+    { ...ticket(4169), loop: null, claim: "assigned to operator", queued: false },
     // Claimed by nothing but their open PR: who acts next is read off the PR (`PR_ONLY`).
     ...PR_ONLY.map(({ issue, pr }) => ({ ...ticket(issue), loop: null, claim: `PR #${pr}`, queued: true })),
   ];
@@ -1030,6 +1052,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       { ...ticket(4122), blockers: [4120, 4121], stuck: null },
       { ...ticket(4123), blockers: [4120, 4094], stuck: null },
       { ...ticket(4137), blockers: [4144], stuck: null },
+      { ...ticket(4170), blockers: [4169], stuck: null },
       { ...ticket(4130), blockers: [], stuck: "hal-blocked" },
       // Held by issues in other repositories (#577): one open, one this host cannot read.
       { ...ticket(4150), blockers: [], foreignBlockers: FOREIGN_OPEN, stuck: null },
@@ -1099,6 +1122,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       ...LOOPS.filter((spec) => spec.issue !== undefined && spec.role === "coder" && spec.issue !== 4101).map((spec) => lone(node(spec.issue!, "in-flight", { detail: `${spec.name}-wip` }))),
       lone(node(4112, "in-flight", { detail: "zed-wip" })),
       lone(node(4168, "in-flight", { detail: "sam" })),
+      lone(node(4169, "in-flight", { detail: "operator", frees: 1, children: [node(4170, "blocked")] })),
       ...PR_ONLY.map(({ issue, pr, blocked }) => lone(node(issue, "in-flight", { detail: `PR #${pr}`, stuck: blocked ?? null }))),
       lone(node(4113, "ready")),
       lone(node(4114, "ready", { frees: 1 })),
@@ -1106,7 +1130,7 @@ function frontierView(ago: (ms: number) => string, ahead: (ms: number) => string
       lone(node(4135, "ready", { stuck: "kai-blocked" })),
       lone(node(4131, "ready", { children: [node(4133, "occupied", { heldBy: 4131, detail: "held by #4131" })] })),
       lone(node(4136, "ready")),
-      lone(node(4094, "blocked", { stuck: "hal-blocked" })),
+      lone(node(4094, "blocked", { stuck: "hal-blocked", frees: 1 })),
       lone(node(4095, "blocked", { stuck: "hal-blocked" })),
       lone(node(4096, "blocked", { stuck: "cleo-blocked" })),
       lone(node(4097, "blocked", { stuck: "kai-blocked" })),

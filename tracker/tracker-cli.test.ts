@@ -211,7 +211,7 @@ describe("tracker/tracker.ts", () => {
     expect(out).toEqual(["AND-1\tOne\t[x]"]);
     out.length = 0;
     expect(await run("list", "--json", "--label", "x")).toBe(EXIT.ok);
-    expect(JSON.parse(out[0]!)).toEqual([{ number: 1, title: "One", labels: [{ name: "x" }] }]);
+    expect(JSON.parse(out[0]!)).toEqual([{ number: 1, title: "One", labels: [{ name: "x" }], assignees: [] }]);
   });
 
   it("refuses --label without a value, and never takes --json as one", async () => {
@@ -224,7 +224,7 @@ describe("tracker/tracker.ts", () => {
   it("lists the open issues as gh's JSON shape for the dashboard", async () => {
     const { out, run } = cli({ kind: "linear", key: "AND", issues: [{ number: 1, title: "One", labels: ["ralph-wip"] }] });
     expect(await run("list", "--json")).toBe(EXIT.ok);
-    expect(JSON.parse(out[0]!)).toEqual([{ number: 1, title: "One", labels: [{ name: "ralph-wip" }] }]);
+    expect(JSON.parse(out[0]!)).toEqual([{ number: 1, title: "One", labels: [{ name: "ralph-wip" }], assignees: [] }]);
   });
 
   it("gives the PR line for the ticket: Closes on GitHub, the key and link elsewhere", async () => {

@@ -1075,11 +1075,25 @@ export interface FrontierRead {
    */
   trails?: TicketTrailView[] | null;
   /**
+   * The open tickets' labels and which are assigned to the operator, from the
+   * open-issue list the claims are read off, so it costs no request of its own.
+   * Absent or null is unknown: a card then shows no label.
+   */
+  tickets?: TicketFactsView[] | null;
+  /**
    * The project's repositories, home first (#925): `view`, `prs` and `pulls`
    * are then all of theirs together, and `readAt` is the oldest of their reads.
    * Absent in a project of one.
    */
   repos?: RepositoryView[];
+}
+
+/** What the open-issue list says of one ticket that the frontier does not. */
+export interface TicketFactsView {
+  number: number;
+  labels: string[];
+  /** Assigned to the project's `owner`: the operator took it themselves. */
+  mine: boolean;
 }
 
 /** Why the backlog of a repository with no Ralph config yet cannot be read (#926): no fault, and nothing to retry. */
