@@ -45,7 +45,6 @@ import {
   FolderGit2,
   GitPullRequest,
   Loader2,
-  Lock,
   Monitor,
   Play,
   Plus,
@@ -60,12 +59,9 @@ import {
 } from "lucide-react";
 
 import type {
-  CleanUpWorktreesResult,
   GateRunView,
   ProjectSettingsView,
   SettingsSuggestionsView,
-  SetWorktreesResult,
-  WorktreesFolderCheck,
 } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -79,16 +75,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { Answer, saidOf, type Said } from "./agent-setup";
+import { Answer } from "./agent-setup";
 import { Confirming, RemoveProject, useRemoveProject } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
-import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
-import type { CommandError, CommandPath } from "./command-model";
+import { AnswerLine, CommandNotice, useCommand, useCommandAvailability } from "./command";
 import { ConnectorsPage } from "./connectors";
 import { DangerPhone } from "./danger-phone";
 import { useFormDraft } from "./form-draft";
-import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection, SettingsHeading } from "./form-section";
 import { ProjectRepositories } from "./project-repos";
 import { goToPlace } from "./scroll-to-place";
@@ -118,7 +112,6 @@ import { Loading, SkeletonFields } from "./loading";
 import { NoticeWords, useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import type { Read } from "./query-reads";
-import { worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
   gateVar,
@@ -136,11 +129,8 @@ import {
   settingsSectionChanges,
   setupBudget,
   stepRowState,
-  worktreesFolderProblems,
-  worktreesSaveNotice,
   type FieldProblem,
   type ProblemField,
-  type ProjectSaveNotice,
   type RowState,
   type SettingsDraft,
   type SetupForm,
@@ -160,7 +150,25 @@ import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
 import { useGateCommands, useGateRun, type GateRun } from "./use-gate-run";
 import { useAnySheetOpen, useDetailSheet } from "./use-detail-sheet";
-import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpLink, cleanUpOutcome, cleanUpWhy, nextToLookIn, type CleanUpOutcome } from "./worktree-cleanup-model";
+import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpLink, nextToLookIn } from "./worktree-cleanup-model";
+import { WorktreesPhone, type WorktreesPhoneProps } from "./worktrees-phone";
+import { blankStep, movedStep } from "./worktrees-phone-model";
+import {
+  CLEAN_UP_HELP,
+  CLEAN_UP_PLACE,
+  FOLDER_HELP,
+  FolderOfRepository,
+  FolderVerdict,
+  INSTALL_HELP,
+  LocalMarker,
+  ofCommand,
+  STEPS_HELP,
+  useCleanUp,
+  useWorktreesFolder,
+  WorktreeList,
+  type CleanUp,
+  type WorktreesFolderSetting,
+} from "./worktrees-shared";
 import { Tip } from "./tip";
 
 /** The chip that says where a section's changes go: a PR to the project's config, or this machine. */
@@ -179,15 +187,6 @@ function ProjectScope({ project, repo, via }: { project: string; repo?: string; 
     </span>
   );
 }
-
-/** A command about one of the project's other repositories; absent, the first (#928). */
-const ofCommand = (repo: string | undefined): SendOptions => (repo === undefined ? {} : { params: { repo } });
-
-/**
- * The Clean up panel's id. Not the address's hash: the router scrolls to an
- * element whose id is the hash, and would put it under the sticky header.
- */
-const CLEAN_UP_PLACE = "clean-up-worktrees";
 
 /** When the page was opened by a link to the Clean up panel; null for any other, and once that is settled. */
 interface CleanUpLinkArrival {
@@ -343,6 +342,7 @@ function RepositorySettings({
   const fieldSheet = useDetailSheet("settings-field");
   const gateSheet = useDetailSheet("settings-gate");
   const repositorySheet = useDetailSheet("settings-repository");
+  const worktreeSheet = useDetailSheet("settings-worktree");
   // The save bar makes way for any sheet: these, and the header's.
   const sheetOpen = useAnySheetOpen();
 
@@ -357,7 +357,6 @@ function RepositorySettings({
   const tooLong = remote && relayedEditTooLarge(edit);
   const sections = settingsSectionChanges(rows);
   const model = view === null ? null : settingsModel(view, tf.stamp);
-  const prunable = cleanUpCandidates(view).length;
   const strip = settingsPrStrip(view?.settingsPrs, dismissedPrs);
   const phone = usePhone();
   // Here rather than in the phone's sheet, whose content goes when it closes: a restart and its answers outlive that.
@@ -510,28 +509,20 @@ function RepositorySettings({
               )}
             </>
           ) : (
-            <FormSection
-              title="Setup"
-              blurb={prunable > 0 ? `${prunable} worktree(s) can be cleaned up.` : "The folder agents work in, and the steps a new worktree runs."}
-              icon={FolderGit2}
-            >
-              {view === null || model === null ? (
-                <SkeletonFields count={2} className="grid gap-4" />
-              ) : (
-                <WorktreesBand
-                  project={project}
-                  repo={repo}
-                  view={view}
-                  model={model}
-                  draft={draft}
-                  change={change}
-                  problems={problems}
-                  readOnly={readOnly}
-                  reload={settings.reload}
-                  suggestions={suggestions}
-                />
-              )}
-            </FormSection>
+            <WorktreesSection
+              phone={phone}
+              sheet={worktreeSheet}
+              project={project}
+              repo={repo}
+              view={view}
+              model={model}
+              draft={draft}
+              change={change}
+              problems={problems}
+              readOnly={readOnly}
+              reload={settings.reload}
+              suggestions={suggestions}
+            />
           ))}
         {section === "general" && !remote && <ProjectRepositories key={project} project={project} phone={phone} sheet={repositorySheet} />}
         {section === "general" && phone && (view !== null || read.state === "loading") && <AboutCheckout project={project} model={model} />}
@@ -1224,47 +1215,39 @@ function ListField({ list, readOnly }: { list: GateList; readOnly: boolean }) {
 
 /* ---------------------------------------------------------- Worktrees */
 
-function WorktreesBand({
-  project,
-  repo,
-  view,
-  model,
-  draft,
-  change,
-  problems,
-  readOnly,
-  reload,
-  suggestions,
-}: {
-  project: string;
-  repo?: string;
-  view: ProjectSettingsView;
-  model: SettingsModel;
-  draft: SettingsDraft | null;
-  change: ChangeDraft;
-  problems: FieldProblem[];
-  readOnly: boolean;
-  reload: () => void;
-  suggestions: SettingsSuggestionsView | null;
-}) {
+/** Both widths over one state, so a phone turned on its side loses neither what is typed nor an answer. */
+function WorktreesSection({ phone, sheet, ...page }: Omit<WorktreesPhoneProps, "folder" | "cleanUp"> & { reload: () => void }) {
+  const { project, repo, view, model, draft, change, problems, readOnly, reload, suggestions } = page;
+  const folder = useWorktreesFolder(project, view, reload);
+  const cleanUp = useCleanUp(view, repo, reload);
+  const prunable = cleanUp.candidates.length;
   return (
-    <div className="space-y-6">
-      {repo === undefined ? (
-        <WorktreesFolder project={project} view={view} reload={reload} />
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          New worktrees of {repo} go in <span className="font-mono text-xs break-all text-foreground">{view.worktreesDir}</span>, inside the project's folder.
-        </p>
+    <>
+      <WorktreesPhone phone={phone} sheet={sheet} folder={folder} cleanUp={cleanUp} {...page} />
+      {!phone && (
+        <FormSection
+          title="Setup"
+          blurb={prunable > 0 ? `${prunable} worktree(s) can be cleaned up.` : "The folder agents work in, and the steps a new worktree runs."}
+          icon={FolderGit2}
+        >
+          {view === null || model === null ? (
+            <SkeletonFields count={2} className="grid gap-4" />
+          ) : (
+            <div className="space-y-6">
+              {repo === undefined ? <WorktreesFolder view={view} folder={folder} /> : <FolderOfRepository repo={repo} dir={view.worktreesDir} />}
+              {view.config !== null && draft !== null && (
+                <SetupSteps view={view} draft={draft} change={change} problems={problems} readOnly={readOnly} suggestions={suggestions} />
+              )}
+              <div className="space-y-2">
+                <h4 className="text-xs font-medium text-muted-foreground">Worktrees on this machine</h4>
+                <CleanUpWorktrees cleanUp={cleanUp} />
+                <WorktreeTable model={model} />
+              </div>
+            </div>
+          )}
+        </FormSection>
       )}
-      {view.config !== null && draft !== null && (
-        <SetupSteps view={view} draft={draft} change={change} problems={problems} readOnly={readOnly} suggestions={suggestions} />
-      )}
-      <div className="space-y-2">
-        <h4 className="text-xs font-medium text-muted-foreground">Worktrees on this machine</h4>
-        <CleanUpWorktrees view={view} repo={repo} reload={reload} />
-        <WorktreeTable model={model} />
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -1290,13 +1273,6 @@ function SetupSteps({
   const setSteps = (next: SetupForm["steps"]) => change((current) => ({ ...current, setup: { steps: next } }));
   const changeStep = (index: number, next: Partial<SetupForm["steps"][number]>) =>
     setSteps(steps.map((step, at) => (at === index ? { ...step, ...next } : step)));
-  const move = (index: number, by: -1 | 1) => {
-    const next = [...steps];
-    const [step] = next.splice(index, 1);
-    if (step === undefined) return;
-    next.splice(index + by, 0, step);
-    setSteps(next);
-  };
   const label = (step: SetupForm["steps"][number], index: number) => (step.name.trim() === "" ? String(index + 1) : step.name);
   const stepProblems = (index: number, part: "name" | "command" | "timeoutSeconds") =>
     problemsFor(problems, (field) => field.kind === "step" && field.index === index && field.part === part);
@@ -1306,9 +1282,7 @@ function SetupSteps({
       <h4 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         Setup steps
         <HelpTip label="About setup steps">
-          Run in order in a new agent worktree, right after git worktree add. A failing step stops the rest and keeps the worktree.
-          $RALPH_MAIN_CHECKOUT names the main checkout, to copy an env file from it, say. A change applies to worktrees made after its PR is
-          merged and the main checkout has pulled it.
+          {STEPS_HELP}
         </HelpTip>
       </h4>
       {steps.length === 0 ? (
@@ -1404,15 +1378,14 @@ function SetupSteps({
                     </label>
                   )}
                   <HelpTip label="About dependency install">
-                    The agent's readiness check counts this step's last run as proof the worktree's dependencies are installed, instead of looking
-                    for a node_modules folder.
+                    {INSTALL_HELP}
                   </HelpTip>
                 </span>
                 <span className="ml-auto flex items-center gap-1">
                   <RowBadge state={state} />
                   {!readOnly && (
                     <>
-                      <Button size="icon-sm" variant="ghost" aria-label={`Move step ${label(step, index)} up`} disabled={index === 0} onClick={() => move(index, -1)}>
+                      <Button size="icon-sm" variant="ghost" aria-label={`Move step ${label(step, index)} up`} disabled={index === 0} onClick={() => setSteps(movedStep(steps, index, -1))}>
                         <ArrowUp />
                       </Button>
                       <Button
@@ -1420,7 +1393,7 @@ function SetupSteps({
                         variant="ghost"
                         aria-label={`Move step ${label(step, index)} down`}
                         disabled={index === steps.length - 1}
-                        onClick={() => move(index, 1)}
+                        onClick={() => setSteps(movedStep(steps, index, 1))}
                       >
                         <ArrowDown />
                       </Button>
@@ -1445,7 +1418,7 @@ function SetupSteps({
       )}
       {!readOnly &&
         (presets.length === 0 ? (
-          <Button size="sm" variant="outline" onClick={() => setSteps([...steps, BLANK_STEP])}>
+          <Button size="sm" variant="outline" onClick={() => setSteps([...steps, blankStep()])}>
             <Plus />
             Add step
           </Button>
@@ -1466,7 +1439,7 @@ function SetupSteps({
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setSteps([...steps, BLANK_STEP])}>Custom step</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setSteps([...steps, blankStep()])}>Custom step</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         ))}
@@ -1474,8 +1447,6 @@ function SetupSteps({
     </div>
   );
 }
-
-const BLANK_STEP: SetupForm["steps"][number] = { name: "", command: "", timeoutSeconds: "", installsDependencies: false };
 
 /** Each step's share of the time the whole setup may take, as one stacked bar. */
 function SetupBudget({ form, problems }: { form: SetupForm; problems: string[] }) {
@@ -1562,13 +1533,8 @@ function WorktreeTable({ model }: { model: SettingsModel }) {
  * server re-checks each path and skips an orphaned (locked) worktree or one a
  * loop runs in, so the outcome lists what it skipped and why.
  */
-function CleanUpWorktrees({ view, repo, reload }: { view: ProjectSettingsView; repo?: string; reload: () => void }) {
-  const candidates = cleanUpCandidates(view);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<Said | null>(null);
-  const [outcome, setOutcome] = useState<CleanUpOutcome | null>(null);
-  const command = useCommand("/api/settings/worktrees/cleanup");
-  const why = cleanUpWhy(command.why, candidates.length);
+function CleanUpWorktrees({ cleanUp }: { cleanUp: CleanUp }) {
+  const { candidates, busy, failure, outcome, disabled, why, run } = cleanUp;
   if (candidates.length === 0 && failure === null && outcome === null) return null;
   const count = candidates.length;
   return (
@@ -1579,33 +1545,20 @@ function CleanUpWorktrees({ view, repo, reload }: { view: ProjectSettingsView; r
           <AlertTitle className="flex items-center gap-1.5">
             {count === 1 ? "1 registration points at a folder that is gone" : `${count} registrations point at folders that are gone`}
             <HelpTip label="About cleaning up worktrees">
-              A stale registration makes git worktree add refuse that path. Clean up removes only git's registration; an orphaned (locked)
-              worktree and one a loop runs in are never touched. A checkout on a volume that is not mounted reads as gone too: lock it with git
-              worktree lock to keep it.
+              {CLEAN_UP_HELP}
             </HelpTip>
           </AlertTitle>
           <AlertDescription className="space-y-2">
             <WorktreeList entries={candidates} />
             <LocalMarker route="/api/settings/worktrees/cleanup">Clean up is local only</LocalMarker>
-            {!command.disabled && (
+            {!disabled && (
               <Confirming
                 label="Clean up…"
                 confirm={cleanUpConfirmLabel(count)}
                 busy={busy}
                 unavailable={count === 0}
                 why={why}
-                onConfirm={async () => {
-                  setBusy(true);
-                  setFailure(null);
-                  setOutcome(null);
-                  const paths = candidates.map((candidate) => candidate.path);
-                  const result = await command.send<CleanUpWorktreesResult>({ paths, confirm: true }, ofCommand(repo));
-                  setBusy(false);
-                  // The shared settle step (#336): the list is re-read whatever the answer.
-                  const settled = settleWrite(result, readAnswer<CleanUpWorktreesResult>, reload);
-                  setFailure(saidOf(settled, () => null));
-                  if (settled?.ok) setOutcome(cleanUpOutcome(settled.answer, paths));
-                }}
+                onConfirm={() => void run()}
               />
             )}
           </AlertDescription>
@@ -1623,134 +1576,38 @@ function CleanUpWorktrees({ view, repo, reload }: { view: ProjectSettingsView; r
   );
 }
 
-function WorktreeList({ title, entries }: { title?: string; entries: { path: string; branch: string | null; reason?: string }[] }) {
-  return (
-    <div className="space-y-1 text-xs">
-      {title !== undefined && <p className="text-muted-foreground">{title}</p>}
-      <ul className="list-disc space-y-0.5 pl-4">
-        {entries.map((entry) => (
-          <li key={entry.path}>
-            <span className="font-mono">{entry.path}</span>
-            {entry.branch !== null && <span className="text-muted-foreground"> ({entry.branch})</span>}
-            {entry.reason !== undefined && <span className="text-muted-foreground">: {entry.reason}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
-
-/** How long the folder check waits after the last keystroke before it asks the host. */
-const FOLDER_CHECK_DEBOUNCE_MS = 400;
-
-/**
- * The registry's verdict on `folder`, asked once typing pauses: null while
- * there is nothing to ask (the shape check already failed, or the field holds
- * the folder in effect) or no answer yet. A failed read is no verdict: the
- * save judges the folder again either way.
- */
-function useFolderCheck(project: string, folder: string, ask: boolean): WorktreesFolderCheck | null {
-  const [check, setCheck] = useState<WorktreesFolderCheck | null>(null);
-  useEffect(() => {
-    setCheck(null);
-    if (!ask) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const response = await fetch(worktreesCheckUrl(project, folder), { signal: controller.signal, cache: "no-store" });
-          if (!response.ok) return;
-          const body = (await response.json()) as Partial<WorktreesFolderCheck> | null;
-          if (body?.folder === folder) setCheck(body as WorktreesFolderCheck);
-        } catch {
-          // Aborted by the next keystroke, or the host is away: no verdict.
-        }
-      })();
-    }, FOLDER_CHECK_DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [project, folder, ask]);
-  return check;
-}
-
-/** The folder save's answer: an object naming the folder now in effect; anything else is no answer. */
-const readWorktreesAnswer = (value: unknown): SetWorktreesResult | null => {
-  const answer = readAnswer<Partial<SetWorktreesResult>>(value);
-  return answer !== null && typeof answer.worktreesDir === "string" ? (answer as SetWorktreesResult) : null;
-};
-
 /**
  * The folder lives in the registry, not in the config, so it saves on its own
  * rather than through the config PR. It reads as the folder in effect, with a
  * Default badge, until Change opens it for editing; while the operator types,
  * the host says whether the save would take it.
  */
-function WorktreesFolder({ project, view, reload }: { project: string; view: ProjectSettingsView; reload: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<string>(view.worktreesDir);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  const setting = useCommand("/api/settings/worktrees");
-
-  const typed = draft !== view.worktreesDir;
-  const shape = typed ? worktreesFolderProblems(draft) : [];
-  const check = useFolderCheck(project, draft, editing && typed && shape.length === 0);
-  const problems = shape.length > 0 ? shape : check?.problem != null ? [check.problem] : [];
-  // The host counts them with paths resolved, which a prefix match on the page cannot.
-  const staying = check?.staying ?? 0;
-
-  const open = () => {
-    setDraft(view.worktreesDir);
-    setSave({ kind: "idle" });
-    setEditing(true);
-  };
-
-  const commit = async (body: { folder: string | null }) => {
-    setSave({ kind: "saving" });
-    const result = await setting.send<unknown>(body);
-    // Re-read whatever the answer, since a refused save may still have landed.
-    // The draft is local state no read feeds, so a failure leaves it as typed.
-    const settled = settleWrite(result, readWorktreesAnswer, reload);
-    if (settled === null) {
-      setSave({ kind: "idle" });
-      return;
-    }
-    if (!settled.ok) {
-      setSave({ kind: "refused", error: settled.error });
-      return;
-    }
-    setSave({ kind: "done", notice: worktreesSaveNotice(settled.answer) });
-    setEditing(false);
-  };
-
+function WorktreesFolder({ view, folder }: { view: ProjectSettingsView; folder: WorktreesFolderSetting }) {
+  const { problems, save } = folder;
   return (
     <div className="space-y-1.5">
       <FieldLabel
-        htmlFor={editing ? "settings-worktrees-folder" : null}
+        htmlFor={folder.editing ? "settings-worktrees-folder" : null}
         aside={
           <HelpTip label="About the agent worktrees folder">
-            New agent worktrees are created here as &lt;agent&gt;-loop. Existing worktrees stay where they are; a change only affects worktrees
-            created after it. It is this machine's setting, saved at once, not a config PR.
+            {FOLDER_HELP}
           </HelpTip>
         }
       >
         Agent worktrees folder
       </FieldLabel>
-      {!editing ? (
+      {!folder.editing ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 font-mono text-xs leading-6 break-all">{view.worktreesDir}</p>
           {view.worktreesDefault && <Badge variant="outline">Default</Badge>}
           <LocalMarker route="/api/settings/worktrees">Changed on the machine</LocalMarker>
-          {!setting.disabled && (
+          {!folder.disabled && (
             <span className="flex items-center gap-1.5">
-              <Button size="sm" variant="outline" onClick={open}>
+              <Button size="sm" variant="outline" onClick={() => folder.type(view.worktreesDir)}>
                 Change
               </Button>
               {!view.worktreesDefault && (
-                <Button size="sm" variant="ghost" disabled={save.kind === "saving"} onClick={() => void commit({ folder: null })}>
+                <Button size="sm" variant="ghost" disabled={save.kind === "saving"} onClick={() => void folder.commit(null)}>
                   <RotateCcw />
                   Reset to default
                 </Button>
@@ -1764,42 +1621,22 @@ function WorktreesFolder({ project, view, reload }: { project: string; view: Pro
             <Input
               id="settings-worktrees-folder"
               className="min-w-64 flex-1 font-mono"
-              value={draft}
+              value={folder.text}
               placeholder={view.defaultWorktreesDir}
               aria-invalid={problems.length > 0}
               aria-describedby={drawnErrorId("settings-worktrees-folder-error", problems)}
               autoFocus
-              onChange={(event) => {
-                setDraft(event.target.value);
-                if (save.kind !== "saving") setSave({ kind: "idle" });
-              }}
+              onChange={(event) => folder.type(event.target.value)}
             />
-            <Button
-              size="sm"
-              disabled={!typed || problems.length > 0 || save.kind === "saving"}
-              onClick={() => {
-                if (typed && problems.length === 0) void commit({ folder: draft });
-              }}
-            >
+            <Button size="sm" disabled={!folder.canSave} onClick={() => void folder.commit(folder.text)}>
               {save.kind === "saving" ? "Saving…" : "Save"}
             </Button>
-            <Button size="sm" variant="ghost" disabled={save.kind === "saving"} onClick={() => setEditing(false)}>
+            <Button size="sm" variant="ghost" disabled={save.kind === "saving"} onClick={folder.cancel}>
               Cancel
             </Button>
           </div>
           <FieldError id="settings-worktrees-folder-error" problems={problems} />
-          {typed && problems.length === 0 && check !== null && (
-            <p className={cn("inline-flex items-center gap-1 text-xs", TONE_TEXT.good)}>
-              <Check className="size-3.5" aria-hidden />
-              {check.willCreate ? "Writable; created on the next Add agent" : "Exists, writable"}
-            </p>
-          )}
-          {typed && staying > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {staying === 1 ? "1 existing worktree stays" : `${staying} existing worktrees stay`} in {view.worktreesDir}. New ones go in the new
-              folder as &lt;agent&gt;-loop.
-            </p>
-          )}
+          <FolderVerdict folder={folder} inEffect={view.worktreesDir} />
         </>
       )}
       {save.kind === "done" && <AnswerLine className={cn("text-xs", TONE_TEXT[save.notice.tone])}>{save.notice.text}</AnswerLine>}
@@ -2061,21 +1898,5 @@ function ReviewDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * Where a section's action is missing on the remote page because its route
- * never relays: a small lock in its place, so a hidden button does not read as
- * a missing feature. Nothing locally, nothing beside a relayed route.
- */
-function LocalMarker({ route, children }: { route: CommandPath; children: ReactNode }) {
-  const { why } = useCommandAvailability(route);
-  if (why !== LOCAL_ONLY) return null;
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-      <Lock className="size-3" aria-hidden />
-      {children}
-    </span>
   );
 }

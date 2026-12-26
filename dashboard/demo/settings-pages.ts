@@ -127,24 +127,25 @@ function gatesOf(context: DemoPageContext): Gate[] {
 /** The repository's CI check, named after it as the demo's Buildkite connector would report it. */
 const pipelineCheckOf = (context: DemoPageContext): string => `buildkite/${repoNameOf(context)}`;
 
+/** The limits of one project add up to less than the 150 s the harness allows: over it, every edit would be refused. */
 function setupStepsOf(context: DemoPageContext): WorktreeSetupStepConfig[] {
   const manager = managerOf(context);
-  const copy: WorktreeSetupStepConfig = { name: "copy-env", command: 'cp "$RALPH_MAIN_CHECKOUT/.env" .env', timeoutSeconds: 30, installsDependencies: false };
+  const copy: WorktreeSetupStepConfig = { name: "copy-env", command: 'cp "$RALPH_MAIN_CHECKOUT/.env" .env', timeoutSeconds: 10, installsDependencies: false };
   if (isShowcase(context)) {
     return [
       copy,
-      { name: "install", command: INSTALL.bun, timeoutSeconds: 600, installsDependencies: true },
-      { name: "codegen", command: "bun run codegen", timeoutSeconds: 120, installsDependencies: false },
+      { name: "install", command: INSTALL.bun, timeoutSeconds: 80, installsDependencies: true },
+      { name: "codegen", command: "bun run codegen", timeoutSeconds: 20, installsDependencies: false },
       {
         name: "seed-test-database",
         command: 'bun run db:reset -- --database "kitchen_sink_test_$(basename "$PWD")" && bun run db:seed -- --fixtures test-support/fixtures/orders.json --quiet',
-        timeoutSeconds: 300,
+        timeoutSeconds: 30,
         installsDependencies: false,
       },
     ];
   }
   if (manager === null) return [];
-  const install: WorktreeSetupStepConfig = { name: "install", command: INSTALL[manager], timeoutSeconds: 600, installsDependencies: true };
+  const install: WorktreeSetupStepConfig = { name: "install", command: INSTALL[manager], timeoutSeconds: 120, installsDependencies: true };
   return [[], [install], [copy, install]][variantOf(context, "setup", 3)]!;
 }
 

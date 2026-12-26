@@ -15,7 +15,6 @@ import { boxOf, browser, demo, drawn, onEachScreen, open, phone, phoneSuite, SCR
 phoneSuite(SCREEN, () => {
   describe("a project's settings changes (#1039)", () => {
     const GATES = ofProject("/settings/gates");
-    // Its steps are open fields.
     const WORKTREES = ofProject("/settings/worktrees");
     const DRAFT_SECTIONS = ["general", "gates", "worktrees"] as const;
     const row = (page: Page): Locator => page.getByRole("button", { name: /wait for a restart|waits for a restart|settings PRs are open/ });
@@ -24,6 +23,15 @@ phoneSuite(SCREEN, () => {
     const review = (page: Page): Locator => saveBar(page).getByRole("button", { name: "Review and open PR" });
     const withoutBanner = (page: Page): Promise<unknown> =>
       page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+
+    /** A setup step left without a command, with its sheet closed again. */
+    async function emptyStep(page: Page): Promise<void> {
+      await page.getByRole("list", { name: "Setup steps" }).getByRole("button").first().tap();
+      await sheetOf(page).getByLabel("Command").fill("");
+      await still(page);
+      await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+      await sheetOf(page).waitFor({ state: "detached" });
+    }
 
     async function openReview(page: Page): Promise<void> {
       await addGate(page);
@@ -132,23 +140,20 @@ phoneSuite(SCREEN, () => {
     it("lead to the first problem, also from another section", async () => {
       await onStill(WORKTREES, async (page) => {
         await withoutBanner(page);
-        const command = page.locator('[data-draft-fields] input[aria-label*="ommand"]').first();
-        await command.fill("");
+        await emptyStep(page);
         const fix = saveBar(page).getByRole("button", { name: /^Fix \d+ problems?$/ });
         await fix.waitFor();
         expect(await review(page).isDisabled()).toBe(true);
         expect((await boxOf(fix)).height).toBeGreaterThanOrEqual(44);
-        const atProblem = (): Promise<unknown> =>
-          page.waitForFunction(() => {
-            const field = document.activeElement;
-            if (field?.getAttribute("aria-invalid") !== "true") return false;
-            const { top, bottom } = field.getBoundingClientRect();
-            return top >= 56 && bottom <= document.querySelector("[data-action-bar]")!.getBoundingClientRect().top;
-          });
-        await page.evaluate(() => {
-          (document.activeElement as HTMLElement).blur();
-          window.scrollTo(0, document.body.scrollHeight);
-        });
+        const atProblem = async (): Promise<void> => {
+          const command = sheetOf(page).getByLabel("Command");
+          await command.waitFor();
+          expect(await command.getAttribute("aria-invalid")).toBe("true");
+          await still(page);
+          await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+          await sheetOf(page).waitFor({ state: "detached" });
+        };
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
         await fix.tap();
         await atProblem();
 
@@ -199,7 +204,7 @@ phoneSuite(SCREEN, () => {
 
     it("can be discarded while a problem keeps them from being sent, in the same one row", async () => {
       await onEachScreen(WORKTREES, async (page) => {
-        await page.locator('[data-draft-fields] input[aria-label*="ommand"]').first().fill("");
+        await emptyStep(page);
         const bin = saveBar(page).getByRole("button", { name: "Discard changes" });
         await bin.waitFor();
         expect((await boxOf(page.locator("[data-action-bar]"))).height).toBeLessThanOrEqual(64);

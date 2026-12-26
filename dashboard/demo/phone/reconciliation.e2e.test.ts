@@ -33,9 +33,13 @@ phoneSuite(SCREEN, () => {
         const panel = document.querySelector('[aria-label="Clean up worktrees"]')?.getBoundingClientRect();
         const header = document.querySelector("[data-frame-header]")!.getBoundingClientRect();
         const dock = document.querySelector("[data-phone-dock]")!.getBoundingClientRect();
-        return panel !== undefined && panel.top >= header.bottom && panel.top <= header.bottom + 24 && panel.top + 44 < dock.top;
+        // A phone's page may be too short to bring the row to the top: the focus says that the page went to it.
+        const there = window.innerWidth < 768 ? document.activeElement?.getAttribute("aria-label") === "Clean up worktrees" : panel !== undefined && panel.top <= header.bottom + 24;
+        return panel !== undefined && there && panel.top >= header.bottom && panel.top + 44 < dock.top;
       });
-      expect(await cleanUpPanel(page).getByRole("button", { name: "Clean up…" }).count()).toBe(1);
+      // The panel's own buttons on a desktop, a row that opens them on a phone: neither has asked yet.
+      const phoneRow = (await page.evaluate(() => window.innerWidth)) < 768;
+      expect(await cleanUpPanel(page).getByRole("button", { name: phoneRow ? /worktree folders? (is|are) gone/ : "Clean up…" }).count()).toBe(1);
       expect(await cleanUpPanel(page).getByRole("button", { name: /^Prune/ }).count()).toBe(0);
     }
 
@@ -186,7 +190,7 @@ phoneSuite(SCREEN, () => {
         const chooser = page.locator("[data-repository-chooser]");
         await page.waitForFunction(() => performance.getEntriesByName("looked-in-docs").length > 0);
         await chooser.getByRole("button", { name: "api", pressed: true }).waitFor();
-        await page.getByRole("heading", { name: "Worktrees on this machine" }).waitFor();
+        await page.getByRole("heading", { name: /^Worktrees on this machine/ }).waitFor();
         // Two frames on: a jump would have been made by then.
         await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
         expect(new URL(page.url()).pathname).toBe(SETTINGS);
@@ -200,7 +204,11 @@ phoneSuite(SCREEN, () => {
       await openLeftovers(SCREENS[0], "in another repository", async (page) => {
         await actionBar(page).getByRole("link").tap();
         await landsOnCleanUp(page);
-        expect(await cleanUpPanel(page).innerText()).toContain("/home/demo/worktrees/web/gone-loop");
+        await cleanUpPanel(page).getByRole("button").tap();
+        await sheetOf(page).getByText("/home/demo/worktrees/web/gone-loop").waitFor();
+        await still(page);
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
         await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
         await backToLeftovers(page);
       });
@@ -212,7 +220,8 @@ phoneSuite(SCREEN, () => {
         await sheetOf(page).getByRole("link", { name: "Clean up in Settings", exact: true }).tap();
         await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
         await landsOnCleanUp(page);
-        expect(await cleanUpPanel(page).innerText()).toContain("/tmp-bisect");
+        await cleanUpPanel(page).getByRole("button").tap();
+        await sheetOf(page).getByText(/\/tmp-bisect$/).waitFor();
       });
     });
 

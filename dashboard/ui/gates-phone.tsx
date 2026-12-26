@@ -4,28 +4,28 @@
  * Every row opens the one sheet of the page. What a row and the run line say
  * is decided in `gates-phone-model.ts` and `gate-run-model.ts`.
  */
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import { ChevronRight, Lock, Play, Plus, Square, Trash2 } from "lucide-react";
 
 import type { ProjectSettingsView, SettingsSuggestionsView } from "../contracts";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { ChipInput } from "./chip-input";
 import { AnswerLine, CommandNotice } from "./command";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
+import { CommandField, NameField, OfferRows } from "./draft-sheet-parts";
 import { gateLists, listChanged, ListOffers, type GateList } from "./gate-lists";
 import { gateRunLine, gateRunResult, type GateRunResult } from "./gate-run-model";
-import { addGateDetail, commandText, gateIds, gateMark, listValue } from "./gates-phone-model";
+import { addGateDetail, gateMark, listValue } from "./gates-phone-model";
 import { RecordRow, StatusMark } from "./record-row";
 import { RowsLoading, SettingRow } from "./setting-row";
-import { gateRowState, gateVar, kebabName, settingsDraftFromView, type FieldProblem, type RowState, type SettingsDraft } from "./settings-form-model";
+import { gateRowState, gateVar, settingsDraftFromView, type FieldProblem, type RowState, type SettingsDraft } from "./settings-form-model";
 import { FieldError } from "./settings-save-parts";
 import { gateOffers } from "./settings-suggestions-model";
 import { TONE_TEXT } from "./shell-parts";
 import type { DetailSheetControl } from "./use-detail-sheet";
+import { useDraftRowIds } from "./use-draft-row-ids";
 import { useGateCommands, type GateRun } from "./use-gate-run";
 import { useTimeFormat } from "./use-reads";
 
@@ -54,18 +54,6 @@ interface GatesPhoneProps {
   suggestions: SettingsSuggestionsView | null;
 }
 
-/** The ids of the draft's gates, kept from one draft to the next. */
-function useGateIds(gates: readonly Gate[] | null): { ids: string[]; idsOf: (next: readonly Gate[]) => string[] } {
-  const [last, setLast] = useState<{ gates: readonly Gate[]; ids: string[] } | null>(null);
-  let held = last;
-  // Not while the draft is still being read: an empty list would lose the ids.
-  if (gates !== null && gates !== last?.gates) {
-    held = { gates, ids: gateIds(last, gates) };
-    setLast(held);
-  }
-  return { ids: held?.ids ?? [], idsOf: (next) => gateIds(held, next) };
-}
-
 export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, readOnly, gateRun, suggestions }: GatesPhoneProps) {
   const tf = useTimeFormat();
   const commands = useGateCommands(gateRun, repo);
@@ -76,7 +64,7 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
   const seed = useMemo(() => (view === null ? NONE : settingsDraftFromView(view).gates.gates), [view]);
   const drafted: readonly Gate[] = ready ? draft.gates.gates : NONE;
   // Of the draft, locked or not: a lock comes and goes with the bridge, and an open sheet must find its gate after it.
-  const { ids: draftIds, idsOf } = useGateIds(ready ? drafted : null);
+  const { ids: draftIds, idsOf } = useDraftRowIds(ready ? drafted : null);
   // Locked, the rows and their sheets both say what the loops read.
   const gates: readonly Gate[] = ready && readOnly ? seed : drafted;
   const ids = readOnly ? idsOf(seed) : draftIds;
@@ -95,7 +83,7 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
   /** The id of the gate to take off once its sheet is gone, or it would say that its gate left the list. */
   const removing = useRef<string | null>(null);
   const remove = () => {
-    const at = removing.current === null ? -1 : ids.indexOf(removing.current);
+    const at = removing.current === null ? -1 : draftIds.indexOf(removing.current);
     removing.current = null;
     if (at === -1) return;
     setGates((all) => all.filter((_, index) => index !== at));
@@ -179,10 +167,11 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
   const addSheet = (): SheetRecord => ({
     title: "Add gate",
     body: (
-      <FoundGates
-        offers={offers}
-        waiting={suggestions === null}
-        onAdd={(offer) => setGates((all) => [...all, offer])}
+      <OfferRows
+        heading="Found in package.json"
+        empty={suggestions === null ? "The scripts of package.json are not read yet." : "package.json has no other script that looks like a gate."}
+        offers={offers.map(({ name, command }) => ({ key: name, title: name, command, label: `Add gate ${name}`, name }))}
+        onAdd={(index) => setGates((all) => [...all, offers[index]!])}
       />
     ),
     foot: (
@@ -439,96 +428,11 @@ function GateFields({
   }
   return (
     <div className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor={`${id}-name`}>Name</Label>
-        <Input
-          id={`${id}-name`}
-          className="h-11 font-mono"
-          // A blank gate was asked for a moment ago, to be typed in.
-          autoFocus={gate.name === "" && gate.command === ""}
-          autoComplete="off"
-          autoCapitalize="none"
-          value={gate.name}
-          placeholder="name"
-          aria-invalid={nameProblems.length > 0}
-          aria-describedby={nameProblems.length > 0 ? `${id}-name-error` : undefined}
-          onChange={(event) => onChange({ name: kebabName(event.target.value) })}
-        />
+      {/* A blank gate was asked for a moment ago, to be typed in. */}
+      <NameField id={`${id}-name`} value={gate.name} problems={nameProblems} autoFocus={gate.name === "" && gate.command === ""} onChange={(name) => onChange({ name })}>
         {gate.name !== "" && <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">${gateVar(gate.name)}</p>}
-        <FieldError id={`${id}-name-error`} problems={nameProblems} />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${id}-command`}>Command</Label>
-        <Textarea
-          id={`${id}-command`}
-          className="min-h-11 resize-none font-mono [overflow-wrap:anywhere]"
-          // For a browser that cannot size a field by its text, which ignores this where it can: about 30 letters fit a line.
-          rows={Math.max(1, Math.ceil(gate.command.length / 30))}
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="done"
-          value={gate.command}
-          placeholder="command"
-          aria-invalid={commandProblems.length > 0}
-          aria-describedby={commandProblems.length > 0 ? `${id}-command-error` : undefined}
-          onKeyDown={(event) => {
-            // The keyboard's Done, not a line: but Enter also ends a word being composed.
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.currentTarget.blur();
-          }}
-          onChange={(event) => {
-            // A phone's keyboard may add the line without a key that says so.
-            const command = commandText(event.target.value, (event.nativeEvent as InputEvent).inputType);
-            if (command !== null) onChange({ command });
-          }}
-        />
-        <FieldError id={`${id}-command-error`} problems={commandProblems} />
-      </div>
-    </div>
-  );
-}
-
-/** The gates `package.json` suggests, one tap each. The sheet stays, for the next one. */
-function FoundGates({ offers, waiting, onAdd }: { offers: Gate[]; waiting: boolean; onAdd: (offer: Gate) => void }) {
-  const [added, setAdded] = useState<readonly string[]>([]);
-  return (
-    <div className="space-y-2">
-      {offers.length > 0 ? (
-        <>
-          <p className="text-xs text-muted-foreground">Found in package.json</p>
-          <ul className="-mx-4 divide-y border-y">
-            {offers.map((offer) => (
-              <li key={offer.name}>
-                <button
-                  type="button"
-                  aria-label={`Add gate ${offer.name}`}
-                  className="flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 px-4 py-2 text-left outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted"
-                  onClick={() => {
-                    setAdded([...added, offer.name]);
-                    onAdd(offer);
-                  }}
-                >
-                  <Plus aria-hidden className={cn("size-4 shrink-0", TONE_TEXT.info)} />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium [overflow-wrap:anywhere]">{offer.name}</span>
-                    <span className="block font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{offer.command}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        added.length === 0 && (
-          <p className="text-sm text-muted-foreground">{waiting ? "The scripts of package.json are not read yet." : "package.json has no other script that looks like a gate."}</p>
-        )
-      )}
-      {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
-      <p role="status" className={cn("text-xs [overflow-wrap:anywhere]", TONE_TEXT.good)}>
-        {added.length > 0 && `Added ${added.join(", ")}.`}
-      </p>
+      </NameField>
+      <CommandField id={`${id}-command`} value={gate.command} problems={commandProblems} onChange={(command) => onChange({ command })} />
     </div>
   );
 }
