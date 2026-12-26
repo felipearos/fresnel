@@ -42,12 +42,12 @@ import { RecordList, RecordRow } from "./record-row";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
 /** How many rows show before "Mostrar todos". */
-const FIRST_ROWS = 15;
+export const FIRST_ROWS = 15;
 const PLACEHOLDER_ROWS = 8;
 
-const LIST_TEXTS: RecordListTexts = { showAll: (total) => `Mostrar todos (${total})`, showFewer: "Mostrar menos" };
+export const LIST_TEXTS: RecordListTexts = { showAll: (total) => `Mostrar todos (${total})`, showFewer: "Mostrar menos" };
 
-const SHEET_TEXTS: DetailSheetTexts = {
+export const SHEET_TEXTS: DetailSheetTexts = {
   close: "Cerrar",
   back: "Volver",
   gone: "Este ticket ya no está en la lista. Abajo está como se vio por última vez.",
@@ -62,6 +62,23 @@ const NO_MATCH = "Ningún ticket coincide.";
 export const INTAKE_FILTERS_SHEET = "intake-filters";
 
 const external = { target: "_blank", rel: "noreferrer noopener" } as const;
+
+/** The rows of a list whose read is still out. */
+export function PlaceholderRows() {
+  return (
+    <div aria-busy="true" className="divide-y">
+      <span role="status" className="sr-only">
+        Cargando…
+      </span>
+      {Array.from({ length: PLACEHOLDER_ROWS }, (_, row) => (
+        <div key={row} aria-hidden="true" data-placeholder-row className="space-y-2 py-3">
+          <Skeleton className={cn("h-4", row % 2 === 0 ? "w-11/12" : "w-3/4")} />
+          <Skeleton className="h-3 w-1/2" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** The state and the date stay whole, whatever the clerk's board calls its states: the reporter gives way first. */
 function TicketFacts({ ticket, tab }: { ticket: IntakeTicketView; tab: IntakeTab }) {
@@ -176,21 +193,7 @@ export function IntakeTicketsPhone({
   onClear: () => void;
   sheet: DetailSheetControl;
 }) {
-  if (view === null) {
-    return (
-      <div aria-busy="true" className="divide-y">
-        <span role="status" className="sr-only">
-          Cargando…
-        </span>
-        {Array.from({ length: PLACEHOLDER_ROWS }, (_, row) => (
-          <div key={row} aria-hidden="true" data-placeholder-row className="space-y-2 py-3">
-            <Skeleton className={cn("h-4", row % 2 === 0 ? "w-11/12" : "w-3/4")} />
-            <Skeleton className="h-3 w-1/2" />
-          </div>
-        ))}
-      </div>
-    );
-  }
+  if (view === null) return <PlaceholderRows />;
   const note = modeNote(view.mode);
   return (
     <div className="min-w-0">

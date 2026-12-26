@@ -4,7 +4,7 @@
  * holds what is chosen (`filter-sheet-model.ts`).
  */
 import { useId } from "react";
-import { Circle, CircleCheck, ListFilter, Square, SquareCheck } from "lucide-react";
+import { Circle, CircleCheck, ListFilter, Square, SquareCheck, type LucideIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -19,8 +19,10 @@ export interface FilterSheetProps {
   groups: readonly FilterGroup[];
   /** How many results the filters leave now. */
   count: number;
-  /** One call for all groups: a page that keeps its filters in one object would lose all but the last of several. */
-  onClear: () => void;
+  /** One call for all groups: a page that keeps its filters in one object would lose all but the last of several. Absent, there is nothing to clear: the sheet only sorts. */
+  onClear?: () => void;
+  /** The button's mark, for a sheet that does not filter. */
+  icon?: LucideIcon;
   texts?: Partial<FilterSheetTexts & DetailSheetTexts>;
   /** After the sheet is gone, when the page's scroll has been put back: the moment to move it. */
   onClosed?: () => void;
@@ -75,7 +77,7 @@ function GroupChoices({ group }: { group: FilterGroup }) {
   );
 }
 
-export function FilterSheet({ id, groups, count, onClear, texts, onClosed, className }: FilterSheetProps) {
+export function FilterSheet({ id, groups, count, onClear, icon: Icon = ListFilter, texts, onClosed, className }: FilterSheetProps) {
   const words = { ...FILTER_SHEET_TEXTS, ...texts };
   const sheet = useDetailSheet(id);
   const { onOpen, record } = sheet.row("filters");
@@ -93,7 +95,7 @@ export function FilterSheet({ id, groups, count, onClear, texts, onClosed, class
         // A height, not a least one: `phone.css` sets a lower least height on many pages, and outranks this.
         className={cn("h-11", className)}
       >
-        <ListFilter aria-hidden />
+        <Icon aria-hidden />
         {words.filter}
         {active > 0 && (
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs text-primary-foreground tabular-nums">{active}</span>
@@ -122,9 +124,11 @@ export function FilterSheet({ id, groups, count, onClear, texts, onClosed, class
                 )}
               </div>
               {/* Never disabled: its own tap would disable it, and the focus would be lost. */}
-              <Button type="button" variant="outline" className="min-h-11" onClick={onClear}>
-                {words.clear}
-              </Button>
+              {onClear !== undefined && (
+                <Button type="button" variant="outline" className="min-h-11" onClick={onClear}>
+                  {words.clear}
+                </Button>
+              )}
             </>
           ),
         })}
