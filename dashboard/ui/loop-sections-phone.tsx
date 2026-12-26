@@ -233,7 +233,7 @@ function Facts({ rows }: { rows: readonly (readonly [label: string, value: React
   return (
     <dl className="px-3">
       {rows.map(([label, value]) => (
-        <div key={label} className="flex items-start justify-between gap-4 py-0.5 text-sm leading-5">
+        <div key={label} className="flex items-start justify-between gap-4 text-sm leading-5">
           <dt className="max-w-[45%] shrink-0 text-muted-foreground">{label}</dt>
           <dd className="min-w-0 text-right tabular-nums [overflow-wrap:anywhere]">{value ?? <Absent>unknown</Absent>}</dd>
         </div>
@@ -303,7 +303,7 @@ export function PhoneRun({ entry, nowMs, actions }: { entry: DashboardLoop; nowM
   const moment = useMoment(nowMs);
   const { iteration, lastEvent, claims, journal } = entry;
   return (
-    <>
+    <div className="space-y-3">
       <Part title="Progress">
         <Facts
           rows={[
@@ -363,7 +363,7 @@ export function PhoneRun({ entry, nowMs, actions }: { entry: DashboardLoop; nowM
           <RecordList
             groups={[{ items: journal }]}
             // Fewer than the other lists: it is the last of six parts of one section.
-            first={3}
+            first={2}
             itemKey={journalKey}
             render={(item) => (
               <RecordRow
@@ -424,7 +424,7 @@ export function PhoneRun({ entry, nowMs, actions }: { entry: DashboardLoop; nowM
       >
         {(record) => record}
       </DetailSheet>
-    </>
+    </div>
   );
 }
 
