@@ -9704,6 +9704,20 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
+    it("keeps the chart's choice when the phone is turned, and back", async () => {
+      await openUsage(SCREENS[0], async (page) => {
+        const tokens = page.getByRole("radiogroup", { name: "Chart metric" }).getByRole("radio", { name: "Tokens", exact: true });
+        await tokens.tap();
+        await expect.poll(() => tokens.getAttribute("aria-checked"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        await page.setViewportSize({ width: 844, height: 390 });
+        await sectionOf(page).waitFor({ state: "detached" });
+        expect(await tokens.getAttribute("aria-checked")).toBe("true");
+        await page.setViewportSize(SCREENS[0]);
+        await sectionOf(page).waitFor();
+        expect(await tokens.getAttribute("aria-checked")).toBe("true");
+      });
+    });
+
     it("leaves a desktop its scope switch at the top, and no phone piece", async () => {
       await onWideUsage(async (page) => {
         const scopes = page.getByRole("radiogroup", { name: "Spend scope" });

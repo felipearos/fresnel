@@ -1,12 +1,10 @@
-import { useState } from "react";
 import { Info } from "lucide-react";
 
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendProvider, type SpendRange } from "./spend-model";
-import { cacheShare } from "./spend-phone-model";
+import { cacheShare, niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendProvider, type SpendRange } from "./spend-model";
 import type { SpendKpi } from "./usage-limits-model";
 import { ProviderMark, providerColor, Segmented } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
@@ -206,6 +204,8 @@ export function SpendPanel({
   kpis,
   range,
   onRange,
+  metric,
+  onMetric,
   scopeLabel,
   note,
 }: {
@@ -213,11 +213,12 @@ export function SpendPanel({
   kpis: SpendKpi[];
   range: SpendRange;
   onRange: (range: SpendRange) => void;
+  metric: SpendMetric;
+  onMetric: (metric: SpendMetric) => void;
   scopeLabel: string;
   /** Where the figures come from, behind the info tip. */
   note: string;
 }) {
-  const [metric, setMetric] = useState<SpendMetric>("cost");
   const providers = ov.providers.map((provider) => provider.provider);
 
   return (
@@ -253,7 +254,7 @@ export function SpendPanel({
                 <span className="tabular-nums text-foreground">{providerAmount(provider, ov)}</span>
               </span>
             ))}
-            <MetricSwitch metric={metric} onMetric={setMetric} />
+            <MetricSwitch metric={metric} onMetric={onMetric} />
           </div>
           {ov.providers.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>

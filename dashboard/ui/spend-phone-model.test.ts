@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { DailySpendView, SpendWindows } from "../contracts";
-import { spendOverview, type SpendRange } from "./spend-model";
-import { cacheShare, phoneSpendFigures, tokensSummary } from "./spend-phone-model";
+import { cacheShare, spendOverview, type SpendRange } from "./spend-model";
+import { phoneSpendFigures, tokensSummary } from "./spend-phone-model";
 import { calendarDay } from "./time-format";
 
 const TODAY = "2026-12-02";

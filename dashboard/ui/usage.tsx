@@ -23,7 +23,7 @@ import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ago, compactTokens, newestAcross, unreadSentence, usagebarSentence, usd } from "./usage-format";
 import { providerBrand } from "./usagebar-brand";
-import { localDay, providerOf, spendOverview, totalTokens, type SpendRange } from "./spend-model";
+import { localDay, providerOf, spendOverview, totalTokens, type SpendMetric, type SpendRange } from "./spend-model";
 import { scrollToPlace } from "./scroll-to-place";
 import { DayBreakdown, ModelBreakdown, ShareBar, SpendPanel } from "./spend-panel";
 import { limitRows, rangeLabel, spendKpis, type LimitRow, type LimitWindow } from "./usage-limits-model";
@@ -738,11 +738,13 @@ function Breakdown({
  * the machine — with its breakdown in one tabbed card.
  */
 export function UsageOverview({
+  project,
   report,
   repoUrls,
   navigate,
   onRefresh,
 }: {
+  project: string;
   report: ProjectUsageReport;
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
@@ -751,6 +753,8 @@ export function UsageOverview({
   const nowMs = Date.parse(report.generatedAt);
   const [scope, setScope] = useState<SpendScope>("project");
   const [range, setRange] = useState<SpendRange>(30);
+  // Here and not in either width's section, so a turn of the phone keeps it.
+  const [metric, setMetric] = useState<SpendMetric>("cost");
   const [tab, setTab] = useState<BreakdownTab>("tasks");
   const tables = useRef<HTMLDivElement>(null);
   const phone = usePhone();
@@ -818,6 +822,7 @@ export function UsageOverview({
 
       {phone ? (
         <PhoneSpend
+          project={project}
           ov={ov}
           windows={windows}
           scopes={scopes}
@@ -825,6 +830,8 @@ export function UsageOverview({
           onScope={setScope}
           range={range}
           onRange={setRange}
+          metric={metric}
+          onMetric={setMetric}
           onDays={showDays}
           estimate={machine ? `* at full API rates${readAgo}` : null}
           read={machine ? "Every session on this machine" : scopeLabel}
@@ -834,7 +841,16 @@ export function UsageOverview({
       ) : pending !== null ? (
         <MachineSpendPending view={pending} />
       ) : (
-        <SpendPanel ov={ov} kpis={spendKpis(ov, windows, machine)} range={range} onRange={setRange} scopeLabel={scopeLabel} note={spendNote} />
+        <SpendPanel
+          ov={ov}
+          kpis={spendKpis(ov, windows, machine)}
+          range={range}
+          onRange={setRange}
+          metric={metric}
+          onMetric={setMetric}
+          scopeLabel={scopeLabel}
+          note={spendNote}
+        />
       )}
       {pending === null && (
         <Breakdown

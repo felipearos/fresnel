@@ -5,7 +5,7 @@
  * decided in `spend-phone-model.ts`; `usage.tsx` holds the scope, the range
  * and the tables, which the chart and both widths share.
  */
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId } from "react";
 import { ChevronDown } from "lucide-react";
 
 import type { SpendWindows } from "../contracts";
@@ -16,9 +16,9 @@ import { cn } from "@/lib/utils";
 import { Fold } from "./fold";
 import { Loading } from "./loading";
 import { TONE_TEXT } from "./shell-parts";
-import type { SpendMetric, SpendOverview, SpendRange } from "./spend-model";
+import { cacheShare, type SpendMetric, type SpendOverview, type SpendRange } from "./spend-model";
 import { DailyBars, MetricSwitch, metricTitle, PHONE_CHART_HEIGHT, providerAmount, RangeSwitch } from "./spend-panel";
-import { cacheShare, phoneSpendFigures, type SpendFigure, tokensSummary } from "./spend-phone-model";
+import { phoneSpendFigures, type SpendFigure, tokensSummary } from "./spend-phone-model";
 import { compactTokens, pct } from "./usage-format";
 import { rangeLabel } from "./usage-limits-model";
 import { ProviderMark, providerColor } from "./usage-parts";
@@ -149,6 +149,7 @@ function Details({ ov, hints, read, note }: { ov: SpendOverview; hints: SpendFig
 }
 
 export function PhoneSpend({
+  project,
   ov,
   windows,
   scopes,
@@ -156,12 +157,16 @@ export function PhoneSpend({
   onScope,
   range,
   onRange,
+  metric,
+  onMetric,
   onDays,
   estimate,
   read,
   note,
   pending,
 }: {
+  /** Names its fold: every project shares the browser's storage. */
+  project: string;
   ov: SpendOverview;
   /** Null for this machine, whose cost view has no trailing windows. */
   windows: SpendWindows | null;
@@ -171,6 +176,8 @@ export function PhoneSpend({
   onScope: (scope: SpendScope) => void;
   range: SpendRange;
   onRange: (range: SpendRange) => void;
+  metric: SpendMetric;
+  onMetric: (metric: SpendMetric) => void;
   /** Shows the range's days in the tables below. */
   onDays: () => void;
   /** What the star on the figures means; null when they carry none. */
@@ -183,7 +190,6 @@ export function PhoneSpend({
   pending: ReactNode;
 }) {
   const id = useId();
-  const [metric, setMetric] = useState<SpendMetric>("cost");
   const { total, row, above, hints } = phoneSpendFigures(ov, windows);
   return (
     <section aria-labelledby={id} data-spend-phone>
@@ -214,7 +220,7 @@ export function PhoneSpend({
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
                   <h3 className="flex-1 text-xs font-medium text-muted-foreground">{metricTitle(metric)}</h3>
-                  <MetricSwitch metric={metric} onMetric={setMetric} />
+                  <MetricSwitch metric={metric} onMetric={onMetric} />
                 </div>
                 <div className="relative">
                   <DailyBars days={ov.days} providers={ov.providers.map(({ provider }) => provider)} metric={metric} phone />
@@ -239,7 +245,7 @@ export function PhoneSpend({
             )}
           </div>
           <div data-page-bleed className="mt-4 border-t">
-            <Fold memory="usage-spend" title="Tokens and providers" summary={tokensSummary(ov)} level={3} className="[&>h3>button]:px-4">
+            <Fold memory={`${project}-usage-spend`} title="Tokens and providers" summary={tokensSummary(ov)} level={3} className="[&>h3>button]:px-4">
               <Details ov={ov} hints={hints} read={read} note={note} />
             </Fold>
           </div>

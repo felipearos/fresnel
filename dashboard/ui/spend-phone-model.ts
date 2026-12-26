@@ -4,7 +4,7 @@
  * strip, put in the phone's order, so the two never disagree. Pure.
  */
 import type { SpendWindows } from "../contracts";
-import type { SpendOverview } from "./spend-model";
+import { cacheShare, type SpendOverview } from "./spend-model";
 import { compactTokens, pct } from "./usage-format";
 import { aboveAverage, dailyAverage, dailyAverageText, spendKpis, todayCost, type Tone } from "./usage-limits-model";
 
@@ -51,12 +51,6 @@ export function phoneSpendFigures(ov: SpendOverview, windows: SpendWindows | nul
     above,
     hints,
   };
-}
-
-/** The share of the input that came from the cache, 0 to 1; 0 when nothing was read. */
-export function cacheShare(ov: SpendOverview): number {
-  const observed = ov.cacheRead + ov.input + ov.cacheWrite;
-  return observed > 0 ? ov.cacheRead / observed : 0;
 }
 
 /** `811M tokens · 97.9% from cache`; with no tokens there is no share to give. */

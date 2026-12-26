@@ -875,7 +875,7 @@ function AgentCard({ entry, cap, navigate, onSent }: { entry: DashboardLoop; cap
   );
 }
 
-function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
+function UsagePage({ project, repoUrls, navigate }: { project: string; repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
   const { read: usage, refresh } = useUsage();
   if (usage.state === "loading") return <UsageLoading />;
   // A failed refresh keeps showing the last report it read, under a line saying so.
@@ -884,7 +884,7 @@ function UsagePage({ repoUrls, navigate }: { repoUrls: Record<string, string | n
     return (
       <div className="space-y-3">
         <ReadNote read={usage} />
-        <UsageOverview report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
+        <UsageOverview project={project} report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
       </div>
     );
   }
@@ -1001,7 +1001,7 @@ function Overview({
     case "notifications":
       return <NotificationsOverview project={project} repoUrls={repoUrls} navigate={navigate} />;
     case "usage":
-      return <UsagePage repoUrls={repoUrls} navigate={navigate} />;
+      return <UsagePage project={project} repoUrls={repoUrls} navigate={navigate} />;
     case "backlog":
       if (problem !== null) return problem;
       return data ? <BacklogOverview project={project} data={data} repoUrls={repoUrls} /> : <BacklogLoading />;
