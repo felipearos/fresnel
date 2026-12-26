@@ -219,6 +219,8 @@ export function nothingLearned(panel: LearningsPanelView): boolean {
   return panel.total === 0 && panel.rows.every((row) => row.absent);
 }
 
+export const NOTHING_LEARNED = "Nothing has been learned yet. Loops write here when a block has a systemic cause.";
+
 /** Which file's entries the list shows. */
 export type LearningsFilter = "all" | LearningScope;
 
@@ -475,6 +477,80 @@ export function listedFixed(panel: LearningsPanelView, filter: LearningsFilter):
   return filteredRows(panel, filter).flatMap((row) => row.fixed.map((one) => ({ ...one, scope: row.scope })).reverse());
 }
 
+/** What a tap on the phone's summary strip narrows the list to. `open` is the whole list. */
+export type PhoneFilter = "recurring" | "no-ticket" | "operator" | "queued" | "open" | LearningScope;
+
+export interface PhoneCounter {
+  id: PhoneFilter | "fixed";
+  count: number;
+  label: string;
+  /** Drawn as a problem: only the entries that keep biting. */
+  bad: boolean;
+}
+
+/** The strip's filters in its order; `fixed` comes after them, since it counts no open entry. */
+const PHONE_FILTERS: readonly { id: PhoneFilter; label: string }[] = [
+  { id: "recurring", label: "recurring" },
+  { id: "no-ticket", label: "no ticket" },
+  { id: "operator", label: "operator" },
+  { id: "queued", label: "queued" },
+  { id: "open", label: "open" },
+  { id: "project", label: "project" },
+  { id: "harness", label: "harness" },
+];
+
+const isScope = (filter: PhoneCounter["id"]): filter is LearningScope => filter === "project" || filter === "harness";
+
+/** Read off the mark the row has from the file. A filing made here changes the counts once the file has it, so a row does not leave the list under the finger. */
+function phoneKeeps(item: LearningItem, filter: PhoneFilter): boolean {
+  switch (filter) {
+    case "recurring":
+      return item.hot;
+    case "no-ticket":
+      return phoneFix(item, null).mark === "none";
+    case "operator":
+    case "queued":
+      return phoneFix(item, null).mark === filter;
+    case "open":
+      return true;
+    case "project":
+    case "harness":
+      return item.scope === filter;
+  }
+}
+
+/** The entries a counter counts, in the list's order. */
+export function phoneItems(panel: LearningsPanelView, filter: PhoneFilter): LearningItem[] {
+  return listedItems(panel, "all").filter((one) => phoneKeeps(one, filter));
+}
+
+/** The Fixed rows under the filter. Only a file narrows them: a fixed entry has no mark left to filter by. */
+export function phoneFixed(panel: LearningsPanelView, filter: PhoneFilter): ReturnType<typeof listedFixed> {
+  return listedFixed(panel, isScope(filter) ? filter : "all");
+}
+
+/**
+ * The phone's summary strip: the whole page's counts, whatever is chosen,
+ * without the zeros. The two files are told apart only when both have open
+ * entries; with one, its counter would repeat `open`.
+ */
+export function phoneCounters(panel: LearningsPanelView): PhoneCounter[] {
+  const counters: PhoneCounter[] = PHONE_FILTERS.map(({ id, label }) => ({ id, count: phoneItems(panel, id).length, label, bad: id === "recurring" }));
+  const bothFiles = counters.every((one) => !isScope(one.id) || one.count > 0);
+  counters.push({ id: "fixed", count: phoneFixed(panel, "open").length, label: "fixed", bad: false });
+  return counters.filter((one) => one.count > 0 && (bothFiles || !isScope(one.id)));
+}
+
+/**
+ * The filter that still holds after a refresh: one whose counter is gone has
+ * no way left to be turned off, so the list goes back to every open entry.
+ * With no panel nothing was read, so nothing was emptied.
+ */
+export function standingFilter(panel: LearningsPanelView | null, chosen: PhoneFilter): PhoneFilter {
+  if (panel === null) return chosen;
+  return phoneCounters(panel).some((one) => one.id === chosen) ? chosen : "open";
+}
+
 /** One run of an entry's text: plain, `code`, or **bold**. */
 export interface InlinePiece {
   kind: "text" | "code" | "bold";
@@ -499,3 +575,9 @@ export function inlinePieces(text: string): InlinePiece[] {
   if (at < text.length) pieces.push({ kind: "text", text: text.slice(at) });
   return pieces;
 }
+
+/** A text without its code and bold marks, for where only a string fits. */
+export const plainText = (text: string): string =>
+  inlinePieces(text)
+    .map((piece) => piece.text)
+    .join("");

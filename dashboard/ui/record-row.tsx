@@ -84,6 +84,8 @@ function RowBar({ value, label, inControl }: { value: number; label: string; inC
 interface RecordRowBase {
   /** Text and inline marks only: the row is a button or a link. */
   title: ReactNode;
+  /** The title takes the lines it needs, for a row that opens nothing to show the rest. Two when absent. */
+  wholeTitle?: boolean;
   /** The title in medium weight: a record nobody has looked at yet, or a title that is a name. */
   strong?: boolean;
   /** Line two, cut to one line; empty entries are left out. */
@@ -123,7 +125,7 @@ type RecordRowPress =
 
 export type RecordRowProps = RecordRowBase & RecordRowPress;
 
-export function RecordRow({ title, strong = false, facts, factLines = 1, firstGives = false, status, value, second, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
+export function RecordRow({ title, wholeTitle = false, strong = false, facts, factLines = 1, firstGives = false, status, value, second, leading, indent = 0, bar, onOpen, href, record, className }: RecordRowProps) {
   const shownFacts = presentFacts(facts);
   const dotted = shownFacts.map((fact, index) => (
     <Fragment key={index}>
@@ -142,7 +144,7 @@ export function RecordRow({ title, strong = false, facts, factLines = 1, firstGi
       {leading != null && leading !== false && <span className="flex shrink-0 items-center">{leading}</span>}
       <span className="block min-w-0 flex-1">
         <span className="flex min-w-0 items-start gap-3">
-          <span className={cn("line-clamp-2 min-w-0 flex-1 text-sm leading-5 [overflow-wrap:anywhere]", strong && "font-medium")}>{title}</span>
+          <span className={cn("min-w-0 flex-1 text-sm leading-5 [overflow-wrap:anywhere]", !wholeTitle && "line-clamp-2", strong && "font-medium")}>{title}</span>
           {value != null && value !== false && (
             <span className="shrink-0 text-xs leading-5 whitespace-nowrap text-muted-foreground tabular-nums">{value}</span>
           )}

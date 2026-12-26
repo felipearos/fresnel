@@ -1,32 +1,48 @@
 /**
- * The learnings list on a phone (#1061): one row per entry, and the sheet a
- * row opens with the whole entry and its File ticket. What the words say is
- * decided in `learnings-model.ts`.
+ * The Learnings page on a phone: the counts, each a filter (#1062), one row per
+ * open entry, the sheet a row opens with the whole entry and its File ticket
+ * (#1061), and the fixed ones in a closed fold. What the words say is decided
+ * in `learnings-model.ts`; `learnings.tsx` draws the page on a wider screen.
  */
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { useParams } from "@tanstack/react-router";
 import { Check, Circle, Copy, Hourglass, LoaderCircle, OctagonX, User, type LucideIcon } from "lucide-react";
 
 import type { LearningFiledView } from "../contracts";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useCommand } from "./command";
 import { DetailFields, DetailSheet } from "./detail-sheet";
+import { Fold, useFold } from "./fold";
 import {
+  NOTHING_LEARNED,
+  nothingLearned,
   openItem,
   PHONE_FIRST,
+  phoneCounters,
+  phoneFixed,
+  phoneItems,
   phoneRow,
+  plainText,
   sheetAction,
   sheetFacts,
+  standingFilter,
   standingFiling,
   type FilingState,
   type LearningItem,
   type LearningsPanelView,
+  type PhoneFilter,
   type PhoneMark,
   type SheetButton,
   type SheetNote,
 } from "./learnings-model";
 import { FILE_ROUTE, Inline, LINK, settleFiling } from "./learnings-shared";
+import { Quiet } from "./label";
+import { Loading } from "./loading";
 import { RecordList, RecordRow } from "./record-row";
+import { SummaryStrip, type Counter } from "./summary-strip";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
 export interface Filings {
@@ -97,16 +113,104 @@ function EntryRow({ item, filing, sheet }: { item: LearningItem; filing: FilingS
   );
 }
 
-/** The open entries below `md`, out to the screen's edges: the page's gutter is theirs (#990). */
-export function PhoneEntries({ items, sheet, filings }: { items: readonly LearningItem[]; sheet: DetailSheetControl; filings: Filings }) {
+type FixedEntry = ReturnType<typeof phoneFixed>[number];
+
+/** Nothing more to show, so it is no button and its text is whole. */
+function FixedRow({ entry }: { entry: FixedEntry }) {
   return (
-    <div className="-mx-4 border-t md:hidden">
-      <RecordList
-        groups={[{ items }]}
-        first={PHONE_FIRST}
-        itemKey={(item) => item.key}
-        render={(item) => <EntryRow item={item} filing={filings.of(item.key)} sheet={sheet} />}
-      />
+    <RecordRow
+      className="px-4"
+      wholeTitle
+      title={<Inline text={entry.problem} />}
+      facts={[entry.fixedBy !== "" && `Fixed by ${entry.fixedBy}`, entry.scope === "harness" && "Harness"]}
+      factLines="all"
+    />
+  );
+}
+
+const PAGE = "md:hidden";
+
+/** The page below `md`. Told of a refresh that brought no panel too, so it says so and keeps its filter. */
+export function PhoneLearnings({ panel, sheet, filings }: { panel: LearningsPanelView | null; sheet: DetailSheetControl; filings: Filings }) {
+  const { project } = useParams({ from: "/p/$project/learnings" });
+  const fold = useFold();
+  const [chosen, setChosen] = useState<PhoneFilter>("open");
+  const filter = standingFilter(panel, chosen);
+  // Kept, not only drawn: a counter that fills again later must not narrow the list by itself.
+  if (filter !== chosen) setChosen(filter);
+
+  if (panel === null || nothingLearned(panel)) {
+    return (
+      <div className={PAGE}>
+        <Quiet>{panel === null ? "The learnings could not be read." : NOTHING_LEARNED}</Quiet>
+      </div>
+    );
+  }
+
+  const items = phoneItems(panel, filter);
+  const fixed = phoneFixed(panel, filter);
+  const newest = fixed[0];
+  const toFixed = () => {
+    // The counter counts both files' and a chosen file shows only its own, or no fold at all.
+    if (fixed.length < phoneFixed(panel, "open").length) flushSync(() => setChosen("open"));
+    fold.reveal();
+  };
+  const counters = phoneCounters(panel).map(({ id, count, label, bad }): Counter => {
+    const look = { id, count, label, ...(bad && { tone: "bad" as const }) };
+    return id === "fixed" ? { ...look, onJump: toFixed } : { ...look, filter: true, rest: id === "open" };
+  });
+  return (
+    <div className={cn(PAGE, "space-y-3")}>
+      {/* With none open there is no filter to be on, and a chosen counter is drawn even at zero. */}
+      <SummaryStrip label="Learnings" counters={counters} chosen={panel.total === 0 ? null : filter} onChoose={(id) => setChosen((id as PhoneFilter | null) ?? "open")} />
+      {items.length === 0 && <Quiet>No open learnings.</Quiet>}
+      {/* Out to the screen's edges: the rows bring the page's gutter (#990). */}
+      <div data-page-bleed className="divide-y border-y empty:hidden">
+        {items.length > 0 && (
+          // By filter: another counter starts again at its first few.
+          <RecordList
+            key={filter}
+            groups={[{ items }]}
+            first={PHONE_FIRST}
+            itemKey={(item) => item.key}
+            render={(item) => <EntryRow item={item} filing={filings.of(item.key)} sheet={sheet} />}
+          />
+        )}
+        {newest !== undefined && (
+          <Fold fold={fold} memory={`${project}-learnings-fixed`} title="Fixed" count={fixed.length} summary={plainText(newest.problem)} className="[&>h2>button]:px-4">
+            <RecordList
+              key={filter}
+              groups={[{ items: fixed.map((entry, index) => ({ entry, key: `${entry.scope}:${index}` })) }]}
+              first={PHONE_FIRST}
+              itemKey={({ key }) => key}
+              render={({ entry }) => <FixedRow entry={entry} />}
+            />
+          </Fold>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The page below `md` before the first read: a strip and four rows, shaped as they will be. */
+export function PhoneLearningsLoading() {
+  return (
+    <div className={PAGE}>
+      <Loading label="Loading learnings…" className="space-y-3">
+        <div className="flex h-11 gap-2 overflow-hidden">
+          {["w-28", "w-24", "w-24", "w-20"].map((width, index) => (
+            <Skeleton key={index} className={cn("h-full shrink-0 rounded-lg", width)} />
+          ))}
+        </div>
+        <div data-page-bleed className="divide-y border-y">
+          {["w-3/4", "w-2/3", "w-5/6", "w-1/2"].map((width) => (
+            <div key={width} className="space-y-2.5 px-4 py-3">
+              <Skeleton className={cn("h-3.5", width)} />
+              <Skeleton className="h-3 w-40" />
+            </div>
+          ))}
+        </div>
+      </Loading>
     </div>
   );
 }

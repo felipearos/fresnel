@@ -160,7 +160,21 @@ function StripForms() {
       <FilterStrip name="summary strip · five counters" many={5} />
       <FilterStrip name="summary strip · twelve counters" many={12} />
       <FilterStrip name="summary strip · a chosen counter" many={12} first="parked" />
+      <RestStrip />
     </>
+  );
+}
+
+/** The whole list has a counter of its own, last here: chosen at first, and the strip still starts at its start. */
+function RestStrip() {
+  const name = "summary strip · a counter of the whole list";
+  const [chosen, setChosen] = useState<string | null>(null);
+  return (
+    <Example name={name}>
+      <div className="p-3">
+        <SummaryStrip label={name} counters={[...filters(5, true), { id: "all", label: "in all", count: 80, filter: true, rest: true }]} chosen={chosen ?? "all"} onChoose={setChosen} />
+      </div>
+    </Example>
   );
 }
 
@@ -299,6 +313,9 @@ function RowForms() {
       </Example>
       <Example name="record row · all of line two">
         <RecordRow title="A row with no sheet to show the rest" factLines="all" facts={["a text that takes more than the one line it would have, and more than two, and is still not cut, since nothing else on the page would show how it ends"]} />
+      </Example>
+      <Example name="record row · all of the title">
+        <RecordRow title="A row with no sheet either, and a title that takes more than the two lines it would have on a phone, and is still not cut, since nothing else on the page would show how it ends" wholeTitle facts={["Fixed by #4002"]} />
       </Example>
       <Example name="record row · every status">
         {tones.map((tone) => (
