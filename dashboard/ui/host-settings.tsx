@@ -8,26 +8,30 @@
  * local page and by the remote page alike. Writing them is local only: the
  * remote page shows them and the command layer locks the save there. Each
  * section saves its own field and the server keeps the other.
+ *
+ * On a phone the sections are drawn by `host-settings-phone.tsx` (#1050); they
+ * keep their drafts here, so turning the phone on its side loses none.
  */
 import { useEffect, useId, useMemo, useState } from "react";
 import { Globe, MemoryStick } from "lucide-react";
 
 import type { HostSettingsView } from "../contracts";
-import { DEFAULT_LOOP_MEMORY } from "../loop-memory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
-import { AnswerLine, LocalOnlyNote, useCommand, type Command } from "./command";
+import { AnswerLine, LocalOnlyNote, useCommand, useCommandAvailability, type Command } from "./command";
 import { plainNotice } from "./command-model";
 import { useFormDraft } from "./form-draft";
 import type { DraftSnapshot } from "./form-draft-session";
 import { browserTimeZone, hostTimeZoneFields, isKnownTimeZone, sameZone, timeZoneOptions, wantedZone, zoneClock, type TimeZoneForm } from "./host-settings-model";
+import { ChangedOnTheMachine, LoopMemoryOnPhone, TimeZoneOnPhone } from "./host-settings-phone";
 import { Loading } from "./loading";
-import { loopMemoryFieldProblems, loopMemoryFields, type LoopMemoryForm } from "./loop-memory-model";
+import { LOOP_MEMORY_LABELS, loopMemoryFieldProblems, loopMemoryFields, type LoopMemoryForm } from "./loop-memory-model";
 import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { TONE_TEXT } from "./shell-parts";
@@ -67,18 +71,31 @@ function ZoneClock({ zone, now, label }: { zone: string; now: Date; label: strin
 /** The Factory's General page: what is set once for this machine. */
 export function HostSettings() {
   // Here once: both sections draw this one read.
-  useOldData(oldDataOf(useHostSettings().read));
+  const { read } = useHostSettings();
+  useOldData(oldDataOf(read));
+  const phone = useIsMobile();
+  const locked = useCommandAvailability(PATH).disabled;
+  const unread = read.state === "error" && read.data === null;
   return (
     <section className="space-y-8" aria-label="General">
-      <TimeZoneSection />
-      <LoopMemorySection />
+      {/* Said once for both groups, which share the read and the lock. */}
+      {phone && unread && <p className={cn("text-sm [overflow-wrap:anywhere]", TONE_TEXT.bad)}>{read.message}</p>}
+      {phone && locked && !unread && <ChangedOnTheMachine />}
+      <TimeZoneSection phone={phone} />
+      <LoopMemorySection phone={phone} />
     </section>
   );
 }
 
+/** What a section's last save answered. */
+function SaveAnswer({ outcome }: { outcome: DraftSnapshot<unknown>["outcome"] }) {
+  if (outcome === null) return null;
+  if (outcome.kind === "refused") return <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</AnswerLine>;
+  return <AnswerLine className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</AnswerLine>;
+}
+
 /** A section's Save and what its last save answered. */
 function SaveControl({ state, command, onSave }: { state: DraftSnapshot<unknown>; command: Command; onSave: () => void }) {
-  const { outcome } = state;
   // Only a draft without problems is sent; the server checks it again.
   const canSave = state.dirty > 0 && state.problems.length === 0 && !command.disabled && state.busy === null;
   return (
@@ -88,15 +105,17 @@ function SaveControl({ state, command, onSave }: { state: DraftSnapshot<unknown>
           {state.busy === "save" ? "Saving…" : "Save"}
         </Button>
       </DisabledTip>
-      {outcome?.kind === "notice" && (
-        <AnswerLine className={cn("text-xs", outcome.notice.tone !== "bad" ? "text-muted-foreground" : TONE_TEXT.bad)}>{outcome.notice.text}</AnswerLine>
-      )}
-      {outcome?.kind === "refused" && <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>{plainNotice(outcome.error)}</AnswerLine>}
+      <SaveAnswer outcome={state.outcome} />
     </>
   );
 }
 
-function TimeZoneSection() {
+const ZONE_TITLE = "Time zone";
+const ZONE_BLURB = "The zone every time on the dashboard is shown in.";
+const ZONE_HELP =
+  "Stored once for this host: every browser that opens this dashboard, and the remote page, read the same setting. Automatic shows each viewer their own browser's zone.";
+
+function TimeZoneSection({ phone }: { phone: boolean }) {
   const { read, refresh } = useHostSettings();
   const effective = useTimeZone();
   const browser = useMemo(() => browserTimeZone(), []);
@@ -117,14 +136,41 @@ function TimeZoneSection() {
   // The session compares zones by identity, not spelling (`timeZoneChangedCount`),
   // so a zone another browser saved under an alias is not a change still to save.
   const changed = state.dirty > 0;
+  const automatic = `Automatic (${browser})`;
+  const nowClock = <ZoneClock zone={effective} now={now} label="Now:" />;
+  // The pick not saved yet, so its clock can be checked before it applies to every page.
+  const afterClock = changed && (draft?.mode === "automatic" ? browser !== effective : pickKnown && !sameZone(wanted, effective)) && (
+    <ZoneClock zone={draft?.mode === "automatic" ? browser : pick} now={now} label="After saving:" />
+  );
+
+  if (phone) {
+    // The page says once, above both groups, why there is nothing to show.
+    if (read.state === "error" && view === null) return null;
+    return (
+      <TimeZoneOnPhone
+        id="time-zone"
+        title={ZONE_TITLE}
+        help={`${ZONE_BLURB} ${ZONE_HELP}`}
+        state={state}
+        session={session}
+        command={command}
+        answer={<SaveAnswer outcome={state.outcome} />}
+        automatic={automatic}
+        zones={zones}
+        unknown={pick !== "" && !pickKnown}
+        now={nowClock}
+        afterSaving={afterClock}
+      />
+    );
+  }
 
   return (
     <FormSection
       id="time-zone"
-      title="Time zone"
-      blurb="The zone every time on the dashboard is shown in."
+      title={ZONE_TITLE}
+      blurb={ZONE_BLURB}
       icon={Globe}
-      help="Stored once for this host: every browser that opens this dashboard, and the remote page, read the same setting. Automatic shows each viewer their own browser's zone."
+      help={ZONE_HELP}
     >
       <div className="space-y-3" aria-label="Time zone">
         <LocalOnlyNote route={PATH} />
@@ -150,7 +196,7 @@ function TimeZoneSection() {
                     </SelectTrigger>
                   </DisabledTip>
                   <SelectContent>
-                    <SelectItem value="automatic">{`Automatic (${browser})`}</SelectItem>
+                    <SelectItem value="automatic">{automatic}</SelectItem>
                     <SelectItem value="named">A named zone</SelectItem>
                   </SelectContent>
                 </Select>
@@ -180,11 +226,8 @@ function TimeZoneSection() {
             {/* The model's problems, in its words; held back while the field is empty, which Save already refuses. */}
             {pick !== "" && state.problems.length > 0 && <p id={problemId} className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
             {/* The effective zone falls back to the browser's until the stored one is read, so its clock waits too. */}
-            {view === null ? <Skeleton aria-hidden="true" className="h-3.5 w-56" /> : <ZoneClock zone={effective} now={now} label="Now:" />}
-            {/* The pick not saved yet, so its clock can be checked before it applies to every page. */}
-            {changed && (draft?.mode === "automatic" ? browser !== effective : pickKnown && !sameZone(wanted, effective)) && (
-              <ZoneClock zone={draft?.mode === "automatic" ? browser : pick} now={now} label="After saving:" />
-            )}
+            {view === null ? <Skeleton aria-hidden="true" className="h-3.5 w-56" /> : nowClock}
+            {afterClock}
           </>
         )}
       </div>
@@ -192,7 +235,11 @@ function TimeZoneSection() {
   );
 }
 
-function LoopMemorySection() {
+const MEMORY_TITLE = "Loop memory";
+const MEMORY_BLURB = "The memory all loops of this machine may use together.";
+const MEMORY_HELP = "One limit for all the loops, not one for each. It keeps memory free for everything else on this machine.";
+
+function LoopMemorySection({ phone }: { phone: boolean }) {
   const { read, refresh } = useHostSettings();
   const command = useCommand(PATH);
   const sizesId = useId();
@@ -202,13 +249,29 @@ function LoopMemorySection() {
   const { draft } = state;
   const problems = draft === null ? null : loopMemoryFieldProblems(draft);
 
+  if (phone) {
+    // As above: the page says it once.
+    if (read.state === "error" && read.data === null) return null;
+    return (
+      <LoopMemoryOnPhone
+        id="loop-memory"
+        title={MEMORY_TITLE}
+        help={`${MEMORY_BLURB} ${MEMORY_HELP} Past the limit, the loops slow down.`}
+        state={state}
+        session={session}
+        command={command}
+        answer={<SaveAnswer outcome={state.outcome} />}
+      />
+    );
+  }
+
   return (
     <FormSection
       id="loop-memory"
-      title="Loop memory"
-      blurb="The memory all loops of this machine may use together."
+      title={MEMORY_TITLE}
+      blurb={MEMORY_BLURB}
       icon={MemoryStick}
-      help="One limit for all the loops, not one for each. It keeps memory free for everything else on this machine."
+      help={MEMORY_HELP}
     >
       <div className="space-y-3">
         <LocalOnlyNote route={PATH} />
@@ -234,9 +297,9 @@ function LoopMemorySection() {
                     </SelectTrigger>
                   </DisabledTip>
                   <SelectContent>
-                    <SelectItem value="default">{`Default (${DEFAULT_LOOP_MEMORY.high} memory, ${DEFAULT_LOOP_MEMORY.swap} swap)`}</SelectItem>
-                    <SelectItem value="off">Off (no limit)</SelectItem>
-                    <SelectItem value="custom">Custom</SelectItem>
+                    <SelectItem value="default">{LOOP_MEMORY_LABELS.default}</SelectItem>
+                    <SelectItem value="off">{LOOP_MEMORY_LABELS.off}</SelectItem>
+                    <SelectItem value="custom">{LOOP_MEMORY_LABELS.custom}</SelectItem>
                   </SelectContent>
                 </Select>
               )}

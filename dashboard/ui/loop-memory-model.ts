@@ -11,6 +11,13 @@ import type { FormFields } from "./form-draft-session";
 /** The form's three shapes: the default sizes, no limit, or sizes the operator names. */
 export type LoopMemoryMode = "default" | "off" | "custom";
 
+/** Each mode in words, for the select and for the page that only shows the setting. */
+export const LOOP_MEMORY_LABELS: Record<LoopMemoryMode, string> = {
+  default: `Default (${DEFAULT_LOOP_MEMORY.high} memory, ${DEFAULT_LOOP_MEMORY.swap} swap)`,
+  off: "Off (no limit)",
+  custom: "Custom",
+};
+
 /** The loop memory form: the mode, and the text typed for a custom limit. */
 export interface LoopMemoryForm {
   mode: LoopMemoryMode;
@@ -33,6 +40,15 @@ export function wantedLoopMemory(form: LoopMemoryForm): LoopMemory | null {
   if (form.mode === "default") return null;
   if (form.mode === "off") return "off";
   return { high: form.high.trim(), swap: form.swap.trim() };
+}
+
+/**
+ * The limit that is set, in one line. For the stored form, never the draft: it
+ * goes under fields that may hold sizes nobody saved yet.
+ */
+export function loopMemoryNow(stored: LoopMemoryForm): string {
+  const limit = wantedLoopMemory(stored) ?? DEFAULT_LOOP_MEMORY;
+  return limit === "off" ? "Now set: no limit." : `Now set: ${limit.high} memory, ${limit.swap} swap, for all loops together.`;
 }
 
 /** 0 when both forms ask for one setting, else 1: text left under Default or Off is not an edit. */
