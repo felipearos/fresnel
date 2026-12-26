@@ -72,6 +72,8 @@ const suggestionRecord = (id: string): string => `suggested:${id}`;
 
 const EDIT = "edit";
 const CHECK = "check";
+/** How an answer is drawn in a foot. */
+const SAID = "text-xs [overflow-wrap:anywhere]";
 const NO_CHECK: CaseCheckForm = { kind: "test", value: "" };
 
 type Shown = { kind: "add" } | { kind: "noise"; view: EvalSetView } | { kind: "case"; row: EvalSetRowView } | { kind: "suggested"; row: EvalProposalRowView };
@@ -190,6 +192,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
     const notesKnown = draft?.notesKnown ?? base.notes !== undefined;
     const form = draft?.form ?? caseEditForm(base);
     const built = buildCaseEdit(base, form, notesKnown);
+    const said = edits.of(record).answer;
     const save = async (): Promise<void> => {
       if (!built.ok) return;
       const { tags, notes } = built.body;
@@ -218,7 +221,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
         </FormFields>
       ),
       foot: (
-        <FormFoot sends={edits} id={record} words={(said) => writeNotice(said, "Not saved", "Saved.")} label="Save" pending="Saving…" ready={built.ok} blocker={edits.of(record).answer === null && !built.ok ? "Nothing changed" : null} quiet onSend={() => void save()} />
+        <FormFoot sends={edits} id={record} said={said !== null && <AnswerLine answer={said} className={SAID}>{writeNotice(said, "Not saved", "Saved.")}</AnswerLine>} label="Save" pending="Saving…" ready={built.ok} blocker={said === null && !built.ok ? "Nothing changed" : null} quiet onSend={() => void save()} />
       ),
     };
   };
@@ -227,6 +230,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
     const record = caseRecord(row.id);
     const form = checkForms.get(row.id) ?? NO_CHECK;
     const built = buildCaseCheck(row.id, form);
+    const said = checks.of(record).answer;
     const words = { refused: "Not attached", done: "Attached. Set runs grade this case on its check." };
     return {
       title: "Attach check",
@@ -244,7 +248,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
         </FormFields>
       ),
       foot: (
-        <FormFoot sends={checks} id={record} words={(said) => writeNotice(said, words.refused, words.done)} label="Attach check" pending="Checking…" ready={built.ok} blocker={built.ok || form.value.trim() === "" ? null : built.why} onSend={() => built.ok && void onCase(checks, row, built.body, words)} />
+        <FormFoot sends={checks} id={record} said={said !== null && <AnswerLine answer={said} className={SAID}>{writeNotice(said, words.refused, words.done)}</AnswerLine>} label="Attach check" pending="Checking…" ready={built.ok} blocker={built.ok || form.value.trim() === "" ? null : built.why} onSend={() => built.ok && void onCase(checks, row, built.body, words)} />
       ),
     };
   };
@@ -252,6 +256,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
   const addView = (): SheetRecord => {
     const form = addForm ?? { repo: defaultCaseRepo(view), prs: "", reason: "", tags: "", notes: "" };
     const built = buildCaseAdd(form);
+    const said = adds.of(ADD).answer;
     const started = form.prs.trim() !== "" || form.reason.trim() !== "";
     return {
       title: "Add a case",
@@ -262,7 +267,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
           <CaseAddFields form={form} onChange={setAddForm} />
         </FormFields>
       ),
-      foot: <FormFoot sends={adds} id={ADD} words={(said) => writeNotice(said, "Not added", "Added.")} label="Add" pending="Adding…" ready={built.ok} blocker={!built.ok && started ? built.why : null} onSend={() => built.ok && void add(built.body)} />,
+      foot: <FormFoot sends={adds} id={ADD} said={said !== null && <AnswerLine answer={said} className={SAID}>{writeNotice(said, "Not added", "Added.")}</AnswerLine>} label="Add" pending="Adding…" ready={built.ok} blocker={!built.ok && started ? built.why : null} onSend={() => built.ok && void add(built.body)} />,
     };
   };
 
@@ -270,6 +275,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
     const count = arms ?? defaultNoiseFloorArms(evals);
     // When it was measured only matters at the send; the plan built here judges whether it would go.
     const built = noiseFloorPlan(evals, set, count, new Date(0).toISOString());
+    const said = starts.of(NOISE).answer;
     return {
       title: "Noise floor",
       form: true,
@@ -281,7 +287,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
           <p className="text-xs text-muted-foreground">{estimate(noiseFloorForm(evals, count), evals?.history ?? null, set.cases).text}</p>
         </FormFields>
       ),
-      foot: <FormFoot sends={starts} id={NOISE} words={startWords} label="Measure noise floor" pending="Starting…" ready={built.ok} blocker={built.ok ? null : built.why} onSend={() => void measure(count)} />,
+      foot: <FormFoot sends={starts} id={NOISE} said={said !== null && <AnswerLine answer={said} className={SAID}>{startWords(said)}</AnswerLine>} label="Measure noise floor" pending="Starting…" ready={built.ok} blocker={built.ok ? null : built.why} onSend={() => void measure(count)} />,
     };
   };
 
@@ -291,12 +297,13 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
     if (shown.kind === "suggested") {
       const { row } = shown;
       const sends = suggestionConfirm(row.suggestion);
+      const said = sends === null ? null : byPath[sends.path].of(suggestionRecord(row.id)).answer;
       return {
         title: proposalTitle(row),
         body: <SuggestionBody row={row} />,
         foot: sends === null
           ? <p className="text-xs text-muted-foreground">Its details are not on this page, so there is nothing to confirm here. Add it with Add case.</p>
-          : <FormFoot sends={byPath[sends.path]} id={suggestionRecord(row.id)} words={(said) => writeNotice(said, sends.refused, sends.done)} label="Confirm" pending="Confirming…" ready blocker={null} onSend={() => void confirm(row)} />,
+          : <FormFoot sends={byPath[sends.path]} id={suggestionRecord(row.id)} said={said !== null && <AnswerLine answer={said} className={SAID}>{writeNotice(said, sends.refused, sends.done)}</AnswerLine>} label="Confirm" pending="Confirming…" ready blocker={null} onSend={() => void confirm(row)} />,
       };
     }
     const { row } = shown;
@@ -447,10 +454,11 @@ const FormFields = ({ busy, children }: { busy: boolean; children: ReactNode }) 
 );
 
 /** A form's one button under the thumb, with why it is off and what came of the last send. */
-function FormFoot<T>({ sends, id, words, label, pending, ready, blocker, quiet = false, onSend }: {
+function FormFoot<T>({ sends, id, said, label, pending, ready, blocker, quiet = false, onSend }: {
   sends: ReturnType<typeof useRunSends<T>>;
   id: string;
-  words: (answer: NonNullable<HeldSend<T>["answer"]>) => ReactNode;
+  /** The answer of the last send, as its own `AnswerLine`. */
+  said: ReactNode;
   label: string;
   pending: string;
   ready: boolean;
@@ -459,10 +467,10 @@ function FormFoot<T>({ sends, id, words, label, pending, ready, blocker, quiet =
   quiet?: boolean;
   onSend: () => void;
 }) {
-  const { state, answer } = sends.of(id);
+  const { state } = sends.of(id);
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
-      {answer !== null && <AnswerLine answer={answer} className="text-xs [overflow-wrap:anywhere]">{words(answer)}</AnswerLine>}
+      {said}
       {blocker !== null && <p className={cn("text-xs [overflow-wrap:anywhere]", quiet ? "text-muted-foreground" : "text-status-warn")}>{blocker}</p>}
       <Button type="button" className="h-11 w-full" disabled={!ready || sends.disabled || state !== "idle"} onClick={onSend}>
         {state === "queued" ? "Waiting for the machine…" : state === "pending" ? pending : label}
