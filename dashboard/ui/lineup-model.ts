@@ -69,3 +69,9 @@ export function changedFields(
 
 export const changedCount = (changed: ChangedFields): number =>
   Number(changed.runner) + Number(changed.model) + Number(changed.effort) + Number(changed.fallback);
+
+/** What a stage runs, as its closed row on a phone says it. */
+export const stageLine = (harness: string, model: string): string => `${harness}, ${model || "no model picked"}`;
+
+/** What an armed Discard asks on a phone, where the bar's one line is the question. */
+export const discardQuestion = (count: number): string => `Discard ${count === 1 ? "1 change" : `${count} changes`}?`;

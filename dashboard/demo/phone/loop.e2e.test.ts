@@ -958,6 +958,11 @@ phoneSuite(SCREEN, () => {
         await page.goto(`${demo!.origin}${ofProject("/loops/ada")}`);
         expect(await rendered(page)).toBe(true);
         const body = page.locator("[data-page-body]");
+        // The lineup is its table there, with every stage's fields drawn (#1012).
+        await body.getByRole("button", { name: "Models", exact: true }).click();
+        for (const name of ["Executor harness", "Executor model", "Correctness model"]) await page.getByRole("dialog", { name: /Model lineup/ }).getByRole("combobox", { name }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").waitFor({ state: "detached" });
         for (const name of ["Pause", "Stop…", "Models"]) await body.getByRole("button", { name, exact: true }).waitFor();
         // The group's help button is no chip.
         const chips = body.getByRole("group", { name: "Ask me before" }).locator("button[aria-pressed]");
@@ -966,6 +971,185 @@ phoneSuite(SCREEN, () => {
       } finally {
         await context.close();
       }
+    });
+  });
+
+  describe.concurrent("the sheets its Controls open (#1012)", () => {
+    const controlsOf = (page: Page): Locator => page.locator("[data-loop-controls]");
+    const lineupOf = (page: Page): Locator => page.getByRole("dialog", { name: /Model lineup/ });
+    const chatOf = (page: Page): Locator => page.locator("[data-chat-panel]");
+    const stagesOf = (page: Page): Locator => lineupOf(page).getByRole("group", { name: "Stages", exact: true }).locator("button[aria-expanded]:not([role=combobox])");
+    const stage = (page: Page, name: string): Locator => stagesOf(page).filter({ hasText: new RegExp(`^${name}`) });
+    const lineOf = (page: Page): Locator => lineupOf(page).locator('[aria-live="polite"]').last();
+    const faultsOf = async (page: Page): Promise<string[]> => (await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`);
+
+    async function openControls(page: Page): Promise<void> {
+      await page.locator("[data-action-bar]").getByRole("button", { name: /^Controls/ }).tap();
+      await controlsOf(page).waitFor();
+      await still(page);
+    }
+    async function openModels(page: Page): Promise<void> {
+      await openControls(page);
+      await controlsOf(page).getByRole("button", { name: /^Models/ }).tap();
+      await stagesOf(page).first().waitFor();
+      await still(page);
+    }
+    async function close(page: Page, sheet: Locator): Promise<void> {
+      await still(page);
+      await sheet.getByRole("button", { name: "Close", exact: true }).tap();
+      await sheet.waitFor({ state: "detached" });
+    }
+    /** Picks another model for the open stage, and says its name. */
+    async function pickOther(page: Page, name: string): Promise<string> {
+      const model = lineupOf(page).getByRole("combobox", { name: `${name} model` });
+      const before = (await model.innerText()).trim();
+      await model.tap();
+      const options = page.getByRole("option").filter({ hasNotText: "Other id…" }).filter({ hasNotText: before });
+      await options.first().tap();
+      await page.getByRole("listbox").waitFor({ state: "detached" });
+      return (await model.innerText()).trim();
+    }
+    /** What stays at the foot of the sheet is all on the screen, and nothing of it is cut. */
+    async function barInSight(page: Page, height: number): Promise<void> {
+      const line = await boxOf(lineOf(page));
+      expect(line.height).toBeLessThanOrEqual(33);
+      for (const button of await lineupOf(page).locator(".sticky button").all()) {
+        const box = await boxOf(button);
+        expect([box.x >= 0, box.y >= line.y, box.y + box.height <= height], `${button}`).toEqual([true, true, true]);
+      }
+    }
+
+    it("shows what every stage runs in a closed row, and opens one stage at a time", async () => {
+      await onEachScreen(ADA, async (page, width) => {
+        await openModels(page);
+        const rows = await stagesOf(page).evaluateAll((all) => all.map((row) => ({ text: (row as HTMLElement).innerText.trim().split("\n"), open: row.getAttribute("aria-expanded"), height: row.getBoundingClientRect().height })));
+        expect(rows.map(({ text }) => text[0])).toEqual(["Orchestrator", "Executor", "Mapper", "Standards", "Spec", "Correctness"]);
+        for (const { text, open, height } of rows) {
+          expect(text.at(-1), text[0]).toMatch(/^(Claude Code|Codex|OpenCode), \S+/);
+          expect(open).toBe("false");
+          expect(height).toBeGreaterThanOrEqual(44);
+        }
+        expect(await lineupOf(page).getByRole("group", { name: "Stages", exact: true }).getByRole("combobox").count()).toBe(0);
+
+        await stage(page, "Executor").tap();
+        await lineupOf(page).getByRole("combobox", { name: "Executor model" }).waitFor();
+        await stage(page, "Correctness").tap();
+        await lineupOf(page).getByRole("combobox", { name: "Correctness model" }).waitFor();
+        expect(await lineupOf(page).getByRole("combobox", { name: "Executor model" }).count()).toBe(0);
+        expect(await faultsOf(page), `at ${width}px`).toEqual([]);
+        await stage(page, "Correctness").tap();
+        await lineupOf(page).getByRole("combobox", { name: "Correctness model" }).waitFor({ state: "detached" });
+
+        // The tools stand after the reviewers.
+        const refresh = await boxOf(lineupOf(page).getByRole("button", { name: "Refresh models" }));
+        const reviewers = await boxOf(lineupOf(page).getByRole("region", { name: "Reviewers", exact: true }));
+        expect(refresh.y).toBeGreaterThanOrEqual(reviewers.y + reviewers.height);
+        await close(page, lineupOf(page));
+      });
+    });
+
+    it.each(SCREENS)("marks a changed stage, keeps it through a close, and saves it ($width px)", async (screen) => {
+      await onCommandsAt(ADA, async (page, sent) => {
+        expect(await rendered(page)).toBe(true);
+        await openModels(page);
+        await lineOf(page).getByText("No unsaved changes", { exact: true }).waitFor();
+        await stage(page, "Executor").tap();
+        const picked = await pickOther(page, "Executor");
+        await lineOf(page).getByText("Valid", { exact: true }).waitFor();
+        await lineOf(page).getByText("1 unsaved change", { exact: true }).waitFor();
+        await stage(page, "Executor").tap();
+        await stage(page, "Executor").getByText("unsaved", { exact: true }).waitFor({ state: "attached" });
+        expect(await stage(page, "Mapper").getByText("unsaved", { exact: true }).count()).toBe(0);
+        await barInSight(page, screen.height);
+        expect(await faultsOf(page)).toEqual([]);
+
+        await close(page, lineupOf(page));
+        await openModels(page);
+        await stage(page, "Executor").getByText("unsaved", { exact: true }).waitFor({ state: "attached" });
+        expect(await stage(page, "Executor").innerText()).toContain(`, ${picked}`);
+
+        await lineupOf(page).getByRole("button", { name: "Discard", exact: true }).tap();
+        await lineOf(page).getByText("Discard 1 change?", { exact: true }).waitFor();
+        await lineupOf(page).getByRole("button", { name: "Cancel", exact: true }).tap();
+
+        await lineupOf(page).getByRole("button", { name: "Save lineup", exact: true }).and(page.locator(":enabled")).waitFor();
+        const before = await sent();
+        await lineupOf(page).getByRole("button", { name: "Save lineup", exact: true }).tap();
+        await lineOf(page).getByText(/^Saved 1 change at/).waitFor();
+        expect(await sent()).toBe(before + 1);
+        expect(await stage(page, "Executor").getByText("unsaved", { exact: true }).count()).toBe(0);
+        expect(await stage(page, "Executor").innerText()).toContain(`, ${picked}`);
+      }, screen);
+    });
+
+    it("has both ways to save the orchestrator in one row, above a keyboard too", async () => {
+      await onEachScreen(ADA, async (page, width) => {
+        await openModels(page);
+        await stage(page, "Orchestrator").tap();
+        await pickOther(page, "Orchestrator");
+        await lineOf(page).getByText("Valid", { exact: true }).waitFor();
+        const names = ["Discard", "Save for next start", "Save & restart now"];
+        const tops = [];
+        for (const name of names) tops.push(await boxOf(lineupOf(page).getByRole("button", { name, exact: true })));
+        expect(new Set(tops.map(({ y, height }) => Math.round(y + height / 2))).size, `at ${width}px`).toBe(1);
+        expect(await faultsOf(page), `at ${width}px`).toEqual([]);
+        await page.setViewportSize({ width, height: 500 });
+        await settled(page, width);
+        await still(page);
+        await barInSight(page, 500);
+        await lineupOf(page).getByRole("button", { name: "Discard", exact: true }).tap();
+        await lineupOf(page).getByRole("button", { name: "Discard", exact: true }).tap();
+        await lineOf(page).getByText("No unsaved changes", { exact: true }).waitFor();
+        await close(page, lineupOf(page));
+      });
+    });
+
+    it("offers no chat with a running loop that has none", async () => {
+      await onEachScreen(ADA, async (page) => {
+        await openControls(page);
+        expect(await controlsOf(page).locator("[data-talk-row]").count()).toBe(0);
+        await close(page, page.locator("[data-detail-sheet]"));
+      });
+    });
+
+    it("opens a stopped loop's chat, in a short header with the message in sight above a keyboard", async () => {
+      await onEachScreen(ofProject("/loops/ivy"), async (page, width) => {
+        await openControls(page);
+        const row = controlsOf(page).locator("[data-talk-row]");
+        expect((await row.innerText()).trim()).toBe("Ask ivy");
+        expect((await boxOf(row)).height).toBeGreaterThanOrEqual(44);
+        await row.tap();
+        await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
+        await chatOf(page).locator("[data-chat-transcript] button:enabled").first().tap();
+        await chatOf(page).locator('[data-chat="agent"]').getByRole("button", { name: "Copy answer" }).waitFor();
+        await still(page);
+
+        await page.setViewportSize({ width, height: 500 });
+        await settled(page, width);
+        await still(page);
+        expect((await boxOf(chatOf(page).locator('[data-slot="sheet-header"]'))).height, `at ${width}px`).toBeLessThanOrEqual(64);
+        for (const control of [chatOf(page).getByRole("textbox", { name: "Message" }), chatOf(page).getByRole("button", { name: "Send", exact: true })]) {
+          const box = await boxOf(control);
+          expect([box.y >= 64, box.y + box.height <= 500], `${control} at ${width}px`).toEqual([true, true]);
+        }
+
+        // The rest of where it came from is behind a tap on the source.
+        const source = chatOf(page).locator("[data-chat-source] button");
+        const rest = chatOf(page).locator("[data-chat-source-more]");
+        expect(await rest.count()).toBe(0);
+        await source.tap();
+        expect((await rest.innerText()).length).toBeGreaterThan((await source.innerText()).length);
+        expect(await faultsOf(page), `at ${width}px`).toEqual([]);
+        await source.tap();
+        await rest.waitFor({ state: "detached" });
+
+        await close(page, chatOf(page));
+        const controls = page.locator("[data-action-bar]").getByRole("button", { name: "Controls", exact: true });
+        await expect.poll(() => controls.evaluate((button) => button === document.activeElement), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        await openControls(page);
+        expect((await row.innerText()).trim()).toBe("Continue chat");
+        await close(page, page.locator("[data-detail-sheet]"));
+      });
     });
   });
 });

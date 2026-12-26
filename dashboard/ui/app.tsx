@@ -107,7 +107,7 @@ import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE } from ".
 import { activitySummary, CONTROL_LINE, controlSummary, costSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
 import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } from "./feed";
 import { LiveOutput, PhoneOutput } from "./output";
-import { ChatSheet, TalkButton, useTalk } from "./chat";
+import { ChatSheet, TalkButton, talkLabel, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { OwnershipPage } from "./ownership";
 import { ClaimsList, JournalList, RunnerFailure, TokenUsage, unattributedRows } from "./records";
@@ -119,7 +119,7 @@ import { LeftoverSheet, ReconciliationOnPhone } from "./reconciliation-phone";
 import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
-import { LoopBarWaiting } from "./loop-bar";
+import { focusControls, LoopBarWaiting } from "./loop-bar";
 import { LoopHead, LoopNow } from "./loop-phone";
 import { PHONE_BODIES_LOADING, PhoneActivity, PhoneIssues, PhoneRepositories, PhoneRun } from "./loop-sections-phone";
 import { CardStopReason, CopyRaw, Fact, issueWord, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
@@ -1942,6 +1942,9 @@ function LoopDetail({
   const phone = useIsMobile();
   // Above both forms of the page: a phone on its side is as wide as a desktop, and turning it must not lose a command that is out.
   const controlsMemory = useControlsMemories()(name);
+  // The same for a chat. The rule is the agent card's: a stopped loop, or a chat that exists.
+  const talk = useTalk(name, null);
+  const offerTalk = entry !== null && (talkOnCard(entry) || talk.chat.state.chat !== null);
   // Held here, above both forms of the page, so a visit asks the doctor once.
   const doctor = usePluginDoctor({
     loop: name,
@@ -2002,6 +2005,7 @@ function LoopDetail({
               now={entry.present && <LoopNow entry={entry} nowMs={nowMs} />}
               unread={control.state === "error" && control.data === null ? control.message : null}
               create={createCheckout}
+              ask={offerTalk ? { label: talkLabel(talk.status, `Ask ${entry.loop}`), onOpen: () => talk.setOpen(true) } : null}
             >
               <LoopHead entry={entry} status={controlStatus} />
               {/* The page below still draws the overview's capped rows (#67). */}
@@ -2076,6 +2080,9 @@ function LoopDetail({
               refresh={refresh}
               navigate={navigate}
             />
+          )}
+          {(offerTalk || talk.open) && (
+            <ChatSheet chat={talk.chat} loop={entry.loop} live={entry.supervisor === "alive"} open={talk.open} onOpenChange={talk.setOpen} onClosed={focusControls} />
           )}
         </>
       )}
