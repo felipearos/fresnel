@@ -1,15 +1,14 @@
-import { useState } from "react";
 import { Info } from "lucide-react";
 
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendRange } from "./spend-model";
+import { cacheShare, niceCeil, SPEND_RANGES, type SpendDay, type SpendMetric, type SpendOverview, type SpendProvider, type SpendRange } from "./spend-model";
 import type { SpendKpi } from "./usage-limits-model";
 import { ProviderMark, providerColor, Segmented } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
-import { compactTokens, usd } from "./usage-format";
+import { compactTokens, pct, usd } from "./usage-format";
 import { calendarDay } from "./time-format";
 import { Tip, TipCard } from "./tip";
 import { providerBrand } from "./usagebar-brand";
@@ -22,17 +21,26 @@ import { providerBrand } from "./usagebar-brand";
  */
 
 const CHART_HEIGHT = 168;
+export const PHONE_CHART_HEIGHT = 120;
 const MAX_MODELS = 12;
 const MAX_DAYS = 12;
-
-const pct = (fraction: number): string => `${(Number.isFinite(fraction) ? fraction * 100 : 0).toFixed(1)}%`;
 
 /** `Nov 4`, read as a calendar date so no time zone moves it. */
 const dayText = calendarDay;
 
 const heading = "text-xs font-medium text-muted-foreground";
 
-function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: string[]; metric: SpendMetric }) {
+/** What a provider cost in the range and its share of it, or its tokens when it reports no cost. */
+export function providerAmount(provider: SpendProvider, ov: SpendOverview): string {
+  if (!provider.priced) return `${compactTokens(provider.tokens)} tokens, unpriced`;
+  return `${usd(provider.costUsd)}${ov.costUsd > 0 && ov.providers.length > 1 ? ` · ${pct(provider.costUsd / ov.costUsd)}` : ""}`;
+}
+
+export const metricTitle = (metric: SpendMetric): string => (metric === "cost" ? "Daily cost" : "Daily tokens");
+
+/** `phone` draws it lower and without tips, and dates only its two ends, which then have the room to be whole. */
+export function DailyBars({ days, providers, metric, phone = false }: { days: SpendDay[]; providers: string[]; metric: SpendMetric; phone?: boolean }) {
+  const height = phone ? PHONE_CHART_HEIGHT : CHART_HEIGHT;
   const valuesOf = (day: SpendDay) => (metric === "cost" ? day.cost : day.tokens);
   const peak = Math.max(0, ...days.map((day) => valuesOf(day).reduce((sum, value) => sum + value, 0)));
   const top = niceCeil(peak);
@@ -44,14 +52,14 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
     <div className="flex gap-2">
       <div
         className="flex min-w-12 flex-col justify-between text-right text-[10px] text-muted-foreground tabular-nums"
-        style={{ height: CHART_HEIGHT }}
+        style={{ height }}
       >
         <span>{tick(top)}</span>
         <span>{tick(top / 2)}</span>
         <span>{tick(0)}</span>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="relative flex items-end gap-px border-b" style={{ height: CHART_HEIGHT }}>
+        <div className="relative flex items-end gap-px border-b" style={{ height }}>
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed" />
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed" />
           {average > 0 && (
@@ -60,12 +68,28 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
               className="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-muted-foreground/70"
               style={{ bottom: `${(average / top) * 100}%` }}
             >
-              <span className="absolute -top-4 left-1 rounded-sm bg-card/90 px-1 text-[10px] text-muted-foreground tabular-nums">avg {tick(average)}/day</span>
+              <span className={cn("absolute -top-4 left-1 rounded-sm px-1 text-[10px] text-muted-foreground tabular-nums", phone ? "bg-background/90" : "bg-card/90")}>avg {tick(average)}/day</span>
             </div>
           )}
           {days.map((day) => {
             const values = valuesOf(day);
             const total = values.reduce((sum, value) => sum + value, 0);
+            const bar = (
+              <div key={day.date} className="relative flex h-full min-w-0 flex-1 flex-col-reverse hover:bg-muted/60">
+                {providers.map((provider, index) => {
+                  const value = values[index] ?? 0;
+                  if (value <= 0) return null;
+                  return (
+                    <div
+                      key={provider}
+                      className="w-full"
+                      style={{ height: `${(value / top) * 100}%`, backgroundColor: providerColor(provider) }}
+                    />
+                  );
+                })}
+              </div>
+            );
+            if (phone) return bar;
             return (
               <Tip
                 key={day.date}
@@ -81,36 +105,27 @@ function DailyBars({ days, providers, metric }: { days: SpendDay[]; providers: s
                   />
                 }
               >
-                <div className="relative flex h-full min-w-0 flex-1 flex-col-reverse hover:bg-muted/60">
-                  {providers.map((provider, index) => {
-                    const value = values[index] ?? 0;
-                    if (value <= 0) return null;
-                    return (
-                      <div
-                        key={provider}
-                        className="w-full"
-                        style={{ height: `${(value / top) * 100}%`, backgroundColor: providerColor(provider) }}
-                      />
-                    );
-                  })}
-                </div>
+                {bar}
               </Tip>
             );
           })}
         </div>
-        <div className="mt-1 flex text-[10px] text-muted-foreground">
-          {days.map((day, index) => (
-            <span
-              key={day.date}
-              className={cn(
-                "min-w-0 flex-1 whitespace-nowrap",
-                index === days.length - 1 && days.length > 1 ? "text-right max-md:flex max-md:justify-end" : index > 0 && "text-center",
-              )}
-            >
-              {labelled.has(index) ? dayText(day.date) : ""}
-            </span>
-          ))}
-        </div>
+        {phone ? (
+          <div data-chart-dates className="mt-1 flex justify-between text-[10px] whitespace-nowrap text-muted-foreground">
+            {[...new Set([days[0], days.at(-1)])].map((day) => day !== undefined && <span key={day.date}>{dayText(day.date)}</span>)}
+          </div>
+        ) : (
+          <div className="mt-1 flex text-[10px] text-muted-foreground">
+            {days.map((day, index) => (
+              <span
+                key={day.date}
+                className={cn("min-w-0 flex-1 whitespace-nowrap", index === days.length - 1 && days.length > 1 ? "text-right" : index > 0 && "text-center")}
+              >
+                {labelled.has(index) ? dayText(day.date) : ""}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -120,6 +135,33 @@ const RANGE_OPTIONS = SPEND_RANGES.map((option) => ({
   value: String(option.days) as `${SpendRange}`,
   label: option.days === 1 ? "Today" : `${option.days} days`,
 }));
+
+/** `wide` fills a phone's width with four equal parts a thumb can hit. */
+export function RangeSwitch({ range, onRange, wide = false }: { range: SpendRange; onRange: (range: SpendRange) => void; wide?: boolean }) {
+  return (
+    <Segmented
+      label="Spend range"
+      options={RANGE_OPTIONS}
+      value={String(range) as `${SpendRange}`}
+      onChange={(value) => onRange(Number(value) as SpendRange)}
+      wide={wide}
+    />
+  );
+}
+
+export function MetricSwitch({ metric, onMetric }: { metric: SpendMetric; onMetric: (metric: SpendMetric) => void }) {
+  return (
+    <Segmented
+      label="Chart metric"
+      options={[
+        { value: "cost", label: "Cost" },
+        { value: "tokens", label: "Tokens" },
+      ]}
+      value={metric}
+      onChange={onMetric}
+    />
+  );
+}
 
 /** The range's figures in one bordered strip, the first one the headline. */
 function KpiStrip({ kpis }: { kpis: SpendKpi[] }) {
@@ -162,6 +204,8 @@ export function SpendPanel({
   kpis,
   range,
   onRange,
+  metric,
+  onMetric,
   scopeLabel,
   note,
 }: {
@@ -169,13 +213,13 @@ export function SpendPanel({
   kpis: SpendKpi[];
   range: SpendRange;
   onRange: (range: SpendRange) => void;
+  metric: SpendMetric;
+  onMetric: (metric: SpendMetric) => void;
   scopeLabel: string;
   /** Where the figures come from, behind the info tip. */
   note: string;
 }) {
-  const [metric, setMetric] = useState<SpendMetric>("cost");
   const providers = ov.providers.map((provider) => provider.provider);
-  const observed = ov.cacheRead + ov.input + ov.cacheWrite;
 
   return (
     <Card className="gap-5 py-5 shadow-none">
@@ -193,12 +237,7 @@ export function SpendPanel({
         </CardTitle>
         <CardDescription>{scopeLabel}</CardDescription>
         <CardAction>
-          <Segmented
-            label="Spend range"
-            options={RANGE_OPTIONS}
-            value={String(range) as `${SpendRange}`}
-            onChange={(value) => onRange(Number(value) as SpendRange)}
-          />
+          <RangeSwitch range={range} onRange={onRange} />
         </CardAction>
       </CardHeader>
 
@@ -207,27 +246,15 @@ export function SpendPanel({
 
         <div className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <h3 className={cn(heading, "flex-1")}>{metric === "cost" ? "Daily cost" : "Daily tokens"}</h3>
+            <h3 className={cn(heading, "flex-1")}>{metricTitle(metric)}</h3>
             {ov.providers.map((provider) => (
               <span key={provider.provider} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                 <span className="size-2 rounded-full" style={{ backgroundColor: providerColor(provider.provider) }} />
                 {providerBrand(provider.provider).name}
-                <span className="tabular-nums text-foreground">
-                  {provider.priced
-                    ? `${usd(provider.costUsd)}${ov.costUsd > 0 && ov.providers.length > 1 ? ` · ${pct(provider.costUsd / ov.costUsd)}` : ""}`
-                    : `${compactTokens(provider.tokens)} tokens, unpriced`}
-                </span>
+                <span className="tabular-nums text-foreground">{providerAmount(provider, ov)}</span>
               </span>
             ))}
-            <Segmented
-              label="Chart metric"
-              options={[
-                { value: "cost", label: "Cost" },
-                { value: "tokens", label: "Tokens" },
-              ]}
-              value={metric}
-              onChange={setMetric}
-            />
+            <MetricSwitch metric={metric} onMetric={onMetric} />
           </div>
           {ov.providers.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing ran in this range.</p>
@@ -243,7 +270,7 @@ export function SpendPanel({
           </div>
           <div className="flex gap-1">
             <dt className="order-2">input from cache</dt>
-            <dd className="font-medium text-foreground tabular-nums">{pct(observed > 0 ? ov.cacheRead / observed : 0)}</dd>
+            <dd className="font-medium text-foreground tabular-nums">{pct(cacheShare(ov))}</dd>
           </div>
           <Tip content={`${compactTokens(ov.cacheWrite)} cache writes`}>
             <div className="flex gap-1">

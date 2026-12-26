@@ -166,6 +166,12 @@ export function spendOverview(daily: readonly DailySpendView[], range: SpendRang
   };
 }
 
+/** The share of the input that came from the cache, 0 to 1; 0 when nothing was read. */
+export function cacheShare(ov: SpendOverview): number {
+  const observed = ov.cacheRead + ov.input + ov.cacheWrite;
+  return observed > 0 ? ov.cacheRead / observed : 0;
+}
+
 /** An axis maximum rounded up to 1, 2, 2.5 or 5 × 10ⁿ, as UsageBar's chart rounds it. */
 export function niceCeil(value: number): number {
   if (!(value > 0)) return 1;
