@@ -29,6 +29,19 @@ import { DayBreakdown, ModelBreakdown, ShareBar, SpendPanel } from "./spend-pane
 import { limitRows, rangeLabel, spendKpis, type LimitRow, type LimitWindow } from "./usage-limits-model";
 import { PhoneSpend, PhoneSpendLoading, type SpendScope, type SpendScopeOption } from "./spend-phone";
 import { PhoneLimits, PhoneLimitsLoading, PhoneLimitsSheet } from "./usage-limits-phone";
+import {
+  codexTotal,
+  exactTokens,
+  loopsByCost,
+  matchingTasks,
+  NO_ISSUE_MEANS,
+  PENDING_MEANS,
+  projectsByCost,
+  taskCountText,
+  taskKey,
+  type BreakdownTab,
+} from "./usage-tables-phone-model";
+import { PhoneTables, PhoneTablesLoading, PhoneTablesSheet, PhoneTasks, PhoneTaskSheet } from "./usage-tables-phone";
 import { HarnessReading, LimitBar, ProviderMark, Segmented, Tile, TONE_ICON } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
 import { page } from "./api";
@@ -36,16 +49,13 @@ import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
 import { Loading, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
-import { matchesQuery, paginate } from "./pager-model";
+import { paginate } from "./pager-model";
 import { FacetSelect, Pager, SearchBox } from "./pager";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
 export { compactTokens, usd } from "./usage-format";
-
-// A number formatter, not toLocaleString: the time-format guard bans that call.
-const tokenCount = new Intl.NumberFormat();
 
 /* ------------------------------------------------------------- formatting */
 
@@ -261,7 +271,7 @@ function LimitsCard({ report, rows, nowMs }: { report: ProjectUsageReport; rows:
 function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | null }) {
   if (task.issue === null) {
     return (
-      <Tip content="No ledger label names the issue these runs worked on">
+      <Tip content={NO_ISSUE_MEANS}>
         <span className="text-muted-foreground">No issue</span>
       </Tip>
     );
@@ -275,7 +285,6 @@ function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | nu
 
 /** Rows a page of the task table draws. */
 const TASKS_PER_PAGE = 10;
-const ALL_LOOPS = "__all__";
 
 /** The first stages the factory's blue carries; any past these share the muted grey. */
 const STAGE_COLORS = ["var(--factory-wait)", "var(--factory)", "var(--status-done)", "var(--status-info)"];
@@ -326,36 +335,25 @@ function TaskTable({
 }) {
   const tf = useTimeFormat();
   const [query, setQuery] = useState("");
-  const [loop, setLoop] = useState(ALL_LOOPS);
+  const [loop, setLoop] = useState<string | null>(null);
   const [at, setAt] = useState(0);
   const colors = useMemo(() => stageColors(tasks), [tasks]);
   if (tasks.length === 0) return <p className="text-sm text-muted-foreground">No task has reported a cost yet.</p>;
   // A column every row leaves empty is noise: it shows only when a task has unpriced tokens.
   const unpriced = tasks.some((task) => task.unpricedTokens > 0);
   const loops = [...new Set(tasks.map((task) => task.loop))].sort();
-  const matching = tasks.filter(
-    (task) =>
-      (loop === ALL_LOOPS || task.loop === loop) &&
-      matchesQuery(
-        query,
-        task.issue,
-        task.issue === null ? "no issue" : null,
-        task.loop,
-        ...task.stages.map((stage) => stage.stage),
-        ...task.models.map((model) => model.model),
-      ),
-  );
+  const matching = matchingTasks(tasks, query, loop);
   const shown = paginate(matching, at, TASKS_PER_PAGE);
   // A new filter starts from the first page: the reader is looking for something else now.
   const search = (next: string) => {
     setQuery(next);
     setAt(0);
   };
-  const pick = (next: string) => {
+  const pick = (next: string | null) => {
     setLoop(next);
     setAt(0);
   };
-  const filtered = query !== "" || loop !== ALL_LOOPS;
+  const filtered = query !== "" || loop !== null;
   const columns = 5 + (showLoop ? 1 : 0) + (unpriced ? 1 : 0);
   return (
     <div className="space-y-2">
@@ -363,18 +361,18 @@ function TaskTable({
       {(tasks.length > TASKS_PER_PAGE || filtered) && (
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox value={query} onChange={search} placeholder="Issue, stage or model" label="Search tasks" />
-          {showLoop && (loops.length > 1 || loop !== ALL_LOOPS) && (
+          {showLoop && (loops.length > 1 || loop !== null) && (
             <FacetSelect
               label="Loop"
               every="All loops"
-              value={loop === ALL_LOOPS ? null : loop}
+              value={loop}
               options={loops.map((name) => ({ value: name }))}
-              onChange={(next) => pick(next ?? ALL_LOOPS)}
+              onChange={pick}
             />
           )}
           {filtered && (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {matching.length} of {tasks.length} tasks
+              {taskCountText(matching.length, tasks.length)}
             </span>
           )}
         </div>
@@ -401,7 +399,7 @@ function TaskTable({
               </TableRow>
             )}
             {shown.rows.map((task) => (
-              <TableRow key={`${task.loop}:${task.issue ?? "none"}`}>
+              <TableRow key={taskKey(task)}>
                 <TableCell className="pl-5 max-md:pl-4">
                   <IssueCell task={task} repoUrl={repoUrls[task.loop] ?? null} />
                 </TableCell>
@@ -416,7 +414,7 @@ function TaskTable({
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-2">
                     {task.unreported && (
-                      <Tip content="An iteration of this task has not reported its cost yet: it is still running, or ended without a final report.">
+                      <Tip content={PENDING_MEANS}>
                         <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal text-status-info">
                           pending
                         </Badge>
@@ -436,7 +434,7 @@ function TaskTable({
                       <Tip
                         content={task.models
                           .filter((model) => model.costUsd === null)
-                          .map((model) => `${model.model}: ${tokenCount.format(totalTokens(model))} tokens`)
+                          .map((model) => `${model.model}: ${exactTokens(totalTokens(model))}`)
                           .join("\n")}
                       >
                         <span>{compactTokens(task.unpricedTokens)}</span>
@@ -510,11 +508,8 @@ function ModelTable({ models }: { models: ModelSpendView[] }) {
   );
 }
 
-const codexTotal = (loop: LoopSpendView): number =>
-  loop.models.filter((model) => providerOf(model.model) === "codex").reduce((sum, model) => sum + totalTokens(model), 0);
-
 function LoopSpendTable({ loops, navigate }: { loops: LoopSpendView[]; navigate: (path: string) => void }) {
-  const sorted = [...loops].sort((left, right) => right.costUsd - left.costUsd || right.last7d - left.last7d);
+  const sorted = loopsByCost(loops);
   const preloadHref = usePreloadHref();
   if (sorted.length === 0) return <p className="text-sm text-muted-foreground">No loop has reported a cost yet.</p>;
   const top = Math.max(0, ...sorted.map((loop) => loop.costUsd));
@@ -583,9 +578,7 @@ function LoopSpendTable({ loops, navigate }: { loops: LoopSpendView[]; navigate:
 }
 
 function ProjectSpendTable({ account }: { account: AccountUsageView }) {
-  const sorted = [...account.projectSpend].sort(
-    (left, right) => right.spend.last7d - left.spend.last7d || right.spend.total - left.spend.total,
-  );
+  const sorted = projectsByCost(account.projectSpend);
   if (sorted.length === 0) return <p className="text-sm text-muted-foreground">No project's logs could be read.</p>;
   const top = Math.max(0, ...sorted.map(({ spend }) => spend.last7d));
   return (
@@ -684,8 +677,6 @@ function MachineSpendPending({ view }: { view: Exclude<MachineSpendView, { state
   );
 }
 
-type BreakdownTab = "tasks" | "loops" | "projects" | "models" | "days";
-
 /**
  * The page's tables in one card, a tab each, as Automations draws its
  * Automations and Runs: the project's tasks and loops (or every project), and
@@ -693,23 +684,20 @@ type BreakdownTab = "tasks" | "loops" | "projects" | "models" | "days";
  */
 function Breakdown({
   tabs,
-  chosen,
+  tab,
   onChoose,
   captions,
   children,
-  ref,
 }: {
   tabs: { value: BreakdownTab; label: string; count?: number }[];
-  chosen: BreakdownTab;
+  /** One of `tabs`. */
+  tab: BreakdownTab;
   onChoose: (tab: BreakdownTab) => void;
   captions: Partial<Record<BreakdownTab, string>>;
   children: Partial<Record<BreakdownTab, React.ReactNode>>;
-  ref?: React.Ref<HTMLDivElement>;
 }) {
-  // A scope switch can drop the chosen tab: fall back to the first.
-  const tab = tabs.some((entry) => entry.value === chosen) ? chosen : tabs[0]!.value;
   return (
-    <Card ref={ref} className="gap-0 py-5 shadow-none">
+    <Card className="gap-0 py-5 shadow-none">
       <Tabs value={tab} onValueChange={(value) => onChoose(value as BreakdownTab)} className="gap-4">
         <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-0">
           <TabsList>
@@ -755,11 +743,12 @@ export function UsageOverview({
   const [range, setRange] = useState<SpendRange>(30);
   // Here and not in either width's section, so a turn of the phone keeps it.
   const [metric, setMetric] = useState<SpendMetric>("cost");
-  const [tab, setTab] = useState<BreakdownTab>("tasks");
-  const tables = useRef<HTMLDivElement>(null);
+  const [chosen, setTab] = useState<BreakdownTab>("tasks");
+  const tables = useRef<HTMLElement>(null);
   const phone = usePhone();
   const rows = reportLimitRows(report, nowMs);
   const sheet = useDetailSheet("usage-limits");
+  const costSheet = useDetailSheet("usage-costs");
   const account = report.account;
   const all = scope === "all" && account !== undefined;
   const machineSpend = report.machineSpend;
@@ -787,6 +776,8 @@ export function UsageOverview({
           { value: "loops", label: "Loops", count: report.loops.length },
         ];
   tabs.push({ value: "models", label: "Models", count: ov.models.length }, { value: "days", label: "Days", count: ov.activeDays.length });
+  // A scope switch can drop the chosen tab: fall back to the first.
+  const tab = tabs.some((entry) => entry.value === chosen) ? chosen : tabs[0]!.value;
 
   const spendNote = machine ? MACHINE_NOTE : COST_NOTE;
   const showDays = () => {
@@ -852,11 +843,14 @@ export function UsageOverview({
           note={spendNote}
         />
       )}
-      {pending === null && (
+      {pending === null && phone && (
+        <PhoneTables ref={tables} tabs={tabs} tab={tab} onTab={setTab} range={range} report={report} ov={ov} sheet={costSheet} nowMs={nowMs} />
+      )}
+      <PhoneTablesSheet report={report} ov={ov} sheet={costSheet} nowMs={nowMs} repoUrls={repoUrls} />
+      {pending === null && !phone && (
         <Breakdown
-          ref={tables}
           tabs={tabs}
-          chosen={tab}
+          tab={tab}
           onChoose={setTab}
           captions={{
             tasks: TASKS_CAPTION,
@@ -982,24 +976,28 @@ export function UsageLoading() {
         </Card>
       )}
 
-      <Card className="gap-0 py-5 shadow-none">
-        {/* The tabs this project's breakdown opens with; they switch once there are rows to switch between. */}
-        <Tabs value="tasks" className="gap-4">
-          <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-0">
-            <TabsList>
-              {["Tasks", "Loops", "Models", "Days"].map((label) => (
-                <TabsTrigger key={label} value={label.toLowerCase()} disabled>
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            <span className="ml-auto text-xs text-muted-foreground">{TASKS_CAPTION}</span>
-          </div>
-          <TabsContent value="tasks" className="px-5 max-md:px-0">
-            <SkeletonTable columns={TASK_COLUMNS} rows={5} className="-mx-5 rounded-none border-x-0 border-b-0 max-md:mx-0" />
-          </TabsContent>
-        </Tabs>
-      </Card>
+      {phone ? (
+        <PhoneTablesLoading />
+      ) : (
+        <Card className="gap-0 py-5 shadow-none">
+          {/* The tabs this project's breakdown opens with; they switch once there are rows to switch between. */}
+          <Tabs value="tasks" className="gap-4">
+            <div className="flex flex-wrap items-center gap-2 px-5 max-md:px-0">
+              <TabsList>
+                {["Tasks", "Loops", "Models", "Days"].map((label) => (
+                  <TabsTrigger key={label} value={label.toLowerCase()} disabled>
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <span className="ml-auto text-xs text-muted-foreground">{TASKS_CAPTION}</span>
+            </div>
+            <TabsContent value="tasks" className="px-5 max-md:px-0">
+              <SkeletonTable columns={TASK_COLUMNS} rows={5} className="-mx-5 rounded-none border-x-0 border-b-0 max-md:mx-0" />
+            </TabsContent>
+          </Tabs>
+        </Card>
+      )}
     </section>
   );
 }
@@ -1009,6 +1007,8 @@ export function LoopUsage({ report, loop, repoUrl }: { report: UsageReport; loop
   const nowMs = Date.parse(report.generatedAt);
   const spend = report.loops.find((entry) => entry.loop === loop);
   const tasks = report.tasks.filter((task) => task.loop === loop);
+  const phone = usePhone();
+  const sheet = useDetailSheet("loop-task-costs");
   return (
     <Card className="gap-4 py-5 shadow-none md:col-span-2">
       <CardHeader className="px-5">
@@ -1025,7 +1025,12 @@ export function LoopUsage({ report, loop, repoUrl }: { report: UsageReport; loop
         <CodexUsage models={spend?.models ?? []} />
         <div className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">Cost per task</h3>
-          <TaskTable tasks={tasks} repoUrls={{ [loop]: repoUrl }} showLoop={false} nowMs={nowMs} />
+          {phone ? (
+            <PhoneTasks tasks={tasks} sheet={sheet} showLoop={false} nowMs={nowMs} />
+          ) : (
+            <TaskTable tasks={tasks} repoUrls={{ [loop]: repoUrl }} showLoop={false} nowMs={nowMs} />
+          )}
+          <PhoneTaskSheet tasks={tasks} sheet={sheet} repoUrl={repoUrl} nowMs={nowMs} />
         </div>
         <div className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">By model</h3>

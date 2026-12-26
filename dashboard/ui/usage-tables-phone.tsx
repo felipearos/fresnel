@@ -1,0 +1,435 @@
+/**
+ * "Where it went", the Usage page's tables on a phone (#1036): a row per
+ * record with its cost at the right, five at first, and one sheet for what the
+ * desktop's columns and tips say. The agent's own page draws its tasks with
+ * the same rows. What they say is decided in `usage-tables-phone-model.ts`.
+ */
+import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+
+import type { ProjectUsageReport, TaskCostView } from "../contracts";
+import { Blobatar } from "@/components/ui/blobatar";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { page } from "./api";
+import { DetailFields, DetailSheet, type SheetRecord } from "./detail-sheet";
+import { FilterSheet } from "./filter-sheet";
+import { InAppLink } from "./in-app-link";
+import { issueHref, issueRef } from "./issue-link";
+import { Loading } from "./loading";
+import { SearchBox } from "./pager";
+import { PanelLink } from "./panel-link";
+import { RecordRow } from "./record-row";
+import type { SpendOverview, SpendRange } from "./spend-model";
+import { DetailList, textRows } from "./spend-phone";
+import { TabStrip } from "./tab-strip";
+import { calendarDay } from "./time-format";
+import { usd } from "./usage-format";
+import { ProviderMark } from "./usage-parts";
+import {
+  type BreakdownTab,
+  dayKey,
+  dayRow,
+  daySheet,
+  FIRST_ROWS,
+  loopKey,
+  loopRow,
+  loopsByCost,
+  loopSheet,
+  matchingTasks,
+  modelKey,
+  modelRow,
+  phoneCaption,
+  phonePage,
+  type PhoneRecord,
+  projectKey,
+  projectRow,
+  projectsByCost,
+  projectSheet,
+  recordOf,
+  taskCountText,
+  taskKey,
+  taskRow,
+  taskSheet,
+} from "./usage-tables-phone-model";
+import type { DetailSheetControl } from "./use-detail-sheet";
+import { useTimeFormat } from "./use-reads";
+
+/** With fewer, a search box takes more room than it saves. */
+const SEARCHED_FROM = 11;
+/** The filter's own choice for every loop: no loop's name has a space. */
+const EVERY_LOOP = "every loop";
+
+/** One sheet serves every kind of row, so its record says which kind it is. */
+const markOf = (kind: "task" | "loop" | "project" | "day", key: string): string => `${kind}:${key}`;
+
+const loopHref = (loop: string): string => page(`/loops/${encodeURIComponent(loop)}`);
+const taskTitle = (task: TaskCostView): string => (task.issue === null ? "No issue" : issueRef(task.issue));
+
+function LoopName({ loop }: { loop: string }) {
+  return (
+    <>
+      <Blobatar name={loop} className="mr-1 inline-block size-4 align-text-bottom" />
+      {loop}
+    </>
+  );
+}
+
+const Quiet = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
+
+/** What a row takes from its record. Its facts wrap: a figure cut in half says nothing. */
+const rowOf = ({ value, facts }: PhoneRecord) => ({
+  value: <span className="text-sm font-medium text-foreground">{value}</span>,
+  facts,
+  factLines: "all" as const,
+  className: "px-4",
+});
+
+/** Rows out to the screen's edges, and one button for how many of them there are. */
+function Rows<T>({ items, itemKey, render }: { items: readonly T[]; itemKey: (item: T) => string; render: (item: T) => ReactNode }) {
+  const [limit, setLimit] = useState(FIRST_ROWS);
+  const { shown, button } = phonePage(items.length, limit);
+  return (
+    <div data-slot="record-list" data-page-bleed className="divide-y border-y">
+      <ul className="divide-y divide-border">
+        {items.slice(0, shown).map((item) => (
+          <li key={itemKey(item)}>{render(item)}</li>
+        ))}
+      </ul>
+      {button !== null && (
+        <Button type="button" variant="link" className="h-11 w-full" onClick={() => setLimit(button.next)}>
+          {button.text}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Tasks, with their search and filter once there are enough to look through. `showLoop` is off on a loop's own page. */
+export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly TaskCostView[]; sheet: DetailSheetControl; showLoop: boolean; nowMs: number }) {
+  const [query, setQuery] = useState("");
+  const [loop, setLoop] = useState<string | null>(null);
+  const search = useRef<HTMLDivElement>(null);
+  if (tasks.length === 0) return <Quiet>No task has reported a cost yet.</Quiet>;
+  const matching = matchingTasks(tasks, query, loop);
+  const filtered = query !== "" || loop !== null;
+  const loops = [...new Set(tasks.map((task) => task.loop))].sort();
+  const clear = () => {
+    setQuery("");
+    setLoop(null);
+  };
+  return (
+    <div className="space-y-2">
+      {/* Kept while a filter is on, so a refresh that shrinks the list never hides the way to clear it. */}
+      {(tasks.length >= SEARCHED_FROM || filtered) && (
+        <div ref={search} className="flex items-center gap-2">
+          <SearchBox value={query} onChange={setQuery} placeholder="Issue, stage or model" label="Search tasks" className="min-w-0 flex-1 [&_input]:h-11" />
+          {showLoop && (loops.length > 1 || loop !== null) && (
+            <FilterSheet
+              id="usage-task-filters"
+              count={matching.length}
+              groups={[
+                {
+                  id: "loop",
+                  label: "Loop",
+                  kind: "one",
+                  rest: EVERY_LOOP,
+                  value: loop ?? EVERY_LOOP,
+                  choices: [{ value: EVERY_LOOP, label: "All loops" }, ...loops.map((name) => ({ value: name, label: name }))],
+                  onChange: (next) => setLoop(next === EVERY_LOOP ? null : next),
+                },
+              ]}
+              onClear={clear}
+              className="shrink-0"
+            />
+          )}
+        </div>
+      )}
+      {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
+      <p role="status" className="text-xs text-muted-foreground tabular-nums empty:hidden">
+        {filtered && taskCountText(matching.length, tasks.length)}
+      </p>
+      {matching.length === 0 ? (
+        <div className="flex items-center justify-between gap-3">
+          <Quiet>No task matches.</Quiet>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            onClick={() => {
+              clear();
+              // This button goes with the last filter, and the focus with it.
+              search.current?.querySelector("input")?.focus({ preventScroll: true });
+            }}
+          >
+            Clear
+          </Button>
+        </div>
+      ) : (
+        <Rows
+          // Another search is another list: it opens with its first rows.
+          key={`${loop ?? ""}\n${query}`}
+          items={matching}
+          itemKey={taskKey}
+          render={(task) => {
+            const row = rowOf(taskRow(task, nowMs));
+            return (
+              <RecordRow
+                {...row}
+                title={taskTitle(task)}
+                facts={showLoop ? [<LoopName loop={task.loop} />, ...row.facts] : row.facts}
+                {...sheet.row(markOf("task", taskKey(task)))}
+              />
+            );
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function PhoneDays({ ov, sheet }: { ov: SpendOverview; sheet: DetailSheetControl }) {
+  return (
+    <Rows
+      items={ov.activeDays}
+      itemKey={dayKey}
+      render={(day) => <RecordRow {...rowOf(dayRow(day, ov))} title={calendarDay(day.date)} {...sheet.row(markOf("day", dayKey(day)))} />}
+    />
+  );
+}
+
+interface TablesProps {
+  report: ProjectUsageReport;
+  ov: SpendOverview;
+  sheet: DetailSheetControl;
+  nowMs: number;
+}
+
+function TabBody({ tab, report, ov, sheet, nowMs }: TablesProps & { tab: BreakdownTab }) {
+  if (tab === "tasks") return <PhoneTasks tasks={report.tasks} sheet={sheet} showLoop nowMs={nowMs} />;
+  if (tab === "loops") {
+    if (report.loops.length === 0) return <Quiet>No loop has reported a cost yet.</Quiet>;
+    return (
+      <Rows
+        items={loopsByCost(report.loops)}
+        itemKey={loopKey}
+        render={(loop) => (
+          <RecordRow {...rowOf(loopRow(loop))} leading={<Blobatar name={loop.loop} className="size-5" />} title={loop.loop} {...sheet.row(markOf("loop", loopKey(loop)))} />
+        )}
+      />
+    );
+  }
+  if (tab === "projects") {
+    const projects = projectsByCost(report.account?.projectSpend ?? []);
+    if (projects.length === 0) return <Quiet>No project's logs could be read.</Quiet>;
+    return (
+      <Rows
+        items={projects}
+        itemKey={projectKey}
+        render={(project) => <RecordRow {...rowOf(projectRow(project))} title={project.project} {...sheet.row(markOf("project", projectKey(project)))} />}
+      />
+    );
+  }
+  if ((tab === "models" ? ov.models : ov.activeDays).length === 0) return <Quiet>Nothing ran in this range.</Quiet>;
+  if (tab === "days") return <PhoneDays ov={ov} sheet={sheet} />;
+  return (
+    <Rows
+      items={ov.models}
+      itemKey={modelKey}
+      render={(model) => {
+        const row = modelRow(model, ov);
+        return (
+          <RecordRow
+            {...rowOf(row)}
+            // Muted where there is no figure, so the figures stand out.
+            {...(model.costUsd === null && { value: row.value })}
+            leading={<ProviderMark provider={model.provider} />}
+            title={model.model}
+            wholeTitle
+          />
+        );
+      }}
+    />
+  );
+}
+
+const TAB = "h-[38px] px-2.5";
+
+function Section({ children, ref }: { children: ReactNode; ref?: Ref<HTMLElement> }) {
+  const id = useId();
+  return (
+    <section ref={ref} aria-labelledby={id} data-tables-phone>
+      <h2 id={id} className="flex h-11 items-center text-sm font-medium">
+        Where it went
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+const Caption = ({ children }: { children: ReactNode }) => <p className="text-xs text-muted-foreground">{children}</p>;
+
+export function PhoneTables({
+  tabs,
+  tab,
+  onTab,
+  range,
+  ref,
+  ...tables
+}: TablesProps & {
+  tabs: readonly { value: BreakdownTab; label: string; count?: number }[];
+  /** One of `tabs`. */
+  tab: BreakdownTab;
+  onTab: (tab: BreakdownTab) => void;
+  range: SpendRange;
+  ref?: Ref<HTMLElement>;
+}) {
+  return (
+    <Section ref={ref}>
+      <Tabs value={tab} onValueChange={(value) => onTab(value as BreakdownTab)} className="gap-2">
+        <TabStrip variant="default" chosen={tab}>
+          {tabs.map(({ value, label, count }) => (
+            <TabsTrigger key={value} value={value} className={TAB}>
+              {label}
+              {count !== undefined && <span className="text-xs font-normal text-muted-foreground tabular-nums">{count}</span>}
+            </TabsTrigger>
+          ))}
+        </TabStrip>
+        <Caption>{phoneCaption(tab, range)}</Caption>
+        {tabs.map(({ value }) => (
+          <TabsContent key={value} value={value}>
+            <TabBody tab={value} {...tables} />
+          </TabsContent>
+        ))}
+      </Tabs>
+    </Section>
+  );
+}
+
+/** The section before the report answers, with the tabs of the scope the page opens on. */
+export function PhoneTablesLoading() {
+  return (
+    <Section>
+      <Tabs value="tasks" className="gap-2">
+        <TabsList>
+          {["Tasks", "Loops", "Models", "Days"].map((label) => (
+            <TabsTrigger key={label} value={label.toLowerCase()} disabled className={TAB}>
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <Caption>{phoneCaption("tasks", 30)}</Caption>
+        <Loading label="Loading tasks…" data-page-bleed className="divide-y border-y">
+          {Array.from({ length: FIRST_ROWS }, (_, row) => (
+            <div key={row} className="space-y-2 px-4 py-3">
+              <div className="flex justify-between">
+                <Skeleton className="h-3.5 w-16" />
+                <Skeleton className="h-3.5 w-14" />
+              </div>
+              <Skeleton className="h-3 w-48" />
+            </div>
+          ))}
+        </Loading>
+      </Tabs>
+    </Section>
+  );
+}
+
+/* ---------------------------------------------------------------- sheets */
+
+function TaskBody({ task, nowMs }: { task: TaskCostView; nowMs: number }) {
+  const tf = useTimeFormat();
+  const { stages, unpriced, iterations, lastActivity, meanings } = taskSheet(task, nowMs);
+  return (
+    <div className="space-y-4">
+      {meanings.length > 0 && (
+        <div className="space-y-1 text-sm leading-5 text-muted-foreground">
+          {meanings.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </div>
+      )}
+      <DetailFields
+        fields={[
+          { label: "Cost", value: usd(task.costUsd) },
+          { label: "Loop", value: <LoopName loop={task.loop} /> },
+          iterations,
+          { label: lastActivity.label, value: `${lastActivity.value} · ${tf.stamp(lastActivity.at)}` },
+        ]}
+      />
+      {stages.length > 0 && <DetailList title="Stages" rows={textRows(stages)} />}
+      {unpriced.length > 0 && <DetailList title="Tokens with no cost reported" rows={textRows(unpriced)} />}
+    </div>
+  );
+}
+
+function taskRecord(task: TaskCostView, repoUrl: string | null, showLoop: boolean, nowMs: number): SheetRecord {
+  const ticket = task.issue === null ? null : issueHref(repoUrl, task.issue);
+  return {
+    title: taskTitle(task),
+    body: <TaskBody task={task} nowMs={nowMs} />,
+    foot: (ticket !== null || showLoop) && (
+      <>
+        {task.issue !== null && ticket !== null && (
+          <Button asChild className="min-h-11 flex-1">
+            <PanelLink href={ticket} tab={{ kind: "ticket", number: task.issue }}>
+              Open {issueRef(task.issue)}
+            </PanelLink>
+          </Button>
+        )}
+        {showLoop && <OpenLoop loop={task.loop} second={ticket !== null} />}
+      </>
+    ),
+  };
+}
+
+function OpenLoop({ loop, second = false }: { loop: string; second?: boolean }) {
+  return (
+    <Button asChild variant={second ? "outline" : "default"} className="min-h-11 max-w-full flex-1">
+      <InAppLink href={loopHref(loop)}>
+        <span className="truncate">Open {loop}</span>
+      </InAppLink>
+    </Button>
+  );
+}
+
+/** The sheet of a task on the loop's own page, so without a way to that page. */
+export function PhoneTaskSheet({ tasks, sheet, repoUrl, nowMs }: { tasks: readonly TaskCostView[]; sheet: DetailSheetControl; repoUrl: string | null; nowMs: number }) {
+  return (
+    <DetailSheet sheet={sheet} find={(mark) => tasks.find((task) => markOf("task", taskKey(task)) === mark) ?? null}>
+      {(task) => taskRecord(task, repoUrl, false, nowMs)}
+    </DetailSheet>
+  );
+}
+
+/** The one sheet of the section. The page mounts it beside the section, not in it, so it outlives a turn to a wide screen. */
+export function PhoneTablesSheet({ report, ov, sheet, nowMs, repoUrls }: TablesProps & { repoUrls: Record<string, string | null> }) {
+  const find = (mark: string): SheetRecord | null => {
+    const key = mark.slice(mark.indexOf(":") + 1);
+    switch (mark.slice(0, mark.indexOf(":"))) {
+      case "task": {
+        const task = recordOf(report.tasks, taskKey, key);
+        return task && taskRecord(task, repoUrls[task.loop] ?? null, true, nowMs);
+      }
+      case "loop": {
+        const loop = recordOf(report.loops, loopKey, key);
+        return loop && { title: <LoopName loop={loop.loop} />, body: <DetailFields fields={loopSheet(loop)} />, foot: <OpenLoop loop={loop.loop} /> };
+      }
+      case "project": {
+        const project = recordOf(report.account?.projectSpend ?? [], projectKey, key);
+        return project && { title: project.project, body: <DetailFields fields={projectSheet(project)} /> };
+      }
+      case "day": {
+        const day = recordOf(ov.activeDays, dayKey, key);
+        return day && { title: calendarDay(day.date), body: <DetailFields fields={daySheet(day, ov)} /> };
+      }
+      default:
+        return null;
+    }
+  };
+  return (
+    <DetailSheet sheet={sheet} find={find}>
+      {(record) => record}
+    </DetailSheet>
+  );
+}
