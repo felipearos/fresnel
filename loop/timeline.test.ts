@@ -6,17 +6,23 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activitiesFor, lastTimelineActivity, readTimeline, stageEventFor } from "./timeline";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs the timeline CLI under bun");
+
+vi.mock("node:fs", async (original) => {
+  const actual = await original<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync), statSync: vi.fn(actual.statSync) };
+});
 
 const ROOT = dirname(__dirname);
 const scratch: string[] = [];
@@ -432,5 +438,123 @@ describe("the timeline --json contract", () => {
     const json = run(fixture(), ["--iteration", "9", "--json"]);
     expect(json.status).toBe(0);
     expect(JSON.parse(json.stdout)).toMatchObject({ exists: false, activities: [] });
+  });
+});
+
+describe("ruling out the logs of other runs (#1205)", () => {
+  const RUN = "my-loop-run-20261225T120000-500";
+  const RUN_START = new Date(2026, 11, 25, 12, 0, 0);
+  const DAY = 24 * 60 * 60 * 1000;
+
+  const logsDir = (): { root: string; logs: string } => {
+    const root = mkdtempSync(join(tmpdir(), "ralph-timeline-runs-"));
+    scratch.push(root);
+    const logs = join(root, ".ralph", "logs");
+    mkdirSync(logs, { recursive: true });
+    return { root, logs };
+  };
+
+  const write = (logs: string, name: string, run: string, iteration: number, modified = RUN_START): string => {
+    const path = join(logs, `${name}.events.jsonl`);
+    writeFileSync(
+      path,
+      `${JSON.stringify({
+        type: "text",
+        part: { text: `${run} ${iteration}` },
+        ralph_stage: "orchestrator",
+        ralph_iteration: iteration,
+        ralph_run: run,
+        ralph_received_at: "2026-12-25T12:00:00.000000Z",
+      })}\n`,
+    );
+    utimesSync(path, modified, modified);
+    return path;
+  };
+
+  /** Old logs, touched later than the run's own so that they sort first. */
+  const oldLogs = (logs: string, count: number): void => {
+    for (let index = 0; index < count; index += 1) {
+      write(logs, `iter-20261225T110000-${1000 + index}-1`, `my-loop-run-20261225T100000-${1000 + index}`, 1,
+        new Date(RUN_START.getTime() + DAY));
+    }
+  };
+
+  const reading = (root: string, options: { run?: string; iteration?: number }) => {
+    vi.mocked(readFileSync).mockClear();
+    vi.mocked(statSync).mockClear();
+    const timeline = readTimeline(root, options);
+    const logsOf = (calls: unknown[][]) =>
+      calls.map(([path]) => String(path)).filter((path) => path.endsWith(".events.jsonl"));
+    return {
+      timeline,
+      opened: logsOf(vi.mocked(readFileSync).mock.calls),
+      statted: logsOf(vi.mocked(statSync).mock.calls),
+    };
+  };
+
+  it("opens no log for a run that has none yet", () => {
+    const { root, logs } = logsDir();
+    oldLogs(logs, 120);
+    for (const options of [{ run: RUN }, { run: RUN, iteration: 1 }]) {
+      const { timeline, opened, statted } = reading(root, options);
+      expect(timeline).toEqual({ exists: false, path: null, events: [], activities: [] });
+      expect(opened).toEqual([]);
+      expect(statted).toEqual([]);
+    }
+  });
+
+  it("gives a run with logs its own events, with and without an iteration", () => {
+    const { root, logs } = logsDir();
+    oldLogs(logs, 20);
+    const first = write(logs, "iter-20261225T120001-500-1", RUN, 1);
+    const second = write(logs, "iter-20261225T130000-500-2", RUN, 2, new Date(RUN_START.getTime() + 3_600_000));
+
+    const latest = reading(root, { run: RUN });
+    expect(latest.timeline.path).toBe(second);
+    expect(latest.timeline.events).toHaveLength(1);
+    expect(latest.timeline.activities.map((item) => item.label)).toEqual([`text — ${RUN} 2`]);
+    expect(latest.opened).toEqual([second]);
+
+    const earlier = reading(root, { run: RUN, iteration: 1 });
+    expect(earlier.timeline.path).toBe(first);
+    expect(earlier.timeline.activities.map((item) => item.label)).toEqual([`text — ${RUN} 1`]);
+    expect(earlier.opened).toEqual([second, first]);
+  });
+
+  it("does not take a reused pid for the run", () => {
+    const { root, logs } = logsDir();
+    write(logs, "iter-20261220T120000-500-1", "my-loop-run-20261220T110000-500", 1);
+    const near = write(logs, "iter-20261225T080000-500-1", "my-loop-run-20261225T070000-500", 1);
+
+    const { timeline, opened } = reading(root, { run: RUN });
+    expect(timeline.exists).toBe(false);
+    expect(opened).toEqual([near]);
+  });
+
+  it("finds an iteration stamped before its run, as when the clock goes back an hour", () => {
+    const { root, logs } = logsDir();
+    const path = write(logs, "iter-20261225T110500-500-1", RUN, 1);
+    expect(reading(root, { run: RUN }).timeline.path).toBe(path);
+  });
+
+  it("opens a log with another name only when it was written since the run started", () => {
+    const { root, logs } = logsDir();
+    write(logs, "iter-old", "other", 1, new Date(RUN_START.getTime() - 2 * DAY));
+    expect(reading(root, { run: RUN }).opened).toEqual([]);
+
+    const recent = write(logs, "iter-recent", RUN, 1);
+    const { timeline, opened } = reading(root, { run: RUN });
+    expect(timeline.path).toBe(recent);
+    expect(opened).toEqual([recent]);
+  });
+
+  it("rules nothing out without a run, or for a run id set by hand", () => {
+    const { root, logs } = logsDir();
+    const byHand = write(logs, "iter-20261201T120000-7-1", "by-hand", 1, new Date(RUN_START.getTime() - 20 * DAY));
+    const newest = write(logs, "iter-20261225T110000-9-1", "my-loop-run-20261225T100000-9", 1);
+
+    expect(reading(root, {}).timeline.path).toBe(newest);
+    expect(reading(root, { iteration: 1 }).timeline.path).toBe(newest);
+    expect(reading(root, { run: "by-hand" }).timeline.path).toBe(byHand);
   });
 });

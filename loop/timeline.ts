@@ -244,20 +244,72 @@ export function parseTimeline(raw: string): TimelineEvent[] {
   return events;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `20261225T164921`, the local time `ralph.sh` puts in names, as a number. */
+const stampMs = (stamp: string): number => {
+  const [year, month, day, hour, minute, second] = [
+    stamp.slice(0, 4),
+    stamp.slice(4, 6),
+    stamp.slice(6, 8),
+    stamp.slice(9, 11),
+    stamp.slice(11, 13),
+    stamp.slice(13, 15),
+  ].map(Number) as [number, number, number, number, number, number];
+  return new Date(year, month - 1, day, hour, minute, second).getTime();
+};
+
+/**
+ * Which logs cannot belong to `run`, told without opening them. A loop that
+ * was restarted has no log for its run until its first task, and reading every
+ * old one to learn that cost an idle loop hundreds of megabytes per status
+ * (#1205).
+ *
+ * `ralph.sh` names a run `<loop>-run-<start>-<pid>` and its logs
+ * `iter-<start>-<pid>-<iteration>`. A run id of another shape was set by hand
+ * and says nothing about names, so it rules nothing out: null.
+ *
+ * The day of slack is for the clock: both stamps are local time, so at the end
+ * of summer time, or after the host changes timezone, an iteration can carry an
+ * earlier stamp than its own run. The events of a file that is left are still
+ * checked, since a pid can be reused.
+ */
+function otherRuns(
+  run: string | undefined,
+): { byName(name: string): boolean; byAge(name: string, modified: number): boolean } | null {
+  const own = /-run-(\d{8}T\d{6})-(\d+)$/.exec(run ?? "");
+  if (!own) return null;
+  const oldest = stampMs(own[1]!) - DAY_MS;
+  const parts = (name: string) =>
+    /^iter-(\d{8}T\d{6})-(\d+)-\d+\.events\.jsonl$/.exec(name);
+  return {
+    byName: (name) => {
+      const log = parts(name);
+      return log !== null && (log[2] !== own[2] || stampMs(log[1]!) < oldest);
+    },
+    // Any other name says nothing, but a log of the run was written after the
+    // run started.
+    byAge: (name, modified) => parts(name) === null && modified < oldest,
+  };
+}
+
 export function readTimeline(
   worktree: string,
   options: { iteration?: number; run?: string } = {},
 ): TimelineRead {
   const logs = join(worktree, ".ralph/logs");
+  const others = otherRuns(options.run);
   let files: { name: string; modified: number; iteration: number }[];
   try {
     files = readdirSync(logs)
       .filter((name) => /^iter-.*\.events\.jsonl$/.test(name))
+      .filter((name) => !others?.byName(name))
       .map((name) => ({
         name,
         modified: statSync(join(logs, name)).mtimeMs,
         iteration: Number(/-(\d+)\.events\.jsonl$/.exec(name)?.[1] ?? -1),
       }))
+      .filter((file) => !others?.byAge(file.name, file.modified))
       .sort(
         (left, right) =>
           right.modified - left.modified || right.iteration - left.iteration,
