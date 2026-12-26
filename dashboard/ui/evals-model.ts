@@ -15,6 +15,7 @@ import type {
   EvalAxisGapView,
   EvalCaseArmView,
   EvalAxisSpreadView,
+  EvalCalibrationSuggestionView,
   EvalCalibrationVerdictView,
   EvalCaseView,
   EvalNoiseSpreadView,
@@ -744,6 +745,21 @@ export function saturationNote(row: Pick<EvalSetRowView, "status"> & { saturatio
   return `Saturated: every arm passed it in its last ${runs}, so it no longer tells arms apart. Retire it, or keep it to clear this until ${window} more run${window === 1 ? "" : "s"}.`;
 }
 
+/** A test-set case's standing in one word, for a phone's row; null for an active case, which needs no mark. */
+export function caseMark(row: Parameters<typeof saturationNote>[0]): ProposalMark | null {
+  if (row.status === "retired") return { label: "Retired", tone: "quiet" };
+  return row.status === "saturated" || saturationNote(row) !== null ? { label: "Saturated", tone: "warn" } : null;
+}
+
+/** What a test-set case says under its title on a phone: its PRs, its tags when it has any, and the day it last ran (`day` is `tf.date`). */
+export function setCaseFacts(row: Pick<EvalSetRowView, "prs" | "tags" | "lastRun">, day: (iso: string) => string): string[] {
+  return [
+    row.prs.map((pr) => `#${pr}`).join(", "),
+    ...(row.tags.length > 0 ? [row.tags.join(", ")] : []),
+    row.lastRun === null ? "never run" : `run ${day(row.lastRun.startedAt)}`,
+  ];
+}
+
 /** The header's set version: the commit's short sha, or that nothing is committed yet. */
 export const setVersionLabel = (view: Pick<EvalSetView, "version">): string =>
   view.version === null ? "No case committed yet" : `Set version ${view.version.slice(0, 7)}`;
@@ -979,6 +995,10 @@ export const calibrationVerdictLabel = (verdict: Pick<EvalCalibrationVerdictView
   return `${verdict.preferred} over ${other}`;
 };
 
+/** The axes the panel contested on a case and between which arms: `Fit (a vs b); Review (a vs c)`. */
+export const calibrationAxes = (suggestion: Pick<EvalCalibrationSuggestionView, "contested">): string =>
+  suggestion.contested.map((item) => `${EVAL_AXIS_LABELS[item.axis]} (${item.arms.join(" vs ")})`).join("; ");
+
 /** How a proposal's status badge reads: an outcome colours it, a step on the way stays neutral. */
 export type ProposalTone = "good" | "bad" | "neutral";
 
@@ -1125,6 +1145,13 @@ export function suggestionLine(row: Pick<EvalProposalRowView, "kind" | "target" 
     return `add check to ${suggestion.case}: test ${suggestion.test}`;
   }
   return `retire ${suggestion.case} — ${suggestion.reason}`;
+}
+
+/** Why the improver suggests it, without the target a phone's row already shows; a check's reason is the test it adds. */
+export function suggestionWhy(row: Pick<EvalProposalRowView, "suggestion">): string | null {
+  const suggestion = row.suggestion;
+  if (suggestion === undefined) return null;
+  return suggestion.kind === "check" ? `test ${suggestion.test}` : suggestion.reason;
 }
 
 /**
@@ -1517,12 +1544,40 @@ export function setupChecklist(view: EvalSetView, runs: readonly Pick<EvalRunVie
   return steps.every((step) => step.state === "done") ? null : steps;
 }
 
-/** What waits on the operator in the Test set: the improver's set suggestions, the cases to calibrate, the saturated cases. */
-export function attentionCount(view: Pick<EvalSetView, "cases" | "calibrationSuggestions"> | null, proposals: readonly Pick<EvalProposalRowView, "kind" | "status">[]): number {
-  const suggested = proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested").length;
-  const saturated = (view?.cases ?? []).filter((row) => saturationNote(row) !== null).length;
-  return suggested + (view?.calibrationSuggestions.length ?? 0) + saturated;
+/** The checklist in a line, for a phone; `few` while the set has too few cases, since no later step means much before that. */
+export const setupSummary = (steps: readonly Pick<SetupStep, "key" | "state">[]): { line: string; few: boolean } => ({
+  line: `${steps.filter((step) => step.state === "done").length} of ${steps.length} done`,
+  few: steps.some((step) => step.key === "cases" && step.state !== "done"),
+});
+
+/** The improver's test-set suggestions still to confirm, in the read's order. */
+export const suggestedForSet = <Row extends Pick<EvalProposalRowView, "kind" | "status">>(proposals: readonly Row[]): Row[] =>
+  proposals.filter((row) => isTestSetProposal(row.kind) && row.status === "suggested");
+
+const saturatedCount = (cases: EvalSetView["cases"]): number => cases.filter((row) => saturationNote(row) !== null).length;
+
+export interface SetNeeds {
+  suggested: number;
+  calibrate: number;
+  saturated: number;
+  noise: { value: "fresh" | "stale" | "not measured"; warn: boolean };
 }
+
+/** What the Test set asks of the operator, one figure each, for a phone's rows. */
+export function setNeeds(view: Pick<EvalSetView, "cases" | "calibrationSuggestions" | "noiseFloor">, proposals: readonly Pick<EvalProposalRowView, "kind" | "status">[]): SetNeeds {
+  // Undefined is a snapshot from a host that predates #859, read as no floor.
+  const state = view.noiseFloor?.state ?? "missing";
+  return {
+    suggested: suggestedForSet(proposals).length,
+    calibrate: view.calibrationSuggestions.length,
+    saturated: saturatedCount(view.cases),
+    noise: { value: state === "missing" ? "not measured" : state, warn: state !== "fresh" },
+  };
+}
+
+/** What waits on the operator in the Test set: the improver's set suggestions, the cases to calibrate, the saturated cases. */
+export const attentionCount = (view: Pick<EvalSetView, "cases" | "calibrationSuggestions"> | null, proposals: readonly Pick<EvalProposalRowView, "kind" | "status">[]): number =>
+  suggestedForSet(proposals).length + (view?.calibrationSuggestions.length ?? 0) + saturatedCount(view?.cases ?? []);
 
 /** The passed proposals still waiting on Open PR: the Proposals tab's count. */
 export const openablePrCount = (proposals: readonly Pick<EvalProposalRowView, "kind" | "status">[]): number =>
