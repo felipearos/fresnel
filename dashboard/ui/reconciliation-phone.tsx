@@ -5,14 +5,18 @@
  */
 import { useEffect, type ReactNode } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ActionBar } from "./bottom-bar";
 import { CopyFoot } from "./copy-foot";
 import { DetailFields, DetailSheet } from "./detail-sheet";
+import { InAppLink } from "./in-app-link";
 import { SkeletonRows } from "./loading";
 import { Toned } from "./loop-parts";
 import {
   countLine,
   findLeftover,
+  prunableCount,
   rowFact,
   whatToDo,
   type Leftover,
@@ -22,12 +26,21 @@ import {
 import { RecordList, RecordRow } from "./record-row";
 import { Dot, TONE_TEXT, toneOf } from "./shell-parts";
 import type { DetailSheetControl } from "./use-detail-sheet";
+import { cleanUpHref } from "./worktree-cleanup-model";
 
 /** Every group is open, so each shows few rows at first. */
 const FIRST_IN_GROUP = 5;
 
 /** The page below 768 px. `groups` is null while the first read is out. */
-export function ReconciliationOnPhone({ groups, sheet }: { groups: readonly LeftoverGroup[] | null; sheet: DetailSheetControl }) {
+export function ReconciliationOnPhone({
+  project,
+  groups,
+  sheet,
+}: {
+  project: string;
+  groups: readonly LeftoverGroup[] | null;
+  sheet: DetailSheetControl;
+}) {
   if (groups === null) {
     return (
       <div className="space-y-4">
@@ -39,12 +52,20 @@ export function ReconciliationOnPhone({ groups, sheet }: { groups: readonly Left
       </div>
     );
   }
+  const prunable = prunableCount(groups);
   return (
     <div className="space-y-5">
       <p className="text-sm">{countLine(groups.reduce((sum, group) => sum + group.entries.length, 0))}</p>
       {groups.map((group) => (
         <Group key={group.kind} group={group} sheet={sheet} />
       ))}
+      {prunable > 0 && (
+        <ActionBar label="Clean up">
+          <Button asChild className="h-11 flex-1">
+            <InAppLink href={cleanUpHref(project)}>Clean up {prunable} in Settings</InAppLink>
+          </Button>
+        </ActionBar>
+      )}
     </div>
   );
 }
@@ -79,7 +100,7 @@ function Group({ group: { kind, line, entries }, sheet }: { group: LeftoverGroup
 }
 
 /** The sheet of the entry a row opened. `view` is null while the first read is out. */
-export function LeftoverSheet({ view, sheet }: { view: ReconciliationView | null; sheet: DetailSheetControl }) {
+export function LeftoverSheet({ project, view, sheet }: { project: string; view: ReconciliationView | null; sheet: DetailSheetControl }) {
   const { isOpen, record, close } = sheet;
   const gone = isOpen && view !== null && record !== null && findLeftover(view, record) === null;
   // An entry that was cleaned up has nothing left to say or to do here.
@@ -92,11 +113,18 @@ export function LeftoverSheet({ view, sheet }: { view: ReconciliationView | null
       {(entry) => ({
         title: <span className="font-mono">{entry.name}</span>,
         body: <LeftoverBody entry={entry} />,
-        foot: <CopyFoot text={entry.path} label="Copy path" />,
+        foot: <CopyFoot text={entry.path} label="Copy path" main={entry.kind === "prunable" ? <CleanUpLink project={project} path={entry.path} /> : undefined} />,
       })}
     </DetailSheet>
   );
 }
+
+/** As wide as its words and then some: half of a 360 px row is too narrow for them. */
+const CleanUpLink = ({ project, path }: { project: string; path: string }) => (
+  <Button asChild className="h-11 flex-auto">
+    <InAppLink href={cleanUpHref(project, path)}>Clean up in Settings</InAppLink>
+  </Button>
+);
 
 function LeftoverBody({ entry }: { entry: Leftover }) {
   const fields: { label: string; value: ReactNode }[] = [

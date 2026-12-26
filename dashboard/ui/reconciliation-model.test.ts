@@ -10,6 +10,7 @@ import {
   countLine,
   findLeftover,
   leftoverGroups,
+  prunableCount,
   type ReconciliationView,
   rowFact,
   splitPath,
@@ -115,6 +116,17 @@ describe("countLine", () => {
   it("counts one and many", () => {
     expect(countLine(1)).toBe("1 leftover, not a roster loop");
     expect(countLine(4)).toBe("4 leftovers, none is a roster loop");
+  });
+});
+
+describe("prunableCount", () => {
+  it("counts only what Clean up can remove", () => {
+    expect(prunableCount(leftoverGroups(view(["/wt/a"], ["/wt/p", "/wt/q"], [record("/wt/u")])))).toBe(2);
+  });
+
+  it("is zero with none, and with nothing left over", () => {
+    expect(prunableCount(leftoverGroups(view(["/wt/a"], [], [record("/wt/u")])))).toBe(0);
+    expect(prunableCount([])).toBe(0);
   });
 });
 

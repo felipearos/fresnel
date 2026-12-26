@@ -10,6 +10,7 @@
  */
 import type { CleanUpWorktreesResult, ProjectSettingsView } from "../contracts";
 import type { Notice } from "./agents-model";
+import { pagePath } from "./project-model";
 
 export interface CleanUpCandidate {
   path: string;
@@ -22,6 +23,57 @@ export function cleanUpCandidates(view: ProjectSettingsView | null): CleanUpCand
   return view.worktrees
     .filter((worktree) => worktree.reconciliation === "prunable")
     .map((worktree) => ({ path: worktree.path, branch: worktree.branch }));
+}
+
+const CLEAN_UP_HASH = "#clean-up";
+
+/** The Clean up panel of a project's Settings; with a path, the one that lists it, since each repository of the project has its own. */
+export const cleanUpHref = (project: string, path?: string): string =>
+  pagePath(project, `/settings/worktrees${CLEAN_UP_HASH}${path === undefined ? "" : `=${encodeURIComponent(path)}`}`);
+
+/** What an address's hash asks for: null when it is no link to the panel, and a null path for any entry. */
+export function cleanUpLink(hash: string): { path: string | null } | null {
+  if (hash === CLEAN_UP_HASH) return { path: null };
+  if (!hash.startsWith(`${CLEAN_UP_HASH}=`)) return null;
+  try {
+    return { path: decodeURIComponent(hash.slice(CLEAN_UP_HASH.length + 1)) };
+  } catch {
+    // Cut or typed by hand: still a link to the panel.
+    return { path: null };
+  }
+}
+
+/**
+ * What a page opened by that link does now: "go" to the panel, "wait" for a
+ * read that can still bring it, or "stay" where it is for good. Times are in ms.
+ */
+export function cleanUpArrival({
+  candidates,
+  readAt,
+  arrivedAt,
+  failed,
+}: {
+  candidates: number;
+  /** When the data on the screen was read; null when there is none. */
+  readAt: number | null;
+  arrivedAt: number;
+  /** Whether the last read failed. */
+  failed: boolean;
+}): "go" | "wait" | "stay" {
+  if (candidates > 0) return "go";
+  // A page that moved after a later retry would move under somebody reading the error.
+  if (failed) return "stay";
+  // An answer from before the arrival is a cached one: the page's own read is still out.
+  return readAt === null || readAt < arrivedAt ? "wait" : "stay";
+}
+
+/**
+ * The repository to look in next, or null when all were: the Reconciliation
+ * page lists the entries of every repository of the project (#917) without
+ * saying which, and Settings shows one at a time.
+ */
+export function nextToLookIn(repos: NonNullable<ProjectSettingsView["repos"]>, looked: ReadonlySet<string>): string | null {
+  return repos.find(({ key, home }) => !home && !looked.has(key))?.key ?? null;
 }
 
 const registrations = (count: number): string => `${count} registration${count === 1 ? "" : "s"}`;
