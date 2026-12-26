@@ -19,6 +19,7 @@ import {
   repairKey,
   repairLabelsOf,
   type CheckOutcome,
+  type RepairHistory,
   type RepairLabels,
   type Tone,
 } from "./doctor-model";
@@ -47,6 +48,23 @@ interface Request {
   check?: string;
   repair?: string;
   confirm?: boolean;
+}
+
+/** Why the last request of the doctor failed; nothing when it did not. */
+export function DoctorFailure({ failure }: { failure: PluginDoctorState["failure"] }) {
+  if (failure === null) return null;
+  if (failure.unasked) return <div className={FAILED_BOX}>Fix: {noticeText(failure.error)}</div>;
+  return (
+    <AnswerLine className={FAILED_BOX}>
+      Fix: <CommandNotice error={failure.error} />
+    </AnswerLine>
+  );
+}
+
+/** Sends one repair of a plugin's check, and after the plugin is turned off asks again, so its panel goes. */
+export async function sendRepair(ask: PluginDoctorState["ask"], plugin: string, check: string, repair: string): Promise<void> {
+  const answer = await ask({ action: "repair", plugin, check, repair, ...(repair === DISABLE ? { confirm: true } : {}) }, busyKey(plugin, check, repair));
+  if (repair === DISABLE && answer?.steps[0]?.result === "repaired") void ask({ action: "diagnose" }, "diagnose");
 }
 
 const FAILED_BOX = "rounded-md border border-status-bad/40 px-3 py-2 text-xs text-status-bad";
@@ -165,13 +183,7 @@ export function PluginDoctor({ doctor }: { doctor: PluginDoctorState }) {
 
   return (
     <div className="space-y-4">
-      {failure !== null && (failure.unasked ? (
-        <div className={FAILED_BOX}>Fix: {noticeText(failure.error)}</div>
-      ) : (
-        <AnswerLine className={FAILED_BOX}>
-          Fix: <CommandNotice error={failure.error} />
-        </AnswerLine>
-      ))}
+      <DoctorFailure failure={failure} />
       {view?.problem != null && (
         <p className="rounded-md border border-status-warn/40 px-3 py-2 text-xs text-status-warn">
           The plugin doctor could not be read: {view.problem}
@@ -187,14 +199,7 @@ export function PluginDoctor({ doctor }: { doctor: PluginDoctorState }) {
           busy={busy}
           onDiagnose={() => void ask({ action: "diagnose" }, "diagnose")}
           onFixAll={() => void ask({ action: "fix-all", plugin: plugin.plugin }, `fix-all:${plugin.plugin}`)}
-          onRepair={async (check, repair) => {
-            const answer = await ask(
-              { action: "repair", plugin: plugin.plugin, check, repair, ...(repair === DISABLE ? { confirm: true } : {}) },
-              busyKey(plugin.plugin, check, repair),
-            );
-            // Off for the project means no panel: ask again, so it goes.
-            if (repair === DISABLE && answer?.steps[0]?.result === "repaired") void ask({ action: "diagnose" }, "diagnose");
-          }}
+          onRepair={(check, repair) => void sendRepair(ask, plugin.plugin, check, repair)}
         />
       ))}
     </div>
@@ -202,7 +207,7 @@ export function PluginDoctor({ doctor }: { doctor: PluginDoctorState }) {
 }
 
 /** The busy key of one repair's request. */
-const busyKey = (plugin: string, check: string, repair: string): string => `repair:${repairKey(plugin, check, repair)}`;
+export const busyKey = (plugin: string, check: string, repair: string): string => `repair:${repairKey(plugin, check, repair)}`;
 
 /** The remote page cannot ask the doctor: one line, for a project that has a plugin to check. */
 function RemoteFix({ plugins }: { plugins: string }) {
@@ -302,29 +307,7 @@ function PluginPanel({
           </Button>
           {showHistory && (
             <div className="space-y-1 pt-1">
-              {history.rows.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No repairs yet.</p>
-              ) : (
-                <ul className="divide-y">
-                  {history.rows.map((row) => (
-                    <li key={row.key} className={cn("space-y-0.5 py-1.5", row.nested && "pl-4")}>
-                      <div className="flex flex-wrap items-center gap-x-3 text-xs">
-                        <span>{row.what}</span>
-                        <span className={TONE_TEXT[row.tone]}>{row.result}</span>
-                        <Tip content={row.at}>
-                          <span className="ml-auto text-muted-foreground">{row.when}</span>
-                        </Tip>
-                      </div>
-                      {row.why && <p className="text-xs break-words text-muted-foreground">{row.why}</p>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {history.checkups !== null && (
-                <p className="text-xs text-muted-foreground">
-                  + {plural(history.checkups.count, "check-up")}, last {history.checkups.last}
-                </p>
-              )}
+              <RepairRows history={history} />
             </div>
           )}
         </div>
@@ -371,7 +354,38 @@ function PluginPanel({
   );
 }
 
-function CheckRow({
+/** The repairs asked for before, newest first, and how many check-ups there were. */
+export function RepairRows({ history }: { history: RepairHistory }) {
+  return (
+    <>
+      {history.rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No repairs yet.</p>
+      ) : (
+        <ul className="divide-y">
+          {history.rows.map((row) => (
+            <li key={row.key} className={cn("space-y-0.5 py-1.5", row.nested && "pl-4")}>
+              <div className="flex flex-wrap items-center gap-x-3 text-xs">
+                <span>{row.what}</span>
+                <span className={TONE_TEXT[row.tone]}>{row.result}</span>
+                <Tip content={row.at}>
+                  <span className="ml-auto text-muted-foreground">{row.when}</span>
+                </Tip>
+              </div>
+              {row.why && <p className="text-xs break-words text-muted-foreground">{row.why}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {history.checkups !== null && (
+        <p className="text-xs text-muted-foreground">
+          + {plural(history.checkups.count, "check-up")}, last {history.checkups.last}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function CheckRow({
   check,
   index,
   plugin,

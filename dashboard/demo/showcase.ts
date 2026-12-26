@@ -96,6 +96,8 @@ interface LoopSpec {
   /** What the orchestrator's presence line says. */
   doing?: string;
   stop?: { kind: "completed" | "blocked" | "failed" | "interrupted"; why: string; ago: number; self?: boolean; signal?: string };
+  /** The iteration observe reads, where the record is behind it. */
+  observedIteration?: number;
   /** Why observe says the run failed. */
   failureReason?: string;
   warning?: string;
@@ -118,7 +120,7 @@ const LOOPS: readonly LoopSpec[] = [
   { name: "ada", role: "coder", status: "running", stage: "iteration", phase: "implement", issue: 4101, title: "Export the monthly report as CSV", claimedAgo: 14, iteration: 7, lastEvent: ["phase.started", 9, "implement"], doing: "implement #4101" },
   { name: "bo", role: "coder", status: "running", stage: "iteration", phase: "finish", issue: 4102, title: "Remember the table's column widths", pr: 7102, claimedAgo: 41, iteration: 12, lastEvent: ["pr.opened", 11, "PR #7102"], doing: "CI is red on PR #7102; the pr-medic medi has it" },
   { name: "cleo", role: "coder", status: "running", stage: "iteration", phase: "finish", issue: 4103, title: "Add keyboard shortcuts to the command palette", pr: 7103, claimedAgo: 55, iteration: 4, lastEvent: ["pr.queued", 3, "PR #7103"], doing: "PR #7103 is in the merge queue" },
-  { name: "dex", role: "coder", status: "running", stage: "iteration", phase: "review", resumedAt: "verify", issue: 4104, title: "Validate the import file before the upload starts", claimedAgo: 73, iteration: 9, lastEvent: ["phase.started", 4, "review"], doing: "review #4104", warning: "the correctness reviewer timed out once and was retried" },
+  { name: "dex", role: "coder", status: "running", stage: "iteration", phase: "review", resumedAt: "verify", issue: 4104, title: "Validate the import file before the upload starts", claimedAgo: 73, iteration: 9, observedIteration: 10, lastEvent: ["phase.started", 4, "review"], doing: "review #4104", warning: "the correctness reviewer timed out once and was retried" },
   { name: "eli", role: "coder", status: "running", stage: "iteration", phase: "verify", issue: 4105, title: "Show a diff before a bulk edit is applied", claimedAgo: 22, iteration: 3, besideDown: true, lastEvent: ["phase.started", 6, "verify"], doing: "verify #4105" },
   { name: "wes", role: "coder", status: "running", stage: "iteration", phase: "finish", issue: 4155, title: "Remember the last tab on every device", pr: 7102, repo: "web", claimedAgo: 27, iteration: 5, lastEvent: ["pr.opened", 6, "PR #7102"], doing: "waiting for CI on PR #7102" },
   { name: "ori", role: "coder", status: "running", stage: "preflight", iteration: 1, lastEvent: ["preflight.started", 1], doing: "preflight" },
@@ -459,7 +461,7 @@ function runtimeOf(
       supervisor,
       issue: spec.issue ?? null,
       branch,
-      iteration,
+      iteration: { ...iteration, index: spec.observedIteration ?? iteration.index },
       observedAt: now,
       issues: historyRows(spec, minutesAgo),
       actors: actorsOf(spec, minutesAgo, now),
