@@ -1,11 +1,13 @@
 // @vitest-environment node
 /**
  * The Ownership page's decisions on a phone. `.tsx` has no tests, so the
- * groups, the phrases and the loops a sheet offers are pinned here.
+ * groups, the counters, the lines, the phrases and the loops a sheet offers are
+ * pinned here.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ClaimView, Ownership, OwnershipEntry } from "../contracts";
+import { type FoldPage, firstFold, settleFold, turnFold } from "./fold-model";
 import { setTrackerLinks } from "./issue-link";
 import {
   claimTimes,
@@ -13,8 +15,13 @@ import {
   findTicket,
   holderPhrase,
   involvedLoops,
+  noContestedLine,
+  noTicketsLine,
+  ownershipCounters,
+  ownershipFoldMemory,
   ownershipGroups,
   sheetLoops,
+  sourceLine,
   statusMeaning,
 } from "./ownership-model";
 
@@ -51,6 +58,13 @@ const CLASH = entry(7, {
   claims: [claim("ivy", { status: "expired" }), claim("ada"), claim("nox", { status: "unknown" })],
 });
 
+/** A read of these tickets, with every source ok but the ones in `down`. */
+const read = (issues: OwnershipEntry[], down: Partial<Ownership["sources"]> = {}): Ownership => ({
+  issues,
+  contested: [],
+  sources: { leases: "ok", github: "ok", ...down },
+});
+
 afterEach(() => setTrackerLinks(null));
 
 describe("ownershipGroups", () => {
@@ -65,7 +79,7 @@ describe("ownershipGroups", () => {
       entry(5, { status: "unknown", owner: "quin" }),
     ]);
     expect(groups.map(({ entries, ...group }) => ({ ...group, issues: entries.map((each) => each.issue) }))).toEqual([
-      { status: "contested", title: "Contested", summary: "#8, #4", startsOpen: true, issues: [8, 4] },
+      { status: "contested", title: "Contested", summary: "#8, #4", startsOpen: true, needs: ["8", "4"], issues: [8, 4] },
       { status: "unknown", title: "Unknown", summary: "quin, veri", startsOpen: true, issues: [9, 3, 5] },
       { status: "expired", title: "Expired", summary: "No owner", startsOpen: false, issues: [2] },
       { status: "active", title: "Active", summary: "bo", startsOpen: false, issues: [1] },
@@ -96,6 +110,77 @@ describe("ownershipGroups", () => {
   it("says so when an entry has no owner", () => {
     expect(ownershipGroups([entry(1)])[0]!.summary).toBe("owner unknown");
     expect(ownershipGroups([entry(1, { status: "unknown" })])[0]!.summary).toBe("owner unknown");
+  });
+});
+
+describe("ownershipCounters", () => {
+  const counters = (issues: OwnershipEntry[]) => ownershipCounters(ownershipGroups(issues));
+
+  it("counts each group in the groups' order, and colours only a clash and a doubt", () => {
+    const issues = [owned(1, "bo"), owned(2, "cleo"), entry(3, { status: "expired" }), entry(4, { status: "unknown" }), entry(5, { status: "unknown" }), CLASH];
+    expect(counters(issues)).toStrictEqual([
+      { id: "contested", count: 1, label: "contested", tone: "bad" },
+      { id: "unknown", count: 2, label: "unknown", tone: "warn" },
+      { id: "expired", count: 1, label: "expired" },
+      { id: "active", count: 2, label: "active" },
+    ]);
+  });
+
+  it("leaves out a group with no ticket", () => {
+    expect(counters([owned(1, "bo"), CLASH]).map((counter) => counter.id)).toEqual(["contested", "active"]);
+    expect(counters([])).toEqual([]);
+  });
+});
+
+describe("the lines above the groups", () => {
+  const DOWN: [string, Partial<Ownership["sources"]>, string][] = [
+    ["GitHub", { github: "unavailable" }, "Could not read GitHub. Some claims show as unknown."],
+    ["the claim records", { leases: "unavailable" }, "Could not read the claim records. Some claims show as unknown."],
+    ["both", { github: "unavailable", leases: "unavailable" }, "Could not read GitHub or the claim records. Some claims show as unknown."],
+  ];
+
+  it.each(DOWN)("says that it could not read %s, and claims no calm", (_name, down, line) => {
+    for (const issues of [[], [owned(1, "bo")], [CLASH]]) {
+      expect(sourceLine(read(issues, down).sources)).toBe(line);
+      expect(noContestedLine(read(issues, down))).toBeNull();
+    }
+    expect(noTicketsLine(read([], down))).toBe("No tickets to show. This may be incomplete.");
+    expect(noTicketsLine(read([owned(1, "bo")], down))).toBeNull();
+  });
+
+  it("says that nothing is contested once everything was read", () => {
+    expect(sourceLine(read([]).sources)).toBeNull();
+    expect(noContestedLine(read([owned(1, "bo")]))).toBe("No contested tickets.");
+    expect(noContestedLine(read([owned(1, "bo"), CLASH]))).toBeNull();
+  });
+
+  it("says only that there is no ticket when there is none", () => {
+    expect(noTicketsLine(read([]))).toBe("No claimed or in-flight tickets.");
+    expect(noContestedLine(read([]))).toBeNull();
+    expect(noTicketsLine(read([CLASH]))).toBeNull();
+  });
+});
+
+describe("the memory of the folds", () => {
+  const contested = (...issues: number[]): FoldPage =>
+    ownershipGroups(issues.map((issue) => entry(issue, { status: "contested" })))[0]!;
+
+  it("keeps one for each status of each project", () => {
+    expect(ownershipFoldMemory("acme", "contested")).toBe("acme-ownership-contested");
+  });
+
+  it("reopens a closed Contested for a new clash, and not for the same ones", () => {
+    const closed = turnFold(firstFold(null, contested(7, 8)), false, contested(7, 8));
+    expect(settleFold(closed, contested(8, 7)).open).toBe(false);
+    expect(settleFold(closed, contested(7, 8, 9)).open).toBe(true);
+    // The same on the way back to the page, from what the browser kept.
+    expect(firstFold(closed, contested(7, 8)).open).toBe(false);
+    expect(firstFold(closed, contested(9)).open).toBe(true);
+  });
+
+  it("lets no other group reopen by itself", () => {
+    const others = ownershipGroups([owned(1, "bo"), entry(2, { status: "expired" }), entry(3, { status: "unknown" })]);
+    expect(others.map((group) => group.needs)).toEqual([undefined, undefined, undefined]);
   });
 });
 
@@ -198,12 +283,6 @@ describe("claimTimes", () => {
 });
 
 describe("findTicket", () => {
-  const read = (issues: OwnershipEntry[], down: Partial<Ownership["sources"]> = {}): Ownership => ({
-    issues,
-    contested: [],
-    sources: { leases: "ok", github: "ok", ...down },
-  });
-
   it("finds a ticket that changed group, and gives null for one that is gone", () => {
     expect(findTicket(read([owned(1, "bo"), CLASH]), "7")).toBe(CLASH);
     const settled = owned(7, "ada");

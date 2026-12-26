@@ -13,7 +13,7 @@ import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { IssueLink, Quiet } from "./label";
 import { SkeletonTable } from "./loading";
-import { OwnershipGroups, OwnershipSheet, OwnershipSkeleton } from "./ownership-phone";
+import { OwnershipPhone, OwnershipSheet, OwnershipSkeleton } from "./ownership-phone";
 import { PageProse } from "./page-frame";
 import { StatusChip } from "./records";
 import { useDetailSheet } from "./use-detail-sheet";
@@ -84,8 +84,9 @@ export function OwnershipPage({
   const repoUrl = Object.values(repoUrls).find((url) => url !== null) ?? null;
   const list = () => {
     if (ownership === null) return phone ? <OwnershipSkeleton /> : <SkeletonTable columns={OWNERSHIP_COLUMNS} rows={4} />;
+    if (phone) return <OwnershipPhone project={project} ownership={ownership} sheet={sheet} />;
     if (ownership.issues.length === 0) return <Quiet>No claimed or in-flight tickets.</Quiet>;
-    return phone ? <OwnershipGroups issues={ownership.issues} sheet={sheet} /> : <OwnershipTable issues={ownership.issues} repoUrl={repoUrl} />;
+    return <OwnershipTable issues={ownership.issues} repoUrl={repoUrl} />;
   };
   return (
     <section className="space-y-3">
@@ -96,7 +97,7 @@ export function OwnershipPage({
           text="Claimed and in-flight tickets across every loop on this machine, and which loop owns each."
         />
       </div>
-      {blind.length > 0 && (
+      {!phone && blind.length > 0 && (
         <Alert className="bg-transparent">
           <CircleAlert className="text-status-warn" />
           <AlertTitle>Unavailable: {blind.join(", ")}</AlertTitle>

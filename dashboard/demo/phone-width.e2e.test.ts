@@ -10529,7 +10529,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     });
   });
 
-  describe("Ownership (#1064)", () => {
+  describe("Ownership (#1064, #1065)", () => {
     const OWNERSHIP = ofProject("/ownership");
     const foldOf = (page: Page, title: string): Locator => page.locator('[data-slot="fold"]').filter({ has: page.getByRole("button", { name: new RegExp(`^${title} `) }) });
     const rowsIn = (at: Page | Locator): Locator => at.locator('button[data-slot="record-row"]');
@@ -10616,8 +10616,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       });
     });
 
-    /** From here on the tickets of every read are changed by `how`. */
-    async function readsAs(page: Page, how: "settled" | "gone"): Promise<void> {
+    type Change = "settled" | "gone" | "renamed" | "clash" | "github down" | "nothing, github down";
+
+    /** From here on every read is changed by `how`. */
+    async function readsAs(page: Page, how: Change): Promise<void> {
       await page.evaluate((change) => {
         const answered = window.fetch;
         window.fetch = (async (...asked: Parameters<typeof window.fetch>) => {
@@ -10625,10 +10627,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const url = asked[0] instanceof Request ? asked[0].url : String(asked[0]);
           if (!new URL(url, location.href).pathname.endsWith("/loops")) return response;
           const body = await response.json();
-          type Entry = { issue: number; status: string; owner: string | null };
+          type Entry = { issue: number; title: string | null; status: string; owner: string | null };
           const issues = body.ownership.issues as Entry[];
-          body.ownership.issues =
-            change === "gone" ? issues.filter(({ issue }) => issue !== 4101) : issues.map((entry) => (entry.issue === 4101 ? { ...entry, status: "active", owner: "ada" } : entry));
+          const withFields = (issue: number, fields: Partial<Entry>): Entry[] => issues.map((entry) => (entry.issue === issue ? { ...entry, ...fields } : entry));
+          if (change === "gone") body.ownership.issues = issues.filter(({ issue }) => issue !== 4101);
+          if (change === "settled") body.ownership.issues = withFields(4101, { status: "active", owner: "ada" });
+          if (change === "renamed") body.ownership.issues = withFields(4111, { title: "A new title" });
+          if (change === "clash") body.ownership.issues = withFields(4111, { status: "contested", owner: null });
+          if (change === "nothing, github down") body.ownership.issues = [];
+          if (change.endsWith("github down")) body.ownership.sources.github = "unavailable";
           return Response.json(body);
         }) as typeof window.fetch;
       }, how);
@@ -10645,6 +10652,60 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheet.getByText("No longer claimed or in flight.").waitFor();
         expect(await words(sheet)).toContain("Export the monthly report as CSV");
         expect(await sheet.locator("ul > li").count()).toBe(2);
+      });
+    });
+
+    it.each(SCREENS)("counts the tickets by status, and a tap opens the group clear of the header, at $width px", async (screen) => {
+      await openOwnership(screen, async (page) => {
+        const strip = page.getByRole("list", { name: "Tickets by status" });
+        expect((await strip.locator("li").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim())).toEqual(["1 contested", "3 unknown", "3 expired", "7 active"]);
+        await strip.getByRole("button", { name: "7 active" }).tap();
+        const header = foldOf(page, "Active").getByRole("button").first();
+        await expect.poll(() => header.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        // The heading was on the screen before the tap too, so its place alone would not show that the page went there.
+        await expect.poll(() => header.evaluate((button) => button === document.activeElement && window.scrollY > 0), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        const box = (await header.boundingBox())!;
+        const frame = (await page.locator("[data-frame-header]").boundingBox())!;
+        expect(box.y).toBeGreaterThanOrEqual(frame.y + frame.height);
+        expect(box.y + box.height).toBeLessThanOrEqual(screen.height);
+      });
+    });
+
+    it("keeps Contested closed for the clash it had, and opens it for a new one", async () => {
+      await openOwnership(SCREENS[0], async (page) => {
+        const header = foldOf(page, "Contested").getByRole("button").first();
+        await header.tap();
+        await expect.poll(() => header.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("false");
+        await readsAs(page, "renamed");
+        await page.getByText("A new title").waitFor();
+        expect(await header.getAttribute("aria-expanded")).toBe("false");
+        // The session remembers it, also over a reload.
+        await page.reload();
+        expect(await rendered(page)).toBe(true);
+        await header.waitFor();
+        expect(await header.getAttribute("aria-expanded")).toBe("false");
+        await readsAs(page, "clash");
+        await expect.poll(() => header.getAttribute("aria-expanded"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+        expect(await rowsIn(foldOf(page, "Contested")).count()).toBe(2);
+      });
+    });
+
+    it.each(SCREENS)("says what it could not read, and never that nothing is contested then, at $width px", async (screen) => {
+      await openOwnership(screen, async (page) => {
+        const calm = page.getByText("No contested tickets.");
+        const unread = page.getByText("Could not read GitHub. Some claims show as unknown.");
+        await readsAs(page, "settled");
+        await calm.waitFor();
+        await readsAs(page, "github down");
+        await unread.waitFor();
+        expect(await calm.count()).toBe(0);
+        expect(await page.getByText("Unavailable:").count()).toBe(0);
+        await settled(page, screen.width);
+        expect(await page.evaluate(auditPage)).toEqual([]);
+        await readsAs(page, "nothing, github down");
+        await page.getByText("No tickets to show. This may be incomplete.").waitFor();
+        expect(await unread.count()).toBe(1);
+        expect(await calm.count()).toBe(0);
       });
     });
 
@@ -10677,7 +10738,11 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const table = page.locator("[data-report-page] table");
         expect(await table.locator("thead th").allInnerTexts()).toEqual(["Issue", "Owner", "Status", "Claims", "Working", "Title"]);
         expect(await table.locator("tbody tr").count()).toBe(14);
-        for (const piece of ["fold", "record-row"]) expect(await page.locator(`[data-slot="${piece}"]`).count()).toBe(0);
+        for (const piece of ["fold", "record-row", "summary-strip"]) expect(await page.locator(`[data-slot="${piece}"]`).count()).toBe(0);
+        await readsAs(page, "github down");
+        await page.getByText("Unavailable: github").waitFor();
+        expect(await page.getByText("Claims that source would confirm show as unknown.").count()).toBe(1);
+        expect(await page.getByText("Could not read GitHub").count()).toBe(0);
       });
     });
   });
