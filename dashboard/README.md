@@ -2762,6 +2762,16 @@ line above the buttons: a tap opens all of it, and **Dismiss** takes it away.
 Until the controls are read, Pause is off and the line above it says so. A wider
 screen keeps the buttons in the header.
 
+Two rows of the Controls sheet open a sheet of their own (#1012). **Models** has a closed row
+per stage with its tool and model, and a dot when it has a change not saved; a
+tap opens its fields in place, one stage at a time. The reviewers come next, then
+the tool versions and **Refresh models**. The save bar is one line and its
+buttons, always at the sheet's foot; a change to the orchestrator has two ways to
+save there, and Discard is then its icon. **Ask <loop>** opens the chat, under the
+agent card's rule: the loop is stopped or halted, or a chat exists, and then the
+row says **Answering…**, **New answer** or **Continue chat**. The page holds the
+chat, so turning the phone keeps it.
+
 The rest of the page has another order there too (#1008): a summary strip in
 place of the four numbers, and then every section as a closed fold with one line
 of its state: Activity, Issues, Repositories, Plugins, Notifications, Raw log,
@@ -3670,11 +3680,15 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   cost one request a tick. A 404 there (an older server), or a 503 before it
   ever answered (a remote whose bridge has not pushed `controls`), switches the
   project to the per-loop route for the rest of the session.
-- `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards and on
+- `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards, the
+  **Ask** row in a loop's Controls sheet on a phone (#1012), and the button on
   the backlog's stuck-ticket rows, on a phone in their sheet (targeting the loop whose `<loop>-blocked`
   label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
   loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
-- `ui/chat-sheet.tsx` — the chat sheet: source header, Stop & fix, the
+- `ui/use-keyboard.ts` — where a phone's keyboard is, so a sheet's foot stands
+  above it: the detail sheet, the Models sheet and the chat.
+- `ui/chat-sheet.tsx` — the chat sheet: source header (on a phone two lines, a
+  tap on the source showing the rest, with Stop & fix under it), Stop & fix, the
   transcript in a centred reading column (each answer under the loop's own
   creature and name, its tool calls folded into a work log that says what
   they did — "Ran 2 commands, read a file" — a live "Working for 12s" while
@@ -3734,7 +3748,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   phone's agent sheet are all drawn from it (#997).
 - `ui/loop-bar-model.ts`, `ui/loop-bar.tsx` — the action bar of a loop's page on
   a phone and its Controls sheet (#1010): the action that leads and the sheet's
-  rows, both taken from that same menu, and the one line for the last command's
+  rows, both taken from that same menu but for Models and Ask, and the one line for the last command's
   answer. `ui/controls.tsx` sends the commands and asks first.
   `ui/menu-glyph.tsx` has the icons both draw.
 - `ui/loop-sections-model.ts`, `ui/loop-sections-phone.tsx`,

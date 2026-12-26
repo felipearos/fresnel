@@ -4,14 +4,15 @@
  * the thumb. The page says what is in it from its live data; `useDetailSheet`
  * holds what is open.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { type Keyboard, keyboardOver, rowMark } from "./detail-sheet-model";
+import { type Keyboard, rowMark } from "./detail-sheet-model";
 import type { DetailSheetControl } from "./use-detail-sheet";
+import { useKeyboard } from "./use-keyboard";
 
 /** The words of the sheet itself. A page can set them, since one is in Spanish. */
 export interface DetailSheetTexts {
@@ -57,28 +58,6 @@ export interface DetailSheetProps<T> {
   texts?: Partial<DetailSheetTexts>;
   /** After it is gone and the focus is back on the page: the moment to go somewhere on it. */
   onClosed?: () => void;
-}
-
-/** Follows the keyboard while `active`. */
-function useKeyboard(active: boolean): Keyboard | null {
-  const [keyboard, setKeyboard] = useState<Keyboard | null>(null);
-  useEffect(() => {
-    const seen = window.visualViewport;
-    if (!active || seen === null) return;
-    const read = (): void => {
-      const next = keyboardOver(window.innerHeight, seen);
-      setKeyboard((last) => (last?.bottom === next?.bottom && last?.room === next?.room ? last : next));
-    };
-    read();
-    seen.addEventListener("resize", read);
-    seen.addEventListener("scroll", read);
-    return () => {
-      seen.removeEventListener("resize", read);
-      seen.removeEventListener("scroll", read);
-      setKeyboard(null);
-    };
-  }, [active]);
-  return keyboard;
 }
 
 /** Inline, over the side's own `bottom` and `height`. The safe areas are borders of the sheet, inside its height. */

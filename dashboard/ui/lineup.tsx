@@ -19,6 +19,7 @@
  * can never be written.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, CircleCheck, Loader2, Plus, RefreshCw, RotateCcw, RotateCw, TriangleAlert, X } from "lucide-react";
 
 import {
@@ -45,11 +46,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { HarnessMark, harnessName } from "./harness-marks";
 import { HelpTip, TapTooltip } from "./help-tip";
 import { DisabledTip, Tip } from "./tip";
-import { changedCount, changedFields, effortName, harnessVersion, stageGroups, type ChangedFields, type StageValues } from "./lineup-model";
+import { changedCount, changedFields, discardQuestion, effortName, harnessVersion, stageGroups, stageLine, type ChangedFields, type StageValues } from "./lineup-model";
 import { groupModels, modelName } from "./model-groups";
 import { isRemote } from "./api";
 import { CommandNotice, LocalOnlyNote, send, useCommand, useCommandAvailability } from "./command";
@@ -59,6 +61,7 @@ import { settleAnswer, type FormFields } from "./form-draft-session";
 import { useLineup, useLineupCatalog, useTimeFormat } from "./use-reads";
 import { keepLineupDraft, lineupDraft, lineupDraftKey } from "./lineup-drafts";
 import { rebaseLineupDraft } from "./lineup-form-model";
+import { PRESS } from "./phone-parts";
 import { LineupLoading } from "./split-loading";
 import { ReviewersSection } from "./lineup-reviewers";
 import { changedPanels, isReviewersProblem, withReviewers, type ReviewerEntry } from "./lineup-reviewers-model";
@@ -428,6 +431,9 @@ export function LineupEditor({
   onOrchestratorSaved?: () => void;
 }) {
   const tf = useTimeFormat();
+  const phone = usePhone();
+  // The one stage a phone has open; the table on a wider screen shows them all.
+  const [openStage, setOpenStage] = useState<string | null>(null);
   // The reads go through the store (#614); the POSTs below go through the command module (#621).
   const lineup = useLineup(loop, role);
   const [fresh, setFresh] = useState(false);
@@ -691,85 +697,243 @@ export function LineupEditor({
     : changedTotal === 1 ? "1 unsaved change" : `${changedTotal} unsaved changes`;
   const hasOrchestrator = schema.stages.includes("orchestrator");
   const scrollToStage = (stage: string) => {
+    // Opened before it is scrolled to: opening it closes another, which moves every row under that one.
+    if (phone) flushSync(() => setOpenStage(stage));
     const row = document.getElementById(rowId(stage));
-    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    row?.scrollIntoView({ block: phone ? "start" : "center", behavior: "smooth" });
     row?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true });
   };
 
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border px-3 py-2.5 text-xs">
-        <p className="min-w-0 text-muted-foreground">
-          {ownBlock ? (
-            <>
-              <span className="font-medium text-foreground">Only this loop</span>
-              {` · overrides ${read.project}'s shared lineup · `}
-              <button
-                type="button"
-                className="text-foreground underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info max-md:min-h-8"
-                onClick={backToShared}
-              >
-                Go back to shared
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="font-medium text-foreground">Shared with all {read.project} loops.</span>
-              {` Editing makes a copy for ${loop} only.`}
-            </>
-          )}
-          <HelpTip label="Where this lineup lives" className="ml-1.5 align-[-2px]">
-            {ownBlock ? `${read.project} → ${loop} in models.json.` : `${read.project}'s default in models.json; the first edit copies it into ${loop}'s own block.`}
-          </HelpTip>
-        </p>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-          {catalog ? (
-            Object.entries(catalog.runners).map(([name, runner]) => (
-              <TapTooltip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")} className="max-w-80 whitespace-pre-line">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className={cn("size-1.5 rounded-full", runner.available ? "bg-status-good" : "bg-status-bad")} />
-                  {harnessName(name)}
-                  {runner.available && harnessVersion(runner.version) !== null && ` ${harnessVersion(runner.version)}`}
-                  {!runner.available && " unavailable"}
-                </span>
-              </TapTooltip>
-            ))
-          ) : (
-            <span>
-              {catalogState === "failed"
-                ? "The harnesses could not be asked; type model ids."
-                : "Asking the harnesses what they can run…"}
+  // What both widths say, each in its own place: a phone moves the harnesses
+  // and what a save reaches under the form, so its bar is one line and its buttons.
+  const owner = ownBlock ? (
+    <>
+      <span className="font-medium text-foreground">Only this loop</span>
+      {` · overrides ${read.project}'s shared lineup · `}
+      <button
+        type="button"
+        className="text-foreground underline underline-offset-2 outline-none hover:text-status-info focus-visible:text-status-info max-md:min-h-8"
+        onClick={backToShared}
+      >
+        Go back to shared
+      </button>
+    </>
+  ) : (
+    <>
+      <span className="font-medium text-foreground">Shared with all {read.project} loops.</span>
+      {` Editing makes a copy for ${loop} only.`}
+    </>
+  );
+  const ownerHelp = ownBlock ? `${read.project} → ${loop} in models.json.` : `${read.project}'s default in models.json; the first edit copies it into ${loop}'s own block.`;
+  const harnesses = (
+    <>
+      {catalog ? (
+        Object.entries(catalog.runners).map(([name, runner]) => {
+          const line = (
+            <span key={name} className="inline-flex items-center gap-1.5">
+              <span className={cn("size-1.5 rounded-full", runner.available ? "bg-status-good" : "bg-status-bad", phone && "shrink-0")} />
+              {harnessName(name)}
+              {runner.available && harnessVersion(runner.version) !== null && ` ${harnessVersion(runner.version)}`}
+              {!runner.available && " unavailable"}
+              {/* A line of text is no target for a thumb, so a phone reads the reason where it stands. */}
+              {phone && !runner.available && runner.reason ? `: ${runner.reason}` : null}
             </span>
-          )}
-          {!isRemote() && (
-            <Tip content="Ask the harnesses again which models they offer">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-6 gap-1.5 px-2 text-xs max-md:h-8"
-                disabled={catalogState === "loading"}
-                onClick={refreshCatalog}
-              >
-                <RefreshCw className={cn("size-3", catalogState === "loading" && "animate-spin")} />
-                Refresh models
-              </Button>
-            </Tip>
-          )}
+          );
+          if (phone) return line;
+          return (
+            <TapTooltip key={name} content={runner.available ? runner.version : (runner.reason ?? "unavailable")} className="max-w-80 whitespace-pre-line">
+              {line}
+            </TapTooltip>
+          );
+        })
+      ) : (
+        <span>
+          {catalogState === "failed"
+            ? "The harnesses could not be asked; type model ids."
+            : "Asking the harnesses what they can run…"}
+        </span>
+      )}
+      {!isRemote() && (
+        <Tip content="Ask the harnesses again which models they offer">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6 gap-1.5 px-2 text-xs max-md:h-8"
+            disabled={catalogState === "loading"}
+            onClick={refreshCatalog}
+          >
+            <RefreshCw className={cn("size-3", catalogState === "loading" && "animate-spin")} />
+            Refresh models
+          </Button>
+        </Tip>
+      )}
+    </>
+  );
+  const verdict = previewing ? (
+    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+      <Loader2 aria-hidden className="size-3.5 animate-spin" />
+      Checking…
+    </span>
+  ) : valid ? (
+    <span className="inline-flex items-center gap-1.5 text-status-good">
+      <CircleCheck aria-hidden className="size-3.5" />
+      Valid
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1.5 text-status-bad">
+      <CircleAlert aria-hidden className="size-3.5" />
+      {problemCount === 1 ? "1 problem" : `${problemCount} problems`}
+      {firstProblemStage !== null && (
+        <>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            className="underline underline-offset-2 outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8 max-md:min-w-8"
+            onClick={() => scrollToStage(firstProblemStage)}
+          >
+            {STAGE_NAMES[firstProblemStage] ?? firstProblemStage}
+          </button>
+        </>
+      )}
+    </span>
+  );
+  const savedLine = saved !== null && (
+    <span className="inline-flex items-center gap-1.5 text-status-good">
+      <CircleCheck aria-hidden className="size-3.5" />
+      Saved {saved.count === 1 ? "1 change" : `${saved.count} changes`} at{" "}
+      {tf.time(saved.at)}
+    </span>
+  );
+  const applies = (
+    <>
+      {!dirty && saved !== null
+        ? saved.orchestrator
+          ? onRestart
+            ? "The orchestrator change needs a restart to apply."
+            : "The orchestrator picks it up when the loop next starts."
+          : "Each stage uses it from its next call."
+        : hasOrchestrator
+          ? "Saved changes reach the executor and reviewers on their next call. The orchestrator needs a restart."
+          : "Saved changes are used from each stage's next call."}
+      <HelpTip label="Where the lineup is saved" className="ml-1.5 align-[-2px]">
+        Saving rewrites {read.root}/models/models.json atomically, and only this project's keys.
+      </HelpTip>
+    </>
+  );
+  const twoSaves = dirty && orchestratorChanged && onRestart !== undefined;
+  // A phone's buttons share the row's width; two ways to save fit 360px only in smaller type.
+  const wide = phone ? "h-9 flex-1" : undefined;
+  const half = phone ? "h-9 flex-1 px-1.5 text-xs" : undefined;
+  const buttons = !dirty && saved !== null && saved.orchestrator && onRestart ? (
+    <Button size="sm" className={wide} onClick={onRestart}>
+      <RotateCw />
+      Restart loop
+    </Button>
+  ) : discardArmed && dirty ? (
+    <>
+      {/* A phone asks it on the bar's line. */}
+      {!phone && (
+        <span className="text-sm font-medium">
+          Discard {changeCount === 1 ? "this change" : `${changeCount} changes`}?
+        </span>
+      )}
+      <Button size="sm" variant="ghost" className={wide} onClick={() => setDiscardArmed(false)}>
+        Cancel
+      </Button>
+      <Button size="sm" variant="destructive" className={wide} onClick={reset}>
+        Discard
+      </Button>
+    </>
+  ) : (
+    <>
+      {phone && twoSaves ? (
+        // The two ways to save need the row's width, so Discard is its icon.
+        <Button size="icon" variant="ghost" aria-label="Discard" disabled={busy} onClick={reset}>
+          <RotateCcw />
+        </Button>
+      ) : (
+        <Button size="sm" variant="ghost" className={wide} disabled={!dirty || busy} onClick={reset}>
+          <RotateCcw />
+          Discard
+        </Button>
+      )}
+      {/* An orchestrator change only applies from the next start: offer both. */}
+      {twoSaves ? (
+        <>
+          <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} className={wide} disabled={!valid || previewing || busy || saving.disabled}>
+            <Button
+              size="sm"
+              variant="outline"
+              className={half}
+              disabled={!valid || previewing || busy || saving.disabled}
+              onClick={() => void commit()}
+            >
+              Save for next start
+            </Button>
+          </DisabledTip>
+          <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} className={wide} disabled={!valid || previewing || busy || saving.disabled}>
+            <Button
+              size="sm"
+              className={half}
+              disabled={!valid || previewing || busy || saving.disabled}
+              onClick={() => void commit(true)}
+            >
+              {!phone && <RotateCw />}
+              {busy ? "Saving…" : "Save & restart now"}
+            </Button>
+          </DisabledTip>
+        </>
+      ) : (
+        <DisabledTip why={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)} className={wide} disabled={!dirty || !valid || previewing || busy || saving.disabled}>
+          <Button
+            size="sm"
+            className={wide}
+            disabled={!dirty || !valid || previewing || busy || saving.disabled}
+            onClick={() => void commit()}
+          >
+            {busy ? "Saving…" : "Save lineup"}
+          </Button>
+        </DisabledTip>
+      )}
+    </>
+  );
+
+  return (
+    // On a phone a column as tall as the sheet, so the bar is at its foot even under a short form.
+    <div className={phone ? "flex flex-1 flex-col gap-3" : "space-y-5"}>
+      {phone ? (
+        <div className="flex items-start gap-3 text-xs text-muted-foreground">
+          <p className="min-w-0 flex-1">{owner}</p>
+          {/* Beside the text, not in it: what a thumb hits around it would cover the button there. */}
+          <HelpTip label="Where this lineup lives" className="mt-px">{ownerHelp}</HelpTip>
         </div>
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border px-3 py-2.5 text-xs">
+          <p className="min-w-0 text-muted-foreground">
+            {owner}
+            <HelpTip label="Where this lineup lives" className="ml-1.5 align-[-2px]">
+              {ownerHelp}
+            </HelpTip>
+          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            {harnesses}
+          </div>
+        </div>
+      )}
 
         {read.shadows.length > 0 && (
           <div role="status" className="flex items-start gap-2.5 border border-l-2 border-status-warn/35 border-l-status-warn bg-status-warn/[0.05] px-3 py-2 text-sm">
             <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-status-warn" />
             <p>
               {read.shadows.length === 1 ? "1 setting is" : `${read.shadows.length} settings are`} overridden on this machine
-              and won't apply until {read.shadows.length === 1 ? "it's" : "they're"} unset. Hover the ⚠ for which.
+              and won't apply until {read.shadows.length === 1 ? "it's" : "they're"} unset.{" "}
+              {phone ? "Open a stage marked ⚠ to see which." : "Hover the ⚠ for which."}
             </p>
           </div>
         )}
 
         <div className="border" role="group" aria-label="Stages">
-          <div className="hidden grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem] gap-x-2 border-b py-2 pr-2.5 pl-3 text-xs font-semibold text-muted-foreground sm:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem] gap-x-2 border-b py-2 pr-2.5 pl-3 text-xs font-semibold text-muted-foreground md:grid">
             <span>Stage</span>
             <span className="px-2">Harness</span>
             <span className="px-2">Model</span>
@@ -778,13 +942,21 @@ export function LineupEditor({
           {groups.map((group) => (
             <div key={group.label} role="group" aria-label={groups.length > 1 ? group.label : undefined}>
               {groups.length > 1 && (
-                <p className="px-3 pt-3 pb-0.5 text-xs font-semibold text-muted-foreground">
+                <p className="px-3 pt-3 pb-0.5 text-xs font-semibold text-muted-foreground max-md:pt-2">
                   {group.label}
                 </p>
               )}
               {group.stages.map((stage) => (
                 <StageRow
                   key={stage}
+                  phone={phone}
+                  open={openStage === stage}
+                  onToggle={() => {
+                    if (openStage === stage) return setOpenStage(null);
+                    // The stage that closes above may have pushed this one off the top.
+                    flushSync(() => setOpenStage(stage));
+                    document.getElementById(rowId(stage))?.scrollIntoView({ block: "nearest" });
+                  }}
                   stage={stage}
                   schema={schema}
                   config={draft}
@@ -821,6 +993,15 @@ export function LineupEditor({
           onChange={changeReviewers}
         />
 
+        {phone && (
+          <div className="space-y-3 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">{harnesses}</div>
+            {/* Whole here: the bar's one line may cut it. */}
+            {saving.why !== null && <p className="text-status-warn">{saving.why}</p>}
+            <p>{applies}</p>
+          </div>
+        )}
+
         {unplaced.length > 0 && (
           <BadPanel title="This lineup can't be saved yet">
             <ul className="list-disc space-y-1 pl-4">
@@ -839,132 +1020,57 @@ export function LineupEditor({
           </BadPanel>
         )}
 
-        <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-background px-4 py-3 sm:flex-nowrap">
-          <div className="min-w-0 basis-full sm:basis-auto sm:flex-1" aria-live="polite">
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-              {dirty ? (
-                <>
-                  <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
-                  <span className="font-semibold">{changesLabel}</span>
-                  <span className="text-muted-foreground/50" aria-hidden>·</span>
-                  {previewing ? (
-                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                      <Loader2 aria-hidden className="size-3.5 animate-spin" />
-                      Checking…
-                    </span>
-                  ) : valid ? (
-                    <span className="inline-flex items-center gap-1.5 text-status-good">
-                      <CircleCheck aria-hidden className="size-3.5" />
-                      Valid
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-status-bad">
-                      <CircleAlert aria-hidden className="size-3.5" />
-                      {problemCount === 1 ? "1 problem" : `${problemCount} problems`}
-                      {firstProblemStage !== null && (
-                        <>
-                          <span aria-hidden>·</span>
-                          <button
-                            type="button"
-                            className="underline underline-offset-2 outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8"
-                            onClick={() => scrollToStage(firstProblemStage)}
-                          >
-                            {STAGE_NAMES[firstProblemStage] ?? firstProblemStage}
-                          </button>
-                        </>
-                      )}
-                    </span>
-                  )}
-                </>
-              ) : saved !== null ? (
-                <span className="inline-flex items-center gap-1.5 text-status-good">
-                  <CircleCheck aria-hidden className="size-3.5" />
-                  Saved {saved.count === 1 ? "1 change" : `${saved.count} changes`} at{" "}
-                  {tf.time(saved.at)}
-                </span>
-              ) : (
-                <span className="text-muted-foreground">No unsaved changes</span>
-              )}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {!dirty && saved !== null
-                ? saved.orchestrator
-                  ? onRestart
-                    ? "The orchestrator change needs a restart to apply."
-                    : "The orchestrator picks it up when the loop next starts."
-                  : "Each stage uses it from its next call."
-                : hasOrchestrator
-                  ? "Saved changes reach the executor and reviewers on their next call. The orchestrator needs a restart."
-                  : "Saved changes are used from each stage's next call."}
-              <HelpTip label="Where the lineup is saved" className="ml-1.5 align-[-2px]">
-                Saving rewrites {read.root}/models/models.json atomically, and only this project's keys.
-              </HelpTip>
-            </p>
-            <LocalOnlyNote route="/api/lineup/save" className="mt-0.5 block" />
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {!dirty && saved !== null && saved.orchestrator && onRestart ? (
-              <Button size="sm" onClick={onRestart}>
-                <RotateCw />
-                Restart loop
-              </Button>
-            ) : discardArmed && dirty ? (
-              <>
-                <span className="text-sm font-medium">
-                  Discard {changeCount === 1 ? "this change" : `${changeCount} changes`}?
-                </span>
-                <Button size="sm" variant="ghost" onClick={() => setDiscardArmed(false)}>
-                  Cancel
-                </Button>
-                <Button size="sm" variant="destructive" onClick={reset}>
-                  Discard
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button size="sm" variant="ghost" disabled={!dirty || busy} onClick={reset}>
-                  <RotateCcw />
-                  Discard
-                </Button>
-                {/* An orchestrator change only applies from the next start: offer both. */}
-                {dirty && orchestratorChanged && onRestart ? (
+        {phone ? (
+          <div className="sticky bottom-0 -mx-4 mt-auto -mb-4 border-t bg-background px-4 pt-1 pb-3">
+            <div aria-live="polite">
+              <p className="flex h-8 items-center gap-x-1.5 text-sm whitespace-nowrap">
+                {dirty && discardArmed ? (
+                  <span className="truncate font-medium">{discardQuestion(changeCount)}</span>
+                ) : dirty ? (
                   <>
-                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || busy || saving.disabled}>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!valid || previewing || busy || saving.disabled}
-                        onClick={() => void commit()}
-                      >
-                        Save for next start
-                      </Button>
-                    </DisabledTip>
-                    <DisabledTip why={saving.why ?? (!valid ? "Fix the problems marked in the table first" : undefined)} disabled={!valid || previewing || busy || saving.disabled}>
-                      <Button
-                        size="sm"
-                        disabled={!valid || previewing || busy || saving.disabled}
-                        onClick={() => void commit(true)}
-                      >
-                        <RotateCw />
-                        {busy ? "Saving…" : "Save & restart now"}
-                      </Button>
-                    </DisabledTip>
+                    <span className="size-1.5 shrink-0 rounded-full bg-status-info" aria-hidden />
+                    {/* The count gives way before the verdict: the rows are marked too. */}
+                    <span className="min-w-0 truncate font-semibold">{changesLabel}</span>
+                    <span className="text-muted-foreground/50" aria-hidden>·</span>
+                    {/* Where a save is not offered nothing judged the draft either, so the reason stands for the verdict. */}
+                    {saving.why === null ? <span className="shrink-0">{verdict}</span> : <span className="min-w-0 truncate text-muted-foreground">{saving.why}</span>}
                   </>
+                ) : saved !== null ? (
+                  savedLine
                 ) : (
-                  <DisabledTip why={saving.why ?? (!valid && dirty ? "Fix the problems marked in the table first" : undefined)} disabled={!dirty || !valid || previewing || busy || saving.disabled}>
-                    <Button
-                      size="sm"
-                      disabled={!dirty || !valid || previewing || busy || saving.disabled}
-                      onClick={() => void commit()}
-                    >
-                      {busy ? "Saving…" : "Save lineup"}
-                    </Button>
-                  </DisabledTip>
+                  <span className="truncate text-muted-foreground">{saving.why ?? "No unsaved changes"}</span>
                 )}
-              </>
-            )}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">{buttons}</div>
           </div>
-        </div>
+        ) : (
+          <div className="sticky bottom-0 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-background px-4 py-3 sm:flex-nowrap">
+            <div className="min-w-0 basis-full sm:basis-auto sm:flex-1" aria-live="polite">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                {dirty ? (
+                  <>
+                    <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
+                    <span className="font-semibold">{changesLabel}</span>
+                    <span className="text-muted-foreground/50" aria-hidden>·</span>
+                    {verdict}
+                  </>
+                ) : saved !== null ? (
+                  savedLine
+                ) : (
+                  <span className="text-muted-foreground">No unsaved changes</span>
+                )}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {applies}
+              </p>
+              <LocalOnlyNote route="/api/lineup/save" className="mt-0.5 block" />
+            </div>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {buttons}
+            </div>
+          </div>
+        )}
 
     </div>
   );
@@ -998,7 +1104,9 @@ function cellTrigger(changed: boolean, problem = false): string {
 }
 
 /** What a stage takes no effort for, said in the cell rather than as a bare dash. */
-function NoEffort({ runner }: { runner: string }) {
+function NoEffort({ runner, phone }: { runner: string; phone: boolean }) {
+  // No column head says "Effort" above it on a phone, so the whole sentence is there.
+  if (phone) return <p className="text-xs text-muted-foreground">{harnessName(runner)} takes no effort setting for this stage.</p>;
   return (
     <TapTooltip content={<>{harnessName(runner)} takes no effort setting for this stage.</>} className="max-w-64">
       <button type="button" className="px-2 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8">
@@ -1090,7 +1198,59 @@ function Cell({
   );
 }
 
+/** A stage on a phone: what it runs, in a row that opens its fields under it. */
+function StageHead({
+  name,
+  line,
+  edited,
+  problem,
+  overridden,
+  open,
+  onToggle,
+}: {
+  name: string;
+  line: string;
+  edited: boolean;
+  problem: boolean;
+  overridden: boolean;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className={cn(PRESS, "flex min-h-11 w-full items-center gap-2 px-3 py-1.5 text-left")}>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 text-sm font-medium">
+          {name}
+          {edited && (
+            <>
+              <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
+              <span className="sr-only">unsaved</span>
+            </>
+          )}
+          {problem && (
+            <>
+              <CircleAlert aria-hidden className="size-3.5 shrink-0 text-status-bad" />
+              <span className="sr-only">has a problem</span>
+            </>
+          )}
+          {overridden && (
+            <>
+              <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-status-warn" />
+              <span className="sr-only">overridden on this machine</span>
+            </>
+          )}
+        </span>
+        <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">{line}</span>
+      </span>
+      <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
+    </button>
+  );
+}
+
 function StageRow({
+  phone,
+  open,
+  onToggle,
   stage,
   schema,
   config,
@@ -1103,6 +1263,11 @@ function StageRow({
   issues,
   onChange,
 }: {
+  /** Drawn as one row that opens, not as a line of the table. */
+  phone: boolean;
+  /** Its fields are shown; read on a phone only. */
+  open: boolean;
+  onToggle: () => void;
   stage: string;
   schema: RuntimeSchema;
   config: JsonObject;
@@ -1209,29 +1374,67 @@ function StageRow({
       fallbackEfforts: Object.keys(original.fallbackEfforts).length ? original.fallbackEfforts : null,
     });
 
+  const frame = {
+    id: rowId(stage),
+    "data-edited": edited || undefined,
+    className: cn(
+      "group/row scroll-mt-4 border-b border-border/50 last:border-b-0",
+      edited && "bg-status-info/[0.06] shadow-[inset_2px_0_0_var(--color-status-info)]",
+      issues.length > 0 && "bg-status-bad/[0.06] shadow-[inset_2px_0_0_var(--color-status-bad)]",
+    ),
+  };
+  const head = phone ? (
+    <StageHead
+      name={name}
+      line={stageLine(harnessName(runner), modelName(model, runner, runnerCatalog, schema.aliasTargets))}
+      edited={edited}
+      problem={issues.length > 0}
+      overridden={overrides.length > 0}
+      open={open}
+      onToggle={onToggle}
+    />
+  ) : null;
+  const issueText = issues.map((issue) =>
+    phone ? (
+      <p key={issue.problem} className="text-xs [overflow-wrap:anywhere] text-status-bad">{issue.message}</p>
+    ) : (
+      <TapTooltip key={issue.problem} content={issue.problem} className="max-w-80 whitespace-pre-line">
+        <p className="text-xs text-status-bad">{issue.message}</p>
+      </TapTooltip>
+    ),
+  );
+
+  // Closed, only the fields are left out: the row stays mounted, so a custom id
+  // being typed and the note of the last switch are there when it opens again.
+  if (phone && !open) {
+    return (
+      <div {...frame}>
+        {head}
+        {issues.length > 0 && <div className="space-y-1 px-3 pb-2">{issueText}</div>}
+      </div>
+    );
+  }
+
   return (
-    <div
-      id={rowId(stage)}
-      data-edited={edited || undefined}
-      className={cn(
-        "group/row scroll-mt-4 border-b border-border/50 last:border-b-0",
-        edited && "bg-status-info/[0.06] shadow-[inset_2px_0_0_var(--color-status-info)]",
-        issues.length > 0 && "bg-status-bad/[0.06] shadow-[inset_2px_0_0_var(--color-status-bad)]",
-      )}
-    >
-      <div className="grid grid-cols-1 items-center gap-x-2 gap-y-1.5 py-2 pr-2.5 pl-3 sm:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem]">
+    <div {...frame}>
+      {head}
+      <div className="grid grid-cols-1 items-center gap-x-2 gap-y-1.5 py-2 pr-2.5 pl-3 max-md:pt-0.5 max-md:pr-3 md:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_6.5rem]">
         <div className="min-w-0 py-0.5">
-          <p className="flex items-center gap-1.5 text-sm font-medium">
-            {name}
-            {edited && (
-              <>
-                <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
-                <span className="sr-only">unsaved</span>
-              </>
-            )}
-          </p>
+          {!phone && (
+            <p className="flex items-center gap-1.5 text-sm font-medium">
+              {name}
+              {edited && (
+                <>
+                  <span className="size-1.5 rounded-full bg-status-info" aria-hidden />
+                  <span className="sr-only">unsaved</span>
+                </>
+              )}
+            </p>
+          )}
           {STAGE_BRIEF[stage] !== undefined &&
-            (STAGE_HELP[stage] !== undefined ? (
+            (phone ? (
+              <p className="text-xs text-muted-foreground">{STAGE_HELP[stage] ?? STAGE_BRIEF[stage]}</p>
+            ) : STAGE_HELP[stage] !== undefined ? (
               // Focusable, so the full sentence reaches keyboard users too, not only a hover.
               <TapTooltip content={STAGE_HELP[stage]} className="max-w-72">
                 <button type="button" className="block text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground max-md:min-h-8">
@@ -1395,17 +1598,13 @@ function StageRow({
             </Select>
           </Cell>
         ) : (
-          <NoEffort runner={runner} />
+          <NoEffort runner={runner} phone={phone} />
         )}
       </div>
 
       {(note !== null || issues.length > 0) && (
         <div className="space-y-1 px-3 pb-2">
-          {issues.map((issue) => (
-            <TapTooltip key={issue.problem} content={issue.problem} className="max-w-80 whitespace-pre-line">
-              <p className="text-xs text-status-bad">{issue.message}</p>
-            </TapTooltip>
-          ))}
+          {issueText}
           {note !== null && (
             <p role="status" className="border-l-2 border-status-info bg-status-info/[0.08] px-2 py-1 text-xs">
               {note.text}{" "}
@@ -1429,10 +1628,14 @@ function StageRow({
             ))}
           </datalist>
           {custom && choices.length > 0 ? (
-            <p className="-mt-1 pb-2 pl-3 text-xs sm:pl-[calc(50%+1rem)]">
+            <p className="-mt-1 pb-2 pl-3 text-xs md:pl-[calc(50%+1rem)]">
               <button type="button" className="text-muted-foreground hover:text-foreground max-md:min-h-8" onClick={() => setCustom(false)}>
                 Back to the catalogue
               </button>
+            </p>
+          ) : runnerCatalog && !runnerCatalog.available && phone ? (
+            <p className="-mt-1 px-3 pb-2 text-xs [overflow-wrap:anywhere] text-status-warn">
+              {harnessName(runner)} could not be asked for its models; type the id.{runnerCatalog.reason ? ` ${runnerCatalog.reason}` : null}
             </p>
           ) : runnerCatalog && !runnerCatalog.available ? (
             <TapTooltip content={runnerCatalog.reason} className="max-w-80 whitespace-pre-line">
@@ -1446,7 +1649,7 @@ function StageRow({
       )}
 
       {agentTool && runner !== "claude" && (
-        <div className="mr-2.5 mb-2 ml-6 border-t border-border/50 pt-2.5">
+        <div className="mr-2.5 mb-2 ml-6 border-t border-border/50 pt-2.5 max-md:mx-3">
           <div className="mb-1.5 flex items-center justify-between gap-3">
             <div>
               <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
@@ -1513,14 +1716,14 @@ function StageRow({
               {schema.defaultFallbacks.map((id, index) => {
                 const routeRunner = fallbackRunnerFor(id, schema);
                 return (
-                  <li key={id} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1 pl-2.5 text-sm">
+                  <li key={id} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1 pl-2.5 text-sm max-md:min-h-9">
                     <span className="text-right text-xs text-muted-foreground">{index + 1}</span>
                     <span className="flex min-w-0 items-center gap-1.5 truncate">
                       <HarnessMark runner={routeRunner} className="size-3.5" />
                       {modelName(id, routeRunner, catalog?.runners[routeRunner], schema.aliasTargets)}
                     </span>
                     <TapTooltip className="max-w-80" content="Used while this stage names no fallbacks of its own; one you add goes ahead of it">
-                      <span className="border px-1.5 text-[10px] text-muted-foreground">default</span>
+                      <span className="border px-1.5 text-[10px] text-muted-foreground max-md:relative max-md:after:absolute max-md:after:-inset-x-1 max-md:after:-inset-y-2.5">default</span>
                     </TapTooltip>
                   </li>
                 );
@@ -1617,13 +1820,13 @@ function StageRow({
                       </Tip>
                     )}
                     <div className="col-start-3 row-start-1 flex shrink-0 sm:col-start-auto sm:row-start-auto">
-                      <Button type="button" variant="ghost" size="icon" className="size-7" disabled={index === 0} onClick={() => moveFallback(index, -1)}>
+                      <Button type="button" variant="ghost" size="icon" className="size-7 max-md:size-8" disabled={index === 0} onClick={() => moveFallback(index, -1)}>
                         <ArrowUp className="size-3" /><span className="sr-only">Move fallback up</span>
                       </Button>
-                      <Button type="button" variant="ghost" size="icon" className="size-7" disabled={index === fallback.length - 1} onClick={() => moveFallback(index, 1)}>
+                      <Button type="button" variant="ghost" size="icon" className="size-7 max-md:size-8" disabled={index === fallback.length - 1} onClick={() => moveFallback(index, 1)}>
                         <ArrowDown className="size-3" /><span className="sr-only">Move fallback down</span>
                       </Button>
-                      <Button type="button" variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-destructive" onClick={() => {
+                      <Button type="button" variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-destructive max-md:size-8" onClick={() => {
                         const next = fallback.filter((_, candidate) => candidate !== index);
                         const efforts = { ...fallbackEfforts };
                         delete efforts[value];

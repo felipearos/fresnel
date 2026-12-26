@@ -1,17 +1,33 @@
 /** What the phone suite opens and measures of one loop's page. Its tests: `loop.e2e.test.ts`. */
 import { SHOWCASE_ROSTER } from "../showcase";
-import { ofProject, press, type Screen } from "./screen";
+import { ofProject, type Opener, press, type Screen } from "./screen";
 
 const ADA = ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`);
+
+const IVY = ofProject("/loops/ivy");
+
+const MODELS: readonly Opener[] = [press("Controls"), (page) => page.locator("[data-loop-controls]").getByRole("button", { name: /^Models/ }).click()];
 
 const screen: Screen = {
   pages: [ADA],
   budget: {
     "/loops/ada": 1.3,
-    "/loops/ada sheet models": 2.5,
+    "/loops/ada sheet models": 1.2,
   },
   sheets: [
-    { sheet: "models", path: ADA, open: [press("Controls"), (page) => page.locator("[data-loop-controls]").getByRole("button", { name: /^Models/ }).click()], save: /^Save lineup$/ },
+    { sheet: "models", path: ADA, open: MODELS, save: /^Save lineup$/, asksNothing: true },
+    { sheet: "models, a stage open", path: ADA, open: [...MODELS, press(/^Executor/)], save: /^Save lineup$/ },
+    {
+      sheet: "chat with an answer",
+      path: IVY,
+      open: [
+        press("Controls"),
+        (page) => page.locator("[data-loop-controls]").getByRole("button", { name: "Ask ivy", exact: true }).click(),
+        (page) => page.locator('[data-chat-panel] [data-chat-transcript] button:enabled').first().click(),
+        (page) => page.locator('[data-chat-panel] [data-chat="agent"]').getByRole("button", { name: "Copy answer" }).waitFor(),
+      ],
+      save: null,
+    },
     { sheet: "controls", path: ADA, open: [press("Controls"), (page) => page.locator("[data-loop-controls]").waitFor()], save: null },
     {
       sheet: "answer of a command",

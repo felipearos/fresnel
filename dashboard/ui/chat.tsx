@@ -321,7 +321,7 @@ function useChatButton(start: ChatStart | null, endOnUnmount = false) {
 export const ChatSheet = lazyDialog(() => import("./chat-sheet"), "ChatSheet", <DialogLoading label="Opening the chat…" />);
 
 /** What the Talk button says, given its chat's state: short, since it sits in a narrow card. */
-function talkLabel(status: TalkState, idle: string): ReactNode {
+export function talkLabel(status: TalkState, idle: string): ReactNode {
   switch (status) {
     case "none":
       return idle;
