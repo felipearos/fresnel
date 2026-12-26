@@ -37,13 +37,7 @@ how learnings are split.
 - **Seen again:** 2026-12-25
 - **Seen again:** 2026-12-26
 
-### The demo's browser-safe test times out in the merge queue (2026-12-25)
-<!-- learning: demo-browser-safe-timeout -->
-- **Seen:** 2026-12-25, `dashboard/demo/browser-safe.test.ts` timed out at 5000ms in `suite 4/4` of two merge queue builds of different pull requests: runs 51791274802 and 51795656340 (the second dequeued #1130, queued with #1125). The file took 10.9s and 12.3s there, and 1.8s on the loop host. It passed on the same merged tree locally.
-- **Workaround:** treat a timeout-only red in this file as a flake, not the diff: check the tree locally with `bun x vitest run dashboard/demo/browser-safe.test.ts`, then re-queue the unchanged head once.
-- **Fix:** https://github.com/felipearos/fresnel/issues/1141
-- **Change:** in `dashboard/demo/browser-safe.test.ts`, each of the four tests walks an import graph and runs the TypeScript transpiler on every file again. Keep each file's value imports in one cache for the whole test file, so a file is transpiled once, and read them with a cheaper scan if one walk alone is still slow. Do not raise the timeout.
-- **Verify:** `bun x vitest run dashboard/demo/browser-safe.test.ts` passes, a counter shows no file is transpiled twice across the four tests, and `suite 4/4` passes on GitHub Actions with the file well under 5s.
+
 
 ### The token cap stops no session when the host's process list is over 1 MB (2026-12-25)
 <!-- learning: token-cap-process-list-overflows -->
@@ -198,6 +192,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -245,6 +241,7 @@ how learnings are split.
 | A superseded GitHub Actions run makes the CI wait report red | #986 |
 | GitHub's shared hourly quota runs out and a green PR cannot be enqueued | #1080 |
 | The phone suite's frame test finds Sleep project under the notch on some runs | #1136 |
+| The demo's browser-safe test times out in the merge queue | #1203 |
 
 ## Operator notes
 
