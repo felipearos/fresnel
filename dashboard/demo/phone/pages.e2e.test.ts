@@ -420,8 +420,15 @@ phoneSuite(null, () => {
         await page.setViewportSize(SCREENS[1]);
         await page.goto(`${demo!.origin}${ofProject("/evals")}`);
         expect(await rendered(page)).toBe(true);
-        await page.locator(TABS).filter({ hasText: "Test set" }).tap();
-        const seen = await page.locator('[data-report-page] [data-slot="table-container"]').first().evaluate((box) => {
+        // Planted, with the marks `ui/table.tsx` draws: the report pages have rows for a phone now, and the rule is for the next table.
+        await page.locator("[data-report-page]").evaluate((report) => {
+          const cells = Array.from({ length: 6 }, (_, at) => `<td data-slot="table-cell" style="min-width:160px">Cell ${at}</td>`).join("");
+          report.insertAdjacentHTML(
+            "beforeend",
+            `<div data-slot="table-container" id="planted" style="overflow-x:auto;width:100%"><table data-slot="table"><tbody><tr data-slot="table-row">${cells}</tr></tbody></table></div>`,
+          );
+        });
+        const seen = await page.locator("[data-report-page] #planted").evaluate((box) => {
           const first = box.querySelector("tbody td")!;
           const before = first.getBoundingClientRect().left;
           box.scrollLeft = box.scrollWidth;
