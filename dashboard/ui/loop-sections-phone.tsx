@@ -310,11 +310,18 @@ export function PhoneRun({ entry, nowMs, actions }: { entry: DashboardLoop; nowM
             ["Iteration", iteration && (iteration.max === null ? iteration.index : `${iteration.index} of ${iteration.max}`)],
             ["Stage", entry.stage && <StageText stage={entry.stage} phase={entry.phase} resumedAt={entry.resumedAt} />],
             ["Heartbeat", entry.heartbeat && ageOf(entry.heartbeat, nowMs)],
-            ["Last event", lastEvent && `${lastEvent.name}, ${ageOf(lastEvent.at, nowMs)}`],
+            [
+              "Last event",
+              lastEvent && (
+                <>
+                  {lastEvent.name}, {ageOf(lastEvent.at, nowMs)}
+                  {lastEvent.detail && <span className="block text-xs text-muted-foreground">{lastEvent.detail}</span>}
+                </>
+              ),
+            ],
             ["Runner failure", failureWord(entry.runnerFailure)],
           ]}
         />
-        {lastEvent?.detail && <SectionText className="text-xs">{lastEvent.detail}</SectionText>}
       </Part>
       <Part title="Tokens">
         <Facts rows={tokenRows(entry.usage)} />
