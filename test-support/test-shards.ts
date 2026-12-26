@@ -38,6 +38,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   // 2026-12-26, its build of the demo not counted. Frame, loop, backlog, usage and
   // intake gained tests after that run, and are scaled by their number of tests.
   // Factory accounts and notifications came after it too: estimates, from their number of tests.
+  // Intake's was scaled again for Métricas (#1072), by the time its tests take on one host.
   "dashboard/demo/phone/tickets.e2e.test.ts": 211,
   "dashboard/demo/phone/agents.e2e.test.ts": 204,
   "dashboard/demo/phone/loop.e2e.test.ts": 300,
@@ -45,6 +46,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/demo/phone/evals.e2e.test.ts": 150,
   "dashboard/demo/phone/factory.e2e.test.ts": 138,
   "dashboard/demo/phone/gallery.e2e.test.ts": 134,
+  "dashboard/demo/phone/intake.e2e.test.ts": 130,
   "dashboard/demo/phone/backlog.e2e.test.ts": 126,
   "dashboard/demo/phone/ci.e2e.test.ts": 107,
   "dashboard/demo/phone/notifications.e2e.test.ts": 106,
@@ -53,7 +55,6 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/demo/phone/factory-automations.e2e.test.ts": 86,
   "dashboard/demo/phone/learnings.e2e.test.ts": 75,
   "dashboard/demo/phone/factory-accounts.e2e.test.ts": 60,
-  "dashboard/demo/phone/intake.e2e.test.ts": 57,
   "dashboard/demo/phone/factory-notifications.e2e.test.ts": 55,
   "dashboard/demo/phone/reconciliation.e2e.test.ts": 43,
   "dashboard/demo/phone/settings-changes.e2e.test.ts": 42,

@@ -799,7 +799,18 @@ filter change goes back to the first page, the minute's refresh does not.
   change of tab, search, filter or sort goes back to the top of the list.
   `sortTickets` and `sortGroups` in `ui/intake-model.ts` decide the order and
   what the sheet offers.
-  Métricas still draws its tables there.
+- **Métricas on a phone** is lists too (#1072): each row of a table is a record
+  with its key numbers, and a tap opens a sheet with every column of the
+  desktop's table. **Ordenar** offers the order the rows came in and every column
+  the desktop sorts by; each table keeps an order of its own over a change of
+  tab, and the tab stays when the phone is turned. What the numbers leave out or mix in is one closed fold under the list.
+  The password form is at the top of the page, where a keyboard does not cover
+  it. A first read that failed offers **Reintentar**. A refused read takes the
+  numbers away and closes the open sheet, and no later failure brings them
+  back, only a good read. `ui/intake-metrics-model.ts` decides
+  what a row and its sheet say and how they sort, `ui/intake-metrics-phone.tsx`
+  draws them, and `ui/intake-metrics-tabs.tsx` has the tab rows, which the
+  desktop shares.
 - The navbar, filters and tabs remain visible while each table scrolls; its
   column headers stay pinned. The navbar offers **Claro**, **Oscuro** and
   **Sistema**, saving the choice in the browser and following system changes
@@ -861,8 +872,9 @@ filter change goes back to the first page, the minute's refresh does not.
     Entrar button counts down the `retry-after` ("Espera 0:47"). The field is
     focused, and selected after a miss. While the metrics are locked the
     sidebar's Métricas item carries a lock; once open, one line above the
-    tables reads "Sesión abierta · Métricas calculadas HH:MM (Hora de Chile)"
-    (with the date too when they were computed on an earlier day) with
+    numbers reads "Sesión abierta · Métricas calculadas HH:MM (Hora de Chile)",
+    or "Sesión abierta · Calculadas HH:MM" on a phone (with the date too when
+    they were computed on an earlier day, or the day alone on a phone), with
     **Cerrar sesión**, and says so when a logout fails.
 - **Who can open it.** The main remote deployment sits behind Vercel
   Authentication, so only the operator can open it there. For the team, a
@@ -4815,7 +4827,9 @@ and a `sort` never counts. `onClosed` runs after the sheet is gone and the page'
 scroll is put back, which is when a page may move it. `onClear` is one call for
 all of them; it takes off the page's search too, so that Clear brings back every
 result, and leaves the order, which hides none. The Intake page's keeps the
-search (#1071), which stays in sight beside the button. Keep the filters in the page's state, not in its
+search (#1071), which stays in sight beside the button. `onClear` is optional: a
+sheet that only sorts has nothing to clear, and leaves it out. `icon` replaces
+the button's filter mark, as Métricas does for its **Ordenar** (#1072). Keep the filters in the page's state, not in its
 address: closing the sheet is a step back in the history, to the address from
 before the picks. The words are set with `texts`, together with the sheet's own.
 What counts as on is in `ui/filter-sheet-model.ts`.

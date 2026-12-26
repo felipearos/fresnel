@@ -6,11 +6,22 @@
 import type { Locator, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 
-import type { IntakeTicketView, IntakeView } from "../../contracts";
+import type { IntakeMetricsView, IntakeTicketView, IntakeView } from "../../contracts";
+import {
+  metricsNotes,
+  metricsRecords,
+  metricsSorts,
+  sortLabel,
+  sortRecords,
+  type MetricsListId,
+  type MetricsRecord,
+  type MetricsSort,
+} from "../../ui/intake-metrics-model";
 import {
   applyFilters,
   FILTER_FIELDS,
   filterOptions,
+  LOGOUT_PROBLEM,
   NO_FILTERS,
   optionLabel,
   rowDate,
@@ -27,7 +38,8 @@ import {
 import { intakeSignal } from "../../ui/intake-signal-model";
 import { trailEntries } from "../../ui/intake-trail";
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
-import SCREEN from "./intake.screen";
+import { auditPage } from "../phone-audit";
+import SCREEN, { goToSection, openMetrics } from "./intake.screen";
 import { INTAKE, ofProject } from "./screen";
 import { boxOf, demo, drawn, phone, phoneSuite, SCREENS, settled, still } from "./suite";
 
@@ -631,6 +643,509 @@ phoneSuite(SCREEN, () => {
     it("are a table on a wide screen", async () => {
       await onIntake({ width: 1280, height: 900 }, async (page) => {
         await page.getByRole("table").getByRole("button", { name: /^Leer resumen completo/ }).first().waitFor();
+        expect(await rowsOf(page).count()).toBe(0);
+      });
+    });
+  });
+
+  describe("the Intake metrics on a phone (#1072)", () => {
+    /** What each route of the section answers with. A login or a logout that goes through changes the session, as the server's does. */
+    interface Answers {
+      session: "local" | "unlocked" | "locked" | "unconfigured" | "fail";
+      metrics: "real" | "fail" | "refused" | "none" | "hold";
+      login: "ok" | "wrong" | "limited";
+      logout: "ok" | "fail";
+      /** The numbers were computed days ago. */
+      old: boolean;
+    }
+    type MetricsWindow = Window & { __metrics: Answers & { given: IntakeMetricsView | null } };
+
+    const NO_DATA = "El registro no responde.";
+    /** What the machine's own dashboard answers. */
+    const OPEN: Answers = { session: "local", metrics: "real", login: "ok", logout: "ok", old: false };
+
+    /**
+     * Stands between the page and the demo, as the tickets' `betweenReads`
+     * does: the demo has no password, so it never locks. The first good
+     * numbers are given again to every later read.
+     */
+    function betweenAnswers({ answers, reason }: { answers: Answers; reason: string }): void {
+      const state: MetricsWindow["__metrics"] = { ...answers, given: null };
+      (window as unknown as MetricsWindow).__metrics = state;
+      const refuse = (status: number, error: string, headers?: HeadersInit): Response => Response.json({ error, message: "the host says no" }, { status, headers });
+      const answerOf = async (route: string, real: () => Promise<Response>): Promise<Response> => {
+        if (route === "session") return state.session === "fail" ? refuse(500, "Broken") : Response.json({ access: state.session });
+        if (route === "login") {
+          if (state.login === "wrong") return refuse(401, "WrongPassword");
+          if (state.login === "limited") return refuse(429, "RateLimited", { "retry-after": "47" });
+          state.session = "unlocked";
+          return Response.json({ ok: true });
+        }
+        if (route === "logout") {
+          if (state.logout === "fail") return refuse(500, "Broken");
+          state.session = "locked";
+          return Response.json({ ok: true });
+        }
+        while (state.metrics === "hold") await new Promise((next) => requestAnimationFrame(next));
+        if (state.metrics === "fail") return refuse(500, "Broken");
+        if (state.metrics === "refused") return refuse(403, "MetricsLocked");
+        // Computed now: the demo's few minutes ago are yesterday just after midnight, and the page then says the date too.
+        state.given ??= { ...((await (await real()).json()) as IntakeMetricsView), generatedAt: new Date(Date.now() - (state.old ? 3 * 86_400_000 : 0)).toISOString() };
+        return Response.json(state.metrics === "none" ? { ...state.given, available: false, reason } : state.given);
+      };
+      const wrap = (fn: typeof window.fetch): typeof window.fetch =>
+        (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+          const { pathname } = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+          const route = /^\/api\/(?:p\/[^/]+\/)?intake\/(session|metrics|login|logout)$/.exec(pathname)?.[1];
+          return route === undefined ? fn(input, init) : answerOf(route, () => fn(input, init));
+        }) as typeof window.fetch;
+      let current = wrap(window.fetch);
+      Object.defineProperty(window, "fetch", {
+        configurable: true,
+        get: () => current,
+        set: (fn: typeof window.fetch) => {
+          current = wrap(fn);
+        },
+      });
+    }
+
+    const setAnswers = (page: Page, next: Partial<Answers>): Promise<void> =>
+      page.evaluate((over) => {
+        Object.assign((window as unknown as MetricsWindow).__metrics, over);
+      }, next);
+
+    /** Left and come back to, the page reads at once: its own poll is a minute away. */
+    const readAgain = (page: Page): Promise<void> =>
+      page.evaluate(() => {
+        for (const state of ["hidden", "visible"]) {
+          Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      });
+
+    /** Runs `check` on Métricas as `screen` draws it. */
+    async function onMetrics(screen: { width: number; height: number }, check: (page: Page) => Promise<void>, answers: Partial<Answers> = {}): Promise<void> {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.addInitScript(betweenAnswers, { answers: { ...OPEN, ...answers }, reason: NO_DATA });
+        await page.setViewportSize(screen);
+        await page.goto(`${demo!.origin}${INTAKE}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        // The demo's own bar covers the foot of the screen; no phone has it.
+        await page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
+        await openMetrics(page);
+        if (answers.metrics !== "hold") {
+          expect(await rendered(page)).toBe(true);
+          await settled(page, screen.width);
+        }
+        await check(page);
+      } finally {
+        await context.close();
+      }
+    }
+
+    /** Every table of the section, and the tabs that lead to it. */
+    const LISTS: readonly { list: MetricsListId; tabs: readonly string[] }[] = [
+      { list: "reporter", tabs: ["Por reportero"] },
+      { list: "app", tabs: ["Por app"] },
+      { list: "week", tabs: ["Por semana"] },
+      { list: "participation", tabs: ["Participación"] },
+      { list: "precision-field", tabs: ["Precisión", "Por campo"] },
+      { list: "precision-week", tabs: ["Precisión", "Por semana"] },
+      { list: "corrections", tabs: ["Precisión", "Correcciones"] },
+    ];
+
+    async function goTo(page: Page, tabs: readonly string[]): Promise<void> {
+      for (const [level, name] of tabs.entries()) {
+        // "Por semana" is in both rows of tabs, so each row is found by its first.
+        const row = page.getByRole("tablist").filter({ has: page.getByRole("tab", { name: ["Por reportero", "Por campo"][level]! }) });
+        const tab = row.getByRole("tab", { name });
+        await tab.tap();
+        await expect.poll(() => tab.getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
+      }
+    }
+
+    // The tickets stay mounted behind this section, with rows of their own.
+    const rowsOf = (page: Page): Locator => page.locator('[data-record^="intake-metrics:"]');
+    const sheetOf = (page: Page): Locator => page.locator('[data-slot="sheet-content"]');
+    const countOf = (rows: Locator, count: number): Promise<void> => expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(count);
+
+    async function givenTo(page: Page): Promise<IntakeMetricsView> {
+      const view = await page.evaluate(() => (window as unknown as MetricsWindow).__metrics.given);
+      expect(view, "the page read its numbers").not.toBeNull();
+      return view!;
+    }
+
+    /** The first rows a list of `records` shows, in this order. */
+    const firstRows = (page: Page, list: MetricsListId, records: readonly MetricsRecord[], what: string): Promise<void> =>
+      expect
+        .poll(() => rowsOf(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-record"))), { timeout: RENDER_TIMEOUT_MS, message: `${list}: ${what}` })
+        .toEqual(records.slice(0, 15).map(({ key }) => `intake-metrics:${list}:${key}`));
+
+    async function openRow(page: Page): Promise<void> {
+      await rowsOf(page).first().tap();
+      await sheetOf(page).waitFor();
+      await still(page);
+    }
+
+    async function closeSheet(page: Page, button = "Cerrar"): Promise<void> {
+      await sheetOf(page).getByRole("button", { name: button, exact: true }).tap();
+      await sheetOf(page).waitFor({ state: "detached" });
+    }
+
+    /** That all of `part` is on the screen as it is scrolled now. */
+    async function onScreen(page: Page, part: Locator): Promise<void> {
+      await part.waitFor();
+      const { x, y, width, height } = await boxOf(part);
+      const screen = page.viewportSize()!;
+      expect([x >= 0, y >= 0, x + width <= screen.width, y + height <= screen.height], `${part} at ${x}, ${y}`).toEqual([true, true, true, true]);
+    }
+
+    /** What scrolls sideways, but for a row of tabs. Handed to `page.evaluate`. */
+    function sideways(): string[] {
+      const root = document.scrollingElement!;
+      const boxes = [...document.querySelectorAll<HTMLElement>("body *")].filter(
+        (box) => box.checkVisibility() && !box.matches('[role="tablist"]') && box.scrollWidth > box.clientWidth && ["auto", "scroll"].includes(getComputedStyle(box).overflowX),
+      );
+      return [...(root.scrollWidth > root.clientWidth ? ["the page"] : []), ...boxes.map((box) => `${box.tagName} ${box.className}`)];
+    }
+
+    let headings: Map<MetricsListId, { all: string[]; sortable: string[] }> | null = null;
+    /** The headings of the desktop's tables, and which of them sort; read once. */
+    async function desktopHeadings(): Promise<Map<MetricsListId, { all: string[]; sortable: string[] }>> {
+      if (headings !== null) return headings;
+      const read = new Map<MetricsListId, { all: string[]; sortable: string[] }>();
+      await onMetrics({ width: 1280, height: 900 }, async (page) => {
+        const trimmed = async (texts: Locator): Promise<string[]> => (await texts.allInnerTexts()).map((text) => text.trim());
+        for (const { list, tabs } of LISTS) {
+          await goTo(page, tabs);
+          const heads = page.getByRole("columnheader");
+          read.set(list, { all: await trimmed(heads), sortable: await trimmed(heads.getByRole("button")) });
+        }
+      });
+      headings = read;
+      return read;
+    }
+
+    it.each(SCREENS)("say every row of every table at $width px, and nothing scrolls sideways", async (screen) => {
+      await onMetrics(screen, async (page) => {
+        const view = await givenTo(page);
+        const problems: string[] = [];
+        for (const { list, tabs } of LISTS) {
+          await goTo(page, tabs);
+          const records = metricsRecords(list, view);
+          await countOf(rowsOf(page), Math.min(records.length, 15));
+          if (records.length > 15) await page.getByRole("button", { name: `Mostrar todos (${records.length})`, exact: true }).tap();
+          await countOf(rowsOf(page), records.length);
+          await settled(page, screen.width);
+          const shown = await rowsOf(page).evaluateAll((rows) =>
+            rows.map((row) => {
+              const title = row.querySelector<HTMLElement>(".line-clamp-2")!;
+              const facts = title.parentElement!.nextElementSibling!;
+              return {
+                title: title.textContent,
+                facts: facts.textContent!.replace(/\s+/g, " ").trim(),
+                cut: [title, ...facts.querySelectorAll<HTMLElement>("span")].filter((part) => part.scrollWidth > part.clientWidth || (part === title && part.scrollHeight > part.clientHeight)).map((part) => part.textContent),
+              };
+            }),
+          );
+          expect(shown.map(({ title, facts }) => ({ title, facts })), list).toEqual(records.map(({ title, facts }) => ({ title, facts: facts.join(" · ") })));
+          for (const [at, { title, cut }] of shown.entries()) {
+            // Only a correction's change may be cut, so that who and when stay.
+            const wrong = cut.filter((text) => list !== "corrections" || text !== records[at]!.facts[0]);
+            if (wrong.length > 0) problems.push(`${list}, ${title}: cut: ${wrong.join(", ")}`);
+          }
+          expect(await page.locator("table").count(), list).toBe(0);
+          const audit = async (what: string): Promise<void> => {
+            problems.push(...(await page.evaluate(sideways)).map((box) => `${what} scrolls sideways: ${box}`));
+            for (const { rule, element, detail } of await page.evaluate(auditPage)) problems.push(`${what}: ${rule}: ${element} (${detail})`);
+          };
+          await audit(list);
+          await openRow(page);
+          await audit(`${list}, a row's sheet`);
+          await still(page);
+          await closeSheet(page);
+        }
+        expect(problems, problems.join("\n")).toEqual([]);
+      });
+    });
+
+    it("show every column of the desktop's table in a row's sheet", async () => {
+      const desktop = await desktopHeadings();
+      await onMetrics(SCREENS[1], async (page) => {
+        const view = await givenTo(page);
+        for (const { list, tabs } of LISTS) {
+          await goTo(page, tabs);
+          const record = metricsRecords(list, view)[0]!;
+          await firstRows(page, list, metricsRecords(list, view), "the order given");
+          await openRow(page);
+          await sheetOf(page).getByRole("heading", { name: record.title, exact: true }).waitFor();
+          const fields = await sheetOf(page).locator("dl > div").evaluateAll((all) =>
+            all.map((field) => {
+              const value = field.querySelector("dd")!;
+              const items = [...value.querySelectorAll("li")].map((item) => item.textContent!);
+              return { label: field.querySelector("dt")!.textContent!, value: items.length > 0 ? items : value.textContent! };
+            }),
+          );
+          expect(fields.map(({ label }) => label), list).toEqual(desktop.get(list)!.all);
+          expect(fields, list).toEqual(record.fields);
+          await closeSheet(page);
+        }
+      });
+    });
+
+    it("are sorted by every column the desktop sorts by, both ways, each table by its own", async () => {
+      const desktop = await desktopHeadings();
+      await onMetrics(SCREENS[1], async (page) => {
+        const view = await givenTo(page);
+        const pick = (group: string, name: string): Promise<void> => sheetOf(page).getByRole("radiogroup", { name: group, exact: true }).getByRole("radio", { name, exact: true }).tap();
+        const openSort = async (): Promise<void> => {
+          await page.getByRole("button", { name: "Ordenar", exact: true }).tap();
+          await sheetOf(page).getByRole("heading", { name: "Ordenar", exact: true }).waitFor();
+          await still(page);
+        };
+        const left = new Map<MetricsListId, MetricsSort>();
+        for (const { list, tabs } of LISTS) {
+          await goTo(page, tabs);
+          const records = metricsRecords(list, view);
+          await firstRows(page, list, records, "the order given");
+          await openSort();
+          const offered = await sheetOf(page).getByRole("radiogroup", { name: "Ordenar por", exact: true }).getByRole("radio").allInnerTexts();
+          expect(offered.map((text) => text.trim()), list).toEqual(["Orden inicial", ...desktop.get(list)!.sortable]);
+          for (const { by, label } of metricsSorts(list)) {
+            await pick("Ordenar por", label);
+            for (const [direction, words] of [["asc", "Ascendente"], ["desc", "Descendente"]] as const) {
+              await pick("Dirección", words);
+              await firstRows(page, list, sortRecords(records, { by, direction }), `${label}, ${words}`);
+              left.set(list, { by, direction });
+            }
+          }
+          await closeSheet(page, "Listo");
+        }
+        for (const { list, tabs } of LISTS) {
+          await goTo(page, tabs);
+          const sort = left.get(list)!;
+          await page.getByText(sortLabel(list, sort), { exact: true }).waitFor();
+          await firstRows(page, list, sortRecords(metricsRecords(list, view), sort), "kept over a change of tab");
+        }
+
+        // On the corrections, the one list longer than the screen. As far as leaves the button clear of the header.
+        const scrolled = (): Promise<number> => page.evaluate(() => window.scrollY);
+        await page.evaluate(() => window.scrollTo({ top: 20, behavior: "instant" }));
+        await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(20);
+        await openSort();
+        await pick("Ordenar por", "Orden inicial");
+        await closeSheet(page, "Listo");
+        await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await firstRows(page, "corrections", metricsRecords("corrections", view), "the order given again");
+      });
+    });
+
+    const passwordOf = (page: Page): Locator => page.getByLabel("Contraseña", { exact: true });
+    const enterOf = (page: Page): Locator => page.getByRole("button", { name: "Entrar", exact: true });
+
+    // About what an open keyboard leaves of each phone.
+    it.each([{ width: 390, height: 500 }, { width: 360, height: 420 }])("ask for the password over a keyboard, at $width by $height px", async (screen) => {
+      await onMetrics(screen, async (page) => {
+        const field = passwordOf(page);
+        expect((await boxOf(field)).y, "the form is at the top").toBeLessThan(180);
+        await field.fill("no es esta");
+        await enterOf(page).tap();
+        const error = page.getByRole("alert").filter({ hasText: "Contraseña incorrecta. Inténtalo de nuevo." });
+        await error.waitFor();
+        await settled(page, screen.width);
+        for (const part of [field, error, enterOf(page)]) await onScreen(page, part);
+        const scrolled = await page.evaluate(() => [window.scrollY, ...[...document.querySelectorAll("#root *")].map((box) => box.scrollTop)].filter((top) => top > 0));
+        expect(scrolled, "nothing had to scroll").toEqual([]);
+        for (const control of [field, enterOf(page)]) expect((await boxOf(control)).height).toBeGreaterThanOrEqual(44);
+        const box = await boxOf(field);
+        const under = (await boxOf(error)).y - (box.y + box.height);
+        expect(under).toBeGreaterThanOrEqual(0);
+        expect(under).toBeLessThan(24);
+
+        await setAnswers(page, { login: "ok" });
+        await field.fill("esta sí");
+        await enterOf(page).tap();
+        await rowsOf(page).first().waitFor();
+        expect(await field.count()).toBe(0);
+      }, { session: "locked", login: "wrong" });
+    });
+
+    const MESSAGES: readonly { what: string; answers: Partial<Answers>; check: (page: Page) => Promise<void> }[] = [
+      { what: "no password is set up", answers: { session: "unconfigured" }, check: async (page) => {
+        for (const text of ["Métricas no disponibles", "Pídele al operador que configure la contraseña."]) await onScreen(page, page.getByText(text, { exact: true }));
+      } },
+      { what: "the session cannot be read", answers: { session: "fail" }, check: async (page) => {
+        for (const text of ["No se pudo consultar el acceso", "the host says no"]) await onScreen(page, page.getByText(text, { exact: true }));
+      } },
+      {
+        what: "there were too many tries",
+        answers: { session: "locked", login: "limited" },
+        check: async (page) => {
+          await passwordOf(page).fill("otra más");
+          await enterOf(page).tap();
+          await onScreen(page, page.getByText("Demasiados intentos. Espera antes de volver a intentarlo.", { exact: true }));
+          const wait = page.getByRole("button", { name: /^Espera 0:\d\d$/ });
+          await onScreen(page, wait);
+          expect(await wait.isDisabled()).toBe(true);
+        },
+      },
+      {
+        what: "the logout fails",
+        answers: { session: "unlocked", logout: "fail" },
+        check: async (page) => {
+          await page.getByRole("button", { name: "Cerrar sesión", exact: true }).tap();
+          await onScreen(page, page.getByRole("alert").filter({ hasText: LOGOUT_PROBLEM }));
+          expect(await rowsOf(page).count(), "the session is still open").toBeGreaterThan(0);
+        },
+      },
+      {
+        what: "there are no numbers",
+        answers: { metrics: "none" },
+        check: async (page) => {
+          for (const text of ["Sin métricas", NO_DATA]) await onScreen(page, page.getByText(text, { exact: true }));
+        },
+      },
+      {
+        what: "the first read fails, and offer another try",
+        answers: { metrics: "fail" },
+        check: async (page) => {
+          await onScreen(page, page.getByText("No se pudieron cargar las métricas", { exact: true }));
+          const again = page.getByRole("button", { name: "Reintentar", exact: true });
+          await onScreen(page, again);
+          expect(await rowsOf(page).count()).toBe(0);
+          await setAnswers(page, { metrics: "real" });
+          await again.tap();
+          await rowsOf(page).first().waitFor();
+          expect(await again.count()).toBe(0);
+        },
+      },
+      {
+        what: "the first read is out, with a place for each row",
+        answers: { metrics: "hold" },
+        check: async (page) => {
+          const places = page.locator("[data-placeholder-row]:visible");
+          await countOf(places, 8);
+          await setAnswers(page, { metrics: "real" });
+          await rowsOf(page).first().waitFor();
+          expect(await places.count()).toBe(0);
+        },
+      },
+    ];
+    it.each(MESSAGES)("say when $what", async ({ answers, check }) => {
+      await onMetrics(SCREENS[0], check, answers);
+    });
+
+    it("go with the open sheet when a read is refused, and the sheet does not come back by itself", async () => {
+      await onMetrics(SCREENS[0], async (page) => {
+        const inHistory = (): Promise<boolean> => page.evaluate(() => JSON.stringify(history.state).includes("intake-metrics"));
+        await openRow(page);
+        expect(await inHistory()).toBe(true);
+        await setAnswers(page, { metrics: "refused" });
+        await readAgain(page);
+        await page.getByText("No se pudieron cargar las métricas", { exact: true }).waitFor();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await expect.poll(inHistory, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
+        expect(await rowsOf(page).count()).toBe(0);
+        expect(await page.getByRole("tab").count(), "no table is left").toBe(0);
+        expect(await page.getByText(/Calculadas|Incluye|omitidas/).count(), "no number is left").toBe(0);
+
+        // The last good numbers are still in the page: a try that fails for another reason must not draw them, here or on the way back from Tickets.
+        await setAnswers(page, { metrics: "fail" });
+        const again = page.getByRole("button", { name: "Reintentar", exact: true });
+        await again.tap();
+        await page.getByRole("button", { name: "Reintentando…", exact: true }).waitFor({ state: "detached" });
+        await again.waitFor();
+        await drawn(page);
+        expect(await rowsOf(page).count(), "after another failure").toBe(0);
+        await goToSection(page, /^Tickets/);
+        await openMetrics(page);
+        await again.waitFor();
+        expect(await rowsOf(page).count(), "after Tickets").toBe(0);
+
+        await setAnswers(page, { metrics: "real" });
+        await readAgain(page);
+        await rowsOf(page).first().waitFor();
+        await drawn(page);
+        expect(await sheetOf(page).count(), "it does not come back by itself").toBe(0);
+      });
+    });
+
+    it("say the day of older numbers on the same line, on the narrowest screen", async () => {
+      await onMetrics(SCREENS[1], async (page) => {
+        const said = page.getByText(/^Sesión abierta · Calculadas \d\d-\d\d$/);
+        await said.waitFor();
+        expect((await boxOf(said)).height).toBeLessThan(24);
+      }, { session: "unlocked", old: true });
+    });
+
+    it("keep the table and its order when the phone is turned and back", async () => {
+      await onMetrics(SCREENS[0], async (page) => {
+        await goTo(page, ["Precisión", "Correcciones"]);
+        await page.getByRole("button", { name: "Ordenar", exact: true }).tap();
+        await sheetOf(page).getByRole("radio", { name: "Campo", exact: true }).tap();
+        await closeSheet(page, "Listo");
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.getByRole("table").getByRole("columnheader", { name: "Quién" }).waitFor();
+        await page.setViewportSize(SCREENS[0]);
+        await page.getByText("Campo, ascendente", { exact: true }).waitFor();
+        await firstRows(page, "corrections", sortRecords(metricsRecords("corrections", await givenTo(page)), { by: "field", direction: "asc" }), "after turning");
+      });
+    });
+
+    it.each(SCREENS)("say on one line that the session is open, since when the numbers are and the way out, at $width px", async (screen) => {
+      await onMetrics(screen, async (page) => {
+        const said = page.getByText(/^Sesión abierta · Calculadas \d\d:\d\d$/);
+        const out = page.getByRole("button", { name: "Cerrar sesión", exact: true });
+        for (const part of [said, out]) await onScreen(page, part);
+        const [words, button] = [await boxOf(said), await boxOf(out)];
+        expect(words.height, `one line of text, ${Math.round(words.width)}px wide`).toBeLessThan(24);
+        expect(Math.abs(words.y + words.height / 2 - (button.y + button.height / 2))).toBeLessThanOrEqual(4);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        await out.tap();
+        await passwordOf(page).waitFor();
+        expect(await rowsOf(page).count()).toBe(0);
+      }, { session: "unlocked" });
+    });
+
+    it("keep what the numbers leave out in one closed fold", async () => {
+      await onMetrics(SCREENS[1], async (page) => {
+        const fold = page.getByRole("button", { name: "Incluye 20 reportes de prueba 3 líneas omitidas" });
+        const { lines } = metricsNotes(await givenTo(page))!;
+        expect(lines).toHaveLength(2);
+        expect(await fold.getAttribute("aria-expanded")).toBe("false");
+        expect(await fold.locator(".truncate").evaluateAll((parts) => parts.filter((part) => part.scrollWidth > part.clientWidth).length), "nothing is cut").toBe(0);
+        for (const line of lines) expect(await page.getByText(line, { exact: true }).isVisible()).toBe(false);
+        await fold.tap();
+        for (const line of lines) await page.getByText(line, { exact: true }).waitFor();
+      });
+    });
+
+    it("come back with a sheet that the browser's Forward opens again from Tickets", async () => {
+      await onMetrics(SCREENS[0], async (page) => {
+        // Not of the table the section opens on: the sheet has to bring its own.
+        await goTo(page, ["Precisión", "Por semana"]);
+        const records = metricsRecords("precision-week", await givenTo(page));
+        const { title } = records[0]!;
+        await openRow(page);
+        await closeSheet(page);
+        await goToSection(page, /^Tickets/);
+        await page.getByRole("heading", { level: 2, name: "Tickets", exact: true }).waitFor();
+        expect(await rowsOf(page).count()).toBe(0);
+        await page.evaluate(() => history.forward());
+        await sheetOf(page).getByRole("heading", { name: title, exact: true }).waitFor();
+        await still(page);
+        await closeSheet(page);
+        await firstRows(page, "precision-week", records, "the table of the sheet");
+        await page.getByRole("heading", { level: 1, name: "Métricas", exact: true }).waitFor();
+      });
+    });
+
+    it("are a table on a wide screen", async () => {
+      await onMetrics({ width: 1280, height: 900 }, async (page) => {
+        await page.getByRole("table").getByRole("columnheader", { name: "Reportero" }).waitFor();
         expect(await rowsOf(page).count()).toBe(0);
       });
     });

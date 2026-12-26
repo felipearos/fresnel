@@ -68,7 +68,7 @@ const MINUTE_CUT = FORBIDDEN[FORBIDDEN.length - 2]!;
 // intake page alone, whose reporters work on Chile's clock. Any other page
 // that borrowed it would show Chile time under a global Time zone setting
 // that says otherwise (the Settings page did, #135).
-const CHILE_CLOCK_USERS = new Set(["intake.tsx", "intake-model.ts", "intake-trail.ts"]);
+const CHILE_CLOCK_USERS = new Set(["intake.tsx", "intake-metrics-model.ts", "intake-model.ts", "intake-trail.ts"]);
 
 // An import, re-export or dynamic import whose path ends in chile-time, with
 // or without an extension (".js" is how ESM spells a ".ts" source).
