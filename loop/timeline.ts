@@ -269,6 +269,10 @@ const stampMs = (stamp: string): number => {
  * `iter-<start>-<pid>-<iteration>`. A run id of another shape was set by hand
  * and says nothing about names, so it rules nothing out: null.
  *
+ * Another pid alone does not rule a log out: `ralph.sh` keeps a run id it
+ * inherits, so a supervisor started from another loop's session writes logs
+ * with its own pid under that id. Those are newer than the run.
+ *
  * The day of slack is for the clock: both stamps are local time, so at the end
  * of summer time, or after the host changes timezone, an iteration can carry an
  * earlier stamp than its own run. The events of a file that is left are still
@@ -279,13 +283,14 @@ function otherRuns(
 ): { byName(name: string): boolean; byAge(name: string, modified: number): boolean } | null {
   const own = /-run-(\d{8}T\d{6})-(\d+)$/.exec(run ?? "");
   if (!own) return null;
-  const oldest = stampMs(own[1]!) - DAY_MS;
+  const start = stampMs(own[1]!);
+  const oldest = start - DAY_MS;
   const parts = (name: string) =>
     /^iter-(\d{8}T\d{6})-(\d+)-\d+\.events\.jsonl$/.exec(name);
   return {
     byName: (name) => {
       const log = parts(name);
-      return log !== null && (log[2] !== own[2] || stampMs(log[1]!) < oldest);
+      return log !== null && stampMs(log[1]!) < (log[2] === own[2] ? oldest : start);
     },
     // Any other name says nothing, but a log of the run was written after the
     // run started.

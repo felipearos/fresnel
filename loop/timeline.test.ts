@@ -531,6 +531,15 @@ describe("ruling out the logs of other runs (#1205)", () => {
     expect(opened).toEqual([near]);
   });
 
+  it("finds the log of a supervisor that inherited its run id, under its own pid", () => {
+    const { root, logs } = logsDir();
+    oldLogs(logs, 20);
+    const path = write(logs, "iter-20261225T140000-900-1", RUN, 1);
+    const { timeline, opened } = reading(root, { run: RUN, iteration: 1 });
+    expect(timeline.path).toBe(path);
+    expect(opened).toEqual([path]);
+  });
+
   it("finds an iteration stamped before its run, as when the clock goes back an hour", () => {
     const { root, logs } = logsDir();
     const path = write(logs, "iter-20261225T110500-500-1", RUN, 1);
