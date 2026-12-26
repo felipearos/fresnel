@@ -80,11 +80,3 @@ export async function addGate(page: Page, name = "lint-css"): Promise<void> {
   await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
   await gateRow(page, name).waitFor();
 }
-
-/** Opens the gate that failed, with `fakeGateRunner` in place of the demo's own, which ends another way every three minutes. */
-async function failedGate(page: Page): Promise<void> {
-  await page.addInitScript(fakeGateRunner, "ended at test" as const);
-  await page.reload({ timeout: RENDER_TIMEOUT_MS });
-  await gateRow(page, "test").filter({ hasText: "Failed" }).tap();
-  await page.locator("[data-gate-output]").waitFor();
-}
