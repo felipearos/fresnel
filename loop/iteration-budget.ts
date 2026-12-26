@@ -32,7 +32,7 @@
  * A marker the supervisor finds after the turn is the whole interface: the
  * supervisor, not this script, decides what a stopped iteration does next.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { closeSync, existsSync, openSync, readSync, statSync, writeFileSync } from "node:fs";
 
 interface MessageUsage {
@@ -124,7 +124,40 @@ export function sessionPids(session: string, psOutput: string, self: number): nu
   return pids;
 }
 
-const listProcesses = (): string => spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" }).stdout ?? "";
+/**
+ * How much process list to accept. Every loop's prompt is on a command line, so
+ * the list is long: a host printed 1,295,642 bytes on 2026-12-25, spawnSync's
+ * default of 1 MB ended `ps` with ENOBUFS, and the cap stopped nothing.
+ */
+const PS_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** Why `ps` failed, as one short line, or null when it did not. */
+function psFailure(run: SpawnSyncReturns<string>): string | null {
+  const code = (run.error as NodeJS.ErrnoException | undefined)?.code;
+  const what =
+    run.error !== undefined
+      ? (code ?? run.error.message)
+      : run.signal !== null
+        ? `ended by ${run.signal}`
+        : run.status !== 0
+          ? `exit ${run.status}`
+          : null;
+  if (what === null) return null;
+  const said = (run.stderr ?? "").trim();
+  return `${what}${said === "" ? "" : `: ${said}`}`.replace(/[\p{Cc}\s]+/gu, " ").slice(0, 200);
+}
+
+/**
+ * The host's processes. A failed `ps` is said out loud, because an empty list
+ * reads as "nothing to stop"; what it did print is still used, since the
+ * session may be in it.
+ */
+function listProcesses(): string {
+  const run = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", maxBuffer: PS_MAX_BUFFER });
+  const failure = psFailure(run);
+  if (failure !== null) console.error(`iteration-budget: ps failed, the process list may be incomplete (${failure})`);
+  return run.stdout ?? "";
+}
 
 function signal(pids: readonly number[], name: NodeJS.Signals): void {
   for (const pid of pids) {
