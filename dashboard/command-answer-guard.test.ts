@@ -152,6 +152,18 @@ function isAsked(id: ts.Identifier): boolean {
   return ts.isPrefixUnaryExpression(parent) || ts.isTypeOfExpression(parent) || ts.isIfStatement(parent) || (ts.isConditionalExpression(parent) && parent.condition === id);
 }
 
+const strings = remember((source: ts.SourceFile): ts.StringLiteral[] => nodes(source).filter(ts.isStringLiteral));
+
+/** A source's reads by what they stand for, in order: `reads` asks every source once per name it follows, and walking each again outgrew the test's time limit. */
+const readsByOrigin = remember((source: ts.SourceFile): Map<string, ts.Identifier[]> => {
+  const out = new Map<string, ts.Identifier[]>();
+  for (const id of nodes(source).filter(ts.isIdentifier).filter(isRead)) {
+    const key = origin(source, id.text);
+    out.set(key, [...(out.get(key) ?? []), id]);
+  }
+  return out;
+});
+
 /** Every place that lets an answer onto the page in no region, or that this cannot follow, as `file:line`. */
 function unannounced(sources: ts.SourceFile[]): string[] {
   const done = new Map<string, string[]>();
@@ -169,13 +181,13 @@ function unannounced(sources: ts.SourceFile[]): string[] {
   function reads(key: string): ts.Node[] {
     const [home, name] = key.split("#");
     return sources.flatMap((source) => {
-      const all = nodes(source);
-      const loose = all.filter(ts.isStringLiteral).filter(({ parent, text }) => {
+      const loose = strings(source).filter(({ parent, text }) => {
         const bound = ts.isImportDeclaration(parent) ? parent.importClause?.namedBindings : undefined;
         return /^(\.|@\/)/.test(text) && resolve(source, text) === home && (!ts.isImportDeclaration(parent) || (bound !== undefined && ts.isNamespaceImport(bound)));
       });
       const stars = loose.filter((text) => ts.isExportDeclaration(text.parent) && text.parent.exportClause === undefined);
-      const found = all.filter(ts.isIdentifier).filter((id) => (isRead(id) && origin(source, id.text) === key) || (loose.length > 0 && id.text === name));
+      const direct = readsByOrigin(source).get(key) ?? [];
+      const found = loose.length === 0 ? direct : nodes(source).filter(ts.isIdentifier).filter((id) => direct.includes(id) || id.text === name);
       return [...stars, ...found];
     });
   }
