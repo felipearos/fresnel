@@ -2601,6 +2601,9 @@ was opened from, and closes when none is left after it; **Next** moves without m
 and opening an alert never marks it. A failed mark, the wait for a remote
 machine and why a button is disabled are lines above the button.
 
+On a phone the loop page has these controls in an action bar and its Controls sheet
+instead (`ui/loop-bar-model.ts`, `ui/loop-bar.tsx`; #1010, below).
+
 On a phone the **Notifications** page has no pager (#1021): it opens on the
 unread alerts of high priority, with the other unread ones and those already read
 folded under them, 8 of each until **Show all** (50 more at a time in a long
@@ -2657,10 +2660,25 @@ schedule in one line and the runner's record behind **What the runner said**. Th
 other notices are one line each. A tap on a line, or on **More**, opens the
 detail sheet with the full text and the notice's buttons. Then comes **Now**, or
 **Last seen** when the loop is not running: the phase, its segments and the last
-action. The command buttons follow it. Data whose last read failed is said by the
-frame's one line, the controls' read included.
+action. Data whose last read failed is said by the frame's one line, the
+controls' read included.
 `ui/loop-notices-model.ts` decides the order and the words, and
 `ui/loop-phone.tsx` draws them.
+
+The commands are in a bar of their own there, above the bottom bar and always in
+sight (#1010). It holds the one action the loop's state asks for: **Pause**,
+**Continue**, **Resume**, **Retry & start**, **Pick up where it left off** or
+**Start**. A loop that waits for your answer also has **Stop loop…**, apart from
+Continue. **Controls** opens a sheet with the rest: a pause after this
+iteration or after this phase, what else the state offers (Redo, Continue and
+stop asking, Start without retry), a row per phase under **Ask me before**,
+**Models**, the restart, **Give #n back…**, and the stops last, under a heading
+of their own. Every stop asks first, Stop loop included, and so do the restart
+and a give back. The notice in the page does not repeat the bar's buttons; its
+sheet, which covers the bar, has them. What became of the last command is one
+line above the buttons: a tap opens all of it, and **Dismiss** takes it away.
+Until the controls are read, Pause is off and the line above it says so. A wider
+screen keeps the buttons in the header.
 
 The rest of the page has another order there too (#1008): a summary strip in
 place of the four numbers, and then every section as a closed fold with one line
@@ -3632,6 +3650,11 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `ui/agent-actions-model.ts` — what a loop's menu holds and in which order
   (`menuOf`): the card's right click, a phone row's long press and "More" in a
   phone's agent sheet are all drawn from it (#997).
+- `ui/loop-bar-model.ts`, `ui/loop-bar.tsx` — the action bar of a loop's page on
+  a phone and its Controls sheet (#1010): the action that leads and the sheet's
+  rows, both taken from that same menu, and the one line for the last command's
+  answer. `ui/controls.tsx` sends the commands and asks first.
+  `ui/menu-glyph.tsx` has the icons both draw.
 - `ui/command-model.ts`, `ui/command.tsx` — how the page writes (spec #607).
   Every POST and DELETE the page sends is declared once by method and path;
   whether it relays, is local-only on the remote page or is addressed at the
@@ -4488,7 +4511,9 @@ sheets and failed reads (#1024), and its Agents view in each grouping, folded an
 all open (#1025), with its last two hours and an agent's stretches (#1027), and
 its Pipeline in every stage, folded and all open, with a ticket and its pull
 request (#1026); the Automations settings, with every counter of both strips,
-the sheets, their actions and answers, and each state of the read (#1047); the loop page's Pause, Stop, their menus and Models; its folds,
+the sheets, their actions and answers, and each state of the read (#1047); the
+loop page's action bar in each state, its Controls sheet, the question before
+each stop and the answer above the buttons (#1010); its folds,
 each opened, and its strip (#1008); its first screen in each state, with the
 sheets of its notices (#1009); the top of the Backlog
 (#1001: every counter's jump, the notes, the unread and loading page, and the
@@ -4513,7 +4538,8 @@ The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
 spend scope, and there a text that ends in an ellipsis fails too (#866).
 
-It also opens the sheets the settings are edited in (#867): models, difficulty
+It also opens the sheets the settings are edited in (#867): a loop page's
+Controls (#1010) and the models behind it, difficulty
 routing, verifier, sentinel, reviewer, add agent, add project, add connector,
 the review of a settings change, the settings PRs (#1039), the sections of
 Settings with their other projects and the removal of a project (#1038), a setting of General, its agents without
@@ -4644,7 +4670,8 @@ A page adds to it from anywhere in its tree:
 
 - `<ActionBar label="…">`: the page's own buttons, 44 px high, above the bar and
   always in sight; it stays while the bar gives way to the keyboard. On a phone
-  only, so a page draws its wider form itself. The gallery at `/states` has one.
+  only, so a page draws its wider form itself. A loop's page has one (#1010), and
+  the gallery at `/states` an example.
 - `<BarPlaces places={…} />`: other places than the five, for as long as it is
   mounted, also on a page that has no bar. All projects gives its views this way.
   A place can carry a count or a dot; the dot is amber, or red with `tone: "bad"`.

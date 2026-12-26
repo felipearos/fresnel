@@ -119,6 +119,7 @@ import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
+import { LoopBarWaiting } from "./loop-bar";
 import { LoopHead, LoopNow } from "./loop-phone";
 import { CardStopReason, Fact, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
 import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
@@ -197,7 +198,8 @@ import {
   Reading,
   ageOf,
 } from "./shell-parts";
-import { Controls, LoopHeader, OUTCOME_TONE, useControlsMemories } from "./controls";
+import { OUTCOME_TONE } from "./control-model";
+import { Controls, LoopHeader, useControlsMemories } from "./controls";
 import { Tip } from "./tip";
 
 // The heavier screens load on demand, each its own chunk, so the first load
@@ -1385,6 +1387,7 @@ function LoopDetailLoading({ project, name, phone }: { project: string; name: st
 
       {phone ? (
         <>
+          <LoopBarWaiting />
           <SkeletonLines count={3} />
           <LoopFoldsLoading project={project} loop={name} bodies={LOOP_BODIES_LOADING} />
         </>
@@ -1999,6 +2002,7 @@ function LoopDetail({
               part="page"
               memory={controlsMemory}
               now={entry.present && <LoopNow entry={entry} nowMs={nowMs} />}
+              unread={control.state === "error" && control.data === null ? control.message : null}
               create={createCheckout}
             >
               <LoopHead entry={entry} status={controlStatus} />

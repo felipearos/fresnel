@@ -60,6 +60,8 @@ export function LoopHead({ entry, status }: { entry: DashboardLoop; status: Cont
 export interface NoticeParts {
   /** Its buttons. */
   actions?: ReactNode;
+  /** The action bar holds them already, so only the sheet, which covers the bar, draws them. */
+  inBar?: boolean;
   /** A line under the reason that opens the sheet, for what is only counted or named here. */
   link?: string;
   /** What the sheet shows of it, under the full text. */
@@ -178,7 +180,7 @@ function FirstNotice({ notice, retry, parts, onMore }: { notice: LoopNotice; ret
           {more && <SheetLink onClick={onMore}>More</SheetLink>}
         </div>
       )}
-      {parts.actions && <div className="flex flex-wrap items-center gap-2 text-foreground">{parts.actions}</div>}
+      {parts.actions && parts.inBar !== true && <div className="flex flex-wrap items-center gap-2 text-foreground">{parts.actions}</div>}
     </section>
   );
 }
