@@ -85,6 +85,7 @@ import {
   type RunnerFailuresView,
   type TimelineView,
   type RuntimeClaims,
+  type TicketFactsView,
   type RuntimeLoop,
   type FrontierRead,
   type FrontierForeignBlocker,
@@ -142,11 +143,12 @@ export const COMMAND_SURFACE = {
   observe: { contract: "observe", script: "loop/observe.ts", args: ["--json"] },
   // The lease store, read-only, under `RALPH_STATE_ROOT` like `loop-state`.
   claims: { contract: "claim-lease", script: "claims/claim-lease.ts", args: ["status", "--json"] },
-  // GitHub's half of a claim — the `<loop>-wip` label — from the root checkout.
+  // GitHub's half of a claim — the `<loop>-wip` label — from the root checkout,
+  // with the labels and assignees the Pipeline's cards draw.
   github: {
     contract: "gh",
     command: "gh",
-    args: ["issue", "list", "--state", "open", "--limit", "1000", "--json", "number,title,labels"],
+    args: ["issue", "list", "--state", "open", "--limit", "1000", "--json", "number,title,labels,assignees"],
   },
   // The same list on a project whose tickets live in Linear or Jira (#339),
   // through the project's tracker, in the shape `gh` answers.
@@ -936,6 +938,26 @@ export function narrowGithubClaims(value: unknown, roster: readonly string[]): G
     return roster
       .filter((loop) => labels.includes(claimLabelOf(loop)))
       .map((loop) => ({ issue: number, title, loop }));
+  });
+}
+
+/** One root's claims, with what the same issue list says of its tickets. */
+type RootClaims = RuntimeClaims & { tickets: TicketFactsView[] | null };
+
+/**
+ * The same list's labels and assignees, for the Pipeline's cards. `owner` is
+ * the project's: a ticket assigned to that login is the operator's own. The
+ * claims' narrowing already refused a list with no labels, so an `assignees`
+ * this does not know reads as nobody's rather than costing the claims.
+ */
+export function narrowTicketFacts(value: unknown, owner: string | null): TicketFactsView[] {
+  if (!Array.isArray(value)) return [];
+  const names = (entries: unknown, key: string): string[] =>
+    Array.isArray(entries) ? entries.flatMap((entry) => (isRecord(entry) && typeof entry[key] === "string" ? [entry[key]] : [])) : [];
+  return value.flatMap((issue): TicketFactsView[] => {
+    if (!isRecord(issue) || typeof issue.number !== "number") return [];
+    const mine = owner !== null && names(issue.assignees, "login").some((login) => login.toLowerCase() === owner.toLowerCase());
+    return [{ number: issue.number, labels: names(issue.labels, "name"), mine }];
   });
 }
 
@@ -2149,7 +2171,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const forcedAt = new Map<string, number>();
 
   /** A claim source that could not run is unknown (null); drift and bugs still throw. */
-  const claimsFor = async (root: string, roster: readonly string[]): Promise<RuntimeClaims> => {
+  const claimsFor = async (root: string, roster: readonly string[]): Promise<RootClaims> => {
     const sourceFor = async () => {
       // A Linear or Jira project's claims are on its own tracker; GitHub keeps `gh`.
       const config = await projectConfigFor(root).catch(() => null);
@@ -2173,7 +2195,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         if (value !== null) narrowGithubClaims(value, []);
         return value;
       };
-      return { key, low, get: () => issueLists.get(key, load, low ? lowQuotaIssues : undefined) };
+      const owner = isRecord(config) && typeof config.owner === "string" ? config.owner : null;
+      return { key, low, owner, get: () => issueLists.get(key, load, low ? lowQuotaIssues : undefined) };
     };
     const force = (key: string): void => {
       issueLists.invalidate(key);
@@ -2227,7 +2250,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     // A kept list after a failed refresh is served, but the failure is still
     // reported, as it was before the cache.
     const failing = issueLists.failing(source.key);
-    const claims: RuntimeClaims = failing ? { leases, github, githubFailing: true } : { leases, github };
+    const tickets = issues === null ? null : narrowTicketFacts(issues, source.owner);
+    const claims: RootClaims = { leases, github, tickets, ...(failing ? { githubFailing: true as const } : {}) };
     const waits = labelWaits.get(root);
     if (waits !== undefined && github !== null) {
       // A lease stops waiting once its label shows or its own deadline passes.
@@ -2383,7 +2407,11 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   };
 
   /** Across roots, one unreadable source makes that source unknown as a whole. */
-  const mergeClaims = (all: RuntimeClaims[]): RuntimeClaims => {
+  /** The open tickets' facts across the roots; null when any root's list is unknown. */
+  const ticketsOf = (all: readonly RootClaims[]): TicketFactsView[] | null =>
+    all.length === 0 || all.some((claims) => claims.tickets === null) ? null : all.flatMap((claims) => claims.tickets ?? []);
+
+  const mergeClaims = (all: RootClaims[]): RuntimeClaims => {
     const merge = <T>(parts: (T[] | null)[]): T[] | null =>
       parts.some((part) => part === null) ? null : parts.flatMap((part) => part ?? []);
     return {
@@ -2939,7 +2967,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     const hasVerifier = verifiers(roster).length > 0;
     const reconciliation: RuntimeSnapshot["reconciliation"] = { orphaned: [], prunable: [] };
     const seen = new Set<string>();
-    const claims: RuntimeClaims[] = [];
+    const claims: RootClaims[] = [];
     const repositories = roots.length > 0 ? repositoriesOf(roots[0]!) : null;
     // Attach both branches immediately, including their rejection handlers.
     const [loops, frontier, following] = await Promise.all([
@@ -3062,7 +3090,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       loops,
       reconciliation,
       claims: mergeClaims(claims),
-      ...(joined === null ? {} : { frontier: joined }),
+      ...(joined === null ? {} : { frontier: { ...joined, tickets: ticketsOf(claims) } }),
       ...(following === null ? {} : { following }),
       ...(ciHealth === null ? {} : { ciHealth }),
       ...(repositories === null

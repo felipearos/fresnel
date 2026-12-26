@@ -234,7 +234,7 @@ function useKnown(
     () =>
       data?.view
         ? // Without the roster a medic at work reads as absent, so the PRs decide nothing until it is in.
-          ticketRows(data.view, linked && loops !== null ? data.prs : null, loops ?? [], nowMs ?? Date.parse(data.readAt))
+          ticketRows(data.view, linked && loops !== null ? data.prs : null, loops ?? [], nowMs ?? Date.parse(data.readAt), data.tickets)
         : null,
     [data, linked, loops, nowMs],
   );

@@ -33,10 +33,13 @@ import {
   tracks,
   chipTrail,
   ticketNow,
-  ticketVerdict,
+  cardLabel,
+  cardStatus,
+  stoppedTickets,
   ticketWrong,
   TRAIL_STEPS,
 } from "./factory-views-model";
+import type { NextActor } from "./blocked-model";
 import type { ProjectRead } from "./factory-model";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
@@ -370,6 +373,10 @@ describe("the pipeline's expanded view", () => {
     shippedAt: null,
     trail: null,
     act: null,
+    labels: [],
+    frees: 0,
+    behind: null,
+    aside: false,
     ...over,
   });
   const trail = (over: Partial<NonNullable<TicketChip["trail"]>>): NonNullable<TicketChip["trail"]> => ({
@@ -410,10 +417,10 @@ describe("the pipeline's expanded view", () => {
       row("a", {
         queued: [card(1), card(2, { held: "stuck", heldKind: "stuck" })],
         coding: [card(3, { trail: trail({ iterations: 2, ms: 600_000 }) }), card(4, { trail: trail({ iterations: 1, ms: 60_000 }) })],
-        review: [card(5, { pr: { number: 50, state: "failing", url: null }, trail: trail({ ciMs: 120_000, bounces: 1 }) })],
+        review: [card(5, { pr: { number: 50, state: "failing", url: null, known: true }, trail: trail({ ciMs: 120_000, bounces: 1 }) })],
       }),
       row("b", {
-        review: [card(6, { pr: { number: 60, state: "green", url: null } })],
+        review: [card(6, { pr: { number: 60, state: "green", url: null, known: true } })],
         shipped: [card(7, { shippedAt: "2026-10-13T12:00:00Z" }), card(8, { shippedAt: "2026-10-13T13:00:00Z" })],
       }),
     ]);
@@ -605,7 +612,7 @@ describe("a chip's trail", () => {
   });
 });
 
-describe("a ticket card's verdict, state and what went wrong", () => {
+describe("where a ticket stands and what went wrong", () => {
   const NOW_MS = Date.parse("2026-12-03T16:00:00.000Z");
   const HOUR = 3_600_000;
   const at = (hoursAgo: number) => new Date(NOW_MS - hoursAgo * HOUR).toISOString();
@@ -632,7 +639,7 @@ describe("a ticket card's verdict, state and what went wrong", () => {
     ),
   });
   const remo = { loop: "remo", state: "working" as const, href: "/p/acme/loops/remo" };
-  const pr = (state: NonNullable<TicketChip["pr"]>["state"]) => ({ number: 90, state, url: null });
+  const pr = (state: NonNullable<TicketChip["pr"]>["state"]) => ({ number: 90, state, url: null, known: true });
 
   it("says where the PR stands from the PR itself, since a wait is only recorded once it ends", () => {
     expect(ticketNow(null)).toEqual({ text: "No PR yet", tone: "muted" });
@@ -640,16 +647,14 @@ describe("a ticket card's verdict, state and what went wrong", () => {
     expect(ticketNow(pr("failing")).tone).toBe("bad");
   });
 
-  it("reads a first try with a clean CI run as on track, with nothing gone wrong", () => {
+  it("says nothing went wrong on a first try with a clean CI run", () => {
     const chip = card(pr("queued"), remo, [{ startedAt: at(1), endedAt: null, outcome: null }], [wait("ci", "green", 0.25, 600)]);
-    expect(ticketVerdict(chip, NOW_MS).text).toBe("On track");
     expect(ticketWrong(chip, NOW_MS)).toBeNull();
   });
 
-  it("names CI reds and the checks that failed, and reads two or more as slow", () => {
+  it("names CI reds and the checks that failed", () => {
     const once = card(pr("queued"), remo, [{ startedAt: at(1), endedAt: null, outcome: null }], [wait("ci", "red", 0.5, 600, ["buildkite/acme"])]);
     expect(ticketWrong(once, NOW_MS)).toEqual({ text: "CI red once (buildkite/acme)", tone: "bad" });
-    expect(ticketVerdict(once, NOW_MS).text).toBe("On track");
     const twice = card(
       pr("testing"),
       remo,
@@ -657,10 +662,9 @@ describe("a ticket card's verdict, state and what went wrong", () => {
       [wait("ci", "red", 1, 600, ["buildkite/acme"]), wait("ci", "red", 0.5, 600, ["buildkite/acme", "lint"])],
     );
     expect(ticketWrong(twice, NOW_MS)?.text).toBe("CI red 2x (buildkite/acme, lint)");
-    expect(ticketVerdict(twice, NOW_MS).text).toBe("Slow");
   });
 
-  it("reads a merge-queue timeout as slow and says how long it sat", () => {
+  it("says how long a merge-queue timeout sat", () => {
     const chip = card(
       pr("queued"),
       remo,
@@ -668,20 +672,11 @@ describe("a ticket card's verdict, state and what went wrong", () => {
       [wait("ci", "green", 2, 600), wait("merge", "timed out", 1, 3600), wait("merge", "dequeued", 0.5, 600)],
     );
     expect(ticketWrong(chip, NOW_MS)).toEqual({ text: "Queue timed out after 1h, dequeued", tone: "warn" });
-    expect(ticketVerdict(chip, NOW_MS)).toEqual({ text: "Slow", tone: "warn" });
   });
 
-  it("reads a failing PR with nothing running and no agent as stuck, and says for how long", () => {
+  it("says for how long a failing PR has had no agent", () => {
     const chip = card(pr("failing"), null, [{ startedAt: at(16.5), endedAt: at(16), outcome: "DONE" }], []);
-    expect(ticketVerdict(chip, NOW_MS)).toEqual({ text: "Stuck", tone: "bad" });
     expect(ticketWrong(chip, NOW_MS)).toEqual({ text: "No agent on it for 16h", tone: "bad" });
-  });
-
-  it("does not call a ticket stuck while a try runs or its PR is moving", () => {
-    const running = card(pr("failing"), remo, [{ startedAt: at(0.5), endedAt: null, outcome: null }], []);
-    expect(ticketVerdict(running, NOW_MS).text).toBe("On track");
-    const queued = card(pr("queued"), null, [{ startedAt: at(5), endedAt: at(4.5), outcome: "DONE" }], [wait("ci", "green", 4, 600)]);
-    expect(ticketVerdict(queued, NOW_MS).text).not.toBe("Stuck");
   });
 
   it("counts tries that ended unfinished when CI is not what sent them back", () => {
@@ -695,5 +690,103 @@ describe("a ticket card's verdict, state and what went wrong", () => {
       [],
     );
     expect(ticketWrong(chip, NOW_MS)).toEqual({ text: "1 try ended unfinished", tone: "warn" });
+  });
+});
+
+describe("a ticket card's one line", () => {
+  const NOW_MS = Date.parse("2026-12-03T16:00:00.000Z");
+  type Card = Parameters<typeof cardStatus>[0];
+  const card = (over: Partial<TicketChip> = {}): Card => ({
+    agent: null,
+    pr: null,
+    held: null,
+    heldKind: null,
+    shippedAt: null,
+    trail: null,
+    act: null,
+    labels: [],
+    frees: 0,
+    behind: null,
+    aside: false,
+    ...over,
+  });
+  const pr = (state: NonNullable<TicketChip["pr"]>["state"], known = true) => ({ number: 90, state, url: null, known });
+  const act = (who: NextActor["who"], name: string, over: Partial<NextActor> = {}): NextActor => ({ who, name, running: null, line: "why", because: "claim", ...over });
+  const you = (because: NextActor["because"]) => act("you", "You", { because });
+  const agent = (state: NonNullable<TicketChip["agent"]>["state"]) => ({ loop: "remo", state, href: "/p/acme/loops/remo" });
+  const trail = (endedHoursAgo: number) => {
+    const at = (hours: number) => new Date(NOW_MS - hours * 3_600_000).toISOString();
+    return chipTrail(
+      { issue: 42, claimedAt: at(endedHoursAgo + 1), iterations: [{ loop: "remo", iteration: 1, startedAt: at(endedHoursAgo + 1), endedAt: at(endedHoursAgo), outcome: "DONE" }], waits: [], bounces: 0 },
+      NOW_MS,
+    );
+  };
+
+  it.each<[string, Card, string, string, "you" | "nobody" | null]>([
+    ["a blocked ticket of the operator's, though its PR is green", card({ act: you("block"), pr: pr("green") }), "Blocked, needs you", "bad", "you"],
+    ["one that holds others up", card({ act: you("block"), frees: 3 }), "Blocked, needs you, holds up 3", "bad", "you"],
+    ["assigned to the operator", card({ act: you("assigned") }), "Assigned to you", "warn", "you"],
+    ["assigned to the operator, and in the way", card({ act: you("assigned"), frees: 2 }), "Assigned to you, holds up 2", "bad", "you"],
+    ["triaged for a person", card({ act: you("human") }), "Needs you", "warn", "you"],
+    ["put aside by the operator", card({ act: you("human"), aside: true, frees: 2 }), "Put aside", "muted", null],
+    ["a PR handed to the operator", card({ act: you("pull"), pr: pr("green") }), "PR needs you", "bad", "you"],
+    ["a red PR nobody has", card({ act: act("nobody", "Nobody"), pr: pr("failing") }), "Checks failing, nobody on it", "bad", "nobody"],
+    ["a red PR its loop takes next", card({ act: act("nobody", "Nobody", { next: "remo" }), pr: pr("failing") }), "Checks failing, remo is next", "warn", null],
+    ["a red PR waiting for a medic", card({ act: act("medic", "A medic"), pr: pr("failing") }), "Checks failing, waits for a medic", "warn", null],
+    ["a red PR a medic has", card({ act: act("medic", "medi", { running: true }), pr: pr("failing") }), "Checks failing, medi is on it", "warn", null],
+    ["a red PR a stopped medic has", card({ act: act("medic", "medi", { running: false }), pr: pr("failing") }), "Checks failing, medi stopped on it", "bad", "nobody"],
+    ["a loop at work", card({ act: act("loop", "remo", { running: true }), agent: agent("working") }), "remo is working", "info", null],
+    ["a loop waiting on CI", card({ act: act("loop", "remo", { running: true }), agent: agent("waiting"), pr: pr("testing") }), "Checks running", "muted", null],
+    ["a loop halted for the operator", card({ act: act("loop", "remo", { running: true }), agent: agent("blocked") }), "remo waits for you", "bad", "you"],
+    ["a loop that stopped", card({ act: act("loop", "remo", { running: false }), agent: agent("down") }), "remo stopped on it", "bad", "nobody"],
+    ["another person's", card({ act: act("person", "sam") }), "sam has it", "muted", null],
+    ["a live park", card({ act: act("wait", "Waiting", { line: "waits for PR #70 to land" }) }), "Waits for PR #70 to land", "muted", null],
+    ["behind a ticket of the operator's", card({ held: "blocked behind another ticket", heldKind: "blocked", behind: { number: 7, yours: true } }), "Waits for #7, which is yours", "muted", null],
+    ["behind an issue elsewhere", card({ held: "blocked behind another ticket", heldKind: "blocked" }), "Blocked behind another ticket", "muted", null],
+    ["next in the queue", card(), "Ready", "muted", null],
+    ["green and left alone", card({ pr: pr("green"), trail: trail(8) }), "Checks green, nobody on it", "bad", "nobody"],
+    ["green a moment ago", card({ pr: pr("green"), trail: trail(0.5) }), "Checks green", "good", null],
+    // Never "nobody" from a read that failed: a medic may be on it.
+    ["green and left alone, its labels unknown", card({ pr: pr("green", false), trail: trail(8) }), "Checks green", "good", null],
+  ])("%s", (_name, chip, text, tone, needs) => {
+    expect(cardStatus(chip, NOW_MS)).toEqual({ text, tone, needs });
+  });
+
+  it("shows the first label that says what a ticket is about, and none that repeats the card", () => {
+    expect(cardLabel(["ready-for-agent", "remo-wip", "bug", "enhancement"])).toBe("bug");
+    expect(cardLabel(["ready-for-agent", "remo-blocked", "hold", "repo:web"])).toBeNull();
+    expect(cardLabel([])).toBeNull();
+  });
+
+  it("lists what stays stopped above the table, the ones in others' way first", () => {
+    const loops = [loop("remo", "coder", idle)];
+    const view = frontier({
+      inFlight: [
+        { ...inFlight(5, null), claim: "assigned to octocat" },
+        { ...inFlight(6, null), claim: "PR #60" },
+        { ...inFlight(7, null), claim: "assigned to octocat" },
+      ],
+      stuck: [{ number: 3, title: "ticket 3", label: "remo-blocked" }],
+      human: [
+        { number: 10, title: "ticket 10", reason: "ready-for-human" },
+        { number: 11, title: "ticket 11", reason: "ready-for-human" },
+      ],
+      blocked: [{ number: 8, title: "ticket 8", blockers: [7], stuck: null }],
+      tree: roots(node(3, "blocked", { stuck: "remo-blocked" }), node(5, "in-flight"), node(6, "in-flight"), node(7, "in-flight", { frees: 1, children: [node(8, "blocked")] }), node(9, "ready"), node(10, "open", { human: "ready-for-human" }), node(11, "open", { human: "ready-for-human" })),
+    });
+    const full = fullDashboard(loops, view);
+    const mine = (number: number) => ({ number, labels: ["bug"], mine: true });
+    full.frontier = {
+      ...full.frontier!,
+      prs: [{ issue: 6, pr: 60, state: "failing", draft: true, mergedAt: null, labels: [], branch: "remo/6-x" }],
+      // 10 was triaged for the operator, who then put it on hold; 11 is as it was triaged.
+      tickets: [mine(5), mine(7), { number: 10, labels: ["ready-for-human", "hold"], mine: false }],
+    };
+    const rows = pipeline([{ id: "acme", outcome: { state: "read" }, dashboard: overviewOf(full), frontier: full.frontier }], NOW_MS);
+    const { you, nobody } = stoppedTickets(rows, NOW_MS);
+    expect(you.map(({ project, chip }) => [project, chip.number])).toEqual([["acme", 7], ["acme", 3], ["acme", 5], ["acme", 11]]);
+    expect(rows[0]!.columns.queued.find((chip) => chip.number === 10)).toMatchObject({ aside: true });
+    expect(nobody.map(({ chip }) => chip.number)).toEqual([6]);
+    expect(rows[0]!.columns.queued.find((chip) => chip.number === 8)!.behind).toEqual({ number: 7, yours: true });
   });
 });

@@ -31,6 +31,7 @@ import type {
   ParkReason,
   PullStatusView,
   StuckReason,
+  TicketFactsView,
 } from "../contracts";
 
 export interface StuckGroups {
@@ -178,7 +179,9 @@ export interface NextActor {
   running: boolean | null;
   line: string;
   /** What decided it, so a list can group the tickets that wait on the operator by kind. */
-  because: "human" | "block" | "park" | "pull" | "claim";
+  because: "human" | "block" | "park" | "pull" | "claim" | "assigned";
+  /** For "Nobody": the running loop that takes it before new work, so nobody has to act. */
+  next?: string;
 }
 
 /** One open ticket, as the rule reads it. */
@@ -194,6 +197,8 @@ export interface ActorTicket {
   claim: Pick<FrontierView["inFlight"][number], "loop" | "claim"> | null;
   /** It waits behind another open ticket, so the frontier never says whether it is claimed. */
   behind: boolean;
+  /** It is assigned to the operator. */
+  mine?: boolean;
   /** Its pull request; a merged one decides nothing. */
   pull: PullStatusView | undefined;
 }
@@ -337,6 +342,11 @@ export function whoActs(ticket: ActorTicket, loops: readonly ActorLoop[], nowMs:
     }
   }
 
+  // The operator's own, unless a loop claims it all the same.
+  if (ticket.mine === true && !ticket.behind && (ticket.claim?.loop ?? null) === null && !(ticket.claim?.claim ?? "").endsWith("-wip")) {
+    return you("assigned", "assigned to you");
+  }
+
   // A ticket in flight only because its PR or branch exists is held by nobody.
   if (ticket.claim !== null && !/^(PR #\d+$|branch )/.test(ticket.claim.claim)) {
     const { claim } = ticket.claim;
@@ -349,12 +359,15 @@ export function whoActs(ticket: ActorTicket, loops: readonly ActorLoop[], nowMs:
   const handedOver = known.labels.includes("merge-rescue") || known.labels.includes("merge-handoff");
   const medicUp = loops.some((loop) => loop.role === "pr-medic" && alive(loop));
   const medic = (line: string): NextActor => ({ who: "medic", name: "A medic", running: null, line, because: "pull" });
+  const next = coder !== undefined && alive(coder) ? { next: coder.loop } : {};
   const nobody = (more: string | null): NextActor => ({
     who: "nobody",
     name: "Nobody",
     running: null,
     line: more === null ? "nobody has it" : `nobody has it: ${more}`,
     because: "pull",
+    // A draft waits for whoever left it: its loop only takes back a ready one.
+    ...(known.pull.draft && !handedOver ? {} : next),
   });
   if (handedOver) return medicUp ? medic("none has taken it yet") : nobody("no medic is running, so it goes back to its loop");
   if (known.pull.draft) return nobody("it is a draft");
@@ -382,13 +395,15 @@ export interface TicketActor {
  * Who acts next on every open ticket of a project, by number: whatever part of
  * the view names it, so the three lists of what waits for the operator start
  * from the same tickets. `pulls` is null when the PRs are unknown, or close
- * another tracker's tickets.
+ * another tracker's tickets. `facts` says which tickets are assigned to the
+ * operator; without it none is.
  */
 export function ticketActors(
   view: FrontierView,
   pulls: readonly PullStatusView[] | null | undefined,
   loops: readonly ActorLoop[],
   nowMs: number,
+  facts?: readonly TicketFactsView[] | null,
 ): Map<number, TicketActor> {
   const tickets = new Map<number, ActorTicket & Pick<TicketActor, "number" | "title" | "repo">>();
   const closed = new Set<number>();
@@ -441,6 +456,10 @@ export function ticketActors(
     found.detail ??= entry.detail ?? null;
   }
   for (const entry of view.stuckReasons) ticket(entry).reason = entry;
+  for (const { number, mine } of facts ?? []) {
+    const found = tickets.get(number);
+    if (found !== undefined && mine) found.mine = true;
+  }
   for (const pull of pulls ?? []) {
     const found = tickets.get(pull.issue);
     if (found !== undefined && pull.state !== "merged") found.pull = pull;

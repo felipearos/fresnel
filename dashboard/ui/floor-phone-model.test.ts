@@ -160,6 +160,7 @@ describe("an ask's title", () => {
     ],
     ["needs a migration", "1 ticket needs a migration", "5 tickets need a migration"],
     ["stuck on a blocked label", "1 ticket stuck on a blocked label", "5 tickets stuck on a blocked label"],
+    ["assigned to you", "1 ticket assigned to you", "5 tickets assigned to you"],
     ["a pull request needs a person", "1 ticket has a pull request that needs a person", "5 tickets have pull requests that need a person"],
     ["park ran out", "1 ticket whose park ran out", "5 tickets whose park ran out"],
     ["untriaged, and no triager runs", "1 ticket untriaged, and no triager runs", "5 tickets untriaged, and no triager runs"],

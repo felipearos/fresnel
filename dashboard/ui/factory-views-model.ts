@@ -199,6 +199,7 @@ const MIGRATION_ASK = "needs a migration";
 const STUCK_ASK = "stuck on a blocked label";
 const PARK_ASK = "park ran out";
 const PULL_ASK = "a pull request needs a person";
+const ASSIGNED_ASK = "assigned to you";
 
 /** The order the reasons are listed in: the ones only a person can clear first. */
 const ASK_ORDER = [
@@ -207,6 +208,7 @@ const ASK_ORDER = [
   HUMAN_WHY["no-repository"],
   MIGRATION_ASK,
   STUCK_ASK,
+  ASSIGNED_ASK,
   PULL_ASK,
   PARK_ASK,
   HUMAN_WHY.untriaged,
@@ -225,7 +227,7 @@ export function projectActors({ dashboard, frontier }: ProjectRead, nowMs: numbe
   const view = frontier?.view ?? null;
   if (dashboard === null || view === null) return new Map();
   const linked = (dashboard.tracker?.kind ?? "github") === "github";
-  return ticketActors(view, linked ? frontier?.prs : null, dashboard.loops, nowMs);
+  return ticketActors(view, linked ? frontier?.prs : null, dashboard.loops, nowMs, frontier?.tickets);
 }
 
 /** The group a ticket of the operator's is asked under; null for a held one, which asks nothing. */
@@ -233,6 +235,7 @@ function askWhy({ actor, human, reason }: TicketActor & { actor: NextActor }): s
   if (actor.because === "human") return human === null || human === "held" ? null : HUMAN_WHY[human];
   if (actor.because === "park") return PARK_ASK;
   if (actor.because === "pull") return PULL_ASK;
+  if (actor.because === "assigned") return ASSIGNED_ASK;
   return reason?.kind === "migration" ? MIGRATION_ASK : STUCK_ASK;
 }
 
@@ -317,8 +320,8 @@ export interface TicketChip {
   url: string | null;
   /** The agent on it, when one holds it. */
   agent: { loop: string; state: AgentState; href: string } | null;
-  /** Its pull request, once there is one. */
-  pr: { number: number; state: PullState; url: string | null } | null;
+  /** Its pull request, once there is one. `known` is whether its labels were read: without them it may be a medic's. */
+  pr: { number: number; state: PullState; url: string | null; known: boolean } | null;
   /** Why a queued ticket is not moving: blocked, stuck, on a person. Null when it is simply next. */
   held: string | null;
   /** The kind of hold, so the queue can group its held tickets; null when it is simply next. */
@@ -329,6 +332,14 @@ export interface TicketChip {
   trail: ChipTrail | null;
   /** Who acts next on it (`whoActs`); null when nothing needs saying, and for a shipped ticket. */
   act: NextActor | null;
+  /** Its labels; empty when unknown. */
+  labels: readonly string[];
+  /** How many open tickets wait on it, straight or through another. */
+  frees: number;
+  /** The open ticket it waits behind, one of the operator's first; null when none is known. */
+  behind: { number: number; yours: boolean } | null;
+  /** The operator put it aside themselves, so it asks nothing of them. */
+  aside: boolean;
 }
 
 /** Why a queued ticket waits, in the order the queue groups them: a person first, since only they can move it. */
@@ -467,7 +478,7 @@ export function chipTrail(trail: TicketTrailView, nowMs: number): ChipTrail {
 
 /**
  * What went wrong on a ticket, in one line, or null when nothing did: the
- * card shows it only then. Worst first: nobody on it, then the merge queue
+ * drawer shows it only then. Worst first: nobody on it, then the merge queue
  * giving up on it, then CI sending it back, then tries that ended unfinished.
  */
 export function ticketWrong(chip: Pick<TicketChip, "pr" | "agent" | "trail">, nowMs: number): StatusPart | null {
@@ -495,27 +506,8 @@ export function ticketWrong(chip: Pick<TicketChip, "pr" | "agent" | "trail">, no
   return { text: issues.map((issue) => issue.text).join(" · "), tone: issues.some((issue) => issue.tone === "bad") ? "bad" : "warn" };
 }
 
-/** Hours on a ticket past which it reads as slow, and quiet past which it reads as stuck. */
-const SLOW_MS = 3 * 3_600_000;
+/** Quiet past which a ticket with no agent reads as left alone. */
 const STUCK_QUIET_MS = 2 * 3_600_000;
-
-/**
- * The card's verdict at a glance: on track, slow, or stuck. Stuck is nothing
- * running and nothing moving it on; slow is a ticket that keeps coming back,
- * timed out in the queue, or has run long.
- */
-export function ticketVerdict(chip: Pick<TicketChip, "pr" | "agent" | "trail">, nowMs: number): StatusPart {
-  const trail = chip.trail;
-  const all = trail?.all ?? [];
-  const live = all.some((step) => step.live);
-  const ends = all.map((step) => Date.parse(step.startedAt) + step.ms);
-  const quiet = ends.length > 0 ? nowMs - Math.max(...ends) : 0;
-  const prMoving = chip.pr !== null && (chip.pr.state === "queued" || chip.pr.state === "testing");
-  if (!live && !prMoving && (chip.pr?.state === "failing" || quiet > STUCK_QUIET_MS)) return { text: "Stuck", tone: "bad" };
-  const timedOut = all.some((step) => step.kind === "merge" && step.ended === "timed out");
-  if ((trail?.bounces ?? 0) >= 2 || timedOut || (trail?.ms ?? 0) > SLOW_MS) return { text: "Slow", tone: "warn" };
-  return { text: "On track", tone: "good" };
-}
 
 /** One piece of a card's status line, coloured by how it went. */
 export interface StatusPart {
@@ -539,6 +531,126 @@ const PR_NOW: Record<PullState, StatusPart> = {
 export function ticketNow(pr: TicketChip["pr"]): StatusPart {
   return pr === null ? { text: "No PR yet", tone: "muted" } : PR_NOW[pr.state];
 }
+
+/** What a card says of its ticket: one line, one colour. */
+export interface CardStatus extends StatusPart {
+  /** Who has to move for it to go on: the operator, or somebody while nobody has it. Null while it moves or waits its turn. */
+  needs: "you" | "nobody" | null;
+}
+
+/** Whether a ticket's last recorded step ended long ago with nothing running since. Without a trail nobody can say. */
+export function leftAlone(chip: Pick<TicketChip, "trail">, nowMs: number): boolean {
+  const all = chip.trail?.all ?? [];
+  if (all.length === 0 || all.some((step) => step.live)) return false;
+  return nowMs - Math.max(...all.map((step) => Date.parse(step.startedAt) + step.ms)) > STUCK_QUIET_MS;
+}
+
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * The one line under a card's title. It follows `whoActs`, so a card cannot
+ * disagree with the lists of what waits for the operator, and is red only for
+ * what stays stopped until a person moves: the operator's own blocked tickets,
+ * the ones that hold others up, and the ones nobody has. A ticket a medic or a
+ * loop will take by itself never is.
+ */
+export function cardStatus(chip: Omit<TicketChip, "key" | "url" | "title" | "number">, nowMs: number): CardStatus {
+  const { act, pr, agent } = chip;
+  const say = (text: string, tone: StatusPart["tone"], needs: CardStatus["needs"] = null): CardStatus => ({ text, tone, needs });
+  const now = pr === null ? null : PR_CARD[pr.state];
+  /** Who has the PR or the ticket, after how the PR stands when that is the news. */
+  const on = (who: string): string => (now !== null && pr!.state === "failing" ? `${now.text}, ${who}` : who);
+
+  if (act !== null) {
+    if (act.running === false) return say(on(`${act.name} stopped on it`), "bad", "nobody");
+    switch (act.who) {
+      case "you": {
+        if (chip.aside) return say("Put aside", "muted");
+        const text = act.because === "assigned" ? "Assigned to you" : act.because === "human" ? "Needs you" : act.because === "pull" ? "PR needs you" : "Blocked, needs you";
+        const stopped = chip.frees > 0 || (act.because !== "assigned" && act.because !== "human");
+        return say(chip.frees > 0 ? `${text}, holds up ${chip.frees}` : text, stopped ? "bad" : "warn", "you");
+      }
+      case "nobody":
+        return act.next === undefined ? say(on("nobody on it"), "bad", "nobody") : say(on(`${act.next} is next`), "warn");
+      case "medic":
+        return act.running === null ? say(on("waits for a medic"), "warn") : say(on(`${act.name} is on it`), pr?.state === "failing" ? "warn" : "info");
+      case "doctor":
+        return say(`Flaky test, ${act.name} is on it`, "warn");
+      case "wait":
+        return say(sentence(act.line), "muted");
+      case "person":
+        return say(`${act.name} has it`, "muted");
+      case "loop":
+        if (act.running === null) return say(`${act.name} has it`, "muted");
+        if (agent?.state === "blocked") return say(`${act.name} waits for you`, "bad", "you");
+        if (agent?.state === "paused") return say(`${act.name} is paused`, "warn");
+        if (now === null) return say(`${act.name} is working`, "info");
+        return pr!.state === "failing" ? say(on(`${act.name} is on it`), "warn") : now;
+    }
+  }
+  if (chip.held !== null) {
+    if (chip.behind !== null) return say(`Waits for #${chip.behind.number}${chip.behind.yours ? ", which is yours" : ""}`, "muted");
+    return say(chip.heldKind === "occupied" ? "Waits its turn" : sentence(chip.held), "muted");
+  }
+  if (agent !== null) {
+    if (agent.state === "blocked") return say(`${agent.loop} waits for you`, "bad", "you");
+    return agent.state === "down" ? say(on(`${agent.loop} stopped on it`), "bad", "nobody") : (now ?? say(`${agent.loop} is working`, "info"));
+  }
+  if (now === null) return say(chip.trail === null ? "Ready" : "No PR yet", "muted");
+  // Neither queued nor testing, and no answer above: green, and left where it is.
+  if (pr!.known && (pr!.state === "green" || pr!.state === "open") && leftAlone(chip, nowMs)) return say(`${now.text}, nobody on it`, "bad", "nobody");
+  return now;
+}
+
+const PR_CARD: Record<PullState, CardStatus> = {
+  queued: { text: "In the merge queue", tone: "info", needs: null },
+  testing: { text: "Checks running", tone: "muted", needs: null },
+  failing: { text: "Checks failing", tone: "warn", needs: null },
+  green: { text: "Checks green", tone: "good", needs: null },
+  open: { text: "PR open", tone: "muted", needs: null },
+  merged: { text: "Merged", tone: "good", needs: null },
+};
+
+/** Labels that only repeat what a card's line says: the queue's, the claims' and the triage's own. */
+const SAID_LABEL = /^(ready-for-agent|ready-for-human|needs-info|needs-triage|hold)$|-(wip|done|blocked)$|^repo:/;
+
+/** The first label that says what a ticket is about, for its card; null when none does. */
+export const cardLabel = (labels: readonly string[]): string | null => labels.find((label) => !SAID_LABEL.test(label)) ?? null;
+
+/** A ticket the Pipeline lists above its table. */
+export interface StoppedTicket {
+  project: string;
+  chip: TicketChip;
+}
+
+/**
+ * The tickets that stay stopped until a person moves, out of every project:
+ * the operator's, and the ones nobody has. The ones holding up most others
+ * come first, then the stopped ones before the merely assigned.
+ */
+export function stoppedTickets(rows: readonly PipelineRow[], nowMs: number): { you: StoppedTicket[]; nobody: StoppedTicket[] } {
+  const all = rows.flatMap((row) =>
+    STAGE_COLUMNS.filter((column) => column !== "shipped").flatMap((column) =>
+      row.columns[column].map((chip) => ({ project: row.id, chip, status: cardStatus(chip, nowMs) })),
+    ),
+  );
+  const of = (needs: "you" | "nobody"): StoppedTicket[] =>
+    all
+      .filter((entry) => entry.status.needs === needs)
+      .sort(
+        (a, b) =>
+          b.chip.frees - a.chip.frees ||
+          Number(b.status.tone === "bad") - Number(a.status.tone === "bad") ||
+          a.project.localeCompare(b.project) ||
+          a.chip.number - b.chip.number,
+      )
+      .map(({ project, chip }) => ({ project, chip }));
+  return { you: of("you"), nobody: of("nobody") };
+}
+
+/** Held out of scope by the plan, or triaged for the operator and then put on `hold` by them. */
+const isAside = (ticket: TicketActor | undefined, labels: readonly string[]): boolean =>
+  ticket?.human === "held" || (ticket?.actor?.because === "human" && labels.includes("hold"));
 
 export interface PipelineRow {
   id: string;
@@ -569,6 +681,15 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     const openPr = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
     const columns = Object.fromEntries(STAGE_COLUMNS.map((column) => [column, [] as TicketChip[]])) as Record<StageColumn, TicketChip[]>;
     const actors = projectActors(read, nowMs);
+    const labelsOf = new Map((frontier?.tickets ?? []).map((ticket) => [ticket.number, ticket.labels]));
+    const nodes = new Map((view?.tree ?? []).flatMap((group) => walk(group.roots)).map((node) => [node.number, node]));
+    const blockersOf = new Map((view?.blocked ?? []).map((ticket) => [ticket.number, ticket.blockers]));
+    const isYours = (number: number): boolean => actors.get(number)?.actor?.who === "you";
+    const behindOf = (number: number): TicketChip["behind"] => {
+      const blockers = blockersOf.get(number) ?? [];
+      const first = blockers.find(isYours) ?? blockers[0];
+      return first === undefined ? null : { number: first, yours: isYours(first) };
+    };
     const trails = new Map((frontier?.trails ?? []).map((trail) => [trail.issue, trail]));
     const trailOf = (number: number) => {
       const trail = trails.get(number);
@@ -598,12 +719,16 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         // This project's own tracker: the page draws several, and the shell knows one.
         url: hrefOn(dashboard.tracker, repoUrl, number),
         agent,
-        pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull) },
+        pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull), known: pull.labels !== undefined },
         held,
         heldKind,
         shippedAt: null,
         trail: held === null ? trailOf(number) : null,
         act: actors.get(number)?.actor ?? null,
+        labels: labelsOf.get(number) ?? [],
+        frees: nodes.get(number)?.frees ?? 0,
+        behind: behindOf(number),
+        aside: isAside(actors.get(number), labelsOf.get(number) ?? []),
       };
     };
 
@@ -661,12 +786,16 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         title: titles.get(pull.issue) ?? `PR #${pull.pr}`,
         url: hrefOn(dashboard.tracker, repoUrl, pull.issue),
         agent: null,
-        pr: { number: pull.pr, state: "merged", url: pullUrl(pull) },
+        pr: { number: pull.pr, state: "merged", url: pullUrl(pull), known: pull.labels !== undefined },
         held: null,
         heldKind: null,
         shippedAt: pull.mergedAt,
         trail: null,
         act: null,
+        labels: [],
+        frees: 0,
+        behind: null,
+        aside: false,
       });
     }
     // Next-up first in the queue; newest first among the shipped, as the PR numbers order them.

@@ -1628,7 +1628,7 @@ export function Backlog({
   const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
   // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
   const actorsOf = (of: FrontierView | null): ReadonlyMap<number, TicketActor> =>
-    of === null ? new Map() : ticketActors(of, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs);
+    of === null ? new Map() : ticketActors(of, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs, frontier?.tickets);
   const actors = actorsOf(view);
   const everyActor = view === whole ? actors : actorsOf(whole);
   const running = view === null ? new Set<number>() : runningTickets(view, loops);
