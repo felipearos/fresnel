@@ -279,7 +279,7 @@ export function kindGroups(kinds: readonly PushKindView[], choices: PushChoices)
   ].filter((each) => each.kinds.length > 0);
 }
 
-/** A choice of alerts being made: as the device had it when the first tick was made, and as it is now. */
+/** A choice of alerts being made: as the device had it at the first tick, since a poll must not undo one and only what was changed here is sent, and as it is now. */
 export interface ChoiceDraft {
   before: PushChoices;
   after: PushChoices;

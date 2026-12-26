@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { Confirming } from "./agents";
-import { AnswerLine, useCommand } from "./command";
+import { useCommand } from "./command";
 import { plainNotice, type CommandError } from "./command-model";
 import { readAnswer, settleWrite } from "./form-draft-session";
 import { FormSection } from "./form-section";
@@ -26,8 +26,9 @@ import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { askPermission, currentSubscription, readSurface, subscribe, unsubscribe, type CurrentSubscription } from "./push-browser";
 import { ChoicesForm } from "./push-choices";
-import { alertsWarning, cannotTurnOn, choicesText, defaultName, deviceId, deviceState, HERE_BLURB, LIST_BLURB, MAX_DEVICE_NAME, REPAIR_TEXT, sameKey, STORE_OUTDATED, storeOutdated, type Blocked, type ChoicePatch } from "./push-model";
-import { TestOutcomes, type TestResult } from "./push-outcomes";
+import { type DeviceEdits, useDeviceEdits } from "./push-edits";
+import { alertsWarning, cannotTurnOn, choicesText, defaultName, deviceId, deviceState, HERE_BLURB, LIST_BLURB, MAX_DEVICE_NAME, newDraft, REPAIR_TEXT, sameKey, STORE_OUTDATED, storeOutdated, type Blocked, type ChoicePatch } from "./push-model";
+import { type Said, SaidAt, TestOutcomes, type TestResult } from "./push-outcomes";
 import { DevicesOnPhone } from "./push-settings-phone";
 import { TONE_TEXT } from "./shell-parts";
 import { DisabledTip } from "./tip";
@@ -61,11 +62,12 @@ export function PushSettings() {
   const [outdated, setOutdated] = useState(false);
   /** What is running ("on", "off", "test", or a device's id); one thing at a time, since each changes the same list. */
   const [busy, setBusy] = useState<string | null>(null);
-  /** The last answer, and the place it is drawn: "here", "list", or a device's id. */
-  const [said, setSaid] = useState<{ where: string; line: Line } | null>(null);
+  const [said, setSaid] = useState<Said>(null);
   const [tested, setTested] = useState<TestResult | null>(null);
   // A failed poll after a good one keeps the last answer.
   const view: PushView | null = read.state === "loading" ? null : read.data;
+
+  const edits = useDeviceEdits(view);
 
   const lookUp = async () => setSubscription(await currentSubscription());
   useEffect(() => void lookUp(), []);
@@ -153,8 +155,8 @@ export function PushSettings() {
     return saved;
   };
 
-  /** Whether it was removed. `refused` is where a refusal is said: over the list, or in the sheet it was asked from. */
-  const remove = async (id: string, name: string, refused = "list"): Promise<boolean> => {
+  /** Whether it was removed. A refusal is said at the list, or in the sheet it was asked from. */
+  const remove = async (id: string, name: string, refusalAt = "list"): Promise<boolean> => {
     let removed = false;
     const own = id === subscription?.id;
     await run(own ? "off" : id, "list", async () => {
@@ -165,13 +167,13 @@ export function PushSettings() {
         line = settled && (settled.ok ? { ok: true, text: `Removed ${name}.` } : { ok: false, text: refusalText(settled.error) });
       }
       removed = line?.ok === true;
-      return line === null || line.ok ? line : { ...line, where: refused };
+      return line === null || line.ok ? line : { ...line, where: refusalAt };
     });
     return removed;
   };
 
   const sendTest = () =>
-    run("test", "list", async () => {
+    run("test", "test", async () => {
       setTested(null);
       const settled = await change({ action: "test" }, readTest);
       if (settled?.ok) setTested(settled.answer);
@@ -179,10 +181,7 @@ export function PushSettings() {
     });
 
   const wide = phone ? "min-h-11 w-full" : undefined;
-  const answerAt = (where: string): ReactNode =>
-    said?.where === where && said.line !== null ? (
-      <AnswerLine className={cn("text-xs break-words", said.line.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>{said.line.text}</AnswerLine>
-    ) : null;
+  const answerAt = (where: string): ReactNode => <SaidAt said={said} where={where} />;
   const unread = read.state === "error" && view === null ? <p className={cn("text-xs", TONE_TEXT.bad)}>{read.message}</p> : null;
 
   /** The sentence and the button of this device; a phone's button is as wide as the page. */
@@ -253,6 +252,7 @@ export function PushSettings() {
                 {...row}
                 device={device}
                 own={device.id === subscription?.id}
+                edits={edits}
                 kinds={view.kinds}
                 projects={view.projects}
                 onChoose={(patch) => choose(device.id, patch)}
@@ -279,6 +279,7 @@ export function PushSettings() {
           </Button>
         </DisabledTip>
         {answerAt("list")}
+        {answerAt("test")}
         {tested !== null && <TestOutcomes tested={tested} />}
       </div>
     );
@@ -298,6 +299,7 @@ export function PushSettings() {
             {answerAt("here")}
           </>
         }
+        edits={edits}
         busy={busy}
         disabled={command.disabled}
         why={command.why}
@@ -341,6 +343,7 @@ function DeviceRow({
   kinds,
   projects,
   own,
+  edits,
   busy,
   disabled,
   why,
@@ -354,6 +357,7 @@ function DeviceRow({
   projects: PushView["projects"];
   /** This is the browser the page is open in. */
   own: boolean;
+  edits: DeviceEdits;
   busy: boolean;
   disabled: boolean;
   why: string | null;
@@ -364,8 +368,11 @@ function DeviceRow({
 }) {
   const tf = useTimeFormat();
   /** The name being typed; null while the row is not being renamed. */
-  const [typed, setTyped] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const typed = edits.names[device.id] ?? null;
+  const setTyped = (name: string | null): void => edits.setName(device.id, name);
+  const draft = edits.drafts[device.id];
+  // Open at once on a choice that a phone, now on its side, had begun.
+  const [choosing, setChoosing] = useState(draft !== undefined);
   const chosen = choicesText(kinds, device.choices);
   const name = typed?.trim() ?? "";
   const canSave = name !== "" && !busy && !disabled;
@@ -413,7 +420,7 @@ function DeviceRow({
           }}
         >
           <Input
-            className="h-8 w-64 max-w-full max-md:h-8 max-md:text-base"
+            className="h-8 w-64 max-w-full"
             aria-label={`New name for ${device.name}`}
             value={typed}
             maxLength={MAX_DEVICE_NAME}
@@ -432,7 +439,7 @@ function DeviceRow({
         </form>
       )}
       {choosing && kinds !== undefined && device.choices !== undefined && (
-        <ChoicesForm device={device} choices={device.choices} kinds={kinds} projects={projects ?? null} busy={busy} disabled={disabled} why={why} onSave={onChoose} onClose={() => setChoosing(false)} />
+        <ChoicesForm device={device} draft={draft ?? newDraft(device.choices)} onDraft={(next) => edits.setDraft(device.id, next)} kinds={kinds} projects={projects ?? null} busy={busy} disabled={disabled} why={why} onSave={onChoose} onClose={() => (edits.setDraft(device.id, null), setChoosing(false))} />
       )}
       {answer}
     </li>

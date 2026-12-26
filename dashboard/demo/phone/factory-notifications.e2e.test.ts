@@ -167,7 +167,7 @@ phoneSuite(SCREEN, () => {
 
         // Closed by accident: the page still knows of it, and so does what would lose it.
         await closed(page);
-        await body(page).getByText("Alerts chosen and not saved yet: Pixel phone.").waitFor();
+        await body(page).getByText("Changed here and not saved yet: Pixel phone.").waitFor();
         await barOf(page).getByRole("link", { name: "Agents" }).tap();
         await page.getByRole("dialog", { name: /^Leave without sending/ }).getByRole("button", { name: "Stay" }).tap();
         await opened(page, PHONE);
@@ -175,12 +175,56 @@ phoneSuite(SCREEN, () => {
         await button(sheet(page), "Choose alerts").tap();
         await button(form, "Needs you · 14 of 15 on").waitFor();
 
+        // Back to one change, which moves the count.
+        await button(form, "For information · 1 of 11 on").tap();
+        await form.getByRole("checkbox", { name: "PR merged" }).tap();
         await steer(page, { __refuse: null });
         await save.tap();
         await sheet(page).getByText("Saved. The next alert follows it.").waitFor();
-        await sheet(page).getByText("Gets 15 of 26 kinds of alert, from all projects").waitFor();
+        await sheet(page).getByText("Gets 14 of 26 kinds of alert, from all projects").waitFor();
         expect(await sheet(page).getByText("Your choice of alerts is not saved yet.").count()).toBe(0);
-        expect((await sent(page)).at(-1)).toEqual({ action: "choose", device: PHONE, kinds: { "gate-failure": false, "pr-merged": true } });
+        expect((await sent(page)).at(-1)).toEqual({ action: "choose", device: PHONE, kinds: { "gate-failure": false } });
+      });
+    });
+
+    it("forgets a tick taken back, so what another page chose meanwhile shows, and says a typed name is not saved", async () => {
+      await withHost(async (page) => {
+        await opened(page, PHONE);
+        await button(sheet(page), "Choose alerts").tap();
+        const gate = sheet(page).getByRole("checkbox", { name: "Gate failed" });
+        await gate.tap();
+        await gate.tap();
+        await button(sheet(page), "Back").tap();
+        const { devices } = (await page.evaluate(async () => (await fetch("/api/push")).json())) as PushView;
+        await steer(page, { __view: { devices: devices.map((device) => (device.id === PHONE ? { ...device, choices: { kinds: { "gate-failure": false }, projects: null } } : device)) } });
+        // Any change is followed by a read, a refused one too.
+        await steer(page, { __refuse: "the device list is locked" });
+        await button(sheet(page), "Rename").tap();
+        await sheet(page).getByLabel("New name").fill("Pocket");
+        await button(sheet(page), "Save").tap();
+        await sheet(page).getByText("Gets 14 of 26 kinds of alert, from all projects").waitFor();
+        await closed(page);
+        await body(page).getByText("Changed here and not saved yet: Pixel phone.").waitFor();
+        await opened(page, PHONE);
+        expect(await sheet(page).getByLabel("New name").inputValue()).toBe("Pocket");
+        await button(sheet(page), "Cancel").tap();
+        await button(sheet(page), "Choose alerts").tap();
+        await gate.waitFor();
+        expect(await gate.isChecked()).toBe(false);
+      });
+    });
+
+    it("keeps the ticks of a phone turned on its side, and back", async () => {
+      await withHost(async (page) => {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await page.getByRole("listitem").filter({ hasText: "Pixel phone" }).getByRole("button", { name: "Choose alerts" }).tap();
+        const wide = page.getByRole("form", { name: "Alerts for Pixel phone" });
+        await wide.getByRole("checkbox", { name: "Gate failed" }).tap();
+        await page.setViewportSize(SCREENS[0]);
+        await body(page).getByText("Changed here and not saved yet: Pixel phone.").waitFor();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await wide.waitFor();
+        expect(await wide.getByRole("checkbox", { name: "Gate failed" }).isChecked()).toBe(false);
       });
     });
 
@@ -220,8 +264,14 @@ phoneSuite(SCREEN, () => {
       });
     });
 
-    it("sends a test and shows what happened to each device, clear of the bar", async () => {
+    it("sends a test and shows what happened to each device, or why it was refused, clear of the bar", async () => {
       await withHost(async (page) => {
+        await steer(page, { __refuse: "the device list is locked" });
+        await button(page, "Send test").tap();
+        const refusal = body(page).getByText("the device list is locked");
+        await refusal.waitFor();
+        expect((await boxOf(refusal)).y).toBeGreaterThan((await boxOf(button(page, "Send test"))).y);
+        await steer(page, { __refuse: null });
         await button(page, "Send test").tap();
         const last = body(page).getByText("Skipped: its file is not valid JSON");
         await last.waitFor();

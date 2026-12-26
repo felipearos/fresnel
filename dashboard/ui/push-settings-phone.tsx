@@ -5,7 +5,7 @@
  * to it; its alerts are chosen in the sheet's second view, with Save always in
  * sight. The order and the fact of each row are decided in `push-model.ts`.
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { BellRing, Pencil, Send, Trash2 } from "lucide-react";
 
@@ -15,16 +15,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { AnswerLine } from "./command";
 import { DetailFields, DetailSheet, type SheetRecord, type SheetView } from "./detail-sheet";
 import { SkeletonRows } from "./loading";
 import { NoticeWords, PageHelp } from "./page-frame";
 import { ChoicesOnPhone } from "./push-choices";
-import { alertsWarning, choicePatch, type ChoiceDraft, type ChoicePatch, choicesText, deviceFact, deviceMark, devicesByNeed, HERE_BLURB, LIST_BLURB, type ListedDevice, MAX_DEVICE_NAME, newDraft, noProjectLeft } from "./push-model";
-import { TestOutcomes, type TestResult } from "./push-outcomes";
+import type { DeviceEdits } from "./push-edits";
+import { alertsWarning, choicePatch, type ChoicePatch, choicesText, deviceFact, deviceMark, devicesByNeed, HERE_BLURB, LIST_BLURB, type ListedDevice, MAX_DEVICE_NAME, newDraft, noProjectLeft } from "./push-model";
+import { type Said, SaidAt, TestOutcomes, type TestResult } from "./push-outcomes";
 import { RecordList, RecordRow } from "./record-row";
 import { TONE_TEXT } from "./shell-parts";
-import { holdDraft } from "./unsaved-text";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 
@@ -43,6 +42,7 @@ export function DevicesOnPhone({
   own,
   failed,
   here,
+  edits,
   busy,
   disabled,
   why,
@@ -64,28 +64,23 @@ export function DevicesOnPhone({
   failed: ReactNode;
   /** Whether this device gets alerts, and the button that changes it. */
   here: ReactNode;
+  edits: DeviceEdits;
   /** What is running: one thing at a time, since each changes the same list. */
   busy: string | null;
   disabled: boolean;
   why: string | null;
-  /** The last answer, and what it is about: "here", "list" or a device's id. */
-  said: { where: string; line: { ok: boolean; text: string } | null } | null;
-  /** The answer about this device was read, and its sheet is closed. */
+  said: Said;
+  /** The answer about this device was read. */
   onSeen: (id: string) => void;
   tested: TestResult | null;
   /** Each answers whether it was done, so a refusal keeps what was typed or ticked. */
   onChoose: (id: string, patch: ChoicePatch) => Promise<boolean>;
   onRename: (id: string, name: string) => Promise<boolean>;
-  /** The third is where a refusal is said. */
-  onRemove: (id: string, name: string, refused: string) => Promise<boolean>;
+  onRemove: (id: string, name: string, refusalAt: string) => Promise<boolean>;
   onTest: () => void;
 }) {
   const tf = useTimeFormat();
   const sheet = useDetailSheet(SHEET);
-  // Here and not in the sheet: a stray tap beside it closes it, and that must not cost the ticks.
-  const [drafts, setDrafts] = useState<Readonly<Record<string, ChoiceDraft>>>({});
-  /** The name being typed, and whose. */
-  const [typed, setTyped] = useState<{ id: string; name: string } | null>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const outcomes = useRef<HTMLDivElement>(null);
 
@@ -98,17 +93,21 @@ export function DevicesOnPhone({
     showing.current = { shown, view: sheet.view };
   }, [shown, sheet.view]);
 
-  const patchOf = (draft: ChoiceDraft): ChoicePatch | null => (kinds === undefined ? null : choicePatch(kinds, draft.before, draft.after));
-  // One of a device that has left the list can never be saved, so it holds nothing.
-  const unsaved = entries.filter(({ id }) => drafts[id] !== undefined && patchOf(drafts[id]) !== null);
-  const dirty = unsaved.length > 0;
-  useEffect(() => (dirty ? holdDraft() : undefined), [dirty]);
-  const drop = (id: string): void => setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([one]) => one !== id)));
+  // On the way out of the form, by any door, and out of the sheet.
+  const { tidy } = edits;
+  const tidies = useRef(tidy);
+  useEffect(() => {
+    tidies.current = tidy;
+  });
+  const inForm = shown !== null && sheet.view === CHOOSE ? shown : null;
+  useEffect(() => (inForm === null ? undefined : () => tidies.current(inForm)), [inForm]);
+  useEffect(() => (shown === null ? undefined : () => tidies.current(shown)), [shown]);
 
+  const refusedTest = said?.where === "test" && said.line !== null;
   // The page's last lines: what a test did would otherwise land under the bottom bar.
   useEffect(() => {
-    if (tested !== null) outcomes.current?.scrollIntoView({ block: "nearest" });
-  }, [tested]);
+    if (tested !== null || refusedTest) outcomes.current?.scrollIntoView({ block: "nearest" });
+  }, [tested, refusedTest]);
 
   // Removed from another page: nothing is left to say or to do. Not before a read says so.
   const { close } = sheet;
@@ -125,23 +124,22 @@ export function DevicesOnPhone({
   useEffect(() => (shown === null ? undefined : () => void (!leave.current.gone && leave.current.onSeen(shown))), [shown]);
 
   const locked = busy !== null || disabled;
-  const named = (id: string): string | undefined => view?.devices.find((device) => device.id === id)?.name;
-  const line = (id: string): ReactNode =>
-    said?.where === id &&
-    said.line !== null && (
-      // A long refusal scrolls in its own box: the buttons under it stay in reach.
-      <div className="max-h-[30dvh] w-full overflow-y-auto overscroll-contain">
-        <AnswerLine answer={said} className={cn("text-xs [overflow-wrap:anywhere]", said.line.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>
-          {said.line.text}
-        </AnswerLine>
-      </div>
-    );
+  /** Shows a view of the sheet, or goes back from one: what was answered before is about something else by then. */
+  const turn = (id: string, step: () => void): void => {
+    onSeen(id);
+    step();
+  };
   /** What a sheet's command answered, over its buttons, and why they are off. In the view in front only: the first stays drawn under the second. */
   const answer = (id: string, inView: string | null): ReactNode =>
     sheet.view === inView && (
       <>
         {why !== null && <p className={cn("w-full text-xs", TONE_TEXT.warn)}>{why}</p>}
-        {line(id)}
+        {said?.where === id && said.line !== null && (
+          // A long refusal scrolls in its own box: the buttons under it stay in reach.
+          <div className="max-h-[30dvh] w-full overflow-y-auto overscroll-contain">
+            <SaidAt said={said} />
+          </div>
+        )}
       </>
     );
 
@@ -158,7 +156,7 @@ export function DevicesOnPhone({
         <>
           {answer(id, REMOVE)}
           <div className="flex w-full gap-2">
-            <Button variant="outline" className="h-11" disabled={running} onClick={sheet.back}>
+            <Button variant="outline" className="h-11" disabled={running} onClick={() => turn(id, sheet.back)}>
               Cancel
             </Button>
             <Button
@@ -179,8 +177,8 @@ export function DevicesOnPhone({
       ),
     };
   };
-  const removeButton = (mine: boolean): ReactNode => (
-    <Button variant="ghost" className={cn(BUTTON, TONE_TEXT.bad)} disabled={busy !== null || (disabled && !mine)} onClick={() => sheet.show(REMOVE)}>
+  const removeButton = (id: string, mine: boolean): ReactNode => (
+    <Button variant="ghost" className={cn(BUTTON, TONE_TEXT.bad)} disabled={busy !== null || (disabled && !mine)} onClick={() => turn(id, () => sheet.show(REMOVE))}>
       <Trash2 />
       Remove…
     </Button>
@@ -188,9 +186,8 @@ export function DevicesOnPhone({
 
   const chooseView = ({ id, device }: Extract<ListedDevice, { kind: "device" }>): SheetView | null => {
     if (kinds === undefined || device.choices === undefined) return null;
-    // From the first tick on it stands still: a poll must not undo one.
-    const draft = drafts[id] ?? newDraft(device.choices);
-    const patch = patchOf(draft);
+    const draft = edits.drafts[id] ?? newDraft(device.choices);
+    const patch = choicePatch(kinds, draft.before, draft.after);
     const noProject = noProjectLeft(patch);
     const canSave = patch !== null && !noProject && !locked;
     const backOut = (): void => {
@@ -208,12 +205,12 @@ export function DevicesOnPhone({
           noProject={noProject}
           draft={draft}
           busy={busy !== null}
-          onDraft={(next) => setDrafts((all) => ({ ...all, [id]: next }))}
+          onDraft={(next) => edits.setDraft(id, next)}
           onSubmit={() => {
             if (!canSave) return;
             void onChoose(id, patch).then((saved) => {
               if (!saved) return;
-              drop(id);
+              edits.setDraft(id, null);
               backOut();
             });
           }}
@@ -228,8 +225,8 @@ export function DevicesOnPhone({
               className="h-11 flex-1"
               disabled={busy !== null}
               onClick={() => {
-                drop(id);
-                backOut();
+                edits.setDraft(id, null);
+                turn(id, backOut);
               }}
             >
               Cancel
@@ -252,7 +249,7 @@ export function DevicesOnPhone({
         foot: (
           <>
             {answer(id, null)}
-            {removeButton(false)}
+            {removeButton(id, false)}
           </>
         ),
         views: { [REMOVE]: removeView(id, "the device that could not be used", false) },
@@ -262,7 +259,7 @@ export function DevicesOnPhone({
     const { last } = device;
     const chosen = choicesText(kinds, device.choices);
     const choose = chooseView(entry);
-    const name = typed?.id === id ? typed.name : null;
+    const name = edits.names[id] ?? null;
     const canRename = name !== null && name.trim() !== "" && !locked;
     const fields: { label: string; value: ReactNode }[] = [];
     if (last !== null && !last.ok) fields.push({ label: "Last failure", value: <span className={TONE_TEXT.bad}>{last.why ?? "No reason given"}</span> });
@@ -283,7 +280,7 @@ export function DevicesOnPhone({
               className="space-y-1.5"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (canRename) void onRename(id, name.trim()).then((renamed) => renamed && setTyped((now) => (now?.id === id ? null : now)));
+                if (canRename) void onRename(id, name.trim()).then((renamed) => renamed && edits.setName(id, null));
               }}
             >
               <Label htmlFor="push-rename">New name</Label>
@@ -295,7 +292,7 @@ export function DevicesOnPhone({
                 maxLength={MAX_DEVICE_NAME}
                 value={name}
                 disabled={busy !== null}
-                onChange={(event) => setTyped({ id, name: event.target.value })}
+                onChange={(event) => edits.setName(id, event.target.value)}
               />
             </form>
           )}
@@ -307,7 +304,7 @@ export function DevicesOnPhone({
           {answer(id, null)}
           {name !== null ? (
             <div className="flex w-full gap-2">
-              <Button variant="outline" className="h-11 flex-1" disabled={busy !== null} onClick={() => setTyped(null)}>
+              <Button variant="outline" className="h-11 flex-1" disabled={busy !== null} onClick={() => turn(id, () => edits.setName(id, null))}>
                 Cancel
               </Button>
               <Button type="submit" form={RENAME_FORM} className="h-11 flex-1" disabled={!canRename}>
@@ -316,9 +313,9 @@ export function DevicesOnPhone({
             </div>
           ) : (
             <>
-              {unsaved.includes(entry) && <p className={cn("w-full text-xs", TONE_TEXT.warn)}>Your choice of alerts is not saved yet.</p>}
+              {edits.draftUnsaved(device) && <p className={cn("w-full text-xs", TONE_TEXT.warn)}>Your choice of alerts is not saved yet.</p>}
               {choose !== null && (
-                <Button className={BUTTON} disabled={locked} onClick={() => sheet.show(CHOOSE)}>
+                <Button className={BUTTON} disabled={locked} onClick={() => turn(id, () => sheet.show(CHOOSE))}>
                   <BellRing />
                   Choose alerts
                 </Button>
@@ -329,14 +326,14 @@ export function DevicesOnPhone({
                 disabled={locked}
                 onClick={() => {
                   // Drawn and focused inside the tap: an iPhone raises its keyboard for no later focus.
-                  flushSync(() => setTyped({ id, name: device.name }));
+                  flushSync(() => turn(id, () => edits.setName(id, device.name)));
                   nameField.current?.focus();
                 }}
               >
                 <Pencil />
                 Rename
               </Button>
-              <div className="mt-1 w-full border-t pt-3">{removeButton(entry.own)}</div>
+              <div className="mt-1 w-full border-t pt-3">{removeButton(id, entry.own)}</div>
             </>
           )}
         </>
@@ -347,7 +344,7 @@ export function DevicesOnPhone({
 
   const warning = view === null ? null : alertsWarning(view);
   // An answer whose sheet was closed before it came is said over the list, with the name it is about.
-  const homeless = said !== null && said.line !== null && said.where !== "here" && said.where !== shown ? said : null;
+  const homeless = said !== null && said.where !== "here" && said.where !== "test" && said.where !== shown ? said : null;
 
   return (
     <>
@@ -368,13 +365,9 @@ export function DevicesOnPhone({
               </section>
               <section aria-label="All devices" className="space-y-3">
                 <h3 className="text-sm font-semibold">All devices</h3>
-                {homeless !== null && (
-                  <AnswerLine answer={homeless} className={cn("text-xs [overflow-wrap:anywhere]", homeless.line!.ok ? "text-muted-foreground" : TONE_TEXT.bad)}>
-                    {[named(homeless.where), homeless.line!.text].filter(Boolean).join(": ")}
-                  </AnswerLine>
-                )}
-                {unsaved.length > 0 && shown === null && (
-                  <p className={cn("text-xs [overflow-wrap:anywhere]", TONE_TEXT.warn)}>Alerts chosen and not saved yet: {unsaved.map(({ id }) => named(id)).join(", ")}.</p>
+                {homeless !== null && <SaidAt said={homeless} about={view?.devices.find(({ id }) => id === homeless.where)?.name} />}
+                {edits.unsaved.length > 0 && shown === null && (
+                  <p className={cn("text-xs [overflow-wrap:anywhere]", TONE_TEXT.warn)}>Changed here and not saved yet: {edits.unsaved.map(({ name }) => name).join(", ")}.</p>
                 )}
                 {view === null ? (
                   <div data-page-bleed className="border-y">
@@ -406,11 +399,10 @@ export function DevicesOnPhone({
                   <Send />
                   {busy === "test" ? "Sending…" : "Send test"}
                 </Button>
-                {tested !== null && (
-                  <div ref={outcomes} className="scroll-mb-28">
-                    <TestOutcomes tested={tested} />
-                  </div>
-                )}
+                <div ref={outcomes} className="scroll-mb-28 empty:hidden">
+                  <SaidAt said={said} where="test" />
+                  {tested !== null && <TestOutcomes tested={tested} />}
+                </div>
               </section>
             </>
           )}

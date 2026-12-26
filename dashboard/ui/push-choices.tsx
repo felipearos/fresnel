@@ -1,17 +1,16 @@
 /**
  * Which alerts one device gets (#873): the kinds and the projects, edited in
  * its row on the Notifications page. Any device's, not only the one in hand.
- * A phone edits them in a sheet (#1049), which keeps the draft itself.
+ * A phone edits them in a sheet (#1049). The page keeps the draft (`push-edits.ts`).
  */
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 
-import type { PushChoices, PushDeviceView, PushKindView } from "../contracts";
+import type { PushDeviceView, PushKindView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Fold } from "./fold";
-import { allProjects, choicePatch, type ChoiceDraft, type ChoicePatch, kindGroups, kindIsOn, newDraft, noProjectLeft, theseProjects, tickKind } from "./push-model";
+import { allProjects, choicePatch, type ChoiceDraft, type ChoicePatch, kindGroups, kindIsOn, noProjectLeft, theseProjects, tickKind } from "./push-model";
 import { DisabledTip } from "./tip";
-import { holdDraft } from "./unsaved-text";
 
 const ROW = "flex min-h-8 items-center gap-2 text-sm";
 const THUMB_ROW = "flex min-h-11 items-center gap-3 text-sm";
@@ -80,7 +79,8 @@ function ProjectRows({ projects, noProject, draft, busy, onDraft, row }: Editing
 
 export function ChoicesForm({
   device,
-  choices,
+  draft,
+  onDraft,
   kinds,
   projects,
   busy,
@@ -90,7 +90,8 @@ export function ChoicesForm({
   onClose,
 }: {
   device: PushDeviceView;
-  choices: PushChoices;
+  draft: ChoiceDraft;
+  onDraft: (draft: ChoiceDraft) => void;
   kinds: PushKindView[];
   projects: string[] | null;
   busy: boolean;
@@ -100,16 +101,11 @@ export function ChoicesForm({
   onSave: (patch: ChoicePatch) => Promise<boolean>;
   onClose: () => void;
 }) {
-  // As it was when the form opened: a poll must not undo a tick, and only what was changed here is sent.
-  const [draft, setDraft] = useState(() => newDraft(choices));
-
   const patch = choicePatch(kinds, draft.before, draft.after);
   const dirty = patch !== null;
-  useEffect(() => (dirty ? holdDraft() : undefined), [dirty]);
-
   const noProject = noProjectLeft(patch);
   const canSave = dirty && !noProject && !busy && !disabled;
-  const editing = { draft, busy, onDraft: setDraft, row: ROW };
+  const editing = { draft, busy, onDraft, row: ROW };
   const group = (title: string, note: string, on: boolean) => (
     <fieldset className="min-w-0">
       <legend className="text-xs font-medium">
@@ -122,7 +118,6 @@ export function ChoicesForm({
   return (
     <form
       className="space-y-4 rounded-md border p-3"
-      data-thumb-checks
       aria-label={`Alerts for ${device.name}`}
       onSubmit={(event) => {
         event.preventDefault();
