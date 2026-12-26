@@ -171,6 +171,14 @@ describe("connectorsPhone", () => {
     expect(rows[0]!.connectors.map((row) => row.problem)).toEqual([null, null, null]);
   });
 
+  it("keeps on top the broken config that every Connector gives as its detail, though it names one", () => {
+    const why = "the project config could not be loaded: verifier.deploy.project must be the Vercel project id or name";
+    const unread = [vercel, sentry].map((each) => ({ ...each, detail: why }));
+    const { rows, problems } = phone([slot("a", unread)], [why]);
+    expect(problems).toEqual([why]);
+    expect(rows[0]!.connectors.map((row) => row.problem)).toEqual([null, null]);
+  });
+
   it("does not take a longer word or another case for the name", () => {
     const told = ["Vercelish failed", "MyVercel failed", "Vercel2 failed", "vercel failed"];
     expect(phone([slot("a", [vercel])], told).problems).toEqual(told);

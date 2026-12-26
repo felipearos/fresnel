@@ -42,6 +42,8 @@ phoneSuite(SCREEN, () => {
         expect(last.y + last.height).toBeLessThanOrEqual(places.y);
         const refresh = await boxOf(page.locator("[data-settings-top-line]").getByRole("button", { name: "Refresh" }));
         expect(Math.min(refresh.width, refresh.height)).toBeGreaterThanOrEqual(44);
+        await page.getByRole("button", { name: "About this page" }).tap();
+        await page.locator("[data-page-help]").getByText("Tokens are kept on this machine, for this project only.").waitFor();
       });
     });
 
@@ -75,6 +77,16 @@ phoneSuite(SCREEN, () => {
         expect(chip.x + chip.width).toBeLessThanOrEqual(SCREENS[1].width);
         expect(await sheetOf(page).locator("[data-app]").evaluateAll((all) => all.map((each) => each.getAttribute("data-app")))).toEqual(["dotenv", "doppler", "1password"]);
 
+        // A form over the list, and back: the chosen Slot is still in sight.
+        await sheetOf(page).getByRole("group", { name: "Filter by Slot" }).getByRole("button", { name: "Deploys" }).tap();
+        await sheetOf(page).getByRole("button", { name: "Add Netlify" }).tap();
+        await sheetOf(page).getByRole("button", { name: "Back" }).tap();
+        await app(page, "netlify").waitFor();
+        expect(await chosen.innerText()).toBe("Deploys");
+        const again = await boxOf(chosen);
+        expect(again.x).toBeGreaterThanOrEqual(0);
+        expect(again.x + again.width).toBeLessThanOrEqual(SCREENS[1].width);
+
         await sheetOf(page).getByRole("button", { name: "All", exact: true }).tap();
         await sheetOf(page).getByRole("searchbox").fill("netl");
         await sheetOf(page).getByRole("button", { name: "Add Netlify" }).tap();
@@ -104,6 +116,16 @@ phoneSuite(SCREEN, () => {
         await closed(page);
         await opened(page, addRow(page));
         expect(await app(page, "discord").getByRole("status").innerText()).toBe(answer);
+
+        // An app that is added again drops it.
+        const linear = app(page, "linear");
+        await linear.getByRole("button", { name: "Disconnect Linear" }).tap();
+        await linear.getByRole("group").getByRole("button", { name: "Disconnect" }).tap();
+        await linear.getByRole("status").waitFor();
+        await linear.getByRole("button", { name: "Add Linear" }).tap();
+        await sheetOf(page).getByRole("button", { name: "Back" }).tap();
+        await linear.waitFor();
+        expect(await linear.getByRole("status").count()).toBe(0);
       });
     });
 

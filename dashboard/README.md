@@ -801,7 +801,7 @@ does too, is in `ui/claude-accounts-shared.tsx`.
 On a phone Connectors (`ui/connectors-phone.tsx`, #1044) is a row per Slot with
 who is connected; one with a connector that could not be read is amber and
 comes first. A problem that names such a connector is in its Slot's sheet, any
-other is an amber line on top. The sheet has each connector's state, account and
+other is an amber line on top (`WarnLines` in `ui/phone-parts.tsx`). The sheet has each connector's state, account and
 detail, and **Add or change** opens **Add connector** on that Slot: a sheet as
 tall as the screen, whose search and Slots stay while the apps scroll. A form of
 `ui/add-connector.tsx` takes the place of the list, with its buttons in the foot;

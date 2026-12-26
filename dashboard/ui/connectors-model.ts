@@ -103,11 +103,14 @@ function names(problem: string, name: string): boolean {
 export function connectorsPhone(page: ConnectorsPage): ConnectorsPhone {
   // Only a problem some row shows leaves the list, so none is ever lost.
   const shown = new Set<string>();
+  // A broken config is the detail of every Connector, and its message may name one (`connectors/status.ts`): it is of none.
+  const details = page.slots.flatMap((slot) => slot.rows.map((row) => row.detail));
+  const own = page.problems.filter((problem) => details.filter((detail) => detail === problem).length < 2);
   const problemOf = (row: ConnectorRow): string | null => {
     if (row.tone !== "warn") return null;
-    const own = page.problems.filter((problem) => names(problem, row.name));
-    for (const problem of own) shown.add(problem);
-    return own.length > 0 ? own.join("\n") : null;
+    const told = own.filter((problem) => names(problem, row.name));
+    for (const problem of told) shown.add(problem);
+    return told.length > 0 ? told.join("\n") : null;
   };
   const rows = page.slots.map(
     (slot): SlotRow => ({

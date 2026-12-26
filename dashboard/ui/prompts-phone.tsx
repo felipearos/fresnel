@@ -92,6 +92,11 @@ function promptSheet({ title, path, broken, body }: PromptRow): SheetRecord {
   return {
     title: head,
     whole: true,
-    body: <pre className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{body.text}</pre>,
+    body: (
+      // A box that scrolls has to be reached by the keyboard too.
+      <pre tabIndex={0} aria-label={title} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap outline-none [overflow-wrap:anywhere] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset">
+        {body.text}
+      </pre>
+    ),
   };
 }

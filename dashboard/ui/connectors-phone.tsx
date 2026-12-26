@@ -95,7 +95,8 @@ interface ConnectorsSheetProps {
 
 export function ConnectorsSheet({ sheet, view, refresh, onCreateWithAgent }: ConnectorsSheetProps) {
   // Here and not in the list: a Disconnect goes on when the sheet is closed, and its answer is there when it opens again.
-  const [notices, setNotices] = useState<Readonly<Record<string, SaveNotice>>>({});
+  const [notices, setNotices] = useState<Readonly<Record<string, SaveNotice | null>>>({});
+  const [leaving, setLeaving] = useState<Readonly<Record<string, boolean>>>({});
   /** The chat to start once this sheet is gone: two sheets at once would fight over the focus. */
   const starting = useRef<CreateWithAgentStart | null>(null);
 
@@ -111,7 +112,21 @@ export function ConnectorsSheet({ sheet, view, refresh, onCreateWithAgent }: Con
         ),
         whole: true,
         body: (
-          <AppList view={view} slot={slot} notices={notices} onNotice={(id, notice) => setNotices((all) => ({ ...all, [id]: notice }))} onChanged={refresh} onShow={sheet.show} />
+          <AppList
+            view={view}
+            slot={slot}
+            shown={sheet.view === null}
+            notices={notices}
+            onNotice={(id, notice) => setNotices((all) => ({ ...all, [id]: notice }))}
+            leaving={leaving}
+            onLeaving={(id, on) => setLeaving((all) => ({ ...all, [id]: on }))}
+            onChanged={refresh}
+            onShow={(next) => {
+              // An app that is added again has no use for the answer of its Disconnect.
+              setNotices((all) => ({ ...all, [next]: null }));
+              sheet.show(next);
+            }}
+          />
         ),
         views: formViews(view),
       });
@@ -206,25 +221,30 @@ interface AppListProps {
   view: ConnectorsView;
   /** The Slot it opens on. */
   slot: string;
-  notices: Readonly<Record<string, SaveNotice>>;
+  /** Whether it is in front: a form lies over it, and hidden it forgets how far the Slots were scrolled. */
+  shown: boolean;
+  notices: Readonly<Record<string, SaveNotice | null>>;
   onNotice: (id: string, notice: SaveNotice) => void;
+  /** The apps whose Disconnect is on its way, which a closed sheet does not stop. */
+  leaving: Readonly<Record<string, boolean>>;
+  onLeaving: (id: string, on: boolean) => void;
   onChanged: () => void;
   onShow: (view: string) => void;
 }
 
 /** The search and the Slots stay; the apps scroll under them. */
-function AppList({ view, slot: first, notices, onNotice, onChanged, onShow }: AppListProps) {
+function AppList({ view, slot: first, shown, notices, onNotice, leaving, onLeaving, onChanged, onShow }: AppListProps) {
   const [search, setSearch] = useState("");
   const [slot, setSlot] = useState(first);
   const cards = filterCards(appCards(view), search, slot);
   const chips = useRef<HTMLDivElement>(null);
-  // Only as it opens: the Slot it opens on may be past the edge, and one that is tapped is not.
+  // As it opens and as a form goes from over it: the chosen Slot may be past the edge. One that is tapped is not.
   useLayoutEffect(() => {
     const box = chips.current;
     const chosen = box?.querySelector<HTMLElement>("[aria-pressed=true]");
-    if (box == null || chosen == null) return;
+    if (!shown || box == null || chosen == null) return;
     box.scrollLeft += chosen.getBoundingClientRect().left - box.getBoundingClientRect().left - 16;
-  }, []);
+  }, [shown]);
   return (
     <>
       <div className="shrink-0 border-b pt-3">
@@ -251,14 +271,23 @@ function AppList({ view, slot: first, notices, onNotice, onChanged, onShow }: Ap
         {cards.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">No app matches.</p>}
         <ul aria-label="Apps" className="divide-y border-b empty:hidden">
           {cards.map((card) => (
-            <AppRow key={`${card.slot}/${card.id}`} card={card} notice={notices[card.id] ?? null} onNotice={(notice) => onNotice(card.id, notice)} onChanged={onChanged} onAdd={() => onShow(card.id)} />
+            <AppRow
+              key={`${card.slot}/${card.id}`}
+              card={card}
+              notice={notices[card.id] ?? null}
+              onNotice={(notice) => onNotice(card.id, notice)}
+              leaving={leaving[card.id] === true}
+              onLeaving={(on) => onLeaving(card.id, on)}
+              onChanged={onChanged}
+              onAdd={() => onShow(card.id)}
+            />
           ))}
         </ul>
         <RecordRow
           className="min-h-12 px-4"
           leading={<Plus aria-hidden className="size-4 text-muted-foreground" />}
           title="Another app"
-          facts={["An agent writes its connector and opens a PR"]}
+          facts={["An agent writes the Connector and opens a PR"]}
           factLines={2}
           onOpen={() => onShow(CUSTOM)}
         />
@@ -267,8 +296,28 @@ function AppList({ view, slot: first, notices, onNotice, onChanged, onShow }: Ap
   );
 }
 
-function AppRow({ card, notice, onNotice, onChanged, onAdd }: { card: AppCard; notice: SaveNotice | null; onNotice: (notice: SaveNotice) => void; onChanged: () => void; onAdd: () => void }) {
+interface AppRowProps {
+  card: AppCard;
+  notice: SaveNotice | null;
+  onNotice: (notice: SaveNotice) => void;
+  leaving: boolean;
+  onLeaving: (on: boolean) => void;
+  onChanged: () => void;
+  onAdd: () => void;
+}
+
+function AppRow({ card, notice, onNotice, leaving, onLeaving, onChanged, onAdd }: AppRowProps) {
   const { remove, confirming, setConfirming, run } = useDisconnect({ card, onChanged, onNotice });
+  // A read may find it gone while the question stands.
+  const asking = confirming && card.disconnectable;
+  const disconnect = async () => {
+    onLeaving(true);
+    try {
+      await run();
+    } finally {
+      onLeaving(false);
+    }
+  };
   const asks = useId();
   return (
     <li data-app={card.id} className="space-y-2 px-4 py-2">
@@ -288,9 +337,9 @@ function AppRow({ card, notice, onNotice, onChanged, onAdd }: { card: AppCard; n
             Built in
           </Badge>
         )}
-        {card.disconnectable && !confirming && (
-          <Button variant="outline" className="h-11" aria-label={`Disconnect ${card.name}`} disabled={remove.disabled} onClick={() => setConfirming(true)}>
-            Disconnect
+        {card.disconnectable && !asking && (
+          <Button variant="outline" className="h-11" aria-label={`Disconnect ${card.name}`} disabled={leaving || remove.disabled} onClick={() => setConfirming(true)}>
+            {leaving ? "Disconnecting…" : "Disconnect"}
           </Button>
         )}
         {card.action === "add" && (
@@ -300,14 +349,14 @@ function AppRow({ card, notice, onNotice, onChanged, onAdd }: { card: AppCard; n
           </Button>
         )}
       </div>
-      {card.disconnectable && !confirming && remove.why !== null && <p className="text-xs text-muted-foreground">{remove.why}</p>}
-      {confirming && (
+      {card.disconnectable && !asking && remove.why !== null && <p className="text-xs text-muted-foreground">{remove.why}</p>}
+      {asking && (
         <div role="group" aria-labelledby={asks} className="space-y-2">
           <p id={asks} className="text-sm">
             {confirmText(card)}
           </p>
           <div className="flex gap-2">
-            <Button variant="destructive" className="h-11 flex-1" disabled={remove.pending} onClick={() => void run()}>
+            <Button variant="destructive" className="h-11 flex-1" disabled={remove.pending} onClick={() => void disconnect()}>
               {remove.pending ? "Disconnecting…" : "Disconnect"}
             </Button>
             <Button variant="outline" className="h-11 flex-1" disabled={remove.pending} onClick={() => setConfirming(false)}>

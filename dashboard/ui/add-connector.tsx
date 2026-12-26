@@ -1245,12 +1245,12 @@ export function CreateWithAgent({ onStart, onBack }: { onStart: (start: CreateWi
     </>
   );
   const press = (
-        <DisabledTip why={draft.ok ? undefined : draft.why} disabled={!draft.ok}>
-          <Button size="sm" disabled={!draft.ok} onClick={start}>
-            <Bot className="size-3.5" />
-            Create with agent
-          </Button>
-        </DisabledTip>
+    <DisabledTip why={draft.ok ? undefined : draft.why} disabled={!draft.ok}>
+      <Button size="sm" disabled={!draft.ok} onClick={start}>
+        <Bot className="size-3.5" />
+        Create with agent
+      </Button>
+    </DisabledTip>
   );
   if (onBack !== undefined) {
     return (

@@ -1,7 +1,8 @@
 /**
  * What a ticket and a pull request on a phone draw alike (#1015, #1016): a
  * titled part, a number that opens its ticket, the comments with the newest in
- * reach, and the one notice that stands where the full read is missing.
+ * reach, and the one notice that stands where the full read is missing. And
+ * `WarnLines`, for any page whose read came with problems (#1044).
  */
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
