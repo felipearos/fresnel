@@ -39,13 +39,7 @@ how learnings are split.
 
 
 
-### The token cap stops no session when the host's process list is over 1 MB (2026-12-25)
-<!-- learning: token-cap-process-list-overflows -->
-- **Seen:** rosa #1002, 2026-12-25 01:49Z. `loop/iteration-budget.test.ts` ("stops the session and leaves a marker") failed twice, alone too, and on an untouched `origin/main`. `ps -eo pid=,args=` printed 1,295,642 bytes on the host, and `spawnSync` ended it with ENOBUFS at its default 1 MB. The watcher then said "stopping session sess-x (pids none)" and left the process running, so on such a host the cap marks an iteration but does not stop it.
-- **Workaround:** a timeout of that one test on a busy host is not the diff; check `ps -eo pid=,args= | wc -c` against 1048576 and go on.
-- **Fix:** https://github.com/felipearos/fresnel/issues/1127
-- **Change:** in `loop/iteration-budget.ts`, give `listProcesses` a `maxBuffer` well above what a host prints (64 MB), and log it when `ps` fails instead of reading a failure as no processes. Check other `ps` readers in the harness for the same default.
-- **Verify:** a test whose process list is over 1 MB (a fake `ps` on PATH) still finds and stops the session, and a failing `ps` is named in the watcher's output.
+
 
 ### The workspace-write-guard hook refuses briefs and notes written to .ralph/logs with Write (2026-12-23)
 <!-- learning: workspace-write-guard-refuses-ralph-logs -->
@@ -194,6 +188,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -242,6 +238,7 @@ how learnings are split.
 | GitHub's shared hourly quota runs out and a green PR cannot be enqueued | #1080 |
 | The phone suite's frame test finds Sleep project under the notch on some runs | #1136 |
 | The demo's browser-safe test times out in the merge queue | #1203 |
+| The token cap stops no session when the host's process list is over 1 MB | #1199 |
 
 ## Operator notes
 
