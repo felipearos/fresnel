@@ -1,7 +1,7 @@
 /**
  * The pieces every phone page is made of (#988), with an example of each form.
- * Part of the gallery of states (`states.tsx`), where `phone-width.e2e.test.ts`
- * measures and drives them before a page uses them.
+ * Part of the gallery of states (`states.tsx`), where the phone suite
+ * (`demo/phone/gallery.e2e.test.ts`) measures and drives them before a page uses them.
  */
 import { useParams } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";

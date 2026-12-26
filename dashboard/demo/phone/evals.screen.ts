@@ -1,0 +1,90 @@
+/** What the phone suite opens and measures of Evals. Its tests: `evals.e2e.test.ts`. */
+import { ofProject, type Opener, press, type Screen } from "./screen";
+
+/** The first case of a finished eval run, once `words` of it are drawn. */
+const evalCase = (run: string, words: RegExp): readonly Opener[] => [
+  (page) => page.locator(`[data-record="evals-run:${run}"]`).click(),
+  (page) => page.locator("[data-detail-sheet] [data-slot=record-list] li button").first().click(),
+  (page) => page.locator("[data-detail-sheet]").getByText(words).first().waitFor(),
+];
+
+const screen: Screen = {
+  pages: [ofProject("/evals")],
+  tabs: [{ page: "/evals", tabs: ["Runs", "Inbox", "Proposals", "Test set", "Suggestions"], choices: [] }],
+  budget: {
+    "/evals": 1.5,
+    "/evals tab Runs": 1.5,
+    "/evals tab Test set": 15,
+    "/evals tab Suggestions": 8.5,
+    "/evals tab Inbox": 4.5,
+    // 6.98 screens with one host's arrow and 7.01 with another's, as on CI: `budget` in `screen.ts` says why.
+    "/evals tab Proposals": 7.5,
+  },
+  sheets: [
+    { sheet: "running eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click()], save: /^Stop \(resumable\)$/, asksNothing: true },
+    { sheet: "running eval run, asked to stop", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-59"]').click(), press("Stop (resumable)")], save: /^Stop run$/, asksNothing: true },
+    { sheet: "finished eval run", path: ofProject("/evals"), open: [(page) => page.locator('[data-record="evals-run:eval-56"]').click()], save: null },
+    {
+      // The one with the most in it: every fold open, and an arm too.
+      sheet: "finished eval run, all of it open",
+      path: ofProject("/evals"),
+      open: [
+        (page) => page.locator('[data-record="evals-run:nightly-31"]').click(),
+        (page) => page.locator("[data-detail-sheet] h3 button").first().waitFor(),
+        (page) => page.evaluate(() => {
+          for (const fold of document.querySelectorAll<HTMLElement>('[data-detail-sheet] h3 > button[aria-expanded="false"]')) fold.click();
+        }),
+        (page) => page.locator("[data-detail-sheet] li > [data-slot=collapsible] > button").first().click(),
+      ],
+      save: null,
+    },
+    { sheet: "eval case, contested", path: ofProject("/evals"), open: evalCase("eval-56", /^Contested by /), save: /^I disagree$/, asksNothing: true },
+    {
+      sheet: "eval case, disagreeing",
+      path: ofProject("/evals"),
+      open: [...evalCase("eval-56", /^Contested by /), press("I disagree"), (page) => page.locator("[data-case-form]").getByRole("textbox", { name: "Why" }).waitFor()],
+      save: /^Record verdict$/,
+    },
+    {
+      sheet: "eval case, not in the test set",
+      path: ofProject("/evals"),
+      open: [...evalCase("eval-55", /this one is not in the set\.$/), press("Add this case to the test set"), (page) => page.locator("[data-case-form]").getByPlaceholder("2731, 2740").waitFor()],
+      save: /^Add$/,
+    },
+    { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
+    { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
+    {
+      sheet: "new eval run, asked why it goes to the inbox",
+      path: ofProject("/evals"),
+      open: [press("New run"), (page) => page.getByPlaceholder("2731, 2740").fill("2731"), press("Add to inbox")],
+      save: /^Add$/,
+    },
+    {
+      sheet: "new eval run, of a clerk's tickets",
+      path: ofProject("/evals"),
+      open: [
+        press("New run"),
+        (page) => page.getByRole("combobox", { name: "Source" }).click(),
+        (page) => page.getByRole("option", { name: "A clerk's person tickets", exact: true }).click(),
+        (page) => page.getByLabel("Tickets (cap)").waitFor(),
+      ],
+      save: /^Start$/,
+    },
+    {
+      // Hand-picked, so every case of the set is a row.
+      sheet: "new eval run, over the test set",
+      path: ofProject("/evals"),
+      open: [
+        press("New run"),
+        (page) => page.getByRole("combobox", { name: "Source" }).click(),
+        (page) => page.getByRole("option", { name: "Test set", exact: true }).click(),
+        (page) => page.getByRole("combobox", { name: "Cases" }).click(),
+        (page) => page.getByRole("option", { name: "Hand-picked", exact: true }).click(),
+        (page) => page.locator("[data-detail-sheet]").getByRole("checkbox").first().waitFor(),
+      ],
+      save: /^Start$/,
+    },
+  ],
+};
+
+export default screen;

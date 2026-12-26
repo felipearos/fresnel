@@ -85,6 +85,25 @@ describe("testScope", () => {
     expect(scope).toEqual({ mode: "affected", related: [...SHELL_BUILD, "dashboard/ui/settings.tsx", ...ALWAYS_RUN] });
   });
 
+  it("counts every screen's phone suite among them", () => {
+    expect(SHELL_BUILD).toEqual(expect.arrayContaining(["dashboard/demo/phone/pages.e2e.test.ts", "dashboard/demo/phone/backlog.e2e.test.ts"]));
+  });
+
+  it("runs the phone suite for a change to what the demo answers, and not for one to its tests", () => {
+    const phones = SHELL_BUILD.filter((path) => path.startsWith("dashboard/demo/phone/"));
+    const answers = testScope(input([change("dashboard/demo/evals-pages.ts")]));
+    expect(answers).toEqual({ mode: "affected", related: [...phones, "dashboard/demo/evals-pages.ts", ...ALWAYS_RUN] });
+    const test = testScope(input([change("dashboard/demo/evals-pages.test.ts")]));
+    expect(test).toEqual({ mode: "affected", related: ["dashboard/demo/evals-pages.test.ts", ...ALWAYS_RUN] });
+  });
+
+  it("measures the pages again when a screen declares something else, which no import shows", () => {
+    const path = "dashboard/demo/phone/ci.screen.ts";
+    const own = "dashboard/demo/phone/ci.e2e.test.ts";
+    const scope = testScope(input([change(path)], { imported: { [path]: [own] } }));
+    expect(scope).toEqual({ mode: "affected", related: ["dashboard/demo/phone/pages.e2e.test.ts", path, own, ...ALWAYS_RUN] });
+  });
+
   it("builds the shell, and runs the tests that name it, for a change to its stylesheet", () => {
     const scope = testScope(input([change("dashboard/ui/globals.css")], { named: { "dashboard/ui/globals.css": ["dashboard/serve.test.ts", "components.json"] } }));
     expect(scope).toEqual({ mode: "affected", related: [...SHELL_BUILD, "dashboard/serve.test.ts", ...ALWAYS_RUN] });
