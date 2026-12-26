@@ -732,6 +732,13 @@ below). Each section saves only its own field and the server keeps the other.
 The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
 effective zone, the stored one or the browser's under Automatic.
 
+On a phone (`ui/host-settings-phone.tsx`, #1050) the two are flat groups on one
+screen: a select, the fields of its choice, and a line that says what is set
+now. The prose is behind each heading's help. **Save** is drawn only while its
+own setting has a change, under it, with any problem above; when a new limit
+applies is said while it waits. The remote page shows both values as text and
+says once that they are changed on the machine.
+
 A project's General page also has its **Repositories** (#926, `ui/project-repos.tsx`,
 the local page only): the project's name, and each repository with its label,
 folder and where its setup stands. **Add repository** picks a checkout or clones

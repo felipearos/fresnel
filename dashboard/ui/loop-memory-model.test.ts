@@ -11,6 +11,7 @@ import {
   loopMemoryFields,
   loopMemoryFormFromView,
   loopMemoryFormProblems,
+  loopMemoryNow,
   type LoopMemoryForm,
 } from "./loop-memory-model";
 
@@ -38,6 +39,23 @@ describe("loopMemoryFormFromView", () => {
     for (const stored of [null, "off"] as const) {
       expect(loopMemoryFormProblems({ ...loopMemoryFormFromView(view(stored)), mode: "custom" })).toEqual([]);
     }
+  });
+});
+
+describe("loopMemoryNow", () => {
+  const now = (stored: LoopMemory | null): string => loopMemoryNow(loopMemoryFormFromView(view(stored)));
+
+  it("names the sizes the default stands for", () => {
+    expect(now(null)).toBe("Now set: 50% memory, 25% swap, for all loops together.");
+  });
+
+  it("says there is no limit when it is off, whatever sizes the form holds", () => {
+    expect(now("off")).toBe("Now set: no limit.");
+  });
+
+  it("names a custom limit's own sizes", () => {
+    expect(now({ high: "12G", swap: "0%" })).toBe("Now set: 12G memory, 0% swap, for all loops together.");
+    expect(now({ high: "80%", swap: "4G" })).toBe("Now set: 80% memory, 4G swap, for all loops together.");
   });
 });
 
