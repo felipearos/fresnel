@@ -4,7 +4,7 @@
  * what it found into the problems a suite reports. `measureLength` says how
  * long a page is, and `lengthProblems` whether that is over its budget.
  *
- * For tests only (`phone-width.e2e.test.ts`): nothing the demo ships imports it.
+ * For tests only (the phone suite, `phone/`): nothing the demo ships imports it.
  */
 
 export type PhoneRule = "sideways" | "cut-off" | "squeezed" | "covered" | "tap-target" | "input-zoom" | "overlap";
@@ -470,7 +470,7 @@ export function verdict(path: string, findings: readonly WidthFinding[], knownFa
     }
     if (unexcused.length > SPELLED_OUT) problems.push(`${page}: ${rule}: and ${unexcused.length - SPELLED_OUT} more`);
     if (listed && !found.some((finding) => finding.region === "page")) {
-      problems.push(`${line} passes now: remove its line from KNOWN_FAULTS`);
+      problems.push(`${line} passes now: remove its line from its screen's knownFaults`);
     }
   }
   return problems;
@@ -563,7 +563,7 @@ export function budgetLine(path: string, part?: { tab: string } | { sheet: strin
 export function lengthProblems(line: string, px: number, screen: number, budget: Readonly<Record<string, number>>): string[] {
   // Up, so a length just over never reads as within; `toFixed` first, so 7.1 is not taken for 7.1000000001.
   const screens = Math.ceil(Number(((px / screen) * 10).toFixed(6))) / 10;
-  if (!Object.hasOwn(budget, line)) return [`${line}: has no line in PHONE_BUDGET (it is ${screens} screens long)`];
+  if (!Object.hasOwn(budget, line)) return [`${line}: has no line in its screen's budget (it is ${screens} screens long)`];
   const most = budget[line]!;
   return px > most * screen ? [`${line} is ${screens} screens long, over its budget of ${most}`] : [];
 }
@@ -573,7 +573,7 @@ export function budgetFaults(
   budget: Readonly<Record<string, number>>,
   lines: { required: readonly string[]; possible: readonly string[] },
 ): string[] {
-  const missing = lines.required.filter((line) => !Object.hasOwn(budget, line)).map((line) => `${line}: has no line in PHONE_BUDGET`);
+  const missing = lines.required.filter((line) => !Object.hasOwn(budget, line)).map((line) => `${line}: has no line in its screen's budget`);
   const wrong = Object.entries(budget).flatMap(([line, screens]) => [
     ...(lines.possible.includes(line) ? [] : [`${line}: names a page, a tab or a sheet that is gone`]),
     // Tenths, as the page tickets give them: finer than that, the fonts of two hosts would decide.

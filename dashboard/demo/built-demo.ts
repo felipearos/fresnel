@@ -2,7 +2,7 @@
  * The built demo as a browser suite opens it: a tiny static server over the
  * folder `build.ts` wrote, and the wait for a page to finish drawing. Shared
  * by the suites that drive the demo in chromium (`click-through.e2e.test.ts`,
- * `phone-width.e2e.test.ts`), so both judge "drawn" the same way.
+ * the phone suite in `phone/`), so both judge "drawn" the same way.
  *
  * For tests only: nothing the demo ships imports it.
  */

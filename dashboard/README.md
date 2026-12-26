@@ -4474,11 +4474,12 @@ reconcile suites script their executor with `recording-executor.ts` too.
 ### Phone width
 
 ```bash
-bun x vitest run dashboard/demo/phone-width.e2e.test.ts
+bun x vitest run dashboard/demo/phone/            # every screen
+bun x vitest run dashboard/demo/phone/backlog     # one of them
 ```
 
-`demo/phone-width.e2e.test.ts` (#863; it serves the built demo with
-`demo/built-demo.ts`, as the click-through does) opens every main page of the demo's
+The phone suite, `demo/phone/` (#863; each file serves the built demo with
+`demo/built-demo.ts`, as the click-through does), opens every main page of the demo's
 `kitchen-sink` project in headless Chromium with touch, at 390 px and then
 360 px, and checks seven rules on each (`demo/phone-audit.ts`):
 
@@ -4492,7 +4493,7 @@ bun x vitest run dashboard/demo/phone-width.e2e.test.ts
 | `input-zoom` | a field's text is under 16 px, so an iPhone zooms the page |
 | `overlap` | in an open sheet or dialog, a field lies over another field or a label (#1046) |
 
-A page that breaks a rule today has a line in `KNOWN_FAULTS`, one per page and
+A page that breaks a rule today has a line in its screen's `knownFaults`, one per page and
 rule (`"/backlog tap-target"`; a page outside a project is
 `"factory:/factory covered"`), under the ticket that fixes it. The list only
 shrinks: a line whose fault is gone fails the suite until it is deleted. Never
@@ -4503,64 +4504,37 @@ remote page draws, and also simulates a notch and a home bar. Of the
 frame's dialogs it opens Sleep project, and it checks the automation editor's
 sheet under the same notch. It also
 measures the full-screen ticket and pull request, and drives their addresses,
-Close and Back. More tests cover what an address cannot reach: every view
-of All projects, each opened from the bottom bar, with the bar's place, its red
-dot and the menu behind More, from which it opens a project, Add project and
-Settings (#1028); its Overview's counters,
-sheets and failed reads (#1024), and its Agents view in each grouping, folded and
-all open (#1025), with its last two hours and an agent's stretches (#1027), and
-its Pipeline in every stage, folded and all open, with a ticket and its pull
-request (#1026); the Automations settings, with every counter of both strips,
-the sheets, their actions and answers, and each state of the read (#1047); the
-loop page's action bar in each state, its Controls sheet, the question before
-each stop and the answer above the buttons (#1010); its folds,
-each opened, and its strip (#1008); its first screen in each state, with the
-sheets of its notices (#1009); the top of the Backlog
-(#1001: every counter's jump, the notes, the unread and loading page, and the
-1280 px page without them); the Limits of Usage, their fold, sheets and failed
-or slow read (#1034); its Spend in every scope and range, with the way from the
-chart to the days, the fold, and each state of the read (#1035); the tickets that wait for you there, their sheet and
-the way back from a ticket opened in it (#1002); its By spec folds, all of them
-open, and the way from a blocker to its row (#1004); its By state folds, all of
-them open, and the way to them from a counter (#1005); its search row, typed in
-key by key, its filter sheet and chips, and a search with no match (#1006); the
-Notifications page's confirmation before marking every alert read, opened at
-both widths, an alert's sheet, its actions and the way back to the list (#1020), the way
-through the alerts with Next and a mark, a mark that fails, and an alert raised
-under the confirmation (#1022), and its
-sections, search and filters, with the page loading, failing and empty (#1021);
-the Intake page's tab rows, swiped with touch events (#1075); and its tickets'
-rows, their sheet, an empty search and each state of the read (#1070), and the
-filter sheet with every filter and every order (#1071); and the Learnings page's
-counters, its Fixed fold and each state of its read (#1062).
+Close and Back. More tests cover what an address cannot reach: folds, sheets,
+filters, swipes, and a read that is slow, empty or failed.
+
+Each screen has two files of its own (#1155), so that two tickets for two
+screens do not edit the same one:
+
+| File | Holds |
+| --- | --- |
+| `<screen>.screen.ts` | what is opened and measured: its pages, tabs, length budgets, sheets and known faults |
+| `<screen>.e2e.test.ts` | its tests, inside `phoneSuite(SCREEN, ...)`, which also opens each of its sheets |
+| `pages.e2e.test.ts` | what holds for every page: the walk, the tabs, the routes, the budgets, and the rules on planted faults |
+| `screens.ts` | the screens put together; it finds the `.screen.ts` files by name, so there is no list to add to |
+| `screen.ts`, `suite.ts` | the shape of a screen with the openers of sheets; the browser and the helpers that several screens use |
+
+A new screen is a new `<screen>.screen.ts`, with its `<screen>.e2e.test.ts` once
+it has a sheet or a test. A helper that one screen uses stays in its file. A test
+file that takes minutes on CI gets its seconds in `test-support/test-shards.ts`; a
+short one needs no line.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
 spend scope, and there a text that ends in an ellipsis fails too (#866).
 
-It also opens the sheets the settings are edited in (#867): a loop page's
-Controls (#1010) and the models behind it, difficulty
-routing, verifier, sentinel, reviewer, add agent, add project, add connector,
-the review of a settings change, the settings PRs (#1039), the sections of
-Settings with their other projects and the removal of a project (#1038), a setting of General, its agents without
-a worktree and a repository with its removal (#1040), the account
-of an agent and of all agents (#1043), and the automation editor, new and existing,
-with a loop action and with an agent prompt (#1046), an automation, one asked to delete, and a run (#1047). The ticket and the pull
-request open there too, by address, on the full reads of ticket 4102 and of each
-tab of pull request 7102 (#1014), the ticket once more with everything in it
-opened, and ticket 4097, whose full read the demo refuses (#1015); and the same
-two for pull requests 7102 and 7096 (#1016), and 7107, whose review comments could
-not be read (#1017), and the Timeline and Code tabs of 7102 with their folds
-open (#1018). Each passes the same rules at both widths, and
-at 390 by 500 px, about what an open keyboard leaves, every field and the save
-button can be scrolled clear of whatever covers them. The New run sheet of Evals
-is held to them too (#1052), and so are a run that is going, one asked to stop, and two that ended, one with
-every fold open (#1053), and a case of a run: a contested one, one with the `I disagree` form open, and one
-with the form that adds it to the test set (#1054). A new sheet gets a row in
-`SHEETS`. The remove button of
-a chip must work over a full 32 px square of its own.
+It also opens the sheets each screen declares in `sheets` (#867), such as the
+forms the settings are edited in, a ticket and each tab of a pull request. Each
+passes the same rules at both widths, and at 390 by 500 px, about what an open
+keyboard leaves, every field and the save button can be scrolled clear of
+whatever covers them. A new sheet gets a row in its screen's `sheets`. The
+remove button of a chip must work over a full 32 px square of its own.
 
-Length is checked too (#989). `PHONE_BUDGET` gives each page a number of screens
+Length is checked too (#989). A screen's `budget` gives each page a number of screens
 of 390 by 844 px, and a page longer than its number fails with its address, its
 length and its budget. A page is measured as it opens, with no fold opened, and
 what a box that scrolls inside it hides is added (boxes side by side count as
@@ -4571,7 +4545,7 @@ of Evals and Usage and every view of All projects (`"/evals tab Proposals"`,
 other spend scopes and the tabs of other pages are not measured here (the Runs
 tab of Automations is, in its own test). The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
-one, by its name in `SHEETS` (`"/ sheet verifier"`,
+one, by its name in `sheets` (`"/ sheet verifier"`,
 `"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
 suite, and so does one for something that is gone. The first numbers are the
 lengths of the day the check was added, rounded up to the next half screen. A
@@ -4579,9 +4553,9 @@ line only goes down: the ticket that shortens a page lowers it, to a tenth of a
 screen at the finest (`"/notifications"` is 1.3), and none is raised to let a
 page grow.
 
-The pages come from `PHONE_PAGES`, compared with `ui/route-tree.ts`: a new
-route goes there, with a line in `PHONE_BUDGET`, or in `NOT_AUDITED` with the
-reason. The demo's own banner is hidden while measuring, and the suite brings
+The pages the screens declare are compared with `ui/route-tree.ts` and the
+sections of the settings: a new one goes in a screen's `pages`, with a line in its
+`budget`, or in `NOT_AUDITED` (`pages.e2e.test.ts`) with the reason. The demo's own banner is hidden while measuring, and the suite brings
 its own fonts, so the letters do not depend on the host's. Those fonts are
 latin only: an arrow (`→`) still comes from the host, and a line that wraps for
 it makes a page a few px longer there. So a page within a few px of its number
@@ -4768,7 +4742,7 @@ place on the page closes the sheet and moves in `onClosed`, once the sheet is
 away and the focus is back. What else rewrites the entry
 while a sheet may be open must carry `keptSheetState`, or the sheet closes.
 
-`SHEETS` in the phone suite has a row for each form of the sheet.
+`sheets` in `demo/phone/gallery.screen.ts` has a row for each form of the sheet.
 
 A page's filters go in that same sheet:
 
@@ -4962,7 +4936,7 @@ too), the sheet and the Add agent dialog, and draws the rows in the place the
 page leaves for them (`rowsAt`). Turning the device keeps an open dialog. On a phone that
 dialog opens no keyboard by itself, names the taken names only on a clash, and
 scrolls between its steps and its foot. The demo has no
-agent being set up, so `SHEETS` has no row for this sheet: the suite answers the two
+agent being set up, so `sheets` has no row for this sheet: the suite answers the two
 reads itself (`withSetup`). Model updates is a closed fold, whose line is
 `updatesLine`.
 

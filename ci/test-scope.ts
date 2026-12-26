@@ -25,14 +25,16 @@
  * Anything else that is not TypeScript (shell, Python, JSON, the lockfile),
  * the suite's own configuration, this selector, Markdown the harness reads at
  * run time, and a deleted or renamed file run everything. A change under
- * `dashboard/ui/` adds the suites that build the shell with Vite. A name in a
+ * `dashboard/ui/` adds the suites that build the shell with Vite, one to what the
+ * demo is built of adds the phone suite, and one to a screen the phone suite
+ * declares adds the suite that walks them all. A name in a
  * TypeScript comment is not a reference.
  * The guards that read the whole tree as text always run.
  *
  * `ci/test-scope.test.ts` pins the rules.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import ts from "typescript";
 
@@ -77,9 +79,25 @@ export const ALWAYS_RUN = [
  * The suites that build the shell with Vite and Tailwind: a UI change can break
  * the build and no import shows it. The demo's click-through (#106) builds it
  * too and walks every page, so a page that errors in the demo fails the branch,
- * and the phone suite (#863) measures every page at phone width.
+ * and the phone suite (#863) measures every page at phone width, one file per
+ * screen: they are read from their folder, so a new one is not forgotten here.
  */
-export const SHELL_BUILD = ["dashboard/demo/build.test.ts", "dashboard/demo/click-through.e2e.test.ts", "dashboard/demo/phone-width.e2e.test.ts", "dashboard/remote/vercel-config.test.ts"];
+export const SHELL_BUILD: readonly string[] = ["dashboard/demo/build.test.ts", "dashboard/demo/click-through.e2e.test.ts", ...phoneSuites(), "dashboard/remote/vercel-config.test.ts"];
+
+/** What a screen declares for the phone suite. `phone/screens.ts` finds these by listing the folder, which no import shows. */
+const PHONE_SCREEN = /^dashboard\/demo\/phone\/.*\.screen\.ts$/;
+/** What the demo answers its pages with. The phone suite only sees it built, so no import shows that either. */
+const DEMO_SOURCE = /^dashboard\/demo\/[^/]+\.tsx?$/;
+const PHONE_PAGES_SUITE = "dashboard/demo/phone/pages.e2e.test.ts";
+
+/** The phone suite's files, by repo path. */
+function phoneSuites(): string[] {
+  const folder = "dashboard/demo/phone";
+  return readdirSync(join(import.meta.dirname, "..", folder))
+    .filter((file) => file.endsWith(".test.ts"))
+    .sort()
+    .map((file) => `${folder}/${file}`);
+}
 
 /** Written by the loops straight to main; no test reads them. */
 const IGNORED = /^(journal|learnings)\//;
@@ -111,6 +129,8 @@ export function testScope({ changes, namedBy, importers }: ScopeInput): Scope {
     const shellCss = /^dashboard\/ui\/.*\.css$/.test(path);
     if (!markdown && !shellCss && !isModule(path)) return { mode: "full", reason: `${path} is not TypeScript or Markdown` };
     if (path.startsWith("dashboard/ui/")) SHELL_BUILD.forEach(add);
+    if (PHONE_SCREEN.test(path)) add(PHONE_PAGES_SUITE);
+    if (DEMO_SOURCE.test(path) && !isTest(path)) phoneSuites().forEach(add);
 
     // A test file is reached by running it, and nothing imports it.
     if (isTest(path)) {

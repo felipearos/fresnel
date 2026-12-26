@@ -34,10 +34,35 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "ralph-orchestrator.test.ts": 54,
   "dashboard/agents-http.test.ts": 47,
   "ralph-gate-outcome.test.ts": 42,
-  // 35 to 85 s on a loop's host, by its load: it measures four pages at once in
-  // Chromium, then every tab of two (#866), the long titles, touch and By state
-  // view of #865, and five sheets (#867). Not yet measured on CI.
-  "dashboard/demo/phone-width.e2e.test.ts": 100,
+  // The phone suite, one file per screen (#1155): what each took on CI on
+  // 2026-12-26, its build of the demo not counted. Frame, loop, backlog, usage and
+  // intake gained tests after that run, and are scaled by their number of tests.
+  // Factory accounts came after it too: an estimate, from its number of tests.
+  "dashboard/demo/phone/tickets.e2e.test.ts": 211,
+  "dashboard/demo/phone/agents.e2e.test.ts": 204,
+  "dashboard/demo/phone/loop.e2e.test.ts": 200,
+  "dashboard/demo/phone/frame.e2e.test.ts": 194,
+  "dashboard/demo/phone/evals.e2e.test.ts": 150,
+  "dashboard/demo/phone/factory.e2e.test.ts": 138,
+  "dashboard/demo/phone/gallery.e2e.test.ts": 134,
+  "dashboard/demo/phone/backlog.e2e.test.ts": 126,
+  "dashboard/demo/phone/ci.e2e.test.ts": 107,
+  "dashboard/demo/phone/notifications.e2e.test.ts": 106,
+  "dashboard/demo/phone/ownership.e2e.test.ts": 103,
+  "dashboard/demo/phone/usage.e2e.test.ts": 92,
+  "dashboard/demo/phone/factory-automations.e2e.test.ts": 86,
+  "dashboard/demo/phone/learnings.e2e.test.ts": 75,
+  "dashboard/demo/phone/factory-accounts.e2e.test.ts": 60,
+  "dashboard/demo/phone/intake.e2e.test.ts": 57,
+  "dashboard/demo/phone/reconciliation.e2e.test.ts": 43,
+  "dashboard/demo/phone/settings-changes.e2e.test.ts": 42,
+  "dashboard/demo/phone/settings-agents.e2e.test.ts": 29,
+  "dashboard/demo/phone/pages.e2e.test.ts": 27,
+  "dashboard/demo/phone/labels.e2e.test.ts": 27,
+  "dashboard/demo/phone/settings-general.e2e.test.ts": 25,
+  "dashboard/demo/phone/factory-notifications.e2e.test.ts": 17,
+  "dashboard/demo/phone/settings-gates.e2e.test.ts": 7,
+  "dashboard/demo/phone/settings-connectors.e2e.test.ts": 7,
   // 39 s on CI before the cases behind a login (#859) and those whose session
   // ends (#860), scaled by their share of the file's time on a loop's host.
   "dashboard/remote/remote-ui.e2e.test.ts": 106,
