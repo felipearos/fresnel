@@ -13,6 +13,7 @@ import { checkOutcomes, disableOffer, fixAllCount, fixAllLabel, repairHistory } 
 import { FIRST, recordStatus, SectionText } from "./loop-sections-phone";
 import { pluginLine } from "./loop-sections-model";
 import { RecordList, RecordRow } from "./record-row";
+import { TONE_TEXT } from "./shell-parts";
 import { useDetailSheet } from "./use-detail-sheet";
 
 /** The sheet's second view, which asks before the plugin is turned off. */
@@ -123,6 +124,11 @@ export function PhonePlugins({ doctor }: { doctor: PluginDoctorState }) {
     };
   };
 
+  // Turning a plugin off closes its sheet, and the doctor can answer that it did not: that is said here.
+  const refused = view !== null && stepsOf !== null ? [...checkOutcomes(stepsOf, view.steps, labels).values()].filter(({ tone }) => tone !== "good") : [];
+  // With no plugin named and nothing read, the page has no line for a check under way, so the section would go while it ran.
+  const canRecheck = view !== null || (doctor.read.presence.kind === "ask" && doctor.read.presence.placeholder !== null);
+
   // Nothing to list: the doctor's own words say why.
   const listed = view !== null && view.problem === null && view.plugins.length > 0;
   return (
@@ -132,6 +138,16 @@ export function PhonePlugins({ doctor }: { doctor: PluginDoctorState }) {
           {!sheet.isOpen && failure !== null && (
             <div className="px-3">
               <DoctorFailure failure={failure} />
+            </div>
+          )}
+          {!sheet.isOpen && (
+            // Always there, so a screen reader speaks what arrives in it.
+            <div role="status" className="empty:hidden">
+              {refused.map(({ text, tone }) => (
+                <SectionText key={text} className={TONE_TEXT[tone]}>
+                  {view.plugins.find(({ plugin }) => plugin === stepsOf)?.title ?? stepsOf}: {text}
+                </SectionText>
+              ))}
             </div>
           )}
           <RecordList
@@ -150,7 +166,7 @@ export function PhonePlugins({ doctor }: { doctor: PluginDoctorState }) {
           <PluginDoctor doctor={doctor} />
         </div>
       )}
-      {(listed || view?.problem != null || (view === null && failure !== null)) && <div className="px-3">{recheck}</div>}
+      {canRecheck && (listed || view?.problem != null || (view === null && failure !== null)) && <div className="px-3">{recheck}</div>}
       <DetailSheet sheet={sheet} find={(key) => (view === null ? undefined : (view.plugins.find(({ plugin }) => plugin === key) ?? null))}>
         {(plugin) => record(plugin, view!)}
       </DetailSheet>

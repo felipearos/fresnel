@@ -130,6 +130,9 @@ export function PhoneOutput({ loop }: { loop: string }) {
     const element = scroller.current;
     if (element !== null) element.scrollTop = element.scrollHeight;
   };
+  // A reset empties the pane, and what comes next is another log: it is followed from its start.
+  const empty = state.lines.length === 0;
+  useLayoutEffect(() => setFollowing(true), [state.log, empty]);
   useLayoutEffect(() => {
     if (following) toEnd();
   }, [state.lines, following]);

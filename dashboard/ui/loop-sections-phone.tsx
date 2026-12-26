@@ -1,27 +1,28 @@
 /**
  * The bodies of a loop's sections on a phone (#1011): rows that fit the
  * screen, each with a sheet for what the desktop's columns and cards say.
- * Runs, Control history, Notifications and Plugins sit beside the desktop form
- * of the same read; `loop-sections-model.ts` decides what the rows say.
+ * Runs and Control history are in `loop-records-phone.tsx`, Cost in
+ * `loop-cost-phone.tsx`, Plugins in `doctor-phone.tsx`, and Notifications and
+ * the raw log beside their desktop forms, in `feed.tsx` and `output.tsx`.
+ * `loop-sections-model.ts` decides what the rows say.
  */
 import { type ReactNode, useId } from "react";
 
 import type { ActorView, ClaimView, DashboardLoop, IssueHistoryView, JournalEntryView, PresenceView } from "../contracts";
 import { ROLE_PANELS } from "../contracts";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { supervisorLines } from "./crew-model";
 import { DetailFields, DetailSheet } from "./detail-sheet";
 import { Fold } from "./fold";
-import { issueHref, issueRef } from "./issue-link";
+import { issueRef } from "./issue-link";
 import { LabelText } from "./label";
 import { SkeletonLines, SkeletonRows } from "./loading";
 import type { LoopFoldId } from "./loop-folds-model";
 import { CopyRaw, issueWord, StageText, Toned } from "./loop-parts";
 import { type LiveDifference, liveDifferences, runningFirst } from "./loop-sections-model";
-import { PanelLink } from "./panel-link";
 import { RecordList, RecordRow, type RecordStatus } from "./record-row";
 import { evidence, expiry } from "./records";
+import { ticketAndPull } from "./sheet-links";
 import { Absent, ageOf, TONE_TEXT, type Tone, toneOf } from "./shell-parts";
 import { compactTokens } from "./usage-format";
 import { useDetailSheet } from "./use-detail-sheet";
@@ -53,31 +54,6 @@ export function Part({ title, children }: { title: string; children: ReactNode }
 export function useMoment(nowMs: number): (iso: string) => string {
   const tf = useTimeFormat();
   return (iso) => `${tf.stamp(iso)}, ${ageOf(iso, nowMs)}`;
-}
-
-/** The ways out of a record: its ticket, and its pull request. Null with neither. */
-function linksOf(repoUrl: string | null, issue: number | null, pr: number | null = null): ReactNode {
-  const ticket = issue === null ? null : issueHref(repoUrl, issue);
-  const pull = pr === null || repoUrl === null ? null : `${repoUrl}/pull/${pr}`;
-  if (ticket === null && pull === null) return null;
-  return (
-    <>
-      {issue !== null && ticket !== null && (
-        <Button asChild className="flex-1">
-          <PanelLink href={ticket} tab={{ kind: "ticket", number: issue }}>
-            Open {issueRef(issue)}
-          </PanelLink>
-        </Button>
-      )}
-      {pr !== null && pull !== null && (
-        <Button asChild variant={ticket === null ? "default" : "outline"} className="flex-1">
-          <PanelLink href={pull} tab={{ kind: "pull", number: pr }}>
-            Open PR #{pr}
-          </PanelLink>
-        </Button>
-      )}
-    </>
-  );
 }
 
 /* ---------------------------------------------------------------- issues */
@@ -128,7 +104,7 @@ export function PhoneIssues({ entry, presence, nowMs }: { entry: Pick<DashboardL
               ]}
             />
           ),
-          foot: linksOf(entry.repoUrl, issue.issue, panels.pr ? issue.pr : null),
+          foot: ticketAndPull(issue.issue, panels.pr ? issue.pr : null, entry.repoUrl),
         })}
       </DetailSheet>
     </>
@@ -408,7 +384,7 @@ export function PhoneRun({ entry, nowMs, actions }: { entry: DashboardLoop; nowM
                   ]}
                 />
               ),
-              foot: linksOf(entry.repoUrl, claim.issue),
+              foot: ticketAndPull(claim.issue, null, entry.repoUrl),
             };
           }
           const item = journal?.find((one) => journalKey(one) === key);
@@ -425,7 +401,7 @@ export function PhoneRun({ entry, nowMs, actions }: { entry: DashboardLoop; nowM
                 ]}
               />
             ),
-            foot: linksOf(entry.repoUrl, item.issue),
+            foot: ticketAndPull(item.issue, null, entry.repoUrl),
           };
         }}
       >

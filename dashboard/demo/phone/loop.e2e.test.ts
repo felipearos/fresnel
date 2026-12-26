@@ -283,7 +283,7 @@ phoneSuite(SCREEN, () => {
 
     it.each([
       { section: "Activity", row: /^orchestrator/, says: ["State", "Last action", "Runs on", "When"], does: [] },
-      { section: "Issues", row: /^#3901/, says: ["State", "Pull request", "When"], does: ["Open #3901", "Open PR #6901"] },
+      { section: "Issues", row: /^#3901/, says: ["State", "Pull request", "When"], does: ["Open ticket #3901", "Open PR #6901"] },
       { section: "Repositories", row: /^api/, says: ["State", "Folder"], does: [] },
       { section: "Plugins", row: /^Slack/, says: ["Repair history"], does: ["Re-check"] },
       { section: "Notifications", row: /main is red/, says: ["Kind", "Priority", "Raised", "Sent to"], does: ["Next"] },
@@ -343,6 +343,47 @@ phoneSuite(SCREEN, () => {
       });
     });
 
+    it("say why a plugin was not turned off, where its sheet was", async () => {
+      await fresh(ADA, async (page) => {
+        // The doctor answers a repair it could not make as it answers one it made: with a step.
+        await page.evaluate(() => {
+          const answer = window.fetch;
+          let last: Record<string, unknown> = {};
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (!String(input).includes("/doctor")) return answer(input, init);
+            const step = { check: "channel", action: "disable-plugin", result: "not-repairable", why: "it is on through the host's list" };
+            if (String(init?.body).includes("disable-plugin")) return Response.json({ ...last, steps: [step] });
+            const read = await answer(input, init);
+            last = (await read.clone().json()) as Record<string, unknown>;
+            return read;
+          }) as typeof fetch;
+        });
+        await openRow(page, "Plugins");
+        const section = bodyOf(page, "Plugins");
+        // Asked again through the stand-in, so it has a diagnosis to answer with.
+        await section.getByRole("button", { name: "Re-check", exact: true }).tap();
+        await expect.poll(() => section.getByRole("button", { name: "Re-check", exact: true }).isEnabled(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        await recordsOf(page, "Plugins").filter({ hasText: /^Slack/ }).tap();
+        await still(page);
+        await sheetOn(page).getByRole("button", { name: "Turn the plugin off for this project", exact: true }).tap();
+        await sheetOn(page).getByRole("button", { name: "Disable", exact: true }).tap();
+        await sheetOn(page).waitFor({ state: "detached" });
+        await section.getByRole("status").filter({ hasText: "Slack: Can't be repaired from here: it is on through the host's list" }).waitFor();
+        expect(await recordsOf(page, "Plugins").filter({ hasText: /^Slack/ }).count()).toBe(1);
+      });
+    });
+
+    it("list only what the live reading has different from the record", async () => {
+      await fresh(ofProject("/loops/dex"), async (page) => {
+        await openRow(page, "Run");
+        const live = bodyOf(page, "Run").getByRole("region", { name: "Live presence", exact: true });
+        await live.getByText(/^The live reading differs from the record, observed /).waitFor();
+        expect(await live.locator("dt").allTextContents()).toEqual(["Iteration"]);
+        expect((await live.locator("dd").innerText()).replace(/\s+/g, " ")).toBe("10 record: 9");
+        expect((await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+      });
+    });
+
     it("say in one line that the live reading agrees, and keep the raw record closed", async () => {
       await fresh(ADA, async (page) => {
         await openRow(page, "Run");
@@ -362,7 +403,7 @@ phoneSuite(SCREEN, () => {
       try {
         // The demo has no streams, so this one stands in for the loop's log. `boot.ts` sets its own `EventSource` when it runs.
         await context.addInitScript(() => {
-          const at = window as unknown as { __print: (from: number, count: number) => void };
+          const at = window as unknown as { __print: (from: number, count: number) => void; __next: () => void };
           class LogSource extends EventTarget {
             readyState = 1;
             onopen: (() => void) | null = null;
@@ -372,6 +413,10 @@ phoneSuite(SCREEN, () => {
               super();
               at.__print = (from, count) =>
                 this.onmessage?.({ data: JSON.stringify({ kind: "append", text: Array.from({ length: count }, (_, line) => `line ${from + line} ${"word ".repeat(12)}\n`).join("") }) });
+              at.__next = () => {
+                this.onmessage?.({ data: JSON.stringify({ kind: "reset", log: "iter-13.log", reason: null }) });
+                at.__print(201, 100);
+              };
               setTimeout(() => {
                 this.onopen?.();
                 this.onmessage?.({ data: JSON.stringify({ kind: "reset", log: "iter-12.log", reason: null }) });
@@ -422,6 +467,15 @@ phoneSuite(SCREEN, () => {
             await print(121);
             await log.filter({ hasText: "line 130 " }).waitFor();
             expect(await left()).toBeLessThanOrEqual(1);
+
+            // The next iteration's log takes this one's place, and is followed though this one was not.
+            await log.evaluate((box) => box.scrollTo(0, 200));
+            await jump.waitFor();
+            await page.evaluate(() => (window as unknown as { __next: () => void }).__next());
+            await bodyOf(page, "Raw log").getByText("iter-13.log").waitFor();
+            await log.filter({ hasText: "line 300 " }).waitFor();
+            await expect.poll(left, { timeout: RENDER_TIMEOUT_MS }).toBeLessThanOrEqual(1);
+            expect(await jump.count()).toBe(0);
           },
           () => Promise.resolve(context),
         );

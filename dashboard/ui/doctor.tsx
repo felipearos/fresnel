@@ -29,7 +29,7 @@ import { readAnswer, settleResult } from "./form-draft-session";
 import type { PluginsRead } from "./loop-folds-model";
 import { Tip } from "./tip";
 
-export const DOCTOR_TONE_TEXT: Record<Tone, string> = {
+const TONE_TEXT: Record<Tone, string> = {
   good: "text-status-good",
   bad: "text-status-bad",
   warn: "text-status-warn",
@@ -41,8 +41,6 @@ const STATUS_ICON: Record<DoctorCheckView["status"], { icon: typeof CircleCheck;
   fail: { icon: CircleX, tone: "bad", word: "failed" },
   skipped: { icon: CircleDashed, tone: "neutral", word: "not checked" },
 };
-
-const TONE_TEXT = DOCTOR_TONE_TEXT;
 
 interface Request {
   action: DoctorAction;

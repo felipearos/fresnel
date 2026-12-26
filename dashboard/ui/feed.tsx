@@ -790,7 +790,7 @@ function LoopAlerts({
   return (
     <>
       {/* Kept while a filter is on, so a refresh that shrinks the list never hides the way to clear it. */}
-      {(alerts.length > LOOP_FIRST || filtered) && (
+      {(alerts.length > LOOP_FIRST || filtered || alerts.some((alert) => !alert.read)) && (
         <div className="space-y-1 px-3">
           <div className="flex items-center gap-2">
             <SearchBox value={filter.query} onChange={(query) => change({ query })} placeholder="Search alerts" label="Search alerts" className="min-w-0 flex-1 [&_input]:h-11" />

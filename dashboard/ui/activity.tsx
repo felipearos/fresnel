@@ -53,8 +53,8 @@ const GAP_MS = 2 * 60 * 1000;
 /** Details longer than this can be clicked open. */
 const EXPANDABLE = 110;
 
-/** The same limits on a phone, whose line holds about forty characters. */
-const PHONE = { groups: 5, expanded: 1, steps: 5, expandable: 30 };
+/** The same limits on a phone, whose line holds as few as 17 characters of a detail after its tool. */
+const PHONE = { groups: 5, expanded: 1, steps: 5, expandable: 16 };
 const DESK: typeof PHONE = { groups: VISIBLE_GROUPS, expanded: EXPANDED_GROUPS, steps: VISIBLE_STEPS, expandable: EXPANDABLE };
 
 const FILTER_LABEL: Record<Filter, string> = {
@@ -390,9 +390,9 @@ export function ActivityFeed({ recent, live, total, phone = false }: { recent: A
   const limits = phone ? PHONE : DESK;
   const [filter, setFilter] = useState<Filter>("all");
   const [showAll, setShowAll] = useState(false);
-  // Toggles are stored against each group's default, so a group keeps the
-  // state someone gave it while new rows keep arriving.
-  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+  // Stored as open or closed, not against the group's default, which changes as
+  // newer groups arrive: a group keeps the state someone gave it.
+  const [given, setGiven] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [openSteps, setOpenSteps] = useState<Set<string>>(new Set());
 
   const groups = useMemo(() => groupActivity(recent), [recent]);
@@ -443,15 +443,14 @@ export function ActivityFeed({ recent, live, total, phone = false }: { recent: A
           <ol className="space-y-1">
             {(phone ? [...visible].reverse() : visible).map((group, index) => {
               const age = phone ? index : visible.length - 1 - index;
-              const defaultOpen = filter !== "all" || age < limits.expanded;
-              const open = flipped.has(group.key) ? !defaultOpen : defaultOpen;
+              const open = given.get(group.key) ?? (filter !== "all" || age < limits.expanded);
               return (
                 <GroupBlock
                   key={group.key}
                   group={group}
                   live={live && group.key === newest}
                   open={open}
-                  onToggle={() => setFlipped((set) => toggled(set, group.key))}
+                  onToggle={() => setGiven((all) => new Map(all).set(group.key, !open))}
                   openSteps={openSteps}
                   onToggleStep={(key) => setOpenSteps((set) => toggled(set, key))}
                   showSteps={filter !== "stages"}

@@ -1284,11 +1284,8 @@ function LoopStats({
 /** The tiles `LoopStats` draws, named before the loop's row is read. */
 const LOOP_STAT_LABELS = ["Iteration", "This ticket", "Last 7 days", "Context"] as const;
 
-/** The Cost section's body until the usage is read. */
-const COST_LOADING = <SkeletonCard title="Usage" rows={3} />;
-
-/** Each section's body before the loop's row is read, under the titles it will have. */
-const LOOP_BODIES_LOADING: Record<LoopFoldId, React.ReactNode> = {
+/** Each section's body on a desktop before the loop's row is read, under the titles it will have. */
+const LOOP_BODIES_LOADING: Record<Exclude<LoopFoldId, "repositories" | "plugins" | "cost">, React.ReactNode> = {
   activity: (
     <>
       <Section title="Agents">
@@ -1304,11 +1301,8 @@ const LOOP_BODIES_LOADING: Record<LoopFoldId, React.ReactNode> = {
       <SkeletonRows count={3} />
     </Section>
   ),
-  repositories: <SkeletonCard title="Repositories" rows={2} />,
-  plugins: <SkeletonCard rows={2} />,
   notifications: <SkeletonCard title="Notifications" rows={3} />,
   "raw-log": <SkeletonCard title="Raw log" rows={2} />,
-  cost: COST_LOADING,
   runs: <SkeletonCard title="Runs" rows={3} />,
   control: (
     <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
