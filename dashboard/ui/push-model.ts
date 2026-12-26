@@ -181,17 +181,96 @@ export function choicePatch(kinds: readonly PushKindView[], before: PushChoices,
   return Object.keys(patch).length === 0 ? null : patch;
 }
 
+const countOn = (kinds: readonly PushKindView[], choices: PushChoices): number => kinds.filter((kind) => kindIsOn(kind, choices)).length;
+
 /**
  * A device's choices in one line, and whether they leave it with no alert at
  * all. Null when the host has not said them: a hosted snapshot from before #873.
  */
 export function choicesText(kinds: readonly PushKindView[] | undefined, choices: PushDeviceView["choices"] | undefined): { text: string; silent: boolean } | null {
   if (kinds === undefined || choices === undefined) return null;
-  const on = kinds.filter((kind) => kindIsOn(kind, choices)).length;
+  const on = countOn(kinds, choices);
   if (on === 0) return { text: "Gets no alerts: every kind is turned off", silent: true };
   const { projects } = choices;
   if (projects?.length === 0) return { text: "Gets no project's alerts: the ones it was set to have left this host", silent: true };
   return { text: `Gets ${on} of ${kinds.length} kinds of alert, from ${projects === null ? "all projects" : projects.join(", ")}`, silent: false };
+}
+
+/** One row of the device list: a device, or a device file the host cannot use. */
+export type ListedDevice = { kind: "device"; id: string; device: PushDeviceView; own: boolean } | { kind: "broken"; id: string; why: string };
+
+/** What is wrong with a row, null when nothing is. Failing wins over silent: a send that failed is the one to repair first. */
+function needOf(entry: ListedDevice, kinds: readonly PushKindView[] | undefined): "failing" | "silent" | "broken" | null {
+  if (entry.kind === "broken") return "broken";
+  const { last, choices } = entry.device;
+  if (last !== null && !last.ok) return "failing";
+  return choicesText(kinds, choices)?.silent === true ? "silent" : null;
+}
+
+const NEED_ORDER = ["failing", "silent", "broken", null] as const;
+
+/** The devices as a phone lists them: this one first, since it is the one in the hand, then those that need something. */
+export function devicesByNeed({ devices, malformed, kinds }: Pick<PushView, "devices" | "malformed" | "kinds">, own: string | null): ListedDevice[] {
+  const entries: ListedDevice[] = [
+    ...devices.map((device) => ({ kind: "device" as const, id: device.id, device, own: device.id === own })),
+    ...malformed.map(({ id, why }) => ({ kind: "broken" as const, id, why })),
+  ];
+  const rank = (entry: ListedDevice): number => (entry.kind === "device" && entry.own ? -1 : NEED_ORDER.indexOf(needOf(entry, kinds)));
+  // The sort is stable, so each group keeps the host's order.
+  return entries.sort((a, b) => rank(a) - rank(b));
+}
+
+/** A `RecordStatus` of record-row.tsx, in the tones a device can have. Not imported: the root typecheck reads this file, and no JSX. */
+export interface DeviceMark {
+  tone: "bad" | "warn";
+  label: string;
+}
+
+const MARKS: Record<"failing" | "silent" | "broken", DeviceMark> = {
+  failing: { tone: "bad", label: "Failing" },
+  silent: { tone: "warn", label: "Silent" },
+  broken: { tone: "warn", label: "Cannot be used" },
+};
+
+/** The mark of a row that needs something; null for one that does not, so a healthy list stays quiet. */
+export function deviceMark(entry: ListedDevice, kinds: PushKindView[] | undefined): DeviceMark | null {
+  const need = needOf(entry, kinds);
+  return need === null ? null : MARKS[need];
+}
+
+/** The one thing a phone's row has room to say of a device. Null when the host has not said its choices. */
+export function deviceFact(entry: ListedDevice, kinds: PushKindView[] | undefined): string | null {
+  if (entry.kind === "broken") return entry.why;
+  const { last, choices } = entry.device;
+  const need = needOf(entry, kinds);
+  if (need === "failing") return last?.why ?? "No reason given";
+  if (need === "silent") return "Gets no alerts";
+  if (kinds === undefined || choices === undefined) return null;
+  const { projects } = choices;
+  const from = projects === null ? "all projects" : projects.length === 1 ? projects[0] : `${projects.length} projects`;
+  return `${countOn(kinds, choices)} of ${kinds.length} kinds · ${from}`;
+}
+
+export interface KindGroup {
+  id: "needs" | "info";
+  title: string;
+  /** How many of the group the device gets, for its closed heading. */
+  count: string;
+  kinds: PushKindView[];
+}
+
+/** The kinds in two groups by their default, not by the choice, so a kind does not move away under the finger that ticks it. */
+export function kindGroups(kinds: readonly PushKindView[], choices: PushChoices): KindGroup[] {
+  const group = (id: KindGroup["id"], title: string, members: PushKindView[]): KindGroup => ({
+    id,
+    title,
+    count: `${countOn(members, choices)} of ${members.length} on`,
+    kinds: members,
+  });
+  return [
+    group("needs", "Needs you", kinds.filter(({ on }) => on)),
+    group("info", "For information", kinds.filter(({ on }) => !on)),
+  ].filter((each) => each.kinds.length > 0);
 }
 
 /** Said when the host has devices but does not send them its alerts, or cannot tell; null when all is well. */

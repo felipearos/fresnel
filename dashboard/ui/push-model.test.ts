@@ -8,10 +8,15 @@ import {
   choicePatch,
   choicesText,
   defaultName,
+  deviceFact,
   deviceId,
+  deviceMark,
+  devicesByNeed,
   deviceState,
   isIos,
   keyBytes,
+  kindGroups,
+  type ListedDevice,
   outcomeText,
   REPAIR_TEXT,
   sameKey,
@@ -141,6 +146,102 @@ describe("a device's choices", () => {
 
   it("are left out when the snapshot is from a bridge that did not send them", () => {
     expect(choicesText(undefined, undefined)).toBeNull();
+  });
+});
+
+describe("the list of devices on a phone", () => {
+  const KINDS = [
+    { id: "gate-failure", name: "Gate failed", on: true },
+    { id: "loop-halted", name: "Loop halted", on: true },
+    { id: "pr-merged", name: "PR merged", on: false },
+  ];
+  const FAILED = { last: { at: "2026-12-02T00:00:00Z", ok: false, why: "it answered 500" } };
+  const SILENT = { choices: { kinds: {}, projects: [] } };
+  const row = (facts: Partial<PushDeviceView>): ListedDevice => ({ kind: "device", id: "aaaa", device: { ...device("aaaa"), ...facts }, own: false });
+  const BROKEN: ListedDevice = { kind: "broken", id: "eeee", why: "it is not valid JSON" };
+
+  it("starts with this device, then the failing, the silent, the broken and the rest, each in the host's order", () => {
+    const view = {
+      kinds: KINDS,
+      devices: [
+        device("fine-1"),
+        { ...device("silent-1"), ...SILENT },
+        { ...device("failing-1"), ...FAILED },
+        device("fine-2"),
+        { ...device("both"), ...FAILED, ...SILENT },
+        { ...device("silent-2"), ...SILENT },
+        { ...device("failing-2"), ...FAILED },
+      ],
+      malformed: [
+        { id: "broken-1", why: "it is not valid JSON" },
+        { id: "broken-2", why: "it has no keys" },
+      ],
+    };
+    const ids = (own: string | null) => devicesByNeed(view, own).map(({ id }) => id);
+    const nobody = ["failing-1", "both", "failing-2", "silent-1", "silent-2", "broken-1", "broken-2", "fine-1", "fine-2"];
+    expect(ids(null)).toEqual(nobody);
+    for (const own of ["fine-2", "failing-2", "silent-2"]) {
+      expect(ids(own)).toEqual([own, ...nobody.filter((id) => id !== own)]);
+      expect(devicesByNeed(view, own).filter((entry) => entry.kind === "device" && entry.own).map(({ id }) => id)).toEqual([own]);
+    }
+    // A device file that cannot be used is no device, this one's included.
+    expect(ids("broken-2")).toEqual(nobody);
+    expect(devicesByNeed(view, "broken-2")[6]).toEqual({ kind: "broken", id: "broken-2", why: "it has no keys" });
+  });
+
+  it("marks only a device that needs something", () => {
+    expect(deviceMark(row(FAILED), KINDS)).toEqual({ tone: "bad", label: "Failing" });
+    expect(deviceMark(row(SILENT), KINDS)).toEqual({ tone: "warn", label: "Silent" });
+    expect(deviceMark(BROKEN, KINDS)).toEqual({ tone: "warn", label: "Cannot be used" });
+    expect(deviceMark(row({}), KINDS)).toBeNull();
+    expect(deviceMark(row({ last: { ...FAILED.last, ok: true, why: null } }), KINDS)).toBeNull();
+  });
+
+  it("says why a device fails or cannot be used, and that a silent one gets nothing", () => {
+    expect(deviceFact(BROKEN, KINDS)).toBe("it is not valid JSON");
+    expect(deviceFact(row(FAILED), KINDS)).toBe("it answered 500");
+    expect(deviceFact(row({ last: { ...FAILED.last, why: null } }), KINDS)).toBe("No reason given");
+    expect(deviceFact(row(SILENT), KINDS)).toBe("Gets no alerts");
+    expect(deviceFact(row({ choices: { kinds: { "gate-failure": false, "loop-halted": false }, projects: null } }), KINDS)).toBe("Gets no alerts");
+  });
+
+  it("calls a device that is both failing and silent failing", () => {
+    const both = row({ ...FAILED, ...SILENT });
+    expect(deviceMark(both, KINDS)?.label).toBe("Failing");
+    expect(deviceFact(both, KINDS)).toBe("it answered 500");
+  });
+
+  it("counts a healthy device's kinds, and names its project only when it is one", () => {
+    const from = (projects: string[] | null) => deviceFact(row({ choices: { kinds: {}, projects } }), KINDS);
+    expect(from(null)).toBe("2 of 3 kinds · all projects");
+    expect(from(["acme-shop"])).toBe("2 of 3 kinds · acme-shop");
+    expect(from(["acme-shop", "acme-blog"])).toBe("2 of 3 kinds · 2 projects");
+  });
+
+  it("neither marks nor describes choices the host has not said, but still tells a failure", () => {
+    for (const [entry, kinds] of [[row({}), undefined], [row({ choices: undefined }), KINDS]] as const) {
+      expect(deviceMark(entry, kinds)).toBeNull();
+      expect(deviceFact(entry, kinds)).toBeNull();
+    }
+    expect(deviceMark(row(FAILED), undefined)?.label).toBe("Failing");
+    expect(deviceFact(row(FAILED), undefined)).toBe("it answered 500");
+  });
+
+  it("groups the kinds by their default, and a tick moves the count but not the kind", () => {
+    const [gate, halted, merged] = KINDS;
+    expect(kindGroups(KINDS, { kinds: {}, projects: null })).toEqual([
+      { id: "needs", title: "Needs you", count: "2 of 2 on", kinds: [gate, halted] },
+      { id: "info", title: "For information", count: "0 of 1 on", kinds: [merged] },
+    ]);
+    expect(kindGroups(KINDS, { kinds: { "gate-failure": false, "pr-merged": true }, projects: null })).toEqual([
+      { id: "needs", title: "Needs you", count: "1 of 2 on", kinds: [gate, halted] },
+      { id: "info", title: "For information", count: "1 of 1 on", kinds: [merged] },
+    ]);
+  });
+
+  it("leaves out a group with no kinds", () => {
+    expect(kindGroups(KINDS.slice(0, 2), { kinds: {}, projects: null }).map(({ id }) => id)).toEqual(["needs"]);
+    expect(kindGroups([], { kinds: {}, projects: null })).toEqual([]);
   });
 });
 
