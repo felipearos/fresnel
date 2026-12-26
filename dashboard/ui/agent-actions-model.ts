@@ -161,7 +161,7 @@ export function mainAction(entry: DashboardLoop, controls: LoopControls): MenuIt
 type Answered = Exclude<Answer, { failed: unknown }>;
 
 /** A command's word. A restart is answered under another name than it is sent under. */
-function wordFor(action: Action | Answered["action"]): string {
+export function wordFor(action: Action | Answered["action"]): string {
   switch (action) {
     case "start":
       return "Start";
