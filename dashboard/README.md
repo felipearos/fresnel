@@ -2716,7 +2716,7 @@ line above the buttons: a tap opens all of it, and **Dismiss** takes it away.
 Until the controls are read, Pause is off and the line above it says so. A wider
 screen keeps the buttons in the header.
 
-Two of those rows open a sheet of their own (#1012). **Models** has a closed row
+Two rows of the Controls sheet open a sheet of their own (#1012). **Models** has a closed row
 per stage with its tool and model, and a dot when it has a change not saved; a
 tap opens its fields in place, one stage at a time. The reviewers come next, then
 the tool versions and **Refresh models**. The save bar is one line and its
@@ -3634,7 +3634,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   cost one request a tick. A 404 there (an older server), or a 503 before it
   ever answered (a remote whose bridge has not pushed `controls`), switches the
   project to the per-loop route for the rest of the session.
-- `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards and on
+- `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards, the
+  **Ask** row in a loop's Controls sheet on a phone (#1012), and the button on
   the backlog's stuck-ticket rows, on a phone in their sheet (targeting the loop whose `<loop>-blocked`
   label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
   loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
@@ -3701,7 +3702,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   phone's agent sheet are all drawn from it (#997).
 - `ui/loop-bar-model.ts`, `ui/loop-bar.tsx` — the action bar of a loop's page on
   a phone and its Controls sheet (#1010): the action that leads and the sheet's
-  rows, both taken from that same menu, and the one line for the last command's
+  rows, both taken from that same menu but for Models and Ask, and the one line for the last command's
   answer. `ui/controls.tsx` sends the commands and asks first.
   `ui/menu-glyph.tsx` has the icons both draw.
 - `ui/loop-sections-model.ts`, `ui/loop-sections-phone.tsx`,

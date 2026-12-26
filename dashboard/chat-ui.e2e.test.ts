@@ -146,6 +146,42 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
   });
 
   // Before the tests that set remo running again: only a halted card offers the chat.
+  it("on a phone opens each refusal by itself, and leaves the chat for the loop's page under it (#1012)", async () => {
+    let refusals = 0;
+    const page = await openPage(375, 812, "/p/preview/loops/remo", async (fresh) => {
+      await fresh.route((url) => url.pathname.endsWith("/chat"), (route) => {
+        refusals += 1;
+        return refusals > 2 ? route.fallback() : route.fulfill({ status: 409, json: { error: "Refused", message: `refused, time ${refusals}` } });
+      });
+      // The answer only: remo stays halted for the tests after this one.
+      await fresh.route((url) => url.pathname.endsWith("/handback"), (route) =>
+        (route.request().postDataJSON() as { draft?: boolean }).draft === true
+          ? route.fallback()
+          : route.fulfill({ json: { loop: "remo", issue: 1040, outcome: "resumed", step: null, why: "remo is running again", steps: [], dirty: [] } }),
+      );
+    });
+    await page.locator("[data-action-bar]").getByRole("button", { name: "Controls", exact: true }).click();
+    await page.locator("[data-talk-row]").click();
+    const panel = page.locator("[data-chat-panel]");
+    const announced = (time: number) => panel.getByRole("status").filter({ hasText: `refused, time ${time}` });
+    await announced(1).waitFor();
+    await panel.locator("[data-chat-source] button").click();
+    await announced(1).waitFor({ state: "detached" });
+    await panel.getByRole("button", { name: "Start a new chat" }).click();
+    await announced(2).waitFor();
+
+    await panel.getByRole("button", { name: "Start a new chat" }).click();
+    await panel.getByRole("button", { name: "Why did it stop?" }).click();
+    await panel.locator('[data-chat="agent"]', { hasText: "(preview) I stopped because" }).waitFor();
+    await panel.getByRole("button", { name: "Unblock & resume" }).click();
+    await expect.poll(() => panel.getByLabel("Decision summary").inputValue()).not.toBe("");
+    await panel.getByRole("button", { name: "Post & resume remo" }).click();
+    await panel.getByRole("link", { name: "View loop" }).click();
+    await panel.waitFor({ state: "detached" });
+    expect(new URL(page.url()).pathname).toBe("/p/preview/loops/remo");
+    await page.context().close();
+  });
+
   it("opens the chat from a card with the keyboard, and the loop's menu with a right click, without navigating", async () => {
     const page = await openPage(1440, 900, "/p/preview/");
     const card = loopCard(page, "remo");

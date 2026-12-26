@@ -279,17 +279,17 @@ function ControlRows({
           })}
         </section>
       )}
+      <button type="button" className={ROW} onClick={onModels}>
+        <MenuGlyph icon="settings" />
+        Models
+        <Unsaved count={drafts} />
+      </button>
       {ask !== null && (
         <button type="button" data-talk-row className={ROW} onClick={ask.onOpen}>
           <MessageSquare aria-hidden />
           <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">{ask.label}</span>
         </button>
       )}
-      <button type="button" className={ROW} onClick={onModels}>
-        <MenuGlyph icon="settings" />
-        Models
-        <Unsaved count={drafts} />
-      </button>
       {restart !== null && row(restart)}
       {giveBack.map(row)}
       {stop.length > 0 && (

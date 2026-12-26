@@ -1115,6 +1115,7 @@ export function Controls({
     };
   }, [inFoot, dispatch, setSettingsOpen]);
 
+  // At any width: a tablet's keyboard covers the save bar as well.
   const modelsPlace = useSideSheetPlace(settingsOpen);
   const models = (
     <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>

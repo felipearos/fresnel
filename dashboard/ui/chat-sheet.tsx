@@ -45,7 +45,8 @@ import { cn } from "@/lib/utils";
 import { page } from "./api";
 import { AnswerLine, CommandNotice } from "./command";
 import { noticeText } from "./command-model";
-import { InAppLink } from "./in-app-link";
+import { InAppLink, isPlainClick } from "./in-app-link";
+import { CutText } from "./label";
 import { Loading } from "./loading";
 import { useTimeFormat } from "./use-reads";
 import type { Chat } from "./chat";
@@ -700,7 +701,8 @@ function HandbackAnswer({
         </p>
         <div className="flex gap-2">
           <Button size="xs" variant="outline" asChild>
-            <InAppLink href={loopHref}>
+            {/* It closes the chat too: on the loop's own page the link goes nowhere, and the chat would stay over it. */}
+            <InAppLink href={loopHref} onClick={(event) => isPlainClick(event) && onClose()}>
               View loop <ArrowUpRight />
             </InAppLink>
           </Button>
@@ -893,7 +895,7 @@ function Kbd({ children }: { children: ReactNode }) {
 }
 
 /** Where a phone's chat started from: a line, and the rest behind a tap on it. */
-type PhoneSource = { waiting: string } | { tone: "good" | "warn" | "bad" | "info"; text: string; detail: string; rest: ReactNode };
+type PhoneSource = { waiting: string } | { tone: "good" | "warn" | "bad" | "info"; text: string; detail: string; rest: ReactNode; /** The refusal it tells of: a new one per answer. */ refusal?: object };
 
 /**
  * The header on a phone: a line for the name and one for the source, at most
@@ -901,15 +903,19 @@ type PhoneSource = { waiting: string } | { tone: "good" | "warn" | "bad" | "info
  * A chat that could not start opens the rest by itself: it is all there is to read.
  */
 function PhoneHeader({ name, title, answering, source }: { name: string; title: string; answering: boolean; source: PhoneSource }) {
-  const [turned, setTurned] = useState<boolean | null>(null);
+  // Which refusal the tap was on, or none: a later one opens by itself again.
+  const [turned, setTurned] = useState<{ on: object | undefined; open: boolean } | null>(null);
   const waiting = "waiting" in source;
-  const more = !waiting && (turned ?? source.tone === "bad");
+  const refusal = waiting ? undefined : source.refusal;
+  const more = !waiting && (turned !== null && turned.on === refusal ? turned.open : refusal !== undefined);
   return (
     <>
       <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b py-1 pr-14 pl-4">
         <Blobatar name={name} className="size-9" blobatar={{ expression: answering ? thinking : idle, animate: "always" }} />
         <div className="min-w-0 flex-1">
-          <SheetTitle className="truncate text-base leading-5">{title}</SheetTitle>
+          <SheetTitle className="text-base leading-5">
+            <CutText cut="max-md:line-clamp-1" className="[overflow-wrap:anywhere]">{title}</CutText>
+          </SheetTitle>
           <SheetDescription asChild className="text-xs" data-chat-source="">
             <div>
               {waiting ? (
@@ -917,7 +923,7 @@ function PhoneHeader({ name, title, answering, source }: { name: string; title: 
                   <span className="shimmer truncate">{source.waiting}</span>
                 </span>
               ) : (
-                <button type="button" aria-expanded={more} aria-label={`${source.text}${source.detail === "" ? "" : ` · ${source.detail}`}`} className={cn("flex h-8 max-w-full items-center gap-1 rounded-sm text-left", PRESS)} onClick={() => setTurned(!more)}>
+                <button type="button" aria-expanded={more} aria-label={`${source.text}${source.detail === "" ? "" : ` · ${source.detail}`}`} className={cn("flex h-8 max-w-full items-center gap-1 rounded-sm text-left", PRESS)} onClick={() => setTurned({ on: refusal, open: !more })}>
                   <span className="min-w-0 truncate">
                     <span className={cn("font-medium", TONE_TEXT[source.tone])}>{source.text}</span>
                     {source.detail !== "" && ` · ${source.detail}`}
@@ -1002,7 +1008,7 @@ export function ChatSheet({
   );
   const phoneSource: PhoneSource =
     state.refusal !== null && state.chat === null
-      ? { tone: "bad", text: "Could not start", detail: noticeText(state.refusal), rest: <AnswerLine><CommandNotice error={state.refusal} /></AnswerLine> }
+      ? { tone: "bad", text: "Could not start", detail: noticeText(state.refusal), rest: <AnswerLine answer={state.refusal}><CommandNotice error={state.refusal} /></AnswerLine>, refusal: state.refusal }
       : header !== null
         ? header.detail === null
           ? { waiting: "Making the connector's worktree…" }
