@@ -1620,24 +1620,26 @@ export function WorktreeActions({ entry, onDone }: { entry: DashboardLoop; onDon
  * and the two things its header cannot offer, a checkout where it has none and a
  * start where it is down while it runs elsewhere.
  */
-export function AgentRepositories({ entry, onChanged }: { entry: DashboardLoop; onChanged: () => void }) {
+export function AgentRepositories({ entry, onChanged, list }: { entry: DashboardLoop; onChanged: () => void; /** In the place of its own list, for a phone's rows. */ list?: React.ReactNode }) {
   const missing = missingCheckouts(entry);
   const down = downBeside(entry);
   const start = useCommand("/api/start");
   const [notice, setNotice] = useState<Said | null>(null);
   return (
     <div className="space-y-4">
-      <ul className="divide-y" aria-label={`${entry.loop}'s repositories`}>
-        {supervisorLines(entry).map((line) => (
-          <li key={line.repo} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0" data-supervisor={line.repo}>
-            <span className="w-28 shrink-0 truncate font-mono text-xs" title={line.repo}>
-              {line.repo}
-            </span>
-            <span className={cn("shrink-0", TONE_TEXT[line.tone])}>{line.state}</span>
-            {line.worktree !== null && <span className="min-w-0 flex-1 basis-40 truncate text-right font-mono text-xs text-muted-foreground" title={line.worktree}>{line.worktree}</span>}
-          </li>
-        ))}
-      </ul>
+      {list ?? (
+        <ul className="divide-y" aria-label={`${entry.loop}'s repositories`}>
+          {supervisorLines(entry).map((line) => (
+            <li key={line.repo} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm first:pt-0 last:pb-0" data-supervisor={line.repo}>
+              <span className="w-28 shrink-0 truncate font-mono text-xs" title={line.repo}>
+                {line.repo}
+              </span>
+              <span className={cn("shrink-0", TONE_TEXT[line.tone])}>{line.state}</span>
+              {line.worktree !== null && <span className="min-w-0 flex-1 basis-40 truncate text-right font-mono text-xs text-muted-foreground" title={line.worktree}>{line.worktree}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       {missing.length > 0 && <CreateAgentCheckout loop={entry.loop} missing={missing} onCreated={onChanged} />}
       {down.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">

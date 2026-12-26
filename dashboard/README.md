@@ -2686,6 +2686,21 @@ controls' read included.
 `ui/loop-notices-model.ts` decides the order and the words, and
 `ui/loop-phone.tsx` draws them.
 
+The sections under it are rows on a phone (#1011), five of each (two of Run's
+journal) until **Show all**, and a tap on a row opens its sheet with every field
+and action the desktop shows. **Issues** starts with the running one.
+**Activity** has its agents and then the newest stage first. **Plugins** is a
+row per plugin with how many checks failed; its checks, repairs and history are
+in the sheet, and turning it off is apart at the sheet's end, behind a question.
+**Repositories** keeps the Create checkout button in the section and the path in
+the sheet. **Notifications** has its filters in a filter sheet. **Raw log** is
+one line on the connection and a log of 60% of the screen, which follows its
+end, stops when scrolled up and goes back with **Jump to the end**. **Cost** is
+four figures, then its tasks and its models. **Run** says in one line that the
+live reading agrees with the record, or lists only the values that differ, and
+its raw record starts closed. Each section is at most a screen and a half long
+as it opens.
+
 The commands are in a bar of their own there, above the bottom bar and always in
 sight (#1010). It holds the one action the loop's state asks for: **Pause**,
 **Continue**, **Resume**, **Retry & start**, **Pick up where it left off** or
@@ -3676,6 +3691,12 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   rows, both taken from that same menu, and the one line for the last command's
   answer. `ui/controls.tsx` sends the commands and asks first.
   `ui/menu-glyph.tsx` has the icons both draw.
+- `ui/loop-sections-model.ts`, `ui/loop-sections-phone.tsx`,
+  `ui/loop-records-phone.tsx`, `ui/loop-cost-phone.tsx`, `ui/doctor-phone.tsx` —
+  the opened sections of a loop's page on a phone (#1011): what they say (where
+  the live reading differs from the record, a plugin's line, a model's fields);
+  Issues, Activity, Repositories and Run; Runs and Control history; Cost; and
+  Plugins. The phone's Raw log is `PhoneOutput` in `ui/output.tsx`.
 - `ui/command-model.ts`, `ui/command.tsx` — how the page writes (spec #607).
   Every POST and DELETE the page sends is declared once by method and path;
   whether it relays, is local-only on the remote page or is addressed at the

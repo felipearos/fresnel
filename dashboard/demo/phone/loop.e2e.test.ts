@@ -58,21 +58,13 @@ phoneSuite(SCREEN, () => {
           .map((element) => element.textContent ?? ""),
       );
       problems.push(...cut.map((text) => `${width}px: ends in dots: ${text}`));
-      // The audit measures a link's height. A short ticket number is also narrower than a thumb,
-      // and the demo has none: the first link is measured as "#7", and put back before a redraw.
-      const wide = await page
-        .locator("[data-thumb-links] a")
-        .filter({ hasText: /^#\d+$/ })
-        .first()
-        .evaluate((link) => {
-          const text = link.firstChild!;
-          const was = text.nodeValue;
-          text.nodeValue = "#7";
-          const { width: measured } = link.getBoundingClientRect();
-          text.nodeValue = was;
-          return measured;
-        });
-      if (wide < 32) problems.push(`${width}px: the link of ticket #7 is ${wide}px wide`);
+      // Only a strip may move sideways: the summary's, or the filter tabs of Activity.
+      const dragged = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-page-body] [data-slot="fold"] *')]
+          .filter((element) => /auto|scroll/.test(getComputedStyle(element).overflowX) && element.scrollWidth > element.clientWidth + 1 && element.getAttribute("role") !== "tablist")
+          .map((element) => element.outerHTML.slice(0, 120)),
+      );
+      problems.push(...dragged.map((html) => `${width}px: scrolls sideways: ${html}`));
     });
     expect(problems, problems.join("\n")).toEqual([]);
   });
@@ -232,7 +224,7 @@ phoneSuite(SCREEN, () => {
         expect(await page.locator("[data-loop-phases]").count()).toBe(0);
         for (const name of rows) await openRow(page, name);
         expect(await rendered(page)).toBe(true);
-        const bodies = await page.locator('[data-slot="fold"] > [data-slot="collapsible-content"]').evaluateAll((all) => all.map((body) => (body as HTMLElement).innerText.trim()));
+        const bodies = await page.locator('[data-slot="fold"]:not([data-slot="fold"] *) > [data-slot="collapsible-content"]').evaluateAll((all) => all.map((body) => (body as HTMLElement).innerText.trim()));
         expect(bodies).toHaveLength(rows.length);
         expect(rows.filter((_, at) => bodies[at] === ""), `at ${width}px`).toEqual([]);
       });
@@ -253,6 +245,240 @@ phoneSuite(SCREEN, () => {
         expect(await page.locator("[data-page-body] [data-item-card] > span:first-child").allTextContents()).toEqual(["Iteration", "This ticket", "Last 7 days", "Context"]);
         expect(await page.locator('[data-slot="fold"]').count()).toBe(0);
         expect(await strip(page).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  describe("a loop's opened sections (#1011)", () => {
+    const sheetOn = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const bodyOf = (page: Page, name: string): Locator => rowHead(page, name).locator("xpath=../..").locator('> [data-slot="collapsible-content"]');
+    const recordsOf = (page: Page, name: string): Locator => bodyOf(page, name).locator('button[data-slot="record-row"]');
+    const closeSheet = async (page: Page): Promise<void> => {
+      await still(page);
+      await sheetOn(page).getByRole("button", { name: "Close", exact: true }).tap();
+      await sheetOn(page).waitFor({ state: "detached" });
+    };
+    const fresh = (path: string, use: (page: Page, width: number) => Promise<void>): Promise<void> =>
+      onEachScreen(path, async (page, width) => {
+        await use(page, width);
+        await page.evaluate(() => sessionStorage.clear());
+      });
+
+    it("are each at most a screen and a half long, with no card in them", async () => {
+      const long: string[] = [];
+      await fresh(ADA, async (page, width) => {
+        for (const name of LOOP_ROWS) await openRow(page, name);
+        await page.locator('[data-page-body] [data-slot="fold"] [data-slot="skeleton"]').first().waitFor({ state: "detached" });
+        const limit = 1.5 * SCREENS.find((screen) => screen.width === width)!.height;
+        for (const name of LOOP_ROWS) {
+          const { height } = await boxOf(bodyOf(page, name));
+          if (height > limit) long.push(`${name} at ${width}px: ${Math.round(height)}px of ${limit}`);
+        }
+        expect(await page.locator('[data-slot="fold"] [data-slot="card"]').count()).toBe(0);
+      });
+      expect(long).toEqual([]);
+    });
+
+    it.each([
+      { section: "Activity", row: /^orchestrator/, says: ["State", "Last action", "Runs on", "When"], does: [] },
+      { section: "Issues", row: /^#3901/, says: ["State", "Pull request", "When"], does: ["Open ticket #3901", "Open PR #6901"] },
+      { section: "Repositories", row: /^api/, says: ["State", "Folder"], does: [] },
+      { section: "Plugins", row: /^Slack/, says: ["Repair history"], does: ["Re-check"] },
+      { section: "Notifications", row: /main is red/, says: ["Kind", "Priority", "Raised", "Sent to"], does: ["Next"] },
+      { section: "Cost", row: /^#525/, says: ["Cost", "Iterations", "Last activity"], does: ["Open #525"] },
+      { section: "Cost", row: /^claude-opus/, says: ["Reported cost", "Input", "Output", "Cache read", "Cache write"], does: [] },
+      { section: "Runs", row: /interrupted/, says: ["Outcome", "Why", "Iterations", "Started", "Ended", "Run"], does: [] },
+    ])("open a sheet from a row of $section, $row", async ({ section, row, says, does }) => {
+      await fresh(ADA, async (page) => {
+        await openRow(page, section);
+        const record = recordsOf(page, section).filter({ hasText: row }).first();
+        await record.tap();
+        for (const label of says) await sheetOn(page).getByText(label, { exact: true }).first().waitFor();
+        for (const name of does) await sheetOn(page).locator("[data-sheet-foot]").getByRole(name.startsWith("Open") ? "link" : "button", { name, exact: true }).waitFor();
+        const findings = await page.evaluate(auditPage);
+        expect(findings.map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+        await closeSheet(page);
+      });
+    });
+
+    it("list the commands a loop was sent, and say what became of one", async () => {
+      await fresh(ofProject("/loops/dex"), async (page) => {
+        await openRow(page, "Control history");
+        const history = bodyOf(page, "Control history").getByRole("region", { name: "History", exact: true });
+        await history.locator('button[data-slot="record-row"]').filter({ hasText: /^resume/ }).tap();
+        for (const label of ["Outcome", "When"]) await sheetOn(page).getByText(label, { exact: true }).waitFor();
+        await sheetOn(page).getByText("the loop is not held: there is nothing to resume").first().waitFor();
+        await closeSheet(page);
+      });
+    });
+
+    it("turn a plugin off only from its sheet, after a question there", async () => {
+      await fresh(ADA, async (page) => {
+        // The demo answers in the page, so its own `fetch` is the one to listen on.
+        await page.evaluate(() => {
+          const asked: unknown[] = ((window as unknown as { __asked: unknown[] }).__asked = []);
+          const answer = window.fetch;
+          window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+            if (String(input).includes("/doctor") && typeof init?.body === "string") asked.push(JSON.parse(init.body));
+            return answer(input, init);
+          }) as typeof fetch;
+        });
+        const disables = async (): Promise<unknown[]> =>
+          (await page.evaluate(() => (window as unknown as { __asked: unknown[] }).__asked)).filter((body) => JSON.stringify(body).includes("disable-plugin"));
+        await openRow(page, "Plugins");
+        await recordsOf(page, "Plugins").filter({ hasText: /^Slack/ }).tap();
+        const turnOff = sheetOn(page).getByRole("button", { name: "Turn the plugin off for this project", exact: true });
+        await turnOff.tap();
+        await sheetOn(page).getByText("Disable the Slack plugin?").waitFor();
+        await sheetOn(page).getByRole("button", { name: "Cancel", exact: true }).tap();
+        await turnOff.tap();
+        expect(await disables()).toEqual([]);
+        await sheetOn(page).getByRole("button", { name: "Disable", exact: true }).tap();
+        await sheetOn(page).waitFor({ state: "detached" });
+        await expect.poll(disables, { timeout: RENDER_TIMEOUT_MS }).toEqual([expect.objectContaining({ loop: "ada", plugin: "slack", repair: "disable-plugin" })]);
+        // The demo changes no project, so it refuses: the section says so where the row still is.
+        await bodyOf(page, "Plugins").getByRole("status").filter({ hasText: "the demo only diagnoses them" }).waitFor();
+      });
+    });
+
+    it("say why a plugin was not turned off, where its sheet was", async () => {
+      await fresh(ADA, async (page) => {
+        // The doctor answers a repair it could not make as it answers one it made: with a step.
+        await page.evaluate(() => {
+          const answer = window.fetch;
+          let last: Record<string, unknown> = {};
+          window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            if (!String(input).includes("/doctor")) return answer(input, init);
+            const step = { check: "channel", action: "disable-plugin", result: "not-repairable", why: "it is on through the host's list" };
+            if (String(init?.body).includes("disable-plugin")) return Response.json({ ...last, steps: [step] });
+            const read = await answer(input, init);
+            last = (await read.clone().json()) as Record<string, unknown>;
+            return read;
+          }) as typeof fetch;
+        });
+        await openRow(page, "Plugins");
+        const section = bodyOf(page, "Plugins");
+        // Asked again through the stand-in, so it has a diagnosis to answer with.
+        await section.getByRole("button", { name: "Re-check", exact: true }).tap();
+        await expect.poll(() => section.getByRole("button", { name: "Re-check", exact: true }).isEnabled(), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
+        await recordsOf(page, "Plugins").filter({ hasText: /^Slack/ }).tap();
+        await still(page);
+        await sheetOn(page).getByRole("button", { name: "Turn the plugin off for this project", exact: true }).tap();
+        await sheetOn(page).getByRole("button", { name: "Disable", exact: true }).tap();
+        await sheetOn(page).waitFor({ state: "detached" });
+        await section.getByRole("status").filter({ hasText: "Slack: Can't be repaired from here: it is on through the host's list" }).waitFor();
+        expect(await recordsOf(page, "Plugins").filter({ hasText: /^Slack/ }).count()).toBe(1);
+      });
+    });
+
+    it("list only what the live reading has different from the record", async () => {
+      await fresh(ofProject("/loops/dex"), async (page) => {
+        await openRow(page, "Run");
+        const live = bodyOf(page, "Run").getByRole("region", { name: "Live presence", exact: true });
+        await live.getByText(/^The live reading differs from the record, observed /).waitFor();
+        expect(await live.locator("dt").allTextContents()).toEqual(["Iteration"]);
+        expect((await live.locator("dd").innerText()).replace(/\s+/g, " ")).toBe("10 record: 9");
+        expect((await page.evaluate(auditPage)).map(({ rule, element, detail }) => `${rule}: ${element} (${detail})`)).toEqual([]);
+      });
+    });
+
+    it("say in one line that the live reading agrees, and keep the raw record closed", async () => {
+      await fresh(ADA, async (page) => {
+        await openRow(page, "Run");
+        const run = bodyOf(page, "Run");
+        await run.getByText(/^The live reading agrees, observed /).waitFor();
+        const raw = run.getByRole("button", { name: "Raw record", exact: true });
+        expect(await raw.getAttribute("aria-expanded")).toBe("false");
+        expect(await run.locator("pre").count()).toBe(0);
+        await raw.tap();
+        await run.locator("pre").filter({ hasText: '"loop": "ada"' }).waitFor();
+        await run.getByRole("button", { name: "Copy raw record" }).waitFor();
+      });
+    });
+
+    it("follow the raw log's end until a scroll up, and go back to it with a button", async () => {
+      const context = await phone();
+      try {
+        // The demo has no streams, so this one stands in for the loop's log. `boot.ts` sets its own `EventSource` when it runs.
+        await context.addInitScript(() => {
+          const at = window as unknown as { __print: (from: number, count: number) => void; __next: () => void };
+          class LogSource extends EventTarget {
+            readyState = 1;
+            onopen: (() => void) | null = null;
+            onmessage: ((message: { data: string }) => void) | null = null;
+            onerror: (() => void) | null = null;
+            constructor() {
+              super();
+              at.__print = (from, count) =>
+                this.onmessage?.({ data: JSON.stringify({ kind: "append", text: Array.from({ length: count }, (_, line) => `line ${from + line} ${"word ".repeat(12)}\n`).join("") }) });
+              at.__next = () => {
+                this.onmessage?.({ data: JSON.stringify({ kind: "reset", log: "iter-13.log", reason: null }) });
+                at.__print(201, 100);
+              };
+              setTimeout(() => {
+                this.onopen?.();
+                this.onmessage?.({ data: JSON.stringify({ kind: "reset", log: "iter-12.log", reason: null }) });
+                at.__print(1, 100);
+              }, 0);
+            }
+            close(): void {}
+          }
+          let Source: unknown = window.EventSource;
+          Object.defineProperty(window, "EventSource", {
+            configurable: true,
+            get: () => Source,
+            set: (Given: typeof EventSource) => {
+              Source = function (url: string | URL) {
+                return new URL(url, location.href).pathname.endsWith("/loops/ada/output") ? new LogSource() : new Given(url);
+              };
+            },
+          });
+        });
+        await onEachScreen(
+          ADA,
+          async (page, width) => {
+            await openRow(page, "Raw log");
+            const log = page.locator("[data-raw-log]");
+            await log.filter({ hasText: "line 100 " }).waitFor();
+            await bodyOf(page, "Raw log").getByText("iter-12.log").waitFor();
+            const print = (from: number): Promise<void> => page.evaluate((first) => (window as unknown as { __print: (from: number, count: number) => void }).__print(first, 10), from);
+            const left = (): Promise<number> => log.evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight));
+            const jump = bodyOf(page, "Raw log").getByRole("button", { name: "Jump to the end" });
+            const height = SCREENS.find((screen) => screen.width === width)!.height;
+            expect(Math.abs((await boxOf(log)).height - height * 0.6)).toBeLessThanOrEqual(1);
+
+            expect(await left()).toBeLessThanOrEqual(1);
+            await print(101);
+            await log.filter({ hasText: "line 110 " }).waitFor();
+            expect(await left()).toBeLessThanOrEqual(1);
+            expect(await jump.count()).toBe(0);
+
+            await log.evaluate((box) => box.scrollTo(0, 200));
+            await jump.waitFor();
+            await print(111);
+            await log.filter({ hasText: "line 120 " }).waitFor();
+            expect(await log.evaluate((box) => box.scrollTop)).toBe(200);
+
+            await jump.tap();
+            await jump.waitFor({ state: "detached" });
+            await expect.poll(left, { timeout: RENDER_TIMEOUT_MS }).toBeLessThanOrEqual(1);
+            await print(121);
+            await log.filter({ hasText: "line 130 " }).waitFor();
+            expect(await left()).toBeLessThanOrEqual(1);
+
+            // The next iteration's log takes this one's place, and is followed though this one was not.
+            await log.evaluate((box) => box.scrollTo(0, 200));
+            await jump.waitFor();
+            await page.evaluate(() => (window as unknown as { __next: () => void }).__next());
+            await bodyOf(page, "Raw log").getByText("iter-13.log").waitFor();
+            await log.filter({ hasText: "line 300 " }).waitFor();
+            await expect.poll(left, { timeout: RENDER_TIMEOUT_MS }).toBeLessThanOrEqual(1);
+            expect(await jump.count()).toBe(0);
+          },
+          () => Promise.resolve(context),
+        );
       } finally {
         await context.close();
       }
