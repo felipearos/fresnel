@@ -4951,7 +4951,7 @@ the record, under it. The sheet has the whole path, what to do about that state,
 path"; nothing is removed from here. It closes when a read no longer has its
 entry. With prunable entries, an action bar ("Clean up N in Settings") and the
 main action of their sheets lead to the Clean up panel of the project's
-Worktrees settings (#1068): the address ends in `#clean-up`, and
+Worktrees settings (#1068), which on a phone is the amber row (#1042): the address ends in `#clean-up`, and
 `useCleanUpArrival` in `ui/settings.tsx` goes to the panel once. The list has
 the entries of every repository of the project, so when the one Settings opens
 on has none it looks in the others; with nothing to clean up in any, the page

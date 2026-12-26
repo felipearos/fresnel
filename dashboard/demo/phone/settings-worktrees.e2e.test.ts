@@ -106,8 +106,14 @@ phoneSuite(SCREEN, () => {
         expect(await field.inputValue()).toBe("/home/demo/elsewhere");
         await closed(page);
         expect(await words(folderRow(page))).toBe("Agent worktrees folder Edited Has a problem: /home/demo/elsewhere");
-        // It is no part of the config's draft.
+        // It is no part of the config's draft, so its own sheet puts it away.
         expect(await saveBar(page).count()).toBe(0);
+        await opened(page, folderRow(page));
+        await button(page, "Keep this folder").tap();
+        await button(page, "Keep this folder").waitFor({ state: "detached" });
+        expect(await sheetOf(page).getByText(/^Not saved:/).count()).toBe(0);
+        await closed(page);
+        expect(await words(folderRow(page))).toBe("Agent worktrees folder /home/demo/agents/kitchen-sink");
       });
     });
 
@@ -126,6 +132,16 @@ phoneSuite(SCREEN, () => {
         await opened(page, folderRow(page));
         expect(await button(page, "Reset to default").count()).toBe(0);
       }, "takes");
+    });
+
+    it("take a save whose answer was lost for done once the folder is read again", async () => {
+      await onWorktrees(async (page) => {
+        await opened(page, folderRow(page));
+        await button(page, "Reset to default").tap();
+        await folderRow(page).filter({ hasText: /\(default\)$/ }).waitFor();
+        await closed(page);
+        expect(await words(folderRow(page))).toBe("Agent worktrees folder /home/demo/worktrees (default)");
+      }, "loses the answer");
     });
 
     it("edit, move and remove a step from its sheet, each in the save bar", async () => {
@@ -266,7 +282,7 @@ phoneSuite(SCREEN, () => {
     const sent = (page: Page): Promise<Sent[]> => page.evaluate(() => (window as Window & { __sent?: Sent[] }).__sent ?? []);
 
     /** Runs `check` on Worktrees, on a phone whose factory stands still. The demo refuses every write here; a host that "takes" them answers as the live one. */
-    async function onWorktrees(check: (page: Page) => Promise<void>, host: "refuses" | "takes" | "cannot list" = "refuses"): Promise<void> {
+    async function onWorktrees(check: (page: Page) => Promise<void>, host: "refuses" | "takes" | "loses the answer" | "cannot list" = "refuses"): Promise<void> {
       const context = await stillPhone();
       try {
         const page = await context.newPage();
@@ -290,6 +306,7 @@ phoneSuite(SCREEN, () => {
                   return Response.json({ project: "", outcome: "done", pruned: body.paths.map((path) => ({ path, branch: null })), skipped: [locked], why: "" });
                 }
                 folder = body.folder;
+                if (how === "loses the answer") return Response.json({ message: "the server went away" }, { status: 502 });
                 return Response.json({ project: "", worktreesDir: folder ?? "/home/demo/worktrees", worktreesDefault: folder === null, defaultWorktreesDir: "/home/demo/worktrees" });
               }
               const answer = await inner(input, init);

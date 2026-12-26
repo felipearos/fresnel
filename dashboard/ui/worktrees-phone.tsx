@@ -23,7 +23,7 @@ import { Fold } from "./fold";
 import { HelpTip } from "./help-tip";
 import { RecordList, RecordRow, StatusMark } from "./record-row";
 import { fieldSheet, RowGroup, RowsLoading, SettingRow } from "./setting-row";
-import { gatesFormList, SETUP_DEFAULT_SECONDS, settingsDraftFromView, stepRowState, type FieldProblem, type RowState, type SettingsDraft, type SetupForm } from "./settings-form-model";
+import { gatesFormList, SETUP_DEFAULT_SECONDS, SETUP_MAX_SECONDS, settingsDraftFromView, stepRowState, type FieldProblem, type RowState, type SettingsDraft, type SetupForm } from "./settings-form-model";
 import { worktreesInOrder, worktreesLine, worktreeTitle, worktreeUse, type SettingsModel, type SettingsRow } from "./settings-model";
 import { FieldError } from "./settings-save-parts";
 import { copyConflicts, setupPresets, type SetupPreset } from "./settings-suggestions-model";
@@ -114,7 +114,7 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
   /** The id of the step to take off once its sheet is gone, or it would say that its step left the list. */
   const removing = useRef<string | null>(null);
   const remove = () => {
-    const at = removing.current === null ? -1 : ids.indexOf(removing.current);
+    const at = removing.current === null ? -1 : draftIds.indexOf(removing.current);
     removing.current = null;
     if (at === -1) return;
     setSteps((all) => all.filter((_, index) => index !== at));
@@ -136,7 +136,7 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
   /** What the open record holds now: null once it is gone, undefined while the settings are read. */
   const find = (record: string): { sheet: () => SheetRecord } | null | undefined => {
     if (!ready) return undefined;
-    if (record === CLEAN_UP) return { sheet: () => cleanUpSheet(cleanUp) };
+    if (record === CLEAN_UP) return cleanUpDrawn(cleanUp) ? { sheet: () => cleanUpSheet(cleanUp) } : null;
     if (record === FOLDER) return repo === undefined ? { sheet: () => folderSheet(view, folder, saveFolder, sheet) } : null;
     const worktree = model.rows?.find(({ path }) => worktreeRecord(path) === record);
     if (worktree !== undefined) return { sheet: () => worktreeSheet(worktree) };
@@ -210,7 +210,10 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
 
   const addSheet = (): SheetRecord => ({
     title: "Add step",
-    body: (
+    // Open when the lock came: what it added would show in no row.
+    body: readOnly ? (
+      <p className="text-sm text-muted-foreground">Read only for now: a step cannot be added.</p>
+    ) : (
       <OfferRows
         heading="Found in the main checkout"
         empty={suggestions === null ? "The main checkout is not read yet." : "Nothing in the main checkout suggests another step."}
@@ -218,7 +221,7 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
         onAdd={(index) => setSteps((all) => [...all, presets[index]!.step])}
       />
     ),
-    foot: (
+    foot: !readOnly && (
       <Button
         type="button"
         variant="outline"
@@ -331,11 +334,15 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
   );
 }
 
+/** Whether there is something to clean up, or an answer to read. */
+const cleanUpDrawn = ({ candidates, busy, failure, outcome }: CleanUp): boolean => candidates.length > 0 || busy || failure !== null || outcome !== null;
+
 /** The registrations whose folder is gone; after a clean-up that leaves none, what it did, until the page is left. */
-function CleanUpRow({ cleanUp: { candidates, failure, outcome }, sheet }: { cleanUp: CleanUp; sheet: DetailSheetControl }) {
+function CleanUpRow({ cleanUp, sheet }: { cleanUp: CleanUp; sheet: DetailSheetControl }) {
+  if (!cleanUpDrawn(cleanUp)) return null;
+  const { candidates, busy, outcome } = cleanUp;
   const count = candidates.length;
-  if (count === 0 && failure === null && outcome === null) return null;
-  const { title, detail } = count > 0 ? cleanUpRow(count) : { title: outcome?.notice.title ?? "The clean-up request failed", detail: null };
+  const { title, detail } = count > 0 ? cleanUpRow(count) : { title: busy ? "Cleaning up…" : (outcome?.notice.title ?? "The clean-up request failed"), detail: null };
   const good = count === 0 && outcome?.notice.tone === "good";
   const Icon = good ? CircleCheck : TriangleAlert;
   return (
@@ -442,28 +449,50 @@ function folderSheet(view: ProjectSettingsView, folder: WorktreesFolderSetting, 
     },
     sheet,
   );
-  if (folder.disabled || view.worktreesDefault) return drawn;
+  if (folder.disabled || (view.worktreesDefault && !folder.typed)) return drawn;
   return {
     ...drawn,
     body: (
       <div className="space-y-4">
         {drawn.body}
-        {/* Apart from the field: it saves at once. */}
-        <div className="space-y-2 border-t pt-3">
-          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            The default is <span className="font-mono">{view.defaultWorktreesDir}</span>
-          </p>
-          <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={() => void save(null)}>
-            <RotateCcw aria-hidden />
-            Reset to default
-          </Button>
-          {/* A refused reset has nothing typed over it. */}
-          {!folder.typed && error !== null && (
-            <AnswerLine className={cn("text-xs [overflow-wrap:anywhere]", TONE_TEXT.bad)} answer={error}>
-              Not saved: <CommandNotice error={error} />
-            </AnswerLine>
-          )}
-        </div>
+        {folder.typed && (
+          <div className="space-y-2 border-t pt-3">
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              In effect now: <span className="font-mono">{view.worktreesDir}</span>
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11"
+              disabled={saving}
+              onClick={() => {
+                // Typing takes a refusal of the last save away too.
+                folder.type(view.worktreesDir);
+                folder.cancel();
+              }}
+            >
+              Keep this folder
+            </Button>
+          </div>
+        )}
+        {!view.worktreesDefault && (
+          <div className="space-y-2 border-t pt-3">
+            {/* Apart from the field: it saves at once. */}
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              The default is <span className="font-mono">{view.defaultWorktreesDir}</span>
+            </p>
+            <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={() => void save(null)}>
+              <RotateCcw aria-hidden />
+              Reset to default
+            </Button>
+            {/* A refused reset has nothing typed over it. */}
+            {!folder.typed && error !== null && (
+              <AnswerLine className={cn("text-xs [overflow-wrap:anywhere]", TONE_TEXT.bad)} answer={error}>
+                Not saved: <CommandNotice error={error} />
+              </AnswerLine>
+            )}
+          </div>
+        )}
       </div>
     ),
   };
@@ -498,7 +527,7 @@ function StepFields({
       {/* A custom step was asked for a moment ago, to be typed in. */}
       <NameField id={`${id}-name`} value={step.name} problems={wrong.name} autoFocus={step.name === "" && step.command === ""} onChange={(name) => onChange({ name })} />
       {/* A warning, never a refusal: read off the command's text, which can spell a copy many ways. */}
-      <CommandField id={`${id}-command`} value={step.command} problems={wrong.command} warnings={conflicts} onChange={(command) => onChange({ command })} />
+      <CommandField id={`${id}-command`} value={step.command} problems={wrong.command} warnings={conflicts} help="$RALPH_MAIN_CHECKOUT names the main checkout, to copy an env file from it, say." onChange={(command) => onChange({ command })} />
       <div className="space-y-1.5">
         <Label htmlFor={`${id}-limit`}>Time limit in seconds</Label>
         <Input
@@ -509,10 +538,13 @@ function StepFields({
           value={step.timeoutSeconds}
           placeholder={String(SETUP_DEFAULT_SECONDS)}
           aria-invalid={wrong.limit.length > 0}
-          aria-describedby={wrong.limit.length > 0 ? `${id}-limit-error` : undefined}
+          aria-describedby={wrong.limit.length > 0 ? `${id}-limit-error ${id}-limit-help` : `${id}-limit-help`}
           onChange={(event) => onChange({ timeoutSeconds: event.target.value })}
         />
         <FieldError id={`${id}-limit-error`} problems={wrong.limit} />
+        <p id={`${id}-limit-help`} className="text-xs leading-relaxed text-muted-foreground">
+          Empty means {SETUP_DEFAULT_SECONDS} s. All the steps together may take {SETUP_MAX_SECONDS} s.
+        </p>
       </div>
       <div>
         <label className="flex min-h-11 items-center gap-3 text-sm">

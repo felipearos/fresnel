@@ -105,7 +105,7 @@ export function WorktreeList({ title, entries }: { title?: string; entries: read
   );
 }
 
-/** For a repository of the project that is not its first, whose folder is set there. */
+/** For a repository of the project that is not its first: its folder follows the first one's. */
 export function FolderOfRepository({ repo, dir }: { repo: string; dir: string }) {
   return (
     <p className="text-sm text-muted-foreground">
@@ -114,7 +114,7 @@ export function FolderOfRepository({ repo, dir }: { repo: string; dir: string })
   );
 }
 
-type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError };
+type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "done"; notice: ProjectSaveNotice } | { kind: "refused"; error: CommandError; asked: string | null };
 
 /** How long the folder check waits after the last keystroke before it asks the host. */
 const FOLDER_CHECK_DEBOUNCE_MS = 400;
@@ -173,7 +173,7 @@ export interface WorktreesFolderSetting {
   type: (text: string) => void;
   /** Puts what is typed away. */
   cancel: () => void;
-  /** Saves what is typed, or with null goes back to the default; whether it was saved. */
+  /** Saves what is typed, or with null goes back to the default. The notice of the save, or null when it was not saved. */
   commit: (folder: string | null) => Promise<ProjectSaveNotice | null>;
 }
 
@@ -184,10 +184,13 @@ export interface WorktreesFolderSetting {
  */
 export function useWorktreesFolder(project: string, view: ProjectSettingsView | null, reload: () => void): WorktreesFolderSetting {
   const [held, setHeld] = useState<string | null>(null);
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const [last, setSave] = useState<SaveState>({ kind: "idle" });
   const setting = useCommand("/api/settings/worktrees");
 
   const inEffect = view?.worktreesDir ?? "";
+  // A save can land and its answer be lost: the re-read then says that it did, and there is nothing to refuse.
+  const landed = last.kind === "refused" && view !== null && (last.asked === null ? view.worktreesDefault : view.worktreesDir === last.asked);
+  const save: SaveState = landed ? { kind: "idle" } : last;
   const text = held ?? inEffect;
   const typed = view !== null && text !== inEffect;
   const shape = typed ? worktreesFolderProblems(text) : [];
@@ -205,7 +208,7 @@ export function useWorktreesFolder(project: string, view: ProjectSettingsView | 
       return null;
     }
     if (!settled.ok) {
-      setSave({ kind: "refused", error: settled.error });
+      setSave({ kind: "refused", error: settled.error, asked: folder });
       return null;
     }
     const notice = worktreesSaveNotice(settled.answer);

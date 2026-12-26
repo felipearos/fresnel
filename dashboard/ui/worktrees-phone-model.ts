@@ -1,7 +1,8 @@
 /**
  * A project's Worktrees settings on a phone (#1042): the setup steps' marks,
  * order and time, and the words of the clean-up and "Add step" rows. Pure; the
- * phone's Worktrees page draws it.
+ * phone's Worktrees page draws it. The wide page moves and adds steps with
+ * `movedStep` and `blankStep` too.
  */
 import { SETUP_DEFAULT_SECONDS, setupBudget, type RowState, type SetupForm } from "./settings-form-model";
 

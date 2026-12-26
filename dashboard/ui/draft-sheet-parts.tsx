@@ -46,8 +46,8 @@ export function NameField({ id, value, problems, onChange, autoFocus, children }
 }
 
 /** A command wraps on a phone, and stays one line of text. `warnings` refuse nothing. */
-export function CommandField({ id, value, problems, warnings = [], onChange }: FieldProps & { warnings?: string[] }) {
-  const notes = [problems.length > 0 && `${id}-error`, warnings.length > 0 && `${id}-warning`].filter((note) => note !== false);
+export function CommandField({ id, value, problems, warnings = [], help, onChange }: FieldProps & { warnings?: string[]; help?: string }) {
+  const notes = [problems.length > 0 && `${id}-error`, warnings.length > 0 && `${id}-warning`, help !== undefined && `${id}-help`].filter((note) => note !== false);
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>Command</Label>
@@ -78,6 +78,11 @@ export function CommandField({ id, value, problems, warnings = [], onChange }: F
       />
       <FieldError id={`${id}-error`} problems={problems} />
       <FieldError id={`${id}-warning`} tone="warn" problems={warnings} />
+      {help !== undefined && (
+        <p id={`${id}-help`} className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          {help}
+        </p>
+      )}
     </div>
   );
 }

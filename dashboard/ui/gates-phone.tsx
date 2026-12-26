@@ -83,7 +83,7 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
   /** The id of the gate to take off once its sheet is gone, or it would say that its gate left the list. */
   const removing = useRef<string | null>(null);
   const remove = () => {
-    const at = removing.current === null ? -1 : ids.indexOf(removing.current);
+    const at = removing.current === null ? -1 : draftIds.indexOf(removing.current);
     removing.current = null;
     if (at === -1) return;
     setGates((all) => all.filter((_, index) => index !== at));
