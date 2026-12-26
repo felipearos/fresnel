@@ -1601,11 +1601,13 @@ any_sigil() { # <file>
 
 # Watches this iteration's events for the cap. Never fatal: a guard that cannot
 # start leaves the iteration uncapped, which is how every iteration ran before.
+# What it says goes to the supervisor log: a cap that found nothing to stop is
+# otherwise indistinguishable from one that worked.
 start_budget_guard() { # <session> <cap> [--only-session]
   BUDGET_GUARD_PID=""
   [ "$2" -gt 0 ] || return 0
   bun "${RALPH_HOME}/loop/iteration-budget.ts" watch --events "$events" --limit "$2" \
-    --session "$1" --marker "$budget_marker" --supervisor "$$" ${3:-} >/dev/null 2>&1 &
+    --session "$1" --marker "$budget_marker" --supervisor "$$" ${3:-} >/dev/null 2>> "$SUPERVISOR_LOG" &
   BUDGET_GUARD_PID=$!
 }
 

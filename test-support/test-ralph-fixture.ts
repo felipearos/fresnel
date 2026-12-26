@@ -1027,7 +1027,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // FAKE_BUDGET_TRIP=<tokens> trips the cap once, at the first guard — or at
     // the FAKE_BUDGET_TRIP_ON-th: the marker is the supervisor's whole
     // interface to the real guard.
+    // FAKE_BUDGET_STDERR is a line the guard complains with.
     '  *iteration-budget.ts)',
+    '    [ -n "${FAKE_BUDGET_STDERR:-}" ] && printf \'%s\\n\' "$FAKE_BUDGET_STDERR" >&2',
     `    guards=$(( $(cat ${JSON.stringify(join(root, 'guards.count'))} 2>/dev/null || echo 0) + 1 ))`,
     `    printf '%s' "$guards" > ${JSON.stringify(join(root, 'guards.count'))}`,
     '    if [ -n "${FAKE_BUDGET_TRIP:-}" ] && [ "$guards" -ge "${FAKE_BUDGET_TRIP_ON:-1}" ] && [ ! -f '
