@@ -101,6 +101,7 @@ import { missingCheckouts, supervisorLines } from "./crew-model";
 import { CutText, IssueLink, LabelText, RepoChip } from "./label";
 import { PluginDoctor, type PluginDoctorState, usePluginDoctor } from "./doctor";
 import { PhonePlugins } from "./doctor-phone";
+import { PhoneLoopCost } from "./loop-cost-phone";
 import { PhoneControlHistory, PhoneRuns } from "./loop-records-phone";
 import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE } from "./loop-folds";
 import { activitySummary, CONTROL_LINE, controlSummary, costSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
@@ -1819,8 +1820,16 @@ function LoopSections({
             },
             "raw-log": { summary: RAW_LOG_LINE, body: <PhoneOutput loop={entry.loop} /> },
             // There from the start, so the rows under it do not move when the usage lands.
-            cost: cost
-              ? { ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: loopTasks.length }), body: cost }
+            cost: usageData
+              ? {
+                  ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: loopTasks.length }),
+                  body: (
+                    <>
+                      <PhoneLoopCost report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                      {seeAll("/usage", "Every loop's cost in Usage")}
+                    </>
+                  ),
+                }
               : usage.state === "error"
                 ? {
                     ...costSummary("failed"),

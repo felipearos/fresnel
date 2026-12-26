@@ -41,7 +41,7 @@ import {
   taskKey,
   type BreakdownTab,
 } from "./usage-tables-phone-model";
-import { PhoneTables, PhoneTablesLoading, PhoneTablesSheet, PhoneTasks, PhoneTaskSheet } from "./usage-tables-phone";
+import { PhoneTables, PhoneTablesLoading, PhoneTablesSheet } from "./usage-tables-phone";
 import { HarnessReading, LimitBar, ProviderMark, Segmented, Tile, TONE_ICON } from "./usage-parts";
 import { TONE_TEXT } from "./shell-parts";
 import { page } from "./api";
@@ -59,7 +59,7 @@ export { compactTokens, usd } from "./usage-format";
 
 /* ------------------------------------------------------------- formatting */
 
-function codexTokens(models: ModelSpendView[]): TokenTotals {
+export function codexTokens(models: ModelSpendView[]): TokenTotals {
   const totals: TokenTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   for (const model of models) {
     if (providerOf(model.model) !== "codex") continue;
@@ -611,7 +611,7 @@ function ProjectSpendTable({ account }: { account: AccountUsageView }) {
   );
 }
 
-const COST_NOTE =
+export const COST_NOTE =
   "Costs are reported by the runners. Tokens without a reported cost, including Codex tokens, are shown as unpriced.";
 
 const INTRO = "What the loops cost, and how close each plan is to its limit.";
@@ -1003,13 +1003,11 @@ export function UsageLoading() {
   );
 }
 
-/** One loop's usage: its spend and what each of its tasks cost. */
+/** One loop's usage: its spend and what each of its tasks cost. A phone draws `loop-cost-phone.tsx`. */
 export function LoopUsage({ report, loop, repoUrl }: { report: UsageReport; loop: string; repoUrl: string | null }) {
   const nowMs = Date.parse(report.generatedAt);
   const spend = report.loops.find((entry) => entry.loop === loop);
   const tasks = report.tasks.filter((task) => task.loop === loop);
-  const phone = usePhone();
-  const sheet = useDetailSheet("loop-task-costs");
   return (
     <Card className="gap-4 py-5 shadow-none md:col-span-2">
       <CardHeader className="px-5">
@@ -1026,12 +1024,7 @@ export function LoopUsage({ report, loop, repoUrl }: { report: UsageReport; loop
         <CodexUsage models={spend?.models ?? []} />
         <div className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">Cost per task</h3>
-          {phone ? (
-            <PhoneTasks tasks={tasks} sheet={sheet} showLoop={false} nowMs={nowMs} />
-          ) : (
-            <TaskTable tasks={tasks} repoUrls={{ [loop]: repoUrl }} showLoop={false} nowMs={nowMs} />
-          )}
-          <PhoneTaskSheet tasks={tasks} sheet={sheet} repoUrl={repoUrl} nowMs={nowMs} />
+          <TaskTable tasks={tasks} repoUrls={{ [loop]: repoUrl }} showLoop={false} nowMs={nowMs} />
         </div>
         <div className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">By model</h3>
