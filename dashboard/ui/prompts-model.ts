@@ -63,3 +63,53 @@ export function promptsModel(view: ProjectPromptsView, chosenRole: string | null
     problems: view.problems,
   };
 }
+
+/** One fragment or render as the phone lists it; its text opens on a screen of its own. */
+export interface PromptRow {
+  id: string;
+  title: string;
+  /** The fragment's file; null for a render, which has none. */
+  path: string | null;
+  /** Why there is no text to open, in words; null when there is. */
+  broken: string | null;
+  body: PromptBody;
+}
+
+export interface PromptsPhone {
+  fragments: PromptRow[];
+  renders: PromptRow[];
+  problems: string[];
+}
+
+export const MISSING_FRAGMENT = "missing: the config names this file, but it does not exist";
+
+function brokenLine(body: PromptBody): string | null {
+  if (body.kind === "text") return null;
+  return body.kind === "missing" ? MISSING_FRAGMENT : body.text;
+}
+
+export function promptsPhone(view: ProjectPromptsView): PromptsPhone {
+  const fragments = view.fragments.map((fragment): PromptRow => {
+    const body = fragmentBody(fragment);
+    // The path, not the position, tells two of a kind apart: a refresh that
+    // reorders them must not swap the one that is open.
+    const shared = view.fragments.filter((each) => each.kind === fragment.kind).length > 1;
+    return {
+      id: shared ? `fragment:${fragment.kind}:${fragment.path}` : `fragment:${fragment.kind}`,
+      title: FRAGMENT_LABEL[fragment.kind],
+      path: fragment.path,
+      broken: brokenLine(body),
+      body,
+    };
+  });
+  const renders = view.renders.map((render): PromptRow => {
+    const body = renderBody(render);
+    return { id: `render:${render.role}`, title: `${render.role}, as ${render.loop}`, path: null, broken: brokenLine(body), body };
+  });
+  return {
+    // The broken ones first: they are what the operator has to act on.
+    fragments: [...fragments.filter((row) => row.broken !== null), ...fragments.filter((row) => row.broken === null)],
+    renders,
+    problems: view.problems,
+  };
+}

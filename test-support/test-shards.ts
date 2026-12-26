@@ -66,7 +66,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/demo/phone/pages.e2e.test.ts": 27,
   "dashboard/demo/phone/labels.e2e.test.ts": 27,
   "dashboard/demo/phone/settings-general.e2e.test.ts": 25,
-  "dashboard/demo/phone/settings-connectors.e2e.test.ts": 7,
+  // Estimates, from a run of both on a loop's host (#1044).
+  "dashboard/demo/phone/settings-connectors.e2e.test.ts": 24,
+  "dashboard/demo/phone/settings-prompts.e2e.test.ts": 12,
   // 39 s on CI before the cases behind a login (#859) and those whose session
   // ends (#860), scaled by their share of the file's time on a loop's host.
   "dashboard/remote/remote-ui.e2e.test.ts": 106,

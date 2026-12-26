@@ -1,14 +1,16 @@
 /**
  * What a ticket and a pull request on a phone draw alike (#1015, #1016): a
  * titled part, a number that opens its ticket, the comments with the newest in
- * reach, and the one notice that stands where the full read is missing.
+ * reach, and the one notice that stands where the full read is missing. And
+ * `WarnLines`, for any page whose read came with problems (#1044).
  */
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { PullVerdict } from "../contracts";
 import { cn } from "@/lib/utils";
+import { NoticeWords } from "./page-frame";
 import { earlierWord, splitComments } from "./ticket-phone-model";
 
 /** A row that is pressed. The ring is inset: a row reaches the edge of the screen, which would cut one drawn outside it. */
@@ -33,6 +35,21 @@ export function Part({ title, flush = false, children }: { title: string; /** It
       <h3 className={cn("text-xs font-medium text-muted-foreground", flush ? "px-4" : "pb-1.5")}>{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** What went wrong with a read, over the rows it still brought: an amber line each, which a tap opens in full. */
+export function WarnLines({ lines }: { lines: readonly string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <ul data-warn-lines className="text-xs text-status-warn">
+      {lines.map((line, index) => (
+        <li key={`${index}:${line}`} className="flex min-h-8 items-center gap-2">
+          <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+          <NoticeWords>{line}</NoticeWords>
+        </li>
+      ))}
+    </ul>
   );
 }
 

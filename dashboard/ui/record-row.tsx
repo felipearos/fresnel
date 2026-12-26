@@ -28,6 +28,12 @@ const STATUS_LOOK: Record<RecordTone, { icon: LucideIcon; color: string }> = {
   quiet: { icon: CircleDashed, color: "text-muted-foreground" },
 };
 
+/** The mark alone, where the words beside it already say the status. */
+export function StatusIcon({ tone }: { tone: RecordTone }) {
+  const { icon: Icon, color } = STATUS_LOOK[tone];
+  return <Icon className={cn("size-4 shrink-0", color)} aria-hidden />;
+}
+
 export function StatusMark({ status }: { status: RecordStatus }) {
   const { icon: Icon, color } = STATUS_LOOK[status.tone];
   return (
