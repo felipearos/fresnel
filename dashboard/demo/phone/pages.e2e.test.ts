@@ -412,34 +412,6 @@ phoneSuite(null, () => {
       }
     });
 
-    it("opens a case's form as wide as the screen, not as the table around it", async () => {
-      const context = await phone();
-      try {
-        const page = await context.newPage();
-        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
-        await page.setViewportSize(SCREENS[1]);
-        await page.goto(`${demo!.origin}${ofProject("/evals")}`);
-        expect(await rendered(page)).toBe(true);
-        await page.getByRole("tab", { name: "Test set" }).tap();
-        // The button is past the edge: the table is scrolled to it, and the form is in view all the same.
-        await page.getByRole("button", { name: "Edit", exact: true }).first().tap();
-        // Polled as one reading: a poll of the set can redraw the rows between two.
-        const formEdges = (): Promise<number[] | null> =>
-          page.evaluate(() => {
-            const box = document.querySelector('[data-report-page] [data-slot="table-row"] > [colspan] > *')?.getBoundingClientRect();
-            return box === undefined || box.width === 0 ? null : [Math.floor(box.left), Math.ceil(box.right)];
-          });
-        await expect.poll(formEdges, { timeout: RENDER_TIMEOUT_MS }).not.toBeNull();
-        const [left, right] = (await formEdges())!;
-        expect(left).toBeGreaterThanOrEqual(0);
-        expect(right).toBeLessThanOrEqual(SCREENS[1].width);
-        const faults = (await page.evaluate(auditPage)).filter(({ region }) => region === "page");
-        expect(faults).toEqual([]);
-      } finally {
-        await context.close();
-      }
-    });
-
     it("scrolls a wide table under its first column, and not the page", async () => {
       const context = await phone();
       try {
@@ -448,8 +420,15 @@ phoneSuite(null, () => {
         await page.setViewportSize(SCREENS[1]);
         await page.goto(`${demo!.origin}${ofProject("/evals")}`);
         expect(await rendered(page)).toBe(true);
-        await page.locator(TABS).filter({ hasText: "Test set" }).tap();
-        const seen = await page.locator('[data-report-page] [data-slot="table-container"]').first().evaluate((box) => {
+        // Planted, with the marks `ui/table.tsx` draws: the report pages have rows for a phone now, and the rule is for the next table.
+        await page.locator("[data-report-page]").evaluate((report) => {
+          const cells = Array.from({ length: 6 }, (_, at) => `<td data-slot="table-cell" style="min-width:160px">Cell ${at}</td>`).join("");
+          report.insertAdjacentHTML(
+            "beforeend",
+            `<div data-slot="table-container" id="planted" style="overflow-x:auto;width:100%"><table data-slot="table"><tbody><tr data-slot="table-row">${cells}</tr></tbody></table></div>`,
+          );
+        });
+        const seen = await page.locator("[data-report-page] #planted").evaluate((box) => {
           const first = box.querySelector("tbody td")!;
           const before = first.getBoundingClientRect().left;
           box.scrollLeft = box.scrollWidth;

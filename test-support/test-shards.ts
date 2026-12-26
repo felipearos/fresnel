@@ -35,15 +35,15 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/agents-http.test.ts": 47,
   "ralph-gate-outcome.test.ts": 42,
   // The phone suite, one file per screen (#1155): what each took on CI on
-  // 2026-12-26, its build of the demo not counted. Frame, loop, backlog, usage and
-  // intake gained tests after that run, and are scaled by their number of tests.
+  // 2026-12-26, its build of the demo not counted. Frame, loop, backlog, usage,
+  // intake and evals gained tests after that run, and are scaled by their number of tests.
   // Factory accounts and notifications came after it too: estimates, from their number of tests.
   // Intake's was scaled again for Métricas (#1072), by the time its tests take on one host.
   "dashboard/demo/phone/tickets.e2e.test.ts": 211,
   "dashboard/demo/phone/agents.e2e.test.ts": 204,
   "dashboard/demo/phone/loop.e2e.test.ts": 300,
   "dashboard/demo/phone/frame.e2e.test.ts": 194,
-  "dashboard/demo/phone/evals.e2e.test.ts": 150,
+  "dashboard/demo/phone/evals.e2e.test.ts": 196,
   "dashboard/demo/phone/factory.e2e.test.ts": 138,
   "dashboard/demo/phone/gallery.e2e.test.ts": 134,
   "dashboard/demo/phone/intake.e2e.test.ts": 130,
