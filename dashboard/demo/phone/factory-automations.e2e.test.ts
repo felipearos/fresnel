@@ -629,7 +629,14 @@ phoneSuite(SCREEN, () => {
           // An empty cron line as well: then all that can be wrong with a draft at once is.
           await page.locator("#automation-schedule").tap();
           await page.getByRole("option", { name: "Custom" }).tap();
-          await page.getByRole("textbox", { name: "Cron line" }).fill("");
+          // Read back, and emptied again if need be: `fill("")` presses Delete on whatever has the focus, and the
+          // select gives the focus back to its trigger as it closes, which can be between the two (#1202).
+          const cron = page.getByRole("textbox", { name: "Cron line" });
+          const emptied = async (): Promise<string> => {
+            await cron.fill("");
+            return await cron.inputValue();
+          };
+          await expect.poll(emptied, { timeout: RENDER_TIMEOUT_MS, message: "the Cron line is empty" }).toBe("");
           await editor(page).getByRole("button", { name: "Create", exact: true }).tap();
 
           await page.locator("#automation-timezone").waitFor();
