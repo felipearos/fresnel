@@ -1659,12 +1659,45 @@ export function AgentRepositories({ entry, onChanged }: { entry: DashboardLoop; 
   );
 }
 
-/** Unregister the project. Nothing on disk, in its worktrees or on GitHub is touched. */
-export function RemoveProject({ project }: { project: string }) {
+export interface ProjectRemoval {
+  /** The command is not offered here, and why. */
+  disabled: boolean;
+  why: string | null;
+  /** A send is in flight. */
+  busy: boolean;
+  /** What the last send came to; null before one, and once forgotten. */
+  notice: Said | null;
+  forget: () => void;
+  run: () => Promise<void>;
+}
+
+/** Unregisters the project, for the wide card and the phone's sheet. Nothing on disk, in its worktrees or on GitHub is touched. */
+export function useRemoveProject(project: string): ProjectRemoval {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Said | null>(null);
   // Top-level: the module addresses it without the project scope.
-  const command = useCommand("/api/projects/remove");
+  const { disabled, why, send } = useCommand("/api/projects/remove");
+  /** Off the state: a second tap can come before the page has drawn the first. */
+  const running = useRef(false);
+
+  const run = async (): Promise<void> => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    const result = await send<RemoveProjectResult>({ project, confirm: true });
+    running.current = false;
+    setBusy(false);
+    // No read to refresh here: on success the page leaves for the home page, which reads afresh.
+    const settled = settleResult(result, readAnswer<RemoveProjectResult>);
+    setNotice(saidOf(settled, removeNotice));
+    if (settled?.ok && settled.answer.outcome === "removed") window.location.assign("/");
+  };
+  const forget = useCallback(() => setNotice(null), []);
+  return { disabled, why, busy, notice, forget, run };
+}
+
+/** The wide form of the removal; the phone's is `danger-phone.tsx`. */
+export function RemoveProject({ project, removal }: { project: string; removal: ProjectRemoval }) {
   return (
     <section className="space-y-2" aria-label="Remove project">
       <p className="text-sm text-muted-foreground">
@@ -1674,20 +1707,12 @@ export function RemoveProject({ project }: { project: string }) {
       <Confirming
         label="Remove project…"
         confirm={`Remove ${project}`}
-        busy={busy || command.disabled}
-        why={command.why}
-        onConfirm={async () => {
-          setBusy(true);
-          const result = await command.send<RemoveProjectResult>({ project, confirm: true });
-          setBusy(false);
-          // No read to refresh here: on success the page leaves for the home page, which reads afresh.
-          const settled = settleResult(result, readAnswer<RemoveProjectResult>);
-          setNotice(saidOf(settled, removeNotice));
-          if (settled?.ok && settled.answer.outcome === "removed") window.location.assign("/");
-        }}
+        busy={removal.busy || removal.disabled}
+        why={removal.why}
+        onConfirm={() => void removal.run()}
       />
       <LocalOnlyNote route="/api/projects/remove" />
-      {notice && <Answer notice={notice} />}
+      {removal.notice && <Answer notice={removal.notice} />}
     </section>
   );
 }
