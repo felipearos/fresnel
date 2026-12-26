@@ -61,8 +61,6 @@ import {
 
 import type {
   CleanUpWorktreesResult,
-  GateRunAnswer,
-  GateRunStopAnswer,
   GateRunView,
   ProjectSettingsView,
   SettingsSuggestionsView,
@@ -85,7 +83,6 @@ import { Answer, saidOf, type Said } from "./agent-setup";
 import { Confirming, RemoveProject, useRemoveProject } from "./agents";
 import { ChipInput } from "./chip-input";
 import { ClaudeAccounts } from "./claude-accounts";
-import { isRemote } from "./api";
 import { AnswerLine, CommandNotice, useCommand, useCommandAvailability, type SendOptions } from "./command";
 import type { CommandError, CommandPath } from "./command-model";
 import { ConnectorsPage } from "./connectors";
@@ -105,14 +102,13 @@ import {
   formatGateElapsed,
   gateRunAllSummary,
   gateRunningSince,
-  GATE_RUN_POLL_MS,
-  gateRunAvailability,
   gateRunFailed,
   gateRunResult,
   gateWaitingFor,
-  keepPolling,
   type GateRunResult,
 } from "./gate-run-model";
+import { gateLists, ListOffers, listChanged, type GateList } from "./gate-lists";
+import { GatesPhone } from "./gates-phone";
 import { AboutCheckout, GeneralPhone } from "./general-phone";
 import { aboutFields } from "./general-phone-model";
 import { HelpTip } from "./help-tip";
@@ -122,7 +118,7 @@ import { Loading, SkeletonFields } from "./loading";
 import { NoticeWords, useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import type { Read } from "./query-reads";
-import { gateRunUrl, ofRepo, worktreesCheckUrl } from "./reads";
+import { worktreesCheckUrl } from "./reads";
 import {
   fieldProblems,
   gateVar,
@@ -153,10 +149,8 @@ import { promptsModel, type PromptBody } from "./prompts-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { settingsModel, type SettingsField, type SettingsModel } from "./settings-model";
 import {
-  blockingFileOffers,
   copyConflicts,
   gateOffers,
-  listOffers,
   runningLoops,
   settingsPrStrip,
   setupPresets,
@@ -164,6 +158,7 @@ import {
 } from "./settings-suggestions-model";
 import { Absent, Dot, TONE_TEXT } from "./shell-parts";
 import { useProjectPrompts, useProjectSettings, useSettingsSuggestions, useTimeFormat } from "./use-reads";
+import { useGateCommands, useGateRun, type GateRun } from "./use-gate-run";
 import { useAnySheetOpen, useDetailSheet } from "./use-detail-sheet";
 import { cleanUpArrival, cleanUpCandidates, cleanUpConfirmLabel, cleanUpLink, cleanUpOutcome, cleanUpWhy, nextToLookIn, type CleanUpOutcome } from "./worktree-cleanup-model";
 import { Tip } from "./tip";
@@ -346,6 +341,7 @@ function RepositorySettings({
   const reviewSheet = useDetailSheet("settings-review");
   const prsSheet = useDetailSheet("settings-prs");
   const fieldSheet = useDetailSheet("settings-field");
+  const gateSheet = useDetailSheet("settings-gate");
   const repositorySheet = useDetailSheet("settings-repository");
   // The save bar makes way for any sheet: these, and the header's.
   const sheetOpen = useAnySheetOpen();
@@ -468,35 +464,51 @@ function RepositorySettings({
               )}
             </>
           ) : section === "gates" ? (
-            <FormSection
-              title="Gate commands"
-              blurb={gateRunFailed(gateRun.run) ? "The last run failed: see the gate below." : "Run tries a saved gate in the main checkout."}
-              icon={ShieldCheck}
-              help={
-                <>
-                  Each gate is a one-line command the harness exports as <span className="font-mono">$RALPH_GATE_&lt;NAME&gt;</span> and a loop runs
-                  before it hands work off. Run tries a saved gate in the main checkout.
-                </>
-              }
-            >
-              {/* A draft not seeded yet (the render before the session takes the read) is the read still landing, not a broken config. */}
-              {view === null || (view.config !== null && draft === null) ? (
-                <SkeletonFields count={3} className="grid gap-4" />
-              ) : view.config === null || draft === null ? (
-                <p className="text-sm text-muted-foreground">The config has problems (see General), so there are no gates to show. Fix it on the base branch.</p>
-              ) : (
-                <GatesBand
-                  repo={repo}
-                  view={view}
-                  draft={draft}
-                  change={change}
-                  problems={problems}
-                  readOnly={readOnly}
-                  gateRun={gateRun}
-                  suggestions={suggestions}
-                />
+            <>
+              <GatesPhone
+                phone={phone}
+                sheet={gateSheet}
+                repo={repo}
+                view={view}
+                draft={draft}
+                change={change}
+                problems={problems}
+                readOnly={readOnly}
+                gateRun={gateRun}
+                suggestions={suggestions}
+              />
+              {!phone && (
+                <FormSection
+                  title="Gate commands"
+                  blurb={gateRunFailed(gateRun.run) ? "The last run failed: see the gate below." : "Run tries a saved gate in the main checkout."}
+                  icon={ShieldCheck}
+                  help={
+                    <>
+                      Each gate is a one-line command the harness exports as <span className="font-mono">$RALPH_GATE_&lt;NAME&gt;</span> and a loop runs
+                      before it hands work off. Run tries a saved gate in the main checkout.
+                    </>
+                  }
+                >
+                  {/* A draft not seeded yet (the render before the session takes the read) is the read still landing, not a broken config. */}
+                  {view === null || (view.config !== null && draft === null) ? (
+                    <SkeletonFields count={3} className="grid gap-4" />
+                  ) : view.config === null || draft === null ? (
+                    <p className="text-sm text-muted-foreground">The config has problems (see General), so there are no gates to show. Fix it on the base branch.</p>
+                  ) : (
+                    <GatesBand
+                      repo={repo}
+                      view={view}
+                      draft={draft}
+                      change={change}
+                      problems={problems}
+                      readOnly={readOnly}
+                      gateRun={gateRun}
+                      suggestions={suggestions}
+                    />
+                  )}
+                </FormSection>
               )}
-            </FormSection>
+            </>
           ) : (
             <FormSection
               title="Setup"
@@ -931,89 +943,6 @@ function ProjectBand({
 
 /* -------------------------------------------------------------- Gates */
 
-/**
- * The project's latest run, read once on open (a run started earlier or from
- * another tab shows) and again every couple of seconds while it is in flight.
- * Never on the remote page: the route is local-only there and answers 403.
- */
-function useGateRun(project: string, repo?: string) {
-  const [run, setRun] = useState<GateRunView | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const remote = isRemote();
-
-  const read = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const response = await fetch(gateRunUrl(project) + ofRepo(repo), { signal, cache: "no-store" });
-        if (!response.ok) {
-          setProblem(`The last run could not be read (HTTP ${response.status})`);
-          return;
-        }
-        const body = (await response.json()) as Partial<GateRunAnswer> | null;
-        setRun(body?.run ?? null);
-        setProblem(null);
-      } catch (error) {
-        // An unmount aborts the read; that is not a problem worth showing.
-        if (signal.aborted) return;
-        setProblem(`The last run could not be read: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    },
-    [project, repo],
-  );
-
-  useEffect(() => {
-    if (remote) return;
-    const controller = new AbortController();
-    void read(controller.signal);
-    return () => controller.abort();
-  }, [remote, read]);
-
-  const polling = !remote && keepPolling(run);
-  useEffect(() => {
-    if (!polling) return;
-    const controller = new AbortController();
-    const timer = setInterval(() => void read(controller.signal), GATE_RUN_POLL_MS);
-    return () => {
-      clearInterval(timer);
-      controller.abort();
-    };
-  }, [polling, read]);
-
-  // A read outside the poll, for a refusal: the run that caused it is one this
-  // page has not seen yet (another tab started it), and reading it starts the poll.
-  const refresh = useCallback(() => {
-    if (remote) return;
-    void read(new AbortController().signal);
-  }, [remote, read]);
-
-  return { run, setRun, problem, refresh };
-}
-
-type GateRun = ReturnType<typeof useGateRun>;
-
-/** The wall clock, ticking once a second while `on`: a running gate's timer. */
-function useNow(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!on) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [on]);
-  return now;
-}
-
-/**
- * A gate run or stop answer: an object carrying `run`, the run as it stands or
- * null (no run in flight, a stop's ordinary answer). An answer with no `run` is no answer.
- */
-const readGateRun = <T extends { run: GateRunView | null }>(value: unknown): T | null => {
-  const answer = readAnswer<Partial<T>>(value);
-  if (answer === null || !("run" in answer)) return null;
-  // `typeof null` is "object" too: a null run is a readable answer.
-  return typeof answer.run === "object" ? (answer as T) : null;
-};
-
 function GatesBand({
   repo,
   view,
@@ -1036,48 +965,12 @@ function GatesBand({
   const tf = useTimeFormat();
   const seed = settingsDraftFromView(view).gates.gates;
   const gates = draft.gates.gates;
-  const { run, setRun, problem, refresh } = gateRun;
-  const running = useCommand("/api/settings/gates/run");
-  const stopping = useCommand("/api/settings/gates/stop");
-  const [refusal, setRefusal] = useState<CommandError | null>(null);
-  const offered = gateRunAvailability(run, running);
-  const now = useNow(keepPolling(run));
-  const canRun = !running.disabled;
-  const inFlight = run !== null && run.state === "running";
+  const { run, problem } = gateRun;
+  const { start, stop, stopping, refusal, offered, now, canRun, inFlight } = useGateCommands(gateRun, repo);
   const summary = gateRunAllSummary(run);
   const offers = readOnly ? [] : gateOffers(suggestions, gates);
 
-  const start = async (body: { gate: string } | { all: true }) => {
-    setRefusal(null);
-    const result = await running.send<unknown>(body, ofCommand(repo));
-    // Refreshed whatever the answer: a refused start may be another tab's run, which must still be seen.
-    const settled = settleWrite(result, readGateRun<GateRunAnswer>, refresh);
-    if (settled === null) return;
-    if (!settled.ok) {
-      setRefusal(settled.error);
-      return;
-    }
-    // The answer is the run as it started; the poll takes it from there.
-    if (settled.answer.run !== null) setRun(settled.answer.run);
-  };
-
-  const stop = async () => {
-    setRefusal(null);
-    const result = await stopping.send<unknown>({}, ofCommand(repo));
-    // Refreshed whatever the answer: a refused or cancelled stop may still have landed.
-    const settled = settleWrite(result, readGateRun<GateRunStopAnswer>, refresh);
-    if (settled === null) return;
-    if (!settled.ok) {
-      setRefusal(settled.error);
-      return;
-    }
-    // The run settles once its group is gone; the poll reads that.
-    if (settled.answer.run !== null) setRun(settled.answer.run);
-  };
-
   const setGates = (next: SettingsDraft["gates"]["gates"]) => change((current) => ({ ...current, gates: { ...current.gates, gates: next } }));
-  const setList = (key: "requiredChecks" | "refuseFiles", values: string[]) =>
-    change((current) => ({ ...current, gates: { ...current.gates, [key]: values.join("\n") } }));
 
   return (
     <div data-draft-fields className="space-y-5">
@@ -1089,7 +982,7 @@ function GatesBand({
               Run all
             </Button>
             {inFlight && (
-              <Button size="sm" variant="outline" disabled={stopping.pending} onClick={() => void stop()}>
+              <Button size="sm" variant="outline" disabled={stopping} onClick={() => void stop()}>
                 <Square />
                 Stop
               </Button>
@@ -1206,8 +1099,6 @@ function GatesBand({
                   size="sm"
                   variant="outline"
                   aria-label={`Add gate ${offer.name}`}
-                  // Name and command wrap on a phone: a long command ran out of the card.
-                  className="max-md:h-auto max-md:min-h-8 max-md:max-w-full max-md:shrink max-md:py-1 max-md:text-left max-md:whitespace-normal"
                   onClick={() => setGates([...gates, offer])}
                 >
                   <Plus />
@@ -1225,41 +1116,15 @@ function GatesBand({
         )}
         {refusal !== null && (
           <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>
-            Not started: <CommandNotice error={refusal} />
+            Not started: <CommandNotice error={refusal.error} />
           </AnswerLine>
         )}
         {problem !== null && <p className="text-xs text-muted-foreground">{problem}</p>}
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <ListField
-          id="settings-required-checks"
-          label="Required CI checks"
-          help="Check names (as GitHub shows them on a PR) that must be green before a loop's PR merges. A name nothing reports holds every hand-off."
-          blurb="Must be green before a loop's PR merges."
-          placeholder="e.g. ci / test"
-          values={gatesFormList(draft.gates.requiredChecks)}
-          saved={view.config?.requiredChecks ?? []}
-          offers={readOnly ? [] : listOffers(suggestions?.checks ?? [], gatesFormList(draft.gates.requiredChecks))}
-          offersLabel="Seen on recent PRs"
-          readOnly={readOnly}
-          problems={problemsFor(problems, (field) => field.kind === "requiredChecks")}
-          onChange={(values) => setList("requiredChecks", values)}
-        />
-        <ListField
-          id="settings-refuse-files"
-          label="Files that block startup"
-          help="Paths relative to the project root. If one exists, the loops refuse to start: such a file (an .env.local, say) would shadow the environment the harness injects."
-          blurb="If one exists, loops refuse to start."
-          placeholder="e.g. .env.local"
-          mono
-          values={gatesFormList(draft.gates.refuseFiles)}
-          saved={view.config?.refuseFiles ?? []}
-          offers={readOnly ? [] : blockingFileOffers(gatesFormList(draft.gates.refuseFiles), draft.setup.steps)}
-          offersLabel="Common"
-          readOnly={readOnly}
-          problems={problemsFor(problems, (field) => field.kind === "refuseFiles")}
-          onChange={(values) => setList("refuseFiles", values)}
-        />
+        {gateLists({ view, draft, change, problems, readOnly, suggestions }).map((list) => (
+          <ListField key={list.key} list={list} readOnly={readOnly} />
+        ))}
       </div>
     </div>
   );
@@ -1320,37 +1185,9 @@ function GateResult({ result }: { result: GateRunResult }) {
   );
 }
 
-function ListField({
-  id,
-  label,
-  help,
-  blurb,
-  placeholder,
-  mono = false,
-  values,
-  saved,
-  offers = [],
-  offersLabel,
-  readOnly,
-  problems,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  help: ReactNode;
-  blurb: string;
-  placeholder: string;
-  mono?: boolean;
-  values: string[];
-  saved: string[];
-  /** Entries to add in a click: what the repository reports, or the usual ones. */
-  offers?: string[];
-  offersLabel?: string;
-  readOnly: boolean;
-  problems: string[];
-  onChange: (values: string[]) => void;
-}) {
-  const changed = !readOnly && (values.length !== saved.length || values.some((value, index) => value !== saved[index]));
+function ListField({ list, readOnly }: { list: GateList; readOnly: boolean }) {
+  const { id, label, help, blurb, placeholder, mono, values, problems, onChange } = list;
+  const changed = !readOnly && listChanged(list);
   return (
     // Bordered like a gate or step row, so an edited list is tinted the same way.
     <div className={cn("space-y-1.5 rounded-md border p-2.5", ROW_TINT[changed ? "changed" : "same"])}>
@@ -1379,22 +1216,7 @@ function ListField({
         <ChipInput id={id} values={values} onChange={onChange} placeholder={placeholder} mono={mono} invalid={problems.length > 0} />
       )}
       <p className="text-xs text-muted-foreground">{blurb}</p>
-      {offers.length > 0 && (
-        <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-          {offersLabel}:
-          {offers.map((offer) => (
-            <button
-              key={offer}
-              type="button"
-              aria-label={`Add ${offer} to ${label}`}
-              className={cn("rounded-sm px-1 underline underline-offset-2 hover:bg-muted hover:text-foreground max-md:min-h-8 max-md:px-2", mono && "font-mono")}
-              onClick={() => onChange([...values, offer])}
-            >
-              {offer}
-            </button>
-          ))}
-        </p>
-      )}
+      <ListOffers list={list} />
       <FieldError field={id} problems={problems} />
     </div>
   );

@@ -68,3 +68,15 @@ export const fromMenu = (name: string): Opener => async (page) => {
   await page.locator("[data-frame-header]").getByRole("button", { name: /^Agents:/ }).click();
   await page.getByRole("menuitem", { name }).click();
 };
+
+/** The row of a gate on the Gates page (#1041). */
+export const gateRow = (page: Page, name: string): Locator => page.getByRole("list", { name: "Gates" }).getByRole("button", { name: new RegExp(`^${name}\\b(?!-)`) });
+
+/** An unsent edit: a gate found in package.json, added in two taps, with its sheet closed again. */
+export async function addGate(page: Page, name = "lint-css"): Promise<void> {
+  await page.getByRole("button", { name: /^Add gate/ }).tap();
+  await page.locator("[data-detail-sheet]").getByRole("button", { name: `Add gate ${name}` }).tap();
+  await page.locator("[data-detail-sheet]").getByRole("button", { name: "Close" }).tap();
+  await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
+  await gateRow(page, name).waitFor();
+}
