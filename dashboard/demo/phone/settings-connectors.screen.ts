@@ -1,20 +1,25 @@
 /** What the phone suite opens and measures of a project's Connectors settings. Its tests: `settings-connectors.e2e.test.ts`. */
-import { ofProject, press, type Screen } from "./screen";
+import { ofProject, type Opener, press, type Screen } from "./screen";
+
+const PATH = ofProject("/settings/connectors");
+const inSheet = (name: string | RegExp): Opener => (page) => page.locator("[data-detail-sheet]").getByRole("button", { name }).click();
+/** A form of Add connector. The project's Slots hold back the rest, which stand in the same frame. */
+const form = (name: string, save: RegExp) => ({ sheet: `add connector, ${name}`, path: PATH, open: [press("Add connector"), inSheet(name)], save });
 
 const screen: Screen = {
-  pages: [ofProject("/settings/connectors")],
+  pages: [PATH],
   budget: {
-    "/settings/connectors": 2.5,
-    "/settings/connectors sheet add connector": 2.5,
+    "/settings/connectors": 1,
   },
   sheets: [
-    { sheet: "add connector", path: ofProject("/settings/connectors"), open: [press("Add connector")], save: null },
-    {
-      sheet: "add connector, its form",
-      path: ofProject("/settings/connectors"),
-      open: [press("Add connector"), (page) => page.locator('[data-slot="dialog-content"]').getByRole("button", { name: "Add", exact: true }).first().click()],
-      save: /^Connect$/,
-    },
+    { sheet: "connectors of a Slot", path: PATH, open: [press(/^Deploys/)], save: /^Add or change$/, asksNothing: true },
+    { sheet: "add connector", path: PATH, open: [press("Add connector")], save: null },
+    { sheet: "add connector, disconnecting", path: PATH, open: [press("Add connector"), inSheet("Disconnect Discord")], save: null },
+    form("Add Vercel", /^Connect$/),
+    form("Add Netlify", /^Connect$/),
+    form("Add Linear", /^Save for every repository$/),
+    form("Add Jira", /^Save for every repository$/),
+    form("Another app", /^Create with agent$/),
   ],
 };
 

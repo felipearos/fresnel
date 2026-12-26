@@ -798,6 +798,24 @@ has the state in full and both choices as lists; a pick saves at once and leaves
 `ui/claude-accounts-model.ts`; saving and undoing, which the desktop's table
 does too, is in `ui/claude-accounts-shared.tsx`.
 
+On a phone Connectors (`ui/connectors-phone.tsx`, #1044) is a row per Slot with
+who is connected; one with a connector that could not be read is amber and
+comes first. A problem that names such a connector is in its Slot's sheet, any
+other is an amber line on top. The sheet has each connector's state, account and
+detail, and **Add or change** opens **Add connector** on that Slot: a sheet as
+tall as the screen, whose search and Slots stay while the apps scroll. A form of
+`ui/add-connector.tsx` takes the place of the list, with its buttons in the foot;
+the wide page draws the same form in its dialog. **Disconnect** asks under its
+app, and its answer is still there when the sheet opens again. **Refresh** is on
+the section's top line. A running Create with agent chat has its button above
+**Add connector**, and goes on when the phone is turned.
+
+On a phone Prompts (`ui/prompts-phone.tsx`, #1044) is a row per fragment, the
+broken ones first with the reason, and a row per role's rendered prompt, "coder,
+as ada". A tap opens the text over the whole screen, wrapped, so it scrolls only
+down. The rows of both sections are decided in `ui/connectors-model.ts` and
+`ui/prompts-model.ts`.
+
 Every absolute time a page shows (loop panes, trails, notifications,
 settings, gate runs, the project rail and the rest) goes through one
 formatter, `ui/time-format.ts`, bound to that zone by `useTimeFormat()`, so a
@@ -4051,7 +4069,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   address that ends in `#clean-up` opens the page on it. The
   Prompts band reads `GET /api/settings/prompts` (each named fragment as
   Markdown source, flagged when missing, and the rendered prompt of a role
-  chosen by tab; `ui/prompts-model.ts`). The Danger zone, framed in red
+  chosen by tab, on a phone by row; `ui/prompts-model.ts`). The Danger zone, framed in red
   (on a phone a button and its sheet, #1038), holds only Remove project, and
   stays whatever the settings could read.
 
