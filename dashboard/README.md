@@ -4079,8 +4079,14 @@ reconcile, migration-watchdog and harness-watchdog passes (`compose.ts`): the pa
 runs immediately, which is what covers both of those, and then every
 `RALPH_DASHBOARD_RECONCILE_MS`.
 
-- **It restarts only a death.** Per worktree it takes ONE
-  `loop-state status --json` read (`parseLoopState`) and restarts when the
+- **It restarts only a death.** A pass takes ONE `loop-state status --json`
+  read per project (`readLocal()`; one per repository in a project of several),
+  decides every loop on its row of it, and reads a loop again only right before
+  it starts it, on the restart and the retry path alike, because the restarts
+  before it take time. It starts only when that second read gives the same
+  decision over the same run; otherwise nothing is started or recorded, and the
+  next pass decides again. A loop held by its bound or its retry gap is not read
+  again. It restarts when the
   record names no `stopReason` **and** the supervisor is `dead`. `completed`,
   `blocked`, `failed` and `interrupted` are endings the loop chose and stay
   stopped; liveness `unknown` is "could not tell", including the old-heartbeat

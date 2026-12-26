@@ -16,11 +16,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { adapterWorld, BUN, CLI_DIR, fail, loopReport, loopStateAnswer, okText, type AdapterWorld } from "./adapter-script";
 import { createAgentsAdapter } from "./agents-adapter";
 import type { AgentsDeps } from "./agents";
 import type { Liveness, StopKind } from "./contracts";
 import { createRalphControlAdapter, type ExecResult, type Executor, type Invocation } from "./control-adapter";
-import { createRalphLifecycleAdapter, readBootTimeMs } from "./lifecycle-adapter";
+import { createRalphLifecycleAdapter, parseLoopState, readBootTimeMs } from "./lifecycle-adapter";
+import { cleanupFixtures } from "./fixtures";
 import { classifyLoop } from "../loop/loop-state";
 import type { LifecycleDeps } from "./lifecycle";
 import { createRecordsAdapter } from "./records-adapter";
@@ -58,7 +60,10 @@ import {
 
 const HARNESS = "/harness";
 const scratchRoots: string[] = [];
-afterAll(() => scratchRoots.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+afterAll(() => {
+  scratchRoots.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true }));
+  cleanupFixtures();
+});
 
 /** What the fake `loop-state status --json` says about one worktree. */
 interface Script {
@@ -80,6 +85,14 @@ interface Script {
   lastIterationEndAt?: string;
   /** The stop's `at`; defaults to 2026-10-20T11:00:00.000Z. */
   stopAt?: string;
+  /** The record's run; defaults to `ralph-run-dead`. */
+  run?: string;
+  /**
+   * What a `loop-state` command answers when it differs from the shared read
+   * the target's `report` is built from: the loop moved in between, or
+   * `"fails"` for a command that cannot run.
+   */
+  reread?: Partial<Script> | "fails";
 }
 
 interface Harness {
@@ -115,7 +128,7 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
   let clock = Date.parse("2026-10-20T12:00:00.000Z");
   const startScript = join(HARNESS, "start.sh");
 
-  const stateJson = (): string =>
+  const stateJson = (script: Script): string =>
     JSON.stringify({
       self: worktree,
       loops: [
@@ -129,7 +142,7 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
               ? null
               : {
                   version: 1,
-                  run: "ralph-run-dead",
+                  run: script.run ?? "ralph-run-dead",
                   owner: { loop: "ralph", pid: 4242, host: "test" },
                   worktree,
                   branch: "ralph/346-reconcile",
@@ -165,7 +178,10 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
   const answer = (invocation: Invocation): ExecResult => {
     const script0 = invocation.args[0] ?? "";
     if (invocation.command === startScript) return script.start!;
-    if (script0.endsWith("loop/loop-state.ts")) return { status: 0, stdout: stateJson(), stderr: "" };
+    if (script0.endsWith("loop/loop-state.ts")) {
+      if (script.reread === "fails") return { status: 1, stdout: "", stderr: "loop-state broke\n" };
+      return { status: 0, stdout: stateJson({ ...script, ...script.reread }), stderr: "" };
+    }
     if (script0.endsWith("loop/project-config.ts")) return projectConfig();
     if (script0.endsWith("loop/controls.ts")) {
       const stopped = script.stop_record ?? null;
@@ -241,7 +257,16 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
   const agents: AgentsDeps = {
     agents: createAgentsAdapter({ cliDir: HARNESS, root, project: "software-factory", bunPath: "bun", exec }),
   };
-  const target: ReconcileTarget = { project: "software-factory", loop: "ralph", worktree, lifecycle, agents };
+  // Built on every ask, so `report` follows the mutable script the way the
+  // project's shared read, taken again each pass, follows the disk.
+  const target = (): ReconcileTarget => ({
+    project: "software-factory",
+    loop: "ralph",
+    worktree,
+    report: parseLoopState({ status: 0, stdout: stateJson(script), stderr: "" }, worktree),
+    lifecycle,
+    agents,
+  });
 
   return {
     worktree,
@@ -249,7 +274,9 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
     get calls() {
       return recorder.calls.map((call) => call.invocation);
     },
-    target,
+    get target() {
+      return target();
+    },
     nowMs: () => clock,
     advance: (ms) => {
       clock += ms;
@@ -274,7 +301,7 @@ function harness(label: string, over: Script = { liveness: "dead", stop: null })
         })}\n`,
       ),
     deps: {
-      targets: () => [target],
+      targets: () => [target()],
       records: (path) => createRecordsAdapter({ root: path }),
       adapter: createReconcileAdapter({ cliDir: HARNESS, bunPath: "bun", env: {}, exec }),
       now: () => new Date(clock),
@@ -292,6 +319,9 @@ const restarts = (h: Harness): { at: string; body: string; subject: string }[] =
     .filter((entry) => entry.kind === RECONCILE_SURFACE.push.kinds.restarted)
     .map((entry) => ({ at: entry.at, body: entry.body, subject: entry.subject }))
     .reverse();
+
+/** The `loop-state` commands the passes ran: the reads before a start, since the shared one is the target's. */
+const rereads = (h: Harness): Invocation[] => h.calls.filter((call) => (call.args[0] ?? "").endsWith("loop/loop-state.ts"));
 
 const startCalls = (h: Harness): Invocation[] => h.calls.filter((call) => call.command.endsWith("start.sh"));
 
@@ -799,7 +829,7 @@ describe("a pass that cannot read one loop still recovers the others", () => {
     };
     const deps: ReconcileDeps = { ...h.deps, targets: () => [broken, h.target] };
     const pass = await reconcile(deps);
-    // The broken one's read degrades to `unknown`, which is never a restart.
+    // Its read before the start degrades to `unknown`, which is never a restart.
     expect(pass.skipped.map((entry) => entry.loop)).toContain("rafa");
     expect(pass.attempts.map((entry) => entry.loop)).toEqual(["ralph"]);
   });
@@ -1038,6 +1068,138 @@ describe("a loop the host shutdown stopped before this boot (#6)", () => {
   });
 });
 
+describe("the pass reads a project once, and a loop again only before starting it (#1206)", () => {
+  /** A project on the real adapters over the world's one recorder: its walk entry, and the deps of its loops. */
+  const projectOf = (world: AdapterWorld, project: string) => {
+    const exec = world.rec.exec;
+    const startScript = join(CLI_DIR, "start.sh");
+    world.answer((i) => i.command === startScript, STARTED(6161));
+    world.answer((i) => i.command === "git", okText(""));
+    return {
+      entry: { project, read: () => world.adapter().readLocal() },
+      deps: (loop: string, worktree: string) => ({
+        lifecycle: {
+          control: createRalphControlAdapter({ cliDir: CLI_DIR, root: worktree, bunPath: BUN, env: {}, exec }),
+          lifecycle: createRalphLifecycleAdapter({ cliDir: CLI_DIR, root: worktree, bunPath: BUN, env: {}, startScript, exec }),
+          loop,
+        },
+        agents: { agents: createAgentsAdapter({ cliDir: CLI_DIR, root: world.root, project, bunPath: BUN, exec }) },
+      }),
+      starts: () => world.rec.calls.filter(({ invocation }) => invocation.command === startScript),
+    };
+  };
+  const dead = (worktree: string, loop: string) => ({ ...loopReport(worktree, { loop }), supervisor: "dead" });
+  const passOver = (projects: ReturnType<typeof projectOf>[], world: AdapterWorld) =>
+    reconcile({
+      targets: () =>
+        targetsFrom(
+          projects.map(({ entry }) => entry),
+          ({ project, loop, worktree }) => projects.find(({ entry }) => entry.project === project)!.deps(loop, worktree),
+        ),
+      records: (path) => createRecordsAdapter({ root: path }),
+      adapter: createReconcileAdapter({ cliDir: CLI_DIR, bunPath: BUN, env: {}, exec: world.rec.exec }),
+    });
+
+  it("runs loop-state once for all the loops of a project with nothing to restart", async () => {
+    const loops = ["ralph", "rafa", "remo"];
+    const world = adapterWorld("reconcile-once", { loops });
+    const project = projectOf(world, "acme");
+    world.answer("loopState", loopStateAnswer(loops.map((loop) => loopReport(world.worktree(loop), { loop }))));
+    const pass = await passOver([project], world);
+    expect(pass.skipped).toEqual(loops.map((loop) => ({ loop, project: "acme", why: "supervisor alive" })));
+    expect(world.callsTo("loopState")).toHaveLength(1);
+  });
+
+  it("starts nothing in a project whose read fails, and still restarts another project's dead loop", async () => {
+    const config = { loops: ["ralph"] };
+    const [broken, sound] = [adapterWorld("reconcile-broken", { config }), adapterWorld("reconcile-sound", { config })];
+    const [first, second] = [projectOf(broken, "broken"), projectOf(sound, "sound")];
+    // Only the shared read fails: a loop's own read would still say `dead`.
+    const lost = broken.worktree("ralph", "ralph");
+    broken.answer("loopState", loopStateAnswer([dead(lost, "ralph")]));
+    broken.answer((i) => (i.args[0] ?? "").endsWith("loop/loop-state.ts") && i.env.RALPH_STATE_ROOT === broken.root, fail(1, "boom"));
+    sound.answer("loopState", loopStateAnswer([dead(sound.worktree("ralph", "ralph"), "ralph")]));
+    const pass = await passOver([first, second], sound);
+    expect(pass.attempts).toMatchObject([{ project: "sound", loop: "ralph", outcome: "restarted", pid: 6161 }]);
+    expect(first.starts()).toEqual([]);
+    expect(second.starts()).toHaveLength(1);
+    // The shared read, and the one before the start.
+    expect(sound.callsTo("loopState")).toHaveLength(2);
+  });
+
+  const RETRY: Script = { liveness: "dead", stop: { kind: "failed", why: "no sigil" }, lastEvent: { name: "no-sigil" } };
+  const paths: [string, Script][] = [
+    ["restart", { liveness: "dead", stop: null }],
+    ["retry", RETRY],
+  ];
+
+  it.each(paths)("starts and records nothing when the read before a %s no longer agrees", async (path, script) => {
+    const cases: [string, NonNullable<Script["reread"]>, string][] = [
+      ["alive", { liveness: "alive" }, "supervisor alive"],
+      ["unseen", { liveness: "unknown" }, "supervisor unknown"],
+      ["fails", "fails", "loop-state broke"],
+      ["another-run", { run: "ralph-run-next" }, "ralph-run-next"],
+      ["another-ending", { stop: { kind: "completed", why: "backlog empty" } }, "the loop ended: completed — backlog empty"],
+    ];
+    for (const [label, reread, why] of cases) {
+      const h = harness(`reread-${path}-${label}`, { ...script, reread });
+      const seen: Seen = new Map();
+      const retrySeen: RetrySeen = new Map();
+      const lines: string[] = [];
+      const deps: ReconcileDeps = { ...h.deps, seen, retrySeen, log: (line) => lines.push(line) };
+      const pass = await reconcile(deps);
+      expect(pass.attempts, label).toEqual([]);
+      expect(pass.capped, label).toEqual([]);
+      expect(pass.skipped, label).toHaveLength(1);
+      expect(pass.skipped[0]!.why, label).toContain(why);
+      expect(rereads(h), label).toHaveLength(1);
+      expect(startCalls(h), label).toEqual([]);
+      expect(h.feed(), label).toEqual([]);
+      expect(lines, label).toEqual([]);
+      expect([...seen.values(), ...retrySeen.values()].flatMap(({ attempts }) => attempts), label).toEqual([]);
+      // Nothing was spent: the next pass, whose two reads agree, starts it.
+      delete h.script.reread;
+      expect((await reconcile(deps)).attempts, label).toHaveLength(1);
+    }
+  });
+
+  it("starts nothing when a retry's cause changed, nor says a shutdown restart that did not happen", async () => {
+    const h = harness("reread-cause", { ...RETRY, reread: { lastEvent: { name: "secrets-env" } } });
+    expect((await reconcile(h.deps)).attempts).toEqual([]);
+    expect(startCalls(h)).toEqual([]);
+
+    const lines: string[] = [];
+    const down = harness("reread-shutdown", {
+      liveness: "dead",
+      stop: { kind: "interrupted", why: "signal received", signal: "SIGTERM", self: true },
+      reread: { liveness: "alive" },
+    });
+    expect((await reconcile({ ...down.deps, log: (line) => lines.push(line) })).attempts).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  it("does not read again a loop that is capped, waits for its retry gap or has a pending stop", async () => {
+    const capped = harness("no-reread-capped");
+    for (const minutes of [30, 20, 10]) capped.pastAttempt(new Date(capped.nowMs() - minutes * 60_000).toISOString());
+    expect((await reconcile(capped.deps)).capped).toHaveLength(1);
+
+    const spent = harness("no-reread-spent", RETRY);
+    spent.pastAttempt(new Date(spent.nowMs() - 60_000).toISOString(), RECONCILE_SURFACE.push.kinds.retried);
+    expect((await reconcile({ ...spent.deps, retrySchedule: [5] })).capped).toHaveLength(1);
+
+    const waiting = harness("no-reread-gap", { ...RETRY, stopAt: "2026-10-20T11:58:00.000Z" });
+    expect((await reconcile(waiting.deps)).skipped[0]?.why).toContain("is due at");
+
+    const pending = harness("no-reread-pending", { liveness: "dead", stop: null, stop_record: { kind: "interrupted", confirmation: "pending" } });
+    expect((await reconcile(pending.deps)).skipped[0]?.why).toContain("still pending");
+
+    for (const h of [capped, spent, waiting, pending]) expect([rereads(h), startCalls(h)]).toEqual([[], []]);
+  });
+});
+
+/** The rest of a `readLocal()` row, for the walks that do not look at the loop's state. */
+const ROW = { state: null, supervisor: "unknown" as Liveness };
+
 describe("the walk over the registry's projects", () => {
   const build = () => ({ lifecycle: {} as never, agents: {} as never });
 
@@ -1048,14 +1210,14 @@ describe("the walk over the registry's projects", () => {
           project: "software-factory",
           read: async () => ({
             loops: [
-              { identity: "ralph", worktree: "/w/ralph" },
+              { identity: "ralph", worktree: "/w/ralph", ...ROW },
               // A worktree no loop is attributed to cannot be started by name.
-              { identity: null, worktree: "/w/orphan" },
-              { identity: "rafa", worktree: "/w/rafa" },
+              { identity: null, worktree: "/w/orphan", ...ROW },
+              { identity: "rafa", worktree: "/w/rafa", ...ROW },
             ],
           }),
         },
-        { project: "loggd", read: async () => ({ loops: [{ identity: "remo", worktree: "/w/remo" }] }) },
+        { project: "loggd", read: async () => ({ loops: [{ identity: "remo", worktree: "/w/remo", ...ROW }] }) },
       ],
       build,
     );
@@ -1076,7 +1238,7 @@ describe("the walk over the registry's projects", () => {
             throw new Error("loop-state did not run");
           },
         },
-        { project: "loggd", read: async () => ({ loops: [{ identity: "remo", worktree: "/w/remo" }] }) },
+        { project: "loggd", read: async () => ({ loops: [{ identity: "remo", worktree: "/w/remo", ...ROW }] }) },
       ],
       build,
       (line) => lines.push(line),
@@ -1095,7 +1257,7 @@ describe("the walk over the registry's projects", () => {
         project: "broken",
         read: async () => {
           if (failure !== null) throw new Error(failure);
-          return { loops: [{ identity: "remo", worktree: "/w/remo" }] };
+          return { loops: [{ identity: "remo", worktree: "/w/remo", ...ROW }] };
         },
       },
     ];
@@ -1162,7 +1324,7 @@ describe("a project of several repositories (#927)", () => {
   it("walks an agent once in each repository, and watches the migrations of each at a root of its own", async () => {
     const read = async () => ({
       roster: [{ name: "ralph", role: "coder" as const }],
-      loops: [{ identity: "ralph", worktree: "/w/ralph", repo: "api" }, { identity: "ralph", worktree: "/w/web/ralph", repo: "web" }],
+      loops: [{ identity: "ralph", worktree: "/w/ralph", ...ROW, repo: "api" }, { identity: "ralph", worktree: "/w/web/ralph", ...ROW, repo: "web" }],
     });
     const targets = await targetsFrom([{ project: "acme", read }], () => ({ lifecycle: {} as never, agents: {} as never }));
     expect(targets.map(({ repo, loop, worktree }) => [repo, loop, worktree])).toEqual([["api", "ralph", "/w/ralph"], ["web", "ralph", "/w/web/ralph"]]);

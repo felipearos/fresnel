@@ -76,11 +76,11 @@
  */
 import { gatedStart, type AgentsDeps } from "./agents";
 import { defaultBunPath } from "./adapter";
-import { rosterNames, type Env, type LoopRetryView, type RosterLoop, type StartResult } from "./contracts";
+import { rosterNames, type Env, type LoopRetryView, type RosterLoop, type RuntimeLoop, type StartResult } from "./contracts";
 import { guarded, type Executor, type Invocation } from "./control-adapter";
 import { readRecord, type LifecycleDeps } from "./lifecycle";
 import type { HarnessEpisode } from "./harness-version";
-import type { LoopStateReport } from "./lifecycle-adapter";
+import { loopStateReport, type LoopStateReport } from "./lifecycle-adapter";
 import { raisedAt, raisedRows, type RawFile } from "./records";
 import type { RecordsAdapter } from "./records-adapter";
 
@@ -254,7 +254,7 @@ export function reconcileConfigFromEnv(env: Env, log: (line: string) => void = (
 export const RESTART_OUTCOMES = ["restarted", "already-running", "refused", "failed"] as const;
 export type RestartOutcome = (typeof RESTART_OUTCOMES)[number];
 
-/** One loop the pass considers: what to read it with, and what to start it with. */
+/** One loop the pass considers: what its project's read said of it, and what to read it again and start it with. */
 export interface ReconcileTarget {
   /** The project's registry id, as the records and the page name it. */
   project: string;
@@ -262,6 +262,12 @@ export interface ReconcileTarget {
   worktree: string;
   /** The repository the worktree is of; absent in a project of one (#927). An agent has a target in each. */
   repo?: string;
+  /**
+   * The loop's row of its project's one shared read, which the pass decides
+   * on. It ages while earlier loops are restarted, so nothing is started on
+   * it alone (`startObjection`).
+   */
+  report: LoopStateReport;
   /** The same deps `/api/start` builds for this loop's checkout. */
   lifecycle: LifecycleDeps;
   /** The same deps the start route gates with. */
@@ -404,6 +410,9 @@ export function createReconcileAdapter(config: ReconcileAdapterConfig): Reconcil
   };
 }
 
+/** One loop's row of a project's local read, as the walk takes it. */
+type ReconcileRow = Pick<RuntimeLoop, "identity" | "worktree" | "repo" | "state" | "supervisor">;
+
 /** One project as the pass walks it: its registry id, and its own local read. */
 export interface ReconcileProject {
   project: string;
@@ -411,12 +420,12 @@ export interface ReconcileProject {
    * The project's local read (`loop-state status --json` plus the roster,
    * no `gh`), as `createRalphAdapter(...).readLocal()` answers it.
    */
-  read: () => Promise<{ loops: readonly { identity: string | null; worktree: string; repo?: string }[] }>;
+  read: () => Promise<{ loops: readonly ReconcileRow[] }>;
 }
 
 /**
  * The targets for one pass: every loop of every registered project, with what
- * to read and start each one through.
+ * the project's one read said of it and what to start it through.
  *
  * Extracted from `main()` rather than written there because a registry walk is
  * logic — a dropped loop or a project id gone astray would ship invisibly in
@@ -433,7 +442,7 @@ export async function targetsFrom(
   const found = await Promise.all(
     projects.map(async (entry): Promise<ReconcileTarget[]> => {
       const key = `read:${entry.project}`;
-      let loops: readonly { identity: string | null; worktree: string; repo?: string }[];
+      let loops: readonly ReconcileRow[];
       try {
         loops = (await entry.read()).loops;
       } catch (error) {
@@ -452,7 +461,7 @@ export async function targetsFrom(
         // name, and `start.sh` would refuse it; it is not a target.
         if (loop.identity === null) return [];
         const target = { project: entry.project, loop: loop.identity, worktree: loop.worktree };
-        return [{ ...target, ...(loop.repo === undefined ? {} : { repo: loop.repo }), ...build(target) }];
+        return [{ ...target, ...(loop.repo === undefined ? {} : { repo: loop.repo }), report: loopStateReport(loop), ...build(target) }];
       });
     }),
   );
@@ -736,7 +745,8 @@ const bodyOf = (attempt: ReconcileAttempt, reason: string): string =>
   ].join("\n");
 
 /**
- * One pass over every target: read, decide, and restart what died.
+ * One pass over every target: decide on its project's shared read, and restart
+ * what died once a fresh read of that loop agrees.
  *
  * A target that throws is reported as skipped and nothing else: this runs on a
  * timer with nobody watching, so one unreadable worktree may not stop the
@@ -782,11 +792,10 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
       log(`reconcile: ${named(target)} is down and was NOT restarted: ${why}`);
     };
     try {
-      // Through the loop's OWN lifecycle adapter, the one the start route
-      // reads it with: its guarded executor turns a worktree whose read throws
-      // into `unknown`, which is never a restart, rather than failing the pass
-      // for every other loop.
-      const report = await target.lifecycle.lifecycle.loopState();
+      // The row of the project's one shared read. A read per loop here cost a
+      // `bun` process for each of them every minute, to learn what the walk
+      // had just been told; only a loop about to be started is read again.
+      const report = target.report;
       const verdict = decide(report, bootMs);
       const saidKey = `loop:${named(target)}`;
       // Keyed on the run as well as the reason, so a loop restarted by hand
@@ -826,7 +835,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
           if (report.liveness === "unknown") sayLoop(why, `could not be seen, so the retry waits: ${why}`);
         } else {
           deps.said?.delete(saidKey);
-          await retryStopped(deps, target, report, { why: verdict.why, cause: verdict.retry.cause }, pass, { skip, declined });
+          await retryStopped(deps, target, report, { why: verdict.why, cause: verdict.retry.cause }, bootMs, pass, { skip, declined });
         }
         continue;
       }
@@ -859,6 +868,11 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
       if (attemptsNow >= limit) {
         const alerted = await raiseCap(deps, target, dead, past, remembered, limit, windowMs);
         pass.capped.push({ loop: target.loop, project: target.project, attempts: attemptsNow, alerted });
+        continue;
+      }
+      const objection = await startObjection(target, bootMs);
+      if (objection !== null) {
+        skip(objection);
         continue;
       }
       if (verdict.shutdown === true) {
@@ -915,6 +929,28 @@ async function pendingStop(target: ReconcileTarget): Promise<string | null> {
   const stop = (await readRecord(target.lifecycle))?.stop ?? null;
   if (stop === null || stop.confirmation === "confirmed") return null;
   return `an earlier ${stop.kind} stop is still ${stop.confirmation} on the record — a new supervisor would adopt it and exit`;
+}
+
+/**
+ * Why the loop must not be started after all, or null: read again through its
+ * OWN lifecycle adapter, right before the start, because the shared read is as
+ * old as every restart the pass made before this one. Only the same decision
+ * over the same run may start it; an operator's Start, or a new ending, in
+ * between is the next pass's to decide on. The adapter's guarded executor turns
+ * a read that fails into `unknown`, which is never the same decision.
+ */
+async function startObjection(target: ReconcileTarget, bootMs: number | null): Promise<string | null> {
+  const fresh = await target.lifecycle.lifecycle.loopState();
+  // Not `decide`'s "never started": the shared read saw a record here.
+  if (!fresh.recorded) return `its record could not be read again before the start: ${fresh.why}`;
+  const before = decide(target.report, bootMs);
+  const now = decide(fresh, bootMs);
+  const why = now.restart ? now.reason : now.why;
+  if (fresh.run !== target.report.run) return `it is on another run (${String(fresh.run)}) since the pass read it: ${why}`;
+  const cause = (verdict: Verdict): string | null => (verdict.restart ? null : (verdict.retry?.cause ?? null));
+  if (now.restart !== before.restart || cause(now) !== cause(before)) return why;
+  // `decide` answers a retry whatever the liveness is; only `dead` may start.
+  return fresh.liveness === "dead" ? null : `${why}; supervisor ${fresh.liveness}, so the retry waits`;
 }
 
 /**
@@ -990,6 +1026,7 @@ async function retryStopped(
   target: ReconcileTarget,
   report: LoopStateReport,
   { why, cause }: { why: string; cause: string },
+  bootMs: number | null,
   pass: ReconcilePass,
   say: { skip: (why: string) => void; declined: (why: string) => void },
 ): Promise<void> {
@@ -1069,6 +1106,11 @@ async function retryStopped(
   const attemptNo = counted + 1;
   if (anchorMs !== null && nowMs - anchorMs < gapMs) {
     say.skip(`retry ${String(attemptNo)} of ${String(of)} for ${cause} is due at ${new Date(anchorMs + gapMs).toISOString()}`);
+    return;
+  }
+  const objection = await startObjection(target, bootMs);
+  if (objection !== null) {
+    say.skip(objection);
     return;
   }
   const at = nowDate.toISOString();

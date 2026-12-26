@@ -20,7 +20,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { ADAPTER_ENV, COMMAND_SURFACE, defaultBunPath, isRecord, narrowSnapshot, sharedStateDir } from "./adapter";
-import type { Env, Liveness, LoopEvent, StopReason } from "./contracts";
+import type { Env, Liveness, LoopEvent, RuntimeLoop, StopReason } from "./contracts";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 
 /**
@@ -229,6 +229,27 @@ export function parseStart(result: ExecResult): StartReport {
 }
 
 /**
+ * One narrowed `loop-state` row as a report. The one mapping, so a row the
+ * reconciler takes from its project's shared read and a loop's own read
+ * cannot come to say different things about the same record.
+ */
+export function loopStateReport({ state, supervisor }: Pick<RuntimeLoop, "state" | "supervisor">): LoopStateReport {
+  return {
+    liveness: supervisor,
+    stopReason: state?.stopReason ?? null,
+    run: state?.run ?? null,
+    loop: state?.owner.loop ?? null,
+    pid: state?.owner.pid ?? null,
+    recorded: state !== null,
+    // Absent rather than null when the record lacks them, so a report built
+    // without either reads the same as one from an older record.
+    ...(state?.lastEvent ? { lastEvent: state.lastEvent } : {}),
+    ...(state?.lastIterationEndAt === undefined ? {} : { lastIterationEndAt: state.lastIterationEndAt }),
+    why: `supervisor ${supervisor}`,
+  };
+}
+
+/**
  * Narrow one worktree's record and its supervisor's liveness out of
  * `loop-state status --json`.
  *
@@ -266,21 +287,7 @@ export function parseLoopState(result: ExecResult, worktree: string): LoopStateR
   if (report === undefined) {
     return unknown(`loop-state reported no worktree at ${worktree}`);
   }
-  return {
-    liveness: report.supervisor,
-    stopReason: report.state?.stopReason ?? null,
-    run: report.state?.run ?? null,
-    loop: report.state?.owner.loop ?? null,
-    pid: report.state?.owner.pid ?? null,
-    recorded: report.state !== null,
-    // Absent rather than null when the record lacks them, so a report built
-    // without either reads the same as one from an older record.
-    ...(report.state?.lastEvent ? { lastEvent: report.state.lastEvent } : {}),
-    ...(report.state?.lastIterationEndAt === undefined
-      ? {}
-      : { lastIterationEndAt: report.state.lastIterationEndAt }),
-    why: `supervisor ${report.supervisor}`,
-  };
+  return loopStateReport(report);
 }
 
 /**
