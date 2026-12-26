@@ -21,12 +21,18 @@ import {
   nothingLearned,
   openItem,
   PHONE_FIRST,
+  phoneCounters,
+  phoneFixed,
+  phoneItems,
   phoneRow,
+  plainText,
   sheetAction,
   sheetFacts,
+  standingFilter,
   standingFiling,
   type FilingState,
   type LearningItem,
+  type PhoneFilter,
 } from "./learnings-model";
 import { shownGroups } from "./record-list-model";
 
@@ -460,5 +466,99 @@ describe("PHONE_FIRST", () => {
     const shown = shownGroups([{ items }], PHONE_FIRST, false);
     expect(shown.groups[0]?.items).toHaveLength(10);
     expect(shown).toMatchObject({ total: 12, foldable: true });
+  });
+});
+
+describe("the phone's summary strip", () => {
+  const FULL = { seen: "s", workaround: "w" };
+  const HOT = { seenAgain: ["a", "b", "c"] };
+  const panelOf = (own: LearningEntryView[], shared: LearningEntryView[], fixed = project.fixed) =>
+    learningsPanel(dashboard(read([{ ...project, entries: own, fixed }, { ...harness, entries: shared, fixed: fixed.length === 0 ? [] : [{ problem: "Shared", fixedBy: "#3" }] }])))!;
+  /** Every state a row can be in, across both files. */
+  const every = panelOf(
+    [
+      entry("Ticket", { ...FULL, ...HOT, fix: URL_FIX }),
+      entry("Bare", FULL),
+      entry("Person", { ...FULL, ...OPERATOR_FIX }),
+      entry("Copy", { ...FULL, fix: "duplicate; see `y`." }),
+    ],
+    [entry("Waiting", { ...FULL, ...QUEUED_FIX }), entry("Skipped", { ...QUEUED_FIX, seenAgain: ["a"] })],
+  );
+  const FILTERS: PhoneFilter[] = ["recurring", "no-ticket", "operator", "queued", "open", "project", "harness"];
+  const titles = (filter: PhoneFilter) => phoneItems(every, filter).map((one) => one.title);
+  const ids = (panel: typeof every) => phoneCounters(panel).map((one) => one.id);
+
+  it("counts the whole page in order, and only the recurring ones are bad", () => {
+    expect(phoneCounters(every)).toEqual([
+      { id: "recurring", count: 1, label: "recurring", bad: true },
+      { id: "no-ticket", count: 2, label: "no ticket", bad: false },
+      { id: "operator", count: 1, label: "operator", bad: false },
+      { id: "queued", count: 1, label: "queued", bad: false },
+      { id: "open", count: 6, label: "open", bad: false },
+      { id: "project", count: 4, label: "project", bad: false },
+      { id: "harness", count: 2, label: "harness", bad: false },
+      { id: "fixed", count: 3, label: "fixed", bad: false },
+    ]);
+  });
+
+  it("leaves the zeros out", () => {
+    expect(ids(panelOf([entry("Bare")], [], []))).toEqual(["no-ticket", "open"]);
+    expect(ids(panelOf([], []))).toEqual(["fixed"]);
+    expect(ids(panelOf([], [], []))).toEqual([]);
+  });
+
+  it("lists as many entries as each counter says", () => {
+    const counters = phoneCounters(every).filter((one) => one.id !== "fixed");
+    expect(counters.map((one) => one.id)).toEqual(FILTERS);
+    for (const { id, count } of counters) expect(phoneItems(every, id as PhoneFilter), id).toHaveLength(count);
+  });
+
+  it("keeps the list's order under a filter", () => {
+    expect(phoneItems(every, "open")).toEqual(listedItems(every, "all"));
+    // Seen twice, so the harness's entry comes before the project's.
+    expect(titles("no-ticket")).toEqual(["Skipped", "Bare"]);
+  });
+
+  it("tells the files apart only when both have open entries", () => {
+    for (const panel of [panelOf([entry("Bare")], []), panelOf([], [entry("Bare")])]) expect(ids(panel)).toEqual(["no-ticket", "open", "fixed"]);
+  });
+
+  it("counts a queued entry the filer would skip as no ticket, as its row says", () => {
+    expect(titles("queued")).toEqual(["Waiting"]);
+    expect(titles("no-ticket")).toContain("Skipped");
+  });
+
+  it("counts a ticket and a duplicate only as open", () => {
+    const panel = panelOf([entry("Ticket", { fix: URL_FIX }), entry("Copy", { fix: "duplicate; see `y`." })], [], []);
+    expect(phoneCounters(panel).map((one) => [one.id, one.count])).toEqual([["open", 2]]);
+  });
+
+  it("keeps the chosen filter while its counter stands", () => {
+    for (const filter of FILTERS) expect(standingFilter(every, filter)).toBe(filter);
+  });
+
+  it("goes back to open when a refresh empties the chosen counter", () => {
+    const ticketOnly = panelOf([entry("Ticket", { fix: URL_FIX })], []);
+    // `project` still has its entry: it is the other file that emptied, and took both counters away.
+    for (const filter of FILTERS) expect(standingFilter(ticketOnly, filter), filter).toBe("open");
+    expect(standingFilter(panelOf([], [], []), "open")).toBe("open");
+  });
+
+  it("keeps the chosen filter when nothing was read", () => {
+    for (const filter of FILTERS) expect(standingFilter(null, filter)).toBe(filter);
+  });
+
+  it("narrows the Fixed rows by file alone, newest first", () => {
+    const problems = (filter: PhoneFilter) => phoneFixed(every, filter).map((one) => one.problem);
+    expect(problems("project")).toEqual(["Newer", "Older"]);
+    expect(problems("harness")).toEqual(["Shared"]);
+    for (const filter of FILTERS.slice(0, 5)) expect(problems(filter), filter).toEqual(["Newer", "Older", "Shared"]);
+  });
+});
+
+describe("plainText", () => {
+  it("drops the code and bold marks, and keeps what is not a mark", () => {
+    expect(plainText("run `a **b**` then **stop** `x")).toBe("run a **b** then stop `x");
+    expect(plainText("")).toBe("");
   });
 });
