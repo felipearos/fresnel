@@ -1,14 +1,14 @@
 /** What the phone suite opens and measures of the changes to a project's settings, from the save bar to their pull requests. Its tests: `settings-changes.e2e.test.ts`. */
-import { ofProject, press, type Screen } from "./screen";
+import { addGate, ofProject, press, type Screen } from "./screen";
 
 const screen: Screen = {
   pages: [],
   sheets: [
-    { sheet: "a settings change", path: ofProject("/settings/gates"), open: [press("Add gate lint-css"), press("Review and open PR")], save: /^Open PR against /, asksNothing: true },
+    { sheet: "a settings change", path: ofProject("/settings/gates"), open: [addGate, press("Review and open PR")], save: /^Open PR against /, asksNothing: true },
     {
       sheet: "a settings change, asked to discard",
       path: ofProject("/settings/gates"),
-      open: [press("Add gate lint-css"), press("Review and open PR"), press("Discard all")],
+      open: [addGate, press("Review and open PR"), press("Discard all")],
       save: /^Open PR against /,
       asksNothing: true,
     },

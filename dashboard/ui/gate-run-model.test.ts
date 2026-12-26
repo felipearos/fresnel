@@ -8,6 +8,7 @@ import {
   gateRunAllSummary,
   gateRunAvailability,
   gateRunFailed,
+  gateRunLine,
   gateRunningSince,
   gateRunResult,
   gateRunStatus,
@@ -223,5 +224,57 @@ describe("gateRunningSince", () => {
     expect(gateRunningSince(all, "test")).toBe("2026-11-04T15:00:40.000Z");
     expect(formatGateElapsed(gateRunningSince(all, "test"), Date.parse("2026-11-04T15:00:45.000Z"))).toBe("0:05");
     expect(gateRunningSince(run({ state: "running" }), "test")).toBe("2026-11-04T15:00:00.000Z");
+  });
+});
+
+describe("gateRunLine", () => {
+  const START = "2026-11-04T15:00:00.000Z";
+  const line = (view: GateRunView | null, after = 0, over: { known?: boolean; problem?: string | null } = {}) =>
+    gateRunLine({ run: view, known: true, problem: null, now: Date.parse(START) + after, ...over });
+  const all = (state: GateRunView["state"]): GateRunView =>
+    run({
+      state,
+      sequence: (["passed", "passed", state, "skipped", "skipped"] as const).map((step, index) => ({
+        gate: ["lint", "typecheck", "test", "build", "docs"][index]!,
+        command: "x",
+        state: state === "passed" ? "passed" : step,
+        startedAt: index === 2 ? "2026-11-04T15:00:40.000Z" : null,
+        durationMs: null,
+        exitCode: null,
+      })),
+    });
+
+  it("tells no run yet from one that was not read", () => {
+    expect(line(null)).toEqual({ text: "Not run yet", tone: "quiet" });
+    expect(line(null, 0, { problem: "offline" })).toEqual({ text: "Not run yet", tone: "quiet" });
+    expect(line(null, 0, { known: false, problem: "offline" })).toEqual({ text: "Last run unknown", tone: "quiet" });
+    expect(line(null, 0, { known: false })).toEqual({ text: "Reading the last run", tone: "quiet" });
+  });
+
+  it("counts a run in flight in whole seconds", () => {
+    const running = run({ state: "running" });
+    expect(line(running, 21_900)).toEqual({ text: "Running test, 21 s", tone: "info" });
+    expect(line(running, 65_000).text).toBe("Running test, 1 min 5 s");
+    expect(line(running, 3_780_000).text).toBe("Running test, 1 h 3 min");
+    expect(line(running, -5_000).text).toBe("Running test, 0 s");
+    expect(line(run({ state: "running", startedAt: "soon" }), 5_000).text).toBe("Running test, 0 s");
+  });
+
+  it("counts a Run all from the start of the gate it is on", () => {
+    expect(line(all("running"), 45_000)).toEqual({ text: "Running test, 5 s", tone: "info" });
+  });
+
+  it("says how far a Run all got", () => {
+    expect(line(all("passed"))).toEqual({ text: "5 of 5 passed", tone: "good" });
+    expect(line(all("failed"))).toEqual({ text: "Failed at test, 2 of 5 passed", tone: "bad" });
+    expect(line(all("timeout"))).toEqual({ text: "Timed out at test, 2 of 5 passed", tone: "warn" });
+    expect(line(all("stopped"))).toEqual({ text: "Stopped at test, 2 of 5 passed", tone: "warn" });
+  });
+
+  it("names the gate of a single run", () => {
+    expect(line(run())).toEqual({ text: "test passed", tone: "good" });
+    expect(line(run({ state: "failed" }))).toEqual({ text: "test failed", tone: "bad" });
+    expect(line(run({ state: "timeout" }))).toEqual({ text: "test timed out", tone: "warn" });
+    expect(line(run({ state: "stopped" }))).toEqual({ text: "test stopped", tone: "warn" });
   });
 });

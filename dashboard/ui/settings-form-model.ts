@@ -675,7 +675,7 @@ export function kebabName(text: string): string {
 export type RowState = "same" | "changed" | "new";
 
 /** Whether a gate row is the saved gate of its name, an edit of it, or a gate the config does not have. */
-export function gateRowState(row: GatesForm["gates"][number], seed: GatesForm["gates"]): RowState {
+export function gateRowState(row: GatesForm["gates"][number], seed: readonly GatesForm["gates"][number][]): RowState {
   const saved = seed.find((gate) => gate.name === row.name);
   if (saved === undefined) return "new";
   return saved.command === row.command ? "same" : "changed";

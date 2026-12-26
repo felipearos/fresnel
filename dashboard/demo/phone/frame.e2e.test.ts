@@ -13,7 +13,7 @@ import { SHOWCASE_ID } from "../page-context";
 import { auditPage, auditPageFrame, controlsUnderInsets, FIRST_LINE_MAX, GUTTER, type Insets } from "../phone-audit";
 import { SHOWCASE_ROSTER } from "../showcase";
 import SCREEN from "./frame.screen";
-import { barOf, INTAKE, menuOf, moreOf, ofProject, settingsTitle } from "./screen";
+import { addGate, barOf, gateRow, INTAKE, menuOf, moreOf, ofProject, settingsTitle } from "./screen";
 import { PHONE_PAGES } from "./screens";
 import {
   boxOf,
@@ -587,7 +587,7 @@ phoneSuite(SCREEN, () => {
         await measure("the toast", page.locator('ol[aria-label="Notifications"] li').first(), "[data-phone-dock]");
 
         await open(page, ofProject("/settings/gates"));
-        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await addGate(page);
         // In the dock itself, so measured against the bar of places (#1039).
         await measure("the save bar", page.locator("[data-save-bar]"), "[data-bottom-bar]");
       });
@@ -671,7 +671,7 @@ phoneSuite(SCREEN, () => {
     it("asks before a tap on it loses unsent settings", async () => {
       await onStillPhone(async (page) => {
         await open(page, ofProject("/settings/gates"));
-        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await addGate(page);
         await page.locator("[data-save-bar]").waitFor();
         const question = page.getByRole("dialog", { name: "Leave without sending your changes?" });
         await placeOf(page, "Alerts").tap();
@@ -856,7 +856,7 @@ phoneSuite(SCREEN, () => {
 
     it("counts an unsent edit beside its section, and keeps it on the way to General and back", async () => {
       await onStill(GATES, async (page) => {
-        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await addGate(page);
         await saveBar(page).getByText("1 change").waitFor();
         for (const screen of SCREENS) {
           await page.setViewportSize(screen);
@@ -872,7 +872,7 @@ phoneSuite(SCREEN, () => {
         await toSettings(page, GATES);
         await isAt(page, GATES, "Gates");
         await saveBar(page).getByText("1 change").waitFor();
-        expect(await page.getByRole("button", { name: "Add gate lint-css" }).count()).toBe(0);
+        expect(await gateRow(page, "lint-css").count()).toBe(1);
       });
     });
 
@@ -881,7 +881,7 @@ phoneSuite(SCREEN, () => {
       { where: "another project", to: "/p/storefront/settings/gates", title: "Gates", more: true },
     ])("asks before a move to $where loses an unsent edit", async ({ to, title, more }) => {
       await onStill(GATES, async (page) => {
-        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await addGate(page);
         await saveBar(page).getByText("1 change").waitFor();
         const pick = async (): Promise<void> => {
           await openSections(page);
@@ -909,7 +909,8 @@ phoneSuite(SCREEN, () => {
         await isAt(page, to, title);
         await page.evaluate(() => history.back());
         await isAt(page, GATES, "Gates");
-        await page.getByRole("button", { name: "Add gate lint-css" }).waitFor();
+        await gateRow(page, "lint").waitFor();
+        expect(await gateRow(page, "lint-css").count()).toBe(0);
         expect(await saveBar(page).count()).toBe(0);
       });
     });
@@ -1060,13 +1061,13 @@ phoneSuite(SCREEN, () => {
       try {
         const page = await context.newPage();
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
-        await page.goto(`${demo!.origin}${ofProject("/settings/gates")}`, { timeout: RENDER_TIMEOUT_MS });
+        await page.goto(`${demo!.origin}${ofProject("/settings/worktrees")}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
-        const help = page.getByRole("button", { name: "About Required CI checks" });
+        const help = page.getByRole("button", { name: "About setup steps" });
         const text = page.locator('[data-slot="tooltip-content"]');
         await help.tap();
         await text.waitFor();
-        expect(await text.innerText()).toContain("must be green before a loop's PR merges");
+        expect(await text.innerText()).toContain("right after git worktree add");
         await help.tap();
         await text.waitFor({ state: "detached" });
       } finally {

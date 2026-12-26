@@ -8,13 +8,15 @@ import { describe, expect, it } from "vitest";
 
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { auditPage } from "../phone-audit";
-import { barOf, ofProject } from "./screen";
+import { addGate, barOf, gateRow, ofProject } from "./screen";
 import SCREEN from "./settings-changes.screen";
 import { boxOf, browser, demo, drawn, onEachScreen, open, phone, phoneSuite, SCREENS, settled, still, stillPhone, toSettings } from "./suite";
 
 phoneSuite(SCREEN, () => {
   describe("a project's settings changes (#1039)", () => {
     const GATES = ofProject("/settings/gates");
+    // Its steps are open fields.
+    const WORKTREES = ofProject("/settings/worktrees");
     const DRAFT_SECTIONS = ["general", "gates", "worktrees"] as const;
     const row = (page: Page): Locator => page.getByRole("button", { name: /wait for a restart|waits for a restart|settings PRs are open/ });
     const saveBar = (page: Page): Locator => page.locator("[data-save-bar]");
@@ -24,7 +26,7 @@ phoneSuite(SCREEN, () => {
       page.addStyleTag({ content: "[data-demo-banner] { display: none !important } :root { --demo-banner-height: 0px !important }" });
 
     async function openReview(page: Page): Promise<void> {
-      await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+      await addGate(page);
       await review(page).tap();
       await sheetOf(page).waitFor();
       await still(page);
@@ -98,7 +100,7 @@ phoneSuite(SCREEN, () => {
     it("count in one row above the bottom bar, which goes while a sheet is open", async () => {
       await onEachScreen(GATES, async (page, width) => {
         await withoutBanner(page);
-        await page.getByRole("button", { name: "Add gate lint-css" }).tap();
+        await addGate(page);
         await review(page).waitFor();
         await settled(page, width);
         expect(await saveBar(page).innerText()).toMatch(/^1 change\s+Review and open PR$/);
@@ -107,12 +109,12 @@ phoneSuite(SCREEN, () => {
         expect(bar.height).toBeLessThanOrEqual(64);
         expect(bar.y + bar.height).toBeLessThanOrEqual(places.y + 1);
 
-        // Every field of the page, scrolled to the foot of the screen, stands clear of the bar.
+        // Every row of the page, scrolled to the foot of the screen, stands clear of the bar.
         const covered = await page.evaluate(() => {
           const top = document.querySelector("[data-action-bar]")!.getBoundingClientRect().top;
-          return [...document.querySelectorAll<HTMLElement>("[data-draft-fields] input")].flatMap((field) => {
+          return [...document.querySelectorAll<HTMLElement>("[data-draft-rows] button")].flatMap((field) => {
             field.scrollIntoView({ block: "end", behavior: "instant" });
-            return field.getBoundingClientRect().bottom > top + 1 ? [field.id || field.getAttribute("aria-label")] : [];
+            return field.getBoundingClientRect().bottom > top + 1 ? [field.textContent] : [];
           });
         });
         expect(covered).toEqual([]);
@@ -128,11 +130,11 @@ phoneSuite(SCREEN, () => {
     });
 
     it("lead to the first problem, also from another section", async () => {
-      await onStill(GATES, async (page) => {
+      await onStill(WORKTREES, async (page) => {
         await withoutBanner(page);
         const command = page.locator('[data-draft-fields] input[aria-label*="ommand"]').first();
         await command.fill("");
-        const fix = saveBar(page).getByRole("button", { name: "Fix 1 problem" });
+        const fix = saveBar(page).getByRole("button", { name: /^Fix \d+ problems?$/ });
         await fix.waitFor();
         expect(await review(page).isDisabled()).toBe(true);
         expect((await boxOf(fix)).height).toBeGreaterThanOrEqual(44);
@@ -152,7 +154,7 @@ phoneSuite(SCREEN, () => {
 
         await toSettings(page, ofProject("/settings/general"));
         await fix.tap();
-        await page.waitForURL(`**${GATES}`);
+        await page.waitForURL(`**${WORKTREES}`);
         await atProblem();
       });
     });
@@ -189,13 +191,14 @@ phoneSuite(SCREEN, () => {
         if ((await sheetOf(page).getByRole("button", { name: "Keep them" }).count()) === 0) await discard.tap();
         await discard.tap();
         await sheetOf(page).waitFor({ state: "detached" });
-        await page.getByRole("button", { name: "Add gate lint-css" }).waitFor();
+        await gateRow(page, "lint").waitFor();
+        expect(await gateRow(page, "lint-css").count()).toBe(0);
         expect(await saveBar(page).count()).toBe(0);
       });
     });
 
     it("can be discarded while a problem keeps them from being sent, in the same one row", async () => {
-      await onEachScreen(GATES, async (page) => {
+      await onEachScreen(WORKTREES, async (page) => {
         await page.locator('[data-draft-fields] input[aria-label*="ommand"]').first().fill("");
         const bin = saveBar(page).getByRole("button", { name: "Discard changes" });
         await bin.waitFor();
@@ -267,7 +270,7 @@ phoneSuite(SCREEN, () => {
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.goto(`${demo!.origin}${ofProject("/settings/gates")}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
-        await page.getByRole("button", { name: "Add gate lint-css" }).click();
+        await addGate(page);
         await page.locator("[data-save-bar]").getByRole("button", { name: "Review and open PR" }).waitFor();
         const problems: string[] = [];
         for (const screen of SCREENS) {
