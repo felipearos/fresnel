@@ -223,7 +223,9 @@ folder by what it does; tests sit beside their sources.
   remote dashboard; `dashboard/demo/` is the demo, the shell over a simulated
   factory in the browser (`bun run dashboard:demo`, `bun run demo:build`; its
   `kitchen-sink` project, `demo/showcase.ts`, holds every state the page
-  draws, so a new state gets its example there), and
+  draws, so a new state gets its example there; its phone suite, `demo/phone/`,
+  has a `<screen>.screen.ts` and a `<screen>.e2e.test.ts` for each screen, so a
+  phone ticket edits its own screen's files and no list of all of them, #1155), and
   `dashboard/site/` the public landing page that links to it, with the
   install guide at `/docs` (`src/docs.tsx`, which restates the README's
   install steps; static Vite +
