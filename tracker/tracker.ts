@@ -13,7 +13,7 @@
  *                                           open issues: ref, title, labels, assignees, one per line
  *                                           (--label: only issues carrying every named label, exact
  *                                           names, filtered before --limit; --json: `gh issue list`'s
- *                                           number,title,labels shape)
+ *                                           number,title,labels,assignees shape)
  *   bun tracker.ts view <n> [--json [--history]]  the issue, its labels and every comment; --history adds its label edits
  *   bun tracker.ts comment <n> --body <text> | --body-file <path|->
  *   bun tracker.ts create --title <text> (--body <text> | --body-file <path|->) [--label <name>]...
@@ -270,7 +270,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         const open = (await t.openIssues()).issues.filter((issue) => labels.every((label) => issue.labels.includes(label))).slice(0, limit);
         if (json) {
           // The dashboard's claims read narrows this exactly as it narrows `gh issue list`.
-          out(JSON.stringify(open.map((issue) => ({ number: issue.number, title: issue.title, labels: issue.labels.map((name) => ({ name })) }))));
+          out(JSON.stringify(open.map((issue) => ({ number: issue.number, title: issue.title, labels: issue.labels.map((name) => ({ name })), assignees: issue.assignees.map((login) => ({ login })) }))));
           return EXIT.ok;
         }
         for (const issue of open) {

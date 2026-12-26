@@ -63,8 +63,11 @@ import {
   type ChipTrail,
   type StatusPart,
   type TrailStep,
+  type StoppedTicket,
+  stoppedTickets,
+  cardLabel,
+  cardStatus,
   ticketNow,
-  ticketVerdict,
   ticketWrong,
   type TicketAsk,
   ticketAsks,
@@ -1349,73 +1352,97 @@ export const STATUS_TONE: Record<StatusPart["tone"], string> = {
   info: "text-status-info",
 };
 
-/** Where the ticket stands now, and below it what went wrong, only when something did. */
-function NowLine({ chip }: { chip: TicketChip }) {
-  const nowMs = Date.now();
-  const now = ticketNow(chip.pr);
-  const wrong = ticketWrong(chip, nowMs);
-  return (
-    <div className="mt-1 text-[10.5px] leading-snug">
-      <div className={cn("truncate", STATUS_TONE[now.tone])}>{now.text}</div>
-      {wrong !== null && <div className={cn("line-clamp-2", STATUS_TONE[wrong.tone])}>{wrong.text}</div>}
-    </div>
-  );
-}
+const STATUS_DOT: Record<StatusPart["tone"], string> = {
+  bad: "bg-status-bad",
+  good: "bg-status-good",
+  warn: "bg-status-warn",
+  muted: "bg-muted-foreground/60",
+  info: "bg-factory",
+};
 
-
-/** A chip grown into a card: the title, who holds it, how long, and its trail at a glance. */
-function TicketCard({ chip, project }: { chip: TicketChip; project: string }) {
+/**
+ * A chip grown into a card, kept to three quiet lines: which ticket, its title,
+ * and where it stands (`cardStatus`). Only a ticket that stays stopped until a
+ * person moves is written in red, so those are the ones that stand out; the PR,
+ * the trail and the reason are in the drawer the card opens. `named` says whose
+ * ticket it is, where cards of several projects stand together.
+ */
+function TicketCard({ chip, project, named = false }: { chip: TicketChip; project: string; named?: boolean }) {
   const openDrawer = useContext(DrawerContext);
-  const trail = chip.trail;
-  const held = chip.held !== null;
-  // Slow or stuck shows on the border; a ticket on track keeps its usual one.
-  const verdict = trail !== null && !held ? ticketVerdict(chip, Date.now()).tone : null;
+  const status = cardStatus(chip, Date.now());
+  const about = named ? project : cardLabel(chip.labels);
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <button
           type="button"
+          data-ticket-card
           onClick={() => openDrawer?.(project, chip.key)}
-          className={cn(
-            "block w-full min-w-0 cursor-pointer rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted/50",
-            chip.agent && chip.agent.state !== "down" && "border-factory/60",
-            chip.agent?.state === "blocked" && "border-status-bad/50",
-            verdict === "warn" && "border-status-warn/60",
-            verdict === "bad" && "border-status-bad/65",
-            held && "border-dashed bg-transparent",
-          )}
+          className="block w-full min-w-0 cursor-pointer rounded-md border bg-card px-2 py-1.5 text-left text-xs outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          <div className="flex items-center gap-1.5">
-            {chip.pr && chip.pr.state !== "merged" && <span className={cn("block size-1.5 shrink-0 rounded-full", PR_DOT[chip.pr.state])} />}
-            <span className={cn("font-mono", held && "text-muted-foreground")}>#{chip.number}</span>
-            {trail?.ms != null && <span className="ml-auto text-[10.5px] text-muted-foreground tabular-nums">{duration(trail.ms)}</span>}
-          </div>
-          <div className={cn("mt-0.5 truncate", held && "text-muted-foreground")}>{chip.title}</div>
-          {/* Cut to one line; the drawer this card opens has the whole of it. */}
-          {chip.act !== null ? (
-            <ActorLine actor={chip.act} className="mt-0.5 text-[10.5px]" />
-          ) : (
-            chip.held !== null && <div className="mt-0.5 truncate text-[10.5px] text-status-warn">{chip.held}</div>
-          )}
-          {(chip.agent || (chip.pr && chip.pr.state !== "merged")) && (
-            <div className="mt-1 flex min-w-0 items-center gap-1 overflow-hidden text-[10.5px] whitespace-nowrap text-muted-foreground">
-              {chip.agent ? (
-                <>
-                  <AgentFace project={project} loop={chip.agent.loop} className="size-3.5" />
-                  <span className="text-foreground">{chip.agent.loop}</span>
-                </>
-              ) : (
-                <span>no agent</span>
-              )}
-              {chip.pr && chip.pr.state !== "merged" && <span className="ml-auto shrink-0">PR #{chip.pr.number}</span>}
-            </div>
-          )}
-          {trail !== null && <TrailStrip chip={chip} trail={trail} />}
-          {(trail !== null || (chip.pr && chip.pr.state !== "merged")) && <NowLine chip={chip} />}
+          <span className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+            <span className="font-mono">#{chip.number}</span>
+            {about !== null && <span className="min-w-0 truncate">{about}</span>}
+            {chip.trail?.ms != null && <span className="ml-auto shrink-0 tabular-nums">{duration(chip.trail.ms)}</span>}
+          </span>
+          <span className="mt-0.5 block truncate">{chip.title}</span>
+          <span className={cn("mt-1 flex min-w-0 items-center gap-1.5 text-[10.5px]", status.tone === "bad" ? "text-status-bad" : "text-muted-foreground")}>
+            <span className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[status.tone])} aria-hidden />
+            <span className="truncate">{status.text}</span>
+          </span>
         </button>
       </ContextMenuTrigger>
       <ChipMenu chip={chip} project={project} />
     </ContextMenu>
+  );
+}
+
+/** How many cards each list above the table shows before its "+n more". */
+const STOPPED_CARDS = 4;
+
+function StoppedList({ title, tickets }: { title: string; tickets: readonly StoppedTicket[] }) {
+  const [all, setAll] = useState(false);
+  const listId = useId();
+  if (tickets.length === 0) return null;
+  const hidden = tickets.length - STOPPED_CARDS;
+  return (
+    <section aria-label={title} className="min-w-0 flex-1">
+      <h3 className="mb-1.5 flex items-baseline gap-2 text-xs font-medium">
+        {title}
+        <span className="font-normal text-muted-foreground tabular-nums">{tickets.length}</span>
+      </h3>
+      <div id={listId} className="grid gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]">
+        {(all ? tickets : tickets.slice(0, STOPPED_CARDS)).map(({ chip, project }) => (
+          <TicketCard key={chip.key} chip={chip} project={project} named />
+        ))}
+      </div>
+      {hidden > 0 && (
+        <button
+          type="button"
+          aria-expanded={all}
+          aria-controls={listId}
+          className="mt-1 cursor-pointer rounded-md px-1.5 py-1 text-xs text-muted-foreground tabular-nums outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 max-md:min-h-8"
+          onClick={() => setAll(!all)}
+        >
+          {all ? "Show fewer" : `+${hidden} more`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Above the table, whatever row is open: the tickets that go nowhere until a
+ * person moves. Nothing is drawn when there are none.
+ */
+function Stopped({ rows, nowMs }: { rows: readonly PipelineRow[]; nowMs: number }) {
+  const { you, nobody } = stoppedTickets(rows, nowMs);
+  if (you.length === 0 && nobody.length === 0) return null;
+  return (
+    <div data-stopped className="flex items-start gap-6 max-lg:flex-col max-lg:gap-4 max-lg:[&>section]:w-full">
+      <StoppedList title="Waiting on you" tickets={you} />
+      <StoppedList title="Stuck, nobody on it" tickets={nobody} />
+    </div>
   );
 }
 
@@ -1732,7 +1759,7 @@ function ChipDrawer({
   const base = useId();
   const panelId = `${base}-panel`;
   const linked = trackerKind() === "github";
-  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs) : null;
+  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs, frontier.tickets) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
   const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
@@ -1859,6 +1886,7 @@ export function PipelineTrail({ chip, column, project }: { chip: TicketChip; col
     ...(trail?.all ?? []).map((step) => ({ kind: "step" as const, at: Date.parse(step.startedAt), step })),
     ...(Array.isArray(labels) ? labels : []).map((step) => ({ kind: "label" as const, at: Date.parse(step.at), step })),
   ].sort((a, b) => a.at - b.at);
+  const wrong = ticketWrong(chip, Date.now());
   return (
     <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-4 text-xs">
       <h2 className="text-base leading-snug font-semibold">{chip.title}</h2>
@@ -1891,6 +1919,13 @@ export function PipelineTrail({ chip, column, project }: { chip: TicketChip; col
             </DrawerRow>
           )
         )}
+        {wrong !== null && (
+          <DrawerRow label="Went wrong">
+            <span className={STATUS_TONE[wrong.tone]}>{wrong.text}</span>
+          </DrawerRow>
+        )}
+        {chip.frees > 0 && <DrawerRow label="Holds up">{plural(chip.frees, "ticket")}</DrawerRow>}
+        {chip.labels.length > 0 && <DrawerRow label="Labels">{chip.labels.join(", ")}</DrawerRow>}
         {trail !== null && trail.iterations > 0 && (
           <DrawerRow label="Iterations">
             {trail.iterations}
@@ -2026,6 +2061,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
   return (
     <DrawerContext.Provider value={openDrawer}>
       <div className="space-y-3">
+        <Stopped rows={rows} nowMs={nowMs} />
         <Framed>
           <Table className="table-fixed">
             <TableHeader>

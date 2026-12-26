@@ -15,6 +15,7 @@ import {
   LEASE_LABEL_WAIT_MS,
   RalphContractError,
   narrowGithubClaims,
+  narrowTicketFacts,
   narrowLeases,
 } from "./adapter";
 import { adapterWorld, fail, ok } from "./adapter-script";
@@ -585,5 +586,22 @@ describe("the claim contract guards", () => {
     expect(() => narrowGithubClaims({}, roster)).toThrow(RalphContractError);
     expect(() => narrowGithubClaims([{ number: 1, title: "x" }], roster)).toThrow(/labels/);
     expect(() => narrowGithubClaims([{ number: 1, title: "x", labels: [{}] }], roster)).toThrow(/name/);
+  });
+
+  it("reads each ticket's labels and whether it is the operator's off the same list", () => {
+    const listed = [
+      { ...issue(1, ["bug", "remo-wip"]), assignees: [{ login: "OctoCat" }] },
+      { ...issue(2, []), assignees: [{ login: "sam" }] },
+      // A harness from before the field, and one this dashboard does not know.
+      issue(3, ["enhancement"]),
+      { ...issue(4, []), assignees: "octocat" },
+    ];
+    expect(narrowTicketFacts(listed, "octocat")).toEqual([
+      { number: 1, labels: ["bug", "remo-wip"], mine: true },
+      { number: 2, labels: [], mine: false },
+      { number: 3, labels: ["enhancement"], mine: false },
+      { number: 4, labels: [], mine: false },
+    ]);
+    expect(narrowTicketFacts(listed, null).some((ticket) => ticket.mine)).toBe(false);
   });
 });

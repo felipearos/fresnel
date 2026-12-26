@@ -36,6 +36,10 @@ const card = (number: number, over: Partial<TicketChip> = {}): TicketChip => ({
   shippedAt: null,
   trail: null,
   act: null,
+  labels: [],
+  frees: 0,
+  behind: null,
+  aside: false,
   ...over,
 });
 
@@ -68,7 +72,7 @@ const step = (startedAgo: number, ms: number, over: Partial<TrailStep> = {}): Tr
 });
 
 const agent = (state: AgentState): TicketChip["agent"] => ({ loop: "remo", state, href: "/p/acme/loops/remo" });
-const pull = (state: NonNullable<TicketChip["pr"]>["state"]): TicketChip["pr"] => ({ number: 90, state, url: null });
+const pull = (state: NonNullable<TicketChip["pr"]>["state"]): TicketChip["pr"] => ({ number: 90, state, url: null, known: true });
 const act = (over: Partial<NextActor> = {}): NextActor => ({ who: "loop", name: "remo", running: true, line: "works on it", because: "claim", ...over });
 
 /** Nothing has run on it for five hours. */

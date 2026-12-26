@@ -7,7 +7,7 @@
  * tracker's (GitHub, Linear or Jira) without the panel asking which; the PRs
  * from the same open `gh pr list` read that colours the backlog's chips.
  */
-import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
+import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TicketFactsView, TreeState } from "../contracts";
 import { type ActorLoop, type NextActor, ticketActors, yours } from "./blocked-model";
 
 /* ------------------------------------------------------------------ sizing */
@@ -166,8 +166,9 @@ export function ticketRows(
   pulls: readonly PullStatusView[] | null | undefined,
   loops: readonly ActorLoop[],
   nowMs: number,
+  facts?: readonly TicketFactsView[] | null,
 ): TicketRow[] {
-  const actors = ticketActors(view, pulls, loops, nowMs);
+  const actors = ticketActors(view, pulls, loops, nowMs, facts);
   const loopOf = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
   const blockers = new Map(view.blocked.map((ticket) => [ticket.number, ticket.blockers]));
   const pullOf = new Map((pulls ?? []).map((pull) => [pull.issue, pull]));

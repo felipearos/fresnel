@@ -15,6 +15,7 @@ import type { ProjectRead } from "./factory-model";
 import {
   age,
   type HeldKind,
+  leftAlone,
   type PipelineRow,
   queueGroups,
   STAGE_COLUMNS,
@@ -23,7 +24,6 @@ import {
   type StatusPart,
   type TicketChip,
   ticketNow,
-  ticketVerdict,
   ticketWrong,
 } from "./factory-views-model";
 import { ticketsOutcome, ticketsPending } from "./floor-phone-model";
@@ -53,9 +53,8 @@ export function chipTrouble(chip: TicketChip, nowMs: number): Trouble | null {
   if (chip.pr?.state === "failing") return "failing";
   if (chip.agent?.state === "blocked") return "stopped";
   if (chip.heldKind === "stuck") return "stuck";
-  // Without a trail nobody knows how long it has been quiet, so the verdict would be a guess.
-  const inFlight = chip.held === null && chip.trail !== null;
-  return inFlight && ticketVerdict(chip, nowMs).text === "Stuck" ? "stuck" : null;
+  const moving = chip.pr?.state === "queued" || chip.pr?.state === "testing";
+  return chip.held === null && !moving && leftAlone(chip, nowMs) ? "stuck" : null;
 }
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
