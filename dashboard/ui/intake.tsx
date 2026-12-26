@@ -59,20 +59,26 @@ import {
   ALL,
   applyFilters,
   assigneeLabel,
+  BOARD_ORDER,
   changesOf,
+  DIFFICULTY_ORDER,
   difficultyLabel,
   duration,
   fieldLabel,
+  FILTER_FIELDS,
   filterOptions,
   NO_FILTERS,
   optionLabel,
   overridesOf,
   percent,
+  PRIORITY_ORDER,
   priorityLabel,
+  ranked,
   reporterLabel,
   modeNotice,
   overrideValue,
   ownershipLabel,
+  sortTickets,
   testReports,
   TICKET_TABS,
   ticketNumbers,
@@ -80,6 +86,7 @@ import {
   valuableRate,
   type IntakeFilters,
   type IntakeTab,
+  type TicketSort,
   computedAtLabel,
   LOGOUT_PROBLEM,
   loginProblem,
@@ -93,7 +100,7 @@ import { send } from "./command";
 import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
 import { TrailEntryItem } from "./trail-entry";
-import { IntakeTicketSheet, IntakeTicketsPhone } from "./intake-phone";
+import { INTAKE_FILTERS_SHEET, IntakeFiltersPhone, IntakeTicketSheet, IntakeTicketsPhone } from "./intake-phone";
 import { IntakeThemeSelector } from "./intake-theme";
 import { TabStrip } from "./tab-strip";
 import { intakeSignal } from "./intake-signal-model";
@@ -311,13 +318,6 @@ function TicketSummary({ ticket }: { ticket: IntakeTicketView }) {
   );
 }
 
-const PRIORITY_ORDER = ["Highest", "High", "Medium", "Low", "Lowest", "Sin Prioridad"];
-const DIFFICULTY_ORDER = ["easy", "medium", "hard"];
-const ranked = (order: string[], value: string | null): number => {
-  const at = value === null ? -1 : order.indexOf(value);
-  return at === -1 ? order.length : at;
-};
-
 /**
  * The Seguimiento cell: the furthest stage the report reached, opening a
  * menu of every stage it went through, oldest first. A ticket with no trail
@@ -489,6 +489,9 @@ function FilterSelect({
   );
 }
 
+/** Where a phone's list starts: only its header stays in place, so the page itself goes back. */
+const toTop = () => window.scrollTo({ top: 0, behavior: "instant" });
+
 /** One empty list for a view not read yet, so the memos below do not rerun on every render. */
 const NO_TICKETS: IntakeTicketView[] = [];
 
@@ -501,6 +504,8 @@ const NO_TICKETS: IntakeTicketView[] = [];
 function Tickets({ view, shown, sheet }: { view: IntakeView | null; shown: boolean; sheet: DetailSheetControl }) {
   const [tab, setTab] = useState<IntakeTab>("recientes");
   const [filters, setFilters] = useState<IntakeFilters>(NO_FILTERS);
+  /** A phone's rows have no headings to sort by. Kept here, over the tabs, so a change of tab keeps it. */
+  const [sort, setSort] = useState<TicketSort>(BOARD_ORDER);
   const phone = useIsMobile();
   const tickets = view?.tickets ?? NO_TICKETS;
   const options = useMemo(() => filterOptions(tickets), [tickets]);
@@ -509,31 +514,56 @@ function Tickets({ view, shown, sheet }: { view: IntakeView | null; shown: boole
   const search = (value: string) => {
     if (filters.text.trim() === "" && value.trim() !== "") setTab("todos");
     set("text")(value);
+    if (phone) toTop();
   };
   const filtered = useMemo(() => applyFilters(tickets, filters), [tickets, filters]);
+  const sorted = useMemo(() => sortTickets(filtered, sort), [filtered, sort]);
+  /** What a tab with no ticket of its own says; null when only the search or a filter can have emptied it. */
+  const emptyOf = (entry: (typeof TICKET_TABS)[number]) => (ticketsOf(entry.id, tickets).length > 0 ? null : entry.empty);
 
   return (
     // The list's boxes end at the screen's edges on a phone, so nothing around it may clip there.
     <div className="flex min-h-0 flex-1 flex-col gap-2 md:overflow-hidden">
-      <div className="grid shrink-0 grid-cols-2 items-end gap-x-3 gap-y-2 lg:grid-cols-4 xl:grid-cols-[minmax(12rem,2fr)_repeat(4,minmax(0,1fr))_auto]">
-        <label className="col-span-2 flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground xl:col-span-1 xl:flex-row xl:items-center xl:gap-2">
+      <div className="grid shrink-0 grid-cols-2 items-end gap-x-3 gap-y-2 max-md:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-4 xl:grid-cols-[minmax(12rem,2fr)_repeat(4,minmax(0,1fr))_auto]">
+        <label className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground md:col-span-2 xl:col-span-1 xl:flex-row xl:items-center xl:gap-2">
           <span className="max-md:sr-only">Buscar</span>
           <Input
-            className="h-11 md:h-9 xl:h-8"
+            className="h-11 max-md:placeholder:text-sm max-md:placeholder:text-ellipsis md:h-9 xl:h-8"
             value={filters.text}
             onChange={(event) => search(event.target.value)}
             placeholder={phone ? "Buscar número, resumen o persona" : "OAI, OA o PR, resumen o quien reportó"}
           />
         </label>
-        <FilterSelect label="Estado" field="status" value={filters.status} options={options.status} onChange={set("status")} />
-        <FilterSelect label="App" field="app" value={filters.app} options={options.app} onChange={set("app")} />
-        <FilterSelect label="Dificultad" field="difficulty" value={filters.difficulty} options={options.difficulty} onChange={set("difficulty")} />
-        <FilterSelect label="Asignado a" field="assignee" value={filters.assignee} options={options.assignee} onChange={set("assignee")} />
-        <Button variant="ghost" size="sm" className="col-span-2 justify-self-end xl:col-span-1 xl:h-8" onClick={() => setFilters(NO_FILTERS)}>
-          Limpiar filtros
-        </Button>
+        {phone ? (
+          <IntakeFiltersPhone
+            filters={filters}
+            options={options}
+            sort={sort}
+            count={view === null ? null : ticketsOf(tab, filtered).length}
+            empty={emptyOf(TICKET_TABS.find((entry) => entry.id === tab)!)}
+            onFilters={setFilters}
+            onSort={setSort}
+            onChanged={toTop}
+          />
+        ) : (
+          <>
+            {FILTER_FIELDS.map(({ field, label }) => (
+              <FilterSelect key={field} label={label} field={field} value={filters[field]} options={options[field]} onChange={set(field)} />
+            ))}
+            <Button variant="ghost" size="sm" className="col-span-2 justify-self-end xl:col-span-1 xl:h-8" onClick={() => setFilters(NO_FILTERS)}>
+              Limpiar filtros
+            </Button>
+          </>
+        )}
       </div>
-      <Tabs value={tab} onValueChange={(value) => setTab(value as IntakeTab)} className="min-h-0 flex-1 md:overflow-hidden">
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          setTab(value as IntakeTab);
+          if (phone) toTop();
+        }}
+        className="min-h-0 flex-1 md:overflow-hidden"
+      >
         <TabStrip variant="default" chosen={tab} className="max-md:h-auto!">
           {TICKET_TABS.map((entry) => (
             // As wide as its words: a thumb's minimum width would let the row squeeze it to that.
@@ -555,11 +585,13 @@ function Tickets({ view, shown, sheet }: { view: IntakeView | null; shown: boole
               <IntakeTicketsPhone
                 view={view}
                 tab={entry.id}
-                tickets={ticketsOf(entry.id, filtered)}
-                // Only a filter can have emptied a tab that holds tickets.
-                empty={ticketsOf(entry.id, tickets).length > 0 ? null : entry.empty}
-                resetKey={JSON.stringify(filters)}
-                onClear={() => setFilters(NO_FILTERS)}
+                tickets={ticketsOf(entry.id, sorted)}
+                empty={emptyOf(entry)}
+                resetKey={JSON.stringify([filters, sort])}
+                onClear={() => {
+                  setFilters(NO_FILTERS);
+                  toTop();
+                }}
                 sheet={sheet}
               />
             ) : (
@@ -1144,10 +1176,17 @@ function Intake({ project }: { project: string }) {
   const access = shown(useIntakeSession(project).read)?.access ?? null;
   const phone = useIsMobile();
   const sheet = useDetailSheet("intake-tickets");
-  // The browser's Forward can open a closed sheet again from Métricas: it is a ticket's, so the tickets come with it.
+  const { isOpen: filtering, close: closeFilters } = useDetailSheet(INTAKE_FILTERS_SHEET);
+  const hasTickets = view === null ? tickets.state !== "error" : view.available;
+  // A wider screen, or a read with no tickets to give, takes the filter sheet away: left open in
+  // the history, it would be a Back that does nothing, and come up by itself later.
   useEffect(() => {
-    if (sheet.isOpen) setSection("tickets");
-  }, [sheet.isOpen]);
+    if (filtering && !(phone && hasTickets)) closeFilters();
+  }, [filtering, phone, hasTickets, closeFilters]);
+  // The browser's Forward can open a closed sheet again from Métricas: both are the tickets', so the tickets come with it.
+  useEffect(() => {
+    if (sheet.isOpen || filtering) setSection("tickets");
+  }, [sheet.isOpen, filtering]);
   /** The failure "Reintentar" was pressed on: the read stays that one until the new try lands. */
   const [retried, setRetried] = useState<Read<IntakeView> | null>(null);
   // On a phone the tickets scroll with the page; the numbers still scroll in a box of their own (#1072).

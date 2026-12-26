@@ -45,7 +45,7 @@ import { findChromium } from "../e2e-chromium";
 import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 import type { IntakeTicketView, IntakeView } from "../contracts";
-import { rowDate, rowNumber, ticketFields, ticketNumbers } from "../ui/intake-model";
+import { applyFilters, FILTER_FIELDS, filterOptions, NO_FILTERS, optionLabel, rowDate, rowNumber, sortTickets, TICKET_SORT_CHOICES, TICKET_SORTS, ticketCount, ticketFields, ticketNumbers, TICKET_TABS, ticketsOf } from "../ui/intake-model";
 import { intakeSignal } from "../ui/intake-signal-model";
 import { trailEntries } from "../ui/intake-trail";
 import { createRouterFor, type RoutePages } from "../ui/route-tree";
@@ -517,6 +517,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
     );
   }
+
+  /** Two frames on: what the page holds now, or an event set off, has been drawn. */
+  const drawn = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
   it("has no fault on any page beyond the known ones", async () => {
     const deadline = Date.now() + WALK_DEADLINE_MS;
@@ -8742,7 +8745,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.getByRole("textbox", { name: "Buscar" }).fill("INT-148");
         await expect.poll(() => todos.innerText(), { timeout: RENDER_TIMEOUT_MS }).toBe("Todos (1)");
         await expect.poll(async () => (await placeOf(tickets, "Todos")).whole, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
-        await page.getByRole("button", { name: "Limpiar filtros" }).tap();
+        // The short counts are drawn first: grown back within one frame, they would show the strip no change of size.
+        await drawn(page);
+        await page.getByRole("textbox", { name: "Buscar" }).fill("");
         await expect.poll(() => todos.innerText(), { timeout: RENDER_TIMEOUT_MS }).toBe(all);
         await expect.poll(async () => (await placeOf(tickets, "Todos")).whole, { timeout: RENDER_TIMEOUT_MS }).toBe(true);
         await reach(page, tickets, "Recientes", 200);
@@ -8768,8 +8773,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
   });
 
   describe("the Intake tickets on a phone (#1070)", () => {
-    /** What the page's read of the tickets meets: the demo's answer, a failure, or none until this changes. */
-    type Answer = "real" | "fail" | "hold";
+    /** What the page's read of the tickets meets: the demo's answer, a failure, nothing until this changes, or an answer with no tickets to give. */
+    type Answer = "real" | "fail" | "hold" | "none";
     type IntakeWindow = Window & { __intake: { answer: Answer; given: IntakeView | null; over: Partial<IntakeView> } };
 
     /**
@@ -8793,6 +8798,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             state.given = { ...((await (await fn(input, init)).json()) as IntakeView), ...state.over };
             kept = Response.json(state.given);
           }
+          if (state.answer === "none") return Response.json({ ...state.given, available: false, reason: "El tablero no responde.", tickets: [] });
           return kept.clone();
         }) as typeof window.fetch;
       let current = wrap(window.fetch);
@@ -8809,6 +8815,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       page.evaluate((next) => {
         (window as unknown as IntakeWindow).__intake.answer = next;
       }, answer);
+
+    /** Left and come back to, the page reads at once: its own poll is a minute away. */
+    const readAgain = (page: Page): Promise<void> =>
+      page.evaluate(() => {
+        for (const state of ["hidden", "visible"]) {
+          Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      });
 
     /** Runs `check` on the Intake page as `screen` draws it; `first` is what its first read meets. */
     async function onIntake(
@@ -9007,13 +9022,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const before = await titles();
         expect(before.length).toBeGreaterThan(0);
         await setAnswer(page, "fail");
-        // Left and come back to, the page reads at once: its own poll is a minute away.
-        await page.evaluate(() => {
-          for (const state of ["hidden", "visible"]) {
-            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-            document.dispatchEvent(new Event("visibilitychange"));
-          }
-        });
+        await readAgain(page);
         await page.getByText(/^No se pudo actualizar/).waitFor();
         expect(await titles()).toEqual(before);
       });
@@ -9060,6 +9069,198 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await page.locator("[data-detail-sheet]").waitFor();
         await page.locator("[data-detail-sheet]").getByRole("button", { name: "Cerrar", exact: true }).tap();
         await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
+        await rowsOf(page).first().waitFor();
+      });
+    });
+
+    const filterButton = (page: Page): Locator => page.locator('[data-slot="filter-button"]');
+    const choice = (page: Page, group: string, name: string): Locator => sheetOf(page).getByRole("radiogroup", { name: group, exact: true }).getByRole("radio", { name, exact: true });
+    const keysOf = (page: Page): Promise<string[]> => rowsOf(page).evaluateAll((rows) => rows.map((row) => (row.closest("[data-record]") ?? row.querySelector("[data-record]"))!.getAttribute("data-record")!.replace("intake-tickets:", "")));
+    /** The first rows a list of `tickets` shows. */
+    const firstRows = (page: Page, tickets: readonly IntakeTicketView[], what: string): Promise<void> =>
+      expect.poll(() => keysOf(page), { timeout: RENDER_TIMEOUT_MS, message: what }).toEqual(tickets.slice(0, 15).map(({ key }) => key));
+
+    async function openFilters(page: Page): Promise<void> {
+      await filterButton(page).tap();
+      await sheetOf(page).getByRole("heading", { name: "Filtros", exact: true }).waitFor();
+      await still(page);
+    }
+
+    /** Closes the filter sheet with its own button, which says how many tickets are left. */
+    async function showTickets(page: Page, count: number): Promise<void> {
+      await sheetOf(page).getByRole("button", { name: `Ver ${ticketCount(count)}`, exact: true }).tap();
+      await sheetOf(page).waitFor({ state: "detached" });
+    }
+
+    it("have only the search and Filtros over the tabs, and 6 whole reports on the first screen", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        const controls = await page.evaluate(() => {
+          const tabs = document.querySelector('[role="tablist"]')!;
+          return [...document.querySelectorAll<HTMLElement>("[data-page-body] :is(input, button, select, a)")]
+            .filter((control) => control.getClientRects().length > 0 && (control.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+            .map((control) => control.getAttribute("placeholder") ?? control.innerText.trim());
+        });
+        expect(controls).toEqual(["Buscar número, resumen o persona", "Filtros"]);
+        // What the demo's own bar covers is no part of a phone, so the screen's edge is the measure.
+        const whole = await rowsOf(page).evaluateAll((rows) => rows.filter((row) => row.getBoundingClientRect().bottom <= window.innerHeight).length);
+        expect(whole).toBeGreaterThanOrEqual(6);
+      });
+    });
+
+    it.each(SCREENS)("are filtered in one sheet as the desktop filters them, at $width px", async (screen) => {
+      await onIntake(screen, async (page) => {
+        const tickets = await ticketsGiven(page);
+        const options = filterOptions(tickets);
+        await page.getByRole("tab", { name: /^Todos/ }).tap();
+        expect(await filterButton(page).innerText(), "nothing is on").toBe("Filtros");
+        await openFilters(page);
+        for (const { field, label } of FILTER_FIELDS) {
+          const words = await sheetOf(page).getByRole("radiogroup", { name: label, exact: true }).getByRole("radio").allInnerTexts();
+          expect(words.map((text) => text.trim()), label).toEqual(["Todos", ...options[field].map((value) => optionLabel(field, value))]);
+          for (const value of options[field]) {
+            await choice(page, label, optionLabel(field, value)).tap();
+            const left = applyFilters(tickets, { ...NO_FILTERS, [field]: value });
+            await sheetOf(page).getByRole("button", { name: `Ver ${ticketCount(left.length)}`, exact: true }).waitFor();
+            await firstRows(page, left, `${label}: ${value}`);
+            const counts = await page.locator('[role="tab"]').allInnerTexts();
+            expect(counts.map((text) => text.trim()), `${label}: ${value}`).toEqual(TICKET_TABS.map(({ id, title }) => `${title} (${ticketsOf(id, left).length})`));
+          }
+          await choice(page, label, "Todos").tap();
+        }
+
+        const one = tickets.find(({ assignee }) => assignee !== null)!;
+        const both = { ...NO_FILTERS, status: one.status, assignee: one.assignee! };
+        await choice(page, "Estado", optionLabel("status", both.status)).tap();
+        await choice(page, "Asignado a", optionLabel("assignee", both.assignee)).tap();
+        // A sort is no filter: it is not counted.
+        await choice(page, "Ordenar por", "Resumen").tap();
+        const left = applyFilters(tickets, both);
+        await showTickets(page, left.length);
+        expect((await filterButton(page).innerText()).replace(/\s+/g, " ").trim()).toBe("Filtros 2");
+        expect(await filterButton(page).getAttribute("aria-label")).toBe("Filtros, 2 activos");
+      });
+    });
+
+    it("are sorted by every column of the desktop, both ways", async () => {
+      let headings: string[] = [];
+      await onIntake({ width: 1280, height: 900 }, async (page) => {
+        headings = (await page.getByRole("columnheader").getByRole("button").allInnerTexts()).map((text) => text.trim());
+      });
+      // One choice for the two columns that sort by the same instant.
+      expect(TICKET_SORTS.flatMap(({ label }) => (label === "Fecha y hora" ? ["Fecha", "Hora"] : [label]))).toEqual(headings);
+      await onIntake(SCREENS[1], async (page) => {
+        const tickets = await ticketsGiven(page);
+        await page.getByRole("tab", { name: /^Todos/ }).tap();
+        await openFilters(page);
+        const offered = await sheetOf(page).getByRole("radiogroup", { name: "Ordenar por", exact: true }).getByRole("radio").allInnerTexts();
+        expect(offered.map((text) => text.trim())).toEqual(TICKET_SORT_CHOICES.map(({ label }) => label));
+        const direction = sheetOf(page).getByRole("radiogroup", { name: "Dirección", exact: true });
+        expect(await direction.count(), "the board's order has no direction").toBe(0);
+        for (const { by, label } of TICKET_SORTS) {
+          await choice(page, "Ordenar por", label).tap();
+          for (const [way, words] of [["asc", "Ascendente"], ["desc", "Descendente"]] as const) {
+            await choice(page, "Dirección", words).tap();
+            await firstRows(page, sortTickets(tickets, { by, direction: way }), `${label}, ${words}`);
+          }
+        }
+        await choice(page, "Ordenar por", "Orden del tablero").tap();
+        await firstRows(page, tickets, "the board's order");
+      });
+    });
+
+    it("keep the filters and the sort over a change of tab, and the search and the sort over Limpiar filtros", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        const tickets = await ticketsGiven(page);
+        const sort = { by: "summary", direction: "desc" } as const;
+        const app = filterOptions(tickets).app[0]!;
+        await openFilters(page);
+        await choice(page, "App", optionLabel("app", app)).tap();
+        await choice(page, "Ordenar por", "Resumen").tap();
+        await choice(page, "Dirección", "Descendente").tap();
+        const filtered = applyFilters(tickets, { ...NO_FILTERS, app });
+        await showTickets(page, ticketsOf("recientes", filtered).length);
+        await page.getByRole("tab", { name: /^Historial/ }).tap();
+        await firstRows(page, ticketsOf("historial", sortTickets(filtered, sort)), "Historial");
+
+        await page.getByRole("textbox", { name: "Buscar" }).fill("INT-1");
+        await openFilters(page);
+        await sheetOf(page).getByRole("button", { name: "Limpiar filtros", exact: true }).tap();
+        const found = applyFilters(tickets, { ...NO_FILTERS, text: "INT-1" });
+        expect(found.length, "the search still tells some from the rest").toBeLessThan(tickets.length);
+        await showTickets(page, found.length);
+        expect(await page.getByRole("textbox", { name: "Buscar" }).inputValue()).toBe("INT-1");
+        expect((await filterButton(page).innerText()).trim()).toBe("Filtros");
+        await firstRows(page, sortTickets(found, sort), "the search and the sort stay");
+      });
+    });
+
+    it("go back to the top after a pick or a change of tab, and stay where they were after none", async () => {
+      // As far as leaves the button clear of the header, or the tap itself would scroll the page.
+      const DOWN = 20;
+      await onIntake(SCREENS[0], async (page) => {
+        const scrolled = (): Promise<number> => page.evaluate(() => window.scrollY);
+        const down = async (): Promise<void> => {
+          await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), DOWN);
+          await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(DOWN);
+        };
+        const tickets = await ticketsGiven(page);
+        await page.getByRole("tab", { name: /^Todos/ }).tap();
+        await rowsOf(page).nth(14).waitFor();
+        await down();
+        await openFilters(page);
+        await showTickets(page, tickets.length);
+        await drawn(page);
+        expect(await scrolled()).toBe(DOWN);
+        await openFilters(page);
+        await choice(page, "Ordenar por", "Fecha y hora").tap();
+        await showTickets(page, tickets.length);
+        await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await drawn(page);
+        expect(await scrolled(), "closing puts back no earlier place").toBe(0);
+        await down();
+        await page.getByRole("tab", { name: /^Historial/ }).tap();
+        await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+        await down();
+        // Typed, not filled: a key that leaves the box in sight moves no page by itself.
+        await page.getByRole("textbox", { name: "Buscar" }).evaluate((box) => (box as HTMLElement).focus({ preventScroll: true }));
+        await page.keyboard.type("a");
+        await expect.poll(scrolled, { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+      });
+    });
+
+    it.each(["a wider screen", "a read with no tickets"])("close the filter sheet for good when %s takes it away", async (why) => {
+      await onIntake(SCREENS[0], async (page) => {
+        await openFilters(page);
+        if (why === "a wider screen") await page.setViewportSize({ width: 900, height: 420 });
+        else {
+          await setAnswer(page, "none");
+          await readAgain(page);
+          await page.getByText("El tablero no responde.").waitFor();
+        }
+        const inHistory = (): Promise<boolean> => page.evaluate(() => JSON.stringify(history.state).includes("intake-filters"));
+        await expect.poll(inHistory, { timeout: RENDER_TIMEOUT_MS }).toBe(false);
+        await page.setViewportSize(SCREENS[0]);
+        await setAnswer(page, "real");
+        await readAgain(page);
+        await rowsOf(page).first().waitFor();
+        await drawn(page);
+        expect(await sheetOf(page).count(), "it does not come back by itself").toBe(0);
+      });
+    });
+
+    it("come back with the filter sheet that the browser's Forward opens again from Métricas", async () => {
+      await onIntake(SCREENS[0], async (page) => {
+        await openFilters(page);
+        await sheetOf(page).getByRole("button", { name: "Cerrar", exact: true }).tap();
+        await sheetOf(page).waitFor({ state: "detached" });
+        await page.getByRole("button", { name: "Mostrar u ocultar menú" }).tap();
+        await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("button", { name: /^Métricas/ }).tap();
+        await page.getByRole("heading", { level: 1, name: "Métricas", exact: true }).waitFor();
+        await page.locator('[data-slot="sidebar"][data-mobile="true"]').waitFor({ state: "detached" });
+        await page.evaluate(() => history.forward());
+        const sheet = page.locator("[data-detail-sheet]");
+        await sheet.getByRole("button", { name: /^Ver \d+ tickets$/ }).tap();
+        await sheet.waitFor({ state: "detached" });
         await rowsOf(page).first().waitFor();
       });
     });
@@ -11416,10 +11617,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
     async function twice(page: Page, button: Locator): Promise<void> {
       const { x, y, width, height } = await boxOf(button);
       await page.touchscreen.tap(x + width / 2, y + height / 2);
-      const drawn = (): Promise<void> => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-      await drawn();
+      await drawn(page);
       await page.touchscreen.tap(x + width / 2, y + height / 2);
-      await drawn();
+      await drawn(page);
     }
 
     /** Runs `check` on `path`, on a phone whose factory stands still. */
@@ -12335,8 +12535,10 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       { sheet: "waiting ticket", path: ofProject("/backlog"), open: [(page) => page.locator('[data-record="backlog-ticket:4160"]').click()], save: null },
       { sheet: "backlog filters", path: ofProject("/backlog"), open: [press("Filter")], save: /^Show \d+$/ },
       { sheet: "ticket without a repository", path: ofProject("/backlog"), open: [press(/^Show all \d+$/), (page) => page.locator('[data-record="backlog-ticket:4153"]').click()], save: /^Send to web$/, asksNothing: true },
-      // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "intake ticket", path: INTAKE, open: [(page) => page.locator('[data-slot="record-row"]').first().click()], save: null },
+      // With a column chosen, which adds the direction: the sheet at its longest.
+      { sheet: "intake filters", path: INTAKE, open: [press("Filtros"), (page) => page.getByRole("radio", { name: "Fecha y hora", exact: true }).click()], save: /^Ver \d+ tickets$/ },
+      // The alert with the most to open: a pull request, a ticket and its loop.
       { sheet: "alert", path: ofProject("/notifications"), open: [press(/CI is red on PR #7102/)], save: null },
       { sheet: "alert filters", path: ofProject("/notifications"), open: [press("Filter")], save: /^Show 45$/ },
       // The longest project, and a reason's tickets behind "Show all" (#1024).
@@ -12504,10 +12706,6 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await context.close();
         }
       }
-
-      /** Two frames on: what an event set off has been drawn. */
-      const drawn = (page: Page): Promise<void> =>
-        page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
       it("opens with no field in focus and More options closed, and only Cancel closes it", async () => {
         await onEditor(SCREENS[0], async (page) => {

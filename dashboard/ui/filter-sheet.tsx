@@ -22,6 +22,8 @@ export interface FilterSheetProps {
   /** One call for all groups: a page that keeps its filters in one object would lose all but the last of several. */
   onClear: () => void;
   texts?: Partial<FilterSheetTexts & DetailSheetTexts>;
+  /** After the sheet is gone, when the page's scroll has been put back: the moment to move it. */
+  onClosed?: () => void;
   className?: string;
 }
 
@@ -73,7 +75,7 @@ function GroupChoices({ group }: { group: FilterGroup }) {
   );
 }
 
-export function FilterSheet({ id, groups, count, onClear, texts, className }: FilterSheetProps) {
+export function FilterSheet({ id, groups, count, onClear, texts, onClosed, className }: FilterSheetProps) {
   const words = { ...FILTER_SHEET_TEXTS, ...texts };
   const sheet = useDetailSheet(id);
   const { onOpen, record } = sheet.row("filters");
@@ -97,7 +99,7 @@ export function FilterSheet({ id, groups, count, onClear, texts, className }: Fi
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs text-primary-foreground tabular-nums">{active}</span>
         )}
       </Button>
-      <DetailSheet sheet={sheet} find={() => groups} texts={texts}>
+      <DetailSheet sheet={sheet} find={() => groups} texts={texts} onClosed={onClosed}>
         {(shown) => ({
           title: words.title,
           body: (
