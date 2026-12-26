@@ -40,7 +40,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   // Factory accounts came after it too: an estimate, from its number of tests.
   "dashboard/demo/phone/tickets.e2e.test.ts": 211,
   "dashboard/demo/phone/agents.e2e.test.ts": 204,
-  "dashboard/demo/phone/loop.e2e.test.ts": 200,
+  "dashboard/demo/phone/loop.e2e.test.ts": 260,
   "dashboard/demo/phone/frame.e2e.test.ts": 194,
   "dashboard/demo/phone/evals.e2e.test.ts": 150,
   "dashboard/demo/phone/factory.e2e.test.ts": 138,
