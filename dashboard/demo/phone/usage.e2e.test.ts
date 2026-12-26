@@ -625,13 +625,18 @@ phoneSuite(SCREEN, () => {
     const COST = String.raw`(?:<?\$[\d,.]+)`;
     const TOKENS = String.raw`[\d.]+[kMB]? tokens`;
     const AGO = String.raw`(?:just now|[\dhdm ]+ ago)`;
+    const MODEL = new RegExp(`^\\S+ (?:${COST} [\\d.]+% of cost · ${TOKENS}|no cost reported ${TOKENS})$`);
+    const DAY = new RegExp(`^[A-Z][a-z]{2} \\d+ (?:${COST}|no cost reported) ${TOKENS}$`);
     const TABS_OF = [
       { scope: null, tab: "Tasks", caption: "All logs", row: new RegExp(`^(?:#\\d+|No issue) ${COST} [a-z]+ · \\d+ iterations? · ${AGO}(?: · pending)?$`) },
       { scope: null, tab: "Loops", caption: "All logs", row: new RegExp(`^[a-z]+ ${COST} ${COST} in 7 days · \\d+ runs?(?: · ${COST} a run)?$`) },
-      { scope: null, tab: "Models", caption: "Last 30 days", row: new RegExp(`^\\S+ (?:${COST} [\\d.]+% of cost · ${TOKENS}|no cost reported ${TOKENS})$`) },
-      { scope: null, tab: "Days", caption: "Last 30 days", row: new RegExp(`^[A-Z][a-z]{2} \\d+ (?:${COST}|no cost reported) ${TOKENS}$`) },
+      { scope: null, tab: "Models", caption: "Last 30 days", row: MODEL },
+      { scope: null, tab: "Days", caption: "Last 30 days", row: DAY },
       { scope: "All projects", tab: "Projects", caption: "Last 7 days", row: new RegExp(`^\\S+ ${COST} ${COST} in 24 hours · ${COST} in 5 hours$`) },
-      { scope: "This machine", tab: "Models", caption: "Last 30 days", row: new RegExp(`^\\S+ (?:${COST} [\\d.]+% of cost · ${TOKENS}|no cost reported ${TOKENS})$`) },
+      { scope: null, tab: "Models", caption: "Last 30 days", row: MODEL },
+      { scope: null, tab: "Days", caption: "Last 30 days", row: DAY },
+      { scope: "This machine", tab: "Models", caption: "Last 30 days", row: MODEL },
+      { scope: null, tab: "Days", caption: "Last 30 days", row: DAY },
     ] as const;
 
     it.each(SCREENS)("draws every tab as at most five rows with their cost in sight, and then all of them, at $width px", async (screen) => {
@@ -676,7 +681,7 @@ phoneSuite(SCREEN, () => {
         await pending.tap();
         await sheetOf(page).getByText(/^An iteration of this task has not reported its cost yet/).waitFor();
         const fields = await fieldsOf(page);
-        expect(fields).toMatchObject({ Cost: "$7.15", Loop: "ada", Iterations: "2", executor: "$5.29", "review.spec": "$1.86" });
+        expect(fields).toMatchObject({ Cost: "$7.15", Loop: "ada", Iterations: "2", executor: "$5.29", "review.spec": "$1.86", "Unpriced tokens": expect.stringMatching(/^[\d.]+M$/) });
         expect(fields["Last activity"]).toMatch(/ago · .*\d{4}/);
         expect(Object.values(fields).filter((value) => /^[\d,]+ tokens$/.test(value))).toHaveLength(1);
 
@@ -741,7 +746,7 @@ phoneSuite(SCREEN, () => {
           const real = window.fetch;
           window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const response = await real(input, init);
-            if (!/\/usage$/.test(new URL(input instanceof Request ? input.url : input, window.location.href).pathname)) return response;
+            if (!new URL(input instanceof Request ? input.url : input, window.location.href).pathname.endsWith("/usage")) return response;
             const report = (await response.json()) as ProjectUsageReport;
             return Response.json({ ...report, tasks: report.tasks.map((task) => (task.issue === changed ? { ...task, costUsd: 99.99 } : task)).reverse() });
           }) as typeof window.fetch;
