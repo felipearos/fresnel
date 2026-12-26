@@ -26,17 +26,7 @@ how learnings are split.
 - **Seen again:** 2026-12-26
 - **Seen again:** 2026-12-26
 
-### Phone pull requests knock each other out of the merge queue over one test file (2026-12-25)
-<!-- learning: phone-suite-one-file-conflicts -->
-- **Seen:** 2026-12-25, PR #1142 (#1052). Green three times, and three times in conflict with `main` in `dashboard/demo/phone-width.e2e.test.ts` only: after #1136, after #1132, and after #1130 with #1116 and #1117. Mergify removed it from the queue twice with `CONFLICT_WITH_BASE_BRANCH` (16:07Z, 17:31Z). Eleven phone pull requests changed that file on `main` that day; each adds its block and its rows in the same places of one file of over 7,700 lines.
-- **Workaround:** rebase and keep both sides: the sibling's `describe`, then yours; both sets of rows in "the sheets"; the union of the names in the import from `../contracts`. Rebase right before you enqueue. `git merge-tree --write-tree --name-only origin/main HEAD` shows the conflict without touching the worktree.
-- **Fix:** https://github.com/felipearos/fresnel/issues/1155
-- **Change:** split `dashboard/demo/phone-width.e2e.test.ts` so that a screen's phone tests sit in a file of their own, with the browser setup and helpers in one shared module, and each screen's rows for the sheets, budgets and audited pages declared beside its tests instead of in tables every ticket appends to. Keep every existing test, and the shard list in `test-support/test-shards.ts` correct.
-- **Verify:** the split suites together run the same tests, by name, as the one file did, and all pass; two branches that each add a phone block, a sheet row and a contract import for a different screen merge into each other with no conflict (`git merge-tree --write-tree` exits 0).
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-25
-- **Seen again:** 2026-12-26
-- **Seen again:** 2026-12-26
+
 
 
 
@@ -191,6 +181,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -240,6 +232,7 @@ how learnings are split.
 | The phone suite's frame test finds Sleep project under the notch on some runs | #1136 |
 | The demo's browser-safe test times out in the merge queue | #1203 |
 | The token cap stops no session when the host's process list is over 1 MB | #1199 |
+| Phone pull requests knock each other out of the merge queue over one test file | #1200 |
 
 ## Operator notes
 
