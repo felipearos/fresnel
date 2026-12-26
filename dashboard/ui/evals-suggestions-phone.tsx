@@ -12,7 +12,7 @@ import { AnswerLine } from "./command";
 import { DetailFields, DetailSheet, type SheetView } from "./detail-sheet";
 import { PhoneRows, useListSheet } from "./evals-list-parts";
 import { buildCaseAdd, signalsLine, signalWord, suggestionAddForm, suggestionLabel, type CaseAddForm } from "./evals-model";
-import { CASE_ADD_INTRO, CaseAddFields, writeNotice } from "./evals-set";
+import { CASE_ADD_INTRO, CaseAddFields, writeNotice } from "./evals-set-parts";
 import { RecordList, RecordRow } from "./record-row";
 import { useTimeFormat } from "./use-reads";
 import { useRunSends } from "./use-run-sends";

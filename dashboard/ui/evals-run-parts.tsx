@@ -40,7 +40,8 @@ import {
   type CalibrationForm,
 } from "./evals-model";
 import { Field } from "./evals-run-form";
-import { AddCaseCard, writeNotice } from "./evals-set";
+import { AddCaseCard } from "./evals-set";
+import { writeNotice } from "./evals-set-parts";
 import { evalPatchUrl } from "./reads";
 import { DisabledTip, Tip } from "./tip";
 

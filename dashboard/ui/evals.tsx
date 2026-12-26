@@ -402,7 +402,7 @@ const TABS: readonly EvalsTab[] = ["runs", "set", "suggestions", "inbox", "propo
 const PHONE_TABS: readonly EvalsTab[] = ["runs", "inbox", "proposals", "set", "suggestions"];
 
 /** The tab of each list's own sheet; any other sheet of the page is of Runs. */
-const SHEET_TABS: Readonly<Record<string, EvalsTab | undefined>> = { "evals-inbox": "inbox", "evals-proposals": "proposals", "evals-suggestions": "suggestions" };
+const SHEET_TABS: Readonly<Record<string, EvalsTab | undefined>> = { "evals-inbox": "inbox", "evals-proposals": "proposals", "evals-suggestions": "suggestions", "evals-set": "set" };
 
 /** The Evals tab: Runs (the default), the Test set they sample (#856), the merged PRs suggested for it (#858), the recommended runs waiting in the Inbox (#872), and the improver's Proposals (#874). */
 export function EvalsPage({ repoUrls }: { repoUrls: Record<string, string | null> }) {
