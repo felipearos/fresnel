@@ -6,7 +6,7 @@
  * its header says what these suites guard and how.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WAIT_RESULT } from './dashboard/ci-health';
@@ -391,6 +391,31 @@ describe('waiting on a PR without a model', () => {
 
     const uncapped = runSupervisor(scratchWorktree(), ['1'], { RALPH_ITERATION_TOKEN_CAP: '0' });
     expect(uncapped.argv.some((line) => line.includes('loop/iteration-budget.ts'))).toBe(false);
+  });
+
+  it('keeps what the token cap\'s watcher complains about in the supervisor log', () => {
+    const work = scratchWorktree();
+    const complaint = 'iteration-budget: ps failed (ENOBUFS)';
+    // The turn's end kills the watcher, so the turn waits (bounded) for the
+    // line: a fast turn must not end before a slow host has started the watcher.
+    const realClaude = join(work.bin, 'claude-after-watcher');
+    renameSync(join(work.bin, 'claude'), realClaude);
+    writeExecutable(join(work.bin, 'claude'), [
+      '#!/usr/bin/env bash',
+      'case " $* " in *" --session-id "*)',
+      '  for _ in {1..100}; do',
+      '    grep -qsF "$FAKE_BUDGET_STDERR" .ralph/logs/supervisor-*.log && break',
+      '    sleep 0.1',
+      '  done ;;',
+      'esac',
+      `exec ${JSON.stringify(realClaude)} "$@"`,
+    ]);
+    const run = runSupervisor(work, ['1'], { FAKE_BUDGET_STDERR: complaint });
+
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    expect(turns(run)).toHaveLength(1);
+    expect(run.supervisorLogs).toHaveLength(1);
+    expect(readFileSync(join(work.root, '.ralph', 'logs', run.supervisorLogs[0]!), 'utf8')).toContain(complaint);
   });
 
   it('refuses a cap that is not a number', () => {
