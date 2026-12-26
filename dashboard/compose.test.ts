@@ -103,7 +103,7 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
   // asked for. Every surface's real adapter runs its commands on one of these,
   // so which surface got which executor is read off who received its commands.
   // Nothing answered here starts a loop: `loop-state` and `controls` fall to
-  // the default 127, so a loop reads as never recorded and the pass skips it.
+  // the default 127, so the read before a start fails and the pass skips it.
   const recorders: RecordingExecutor[] = [];
   const timeoutOf = new Map<Exec, number | undefined>();
   const executor = vi.fn((timeoutMs?: number): Exec => {
@@ -124,7 +124,21 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
   /** Every invocation of `script`, on whichever executor. */
   const callsOf = (script: string): Invocation[] =>
     recorders.flatMap((recorder) => recorder.calls.map(({ invocation }) => invocation).filter((invocation) => scriptOf(invocation) === script));
-  const local = { roster: coderRoster("ralph"), loops: [{ identity: "ralph", worktree }] };
+  // Dead with a record, so a pass goes as far as the loop's own reads: its
+  // control record, then its state again, which the 127 turns into `unknown`.
+  const state = {
+    version: 1,
+    run: "ralph-run-dead",
+    owner: { loop: "ralph", pid: 4242, host: "test" },
+    worktree,
+    branch: null,
+    stage: "iteration",
+    iteration: null,
+    heartbeat: "2026-11-01T00:00:00.000Z",
+    lastEvent: null,
+    stopReason: null,
+  };
+  const local = { roster: coderRoster("ralph"), loops: [{ identity: "ralph", worktree, state, supervisor: "dead" }] };
   const ralphAdapters: { config: Parameters<ServerDeps["ralphAdapter"]>[0]; read: ReturnType<typeof vi.fn>; readLocal: ReturnType<typeof vi.fn> }[] = [];
   const usages: { close: ReturnType<typeof vi.fn> }[] = [];
   const lineupHandlers: Parameters<Factories["lineupHandler"]>[0][] = [];
@@ -301,7 +315,7 @@ describe("composeServer", () => {
     for (const timeout of ranOn("git")) expect(timeout).toBe(240_000);
 
     // Control, lifecycle and the reconciler on the default executor: the pass
-    // reads each loop's state through lifecycle, and the watchdog lists the
+    // reads a dead loop's state again through lifecycle, and the watchdog lists the
     // project's PRs through the reconciler.
     await composed.reconcile();
     await composed.watchMigrations();

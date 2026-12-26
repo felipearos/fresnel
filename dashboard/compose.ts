@@ -587,8 +587,9 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       ({ project, loop, worktree }) => ({
         // The factory reads the worktree and the project id; a `ControlTarget`
         // carries the liveness for the ROUTES, which read it from the snapshot
-        // they answered the request from. The pass reads liveness itself, per
-        // target, which is the read the decision is made on.
+        // they answered the request from. The pass decides on the target's
+        // `report`, from the project's one read, and asks this adapter for the
+        // loop's state again only right before it starts it.
         lifecycle: { ...lifecycle({ loop, worktree, supervisor: "unknown", project }), loop },
         agents: agents(registered.get(project)!.project),
       }),

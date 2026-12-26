@@ -1869,11 +1869,12 @@ describe("a loop whose supervisor died is restarted end to end", () => {
       loop: "ralph",
     };
     const pass = await reconcile({
-      targets: () => [
+      targets: async () => [
         {
           project: "software-factory",
           loop: "ralph",
           worktree,
+          report: await lifecycleDeps.lifecycle.loopState(),
           lifecycle: lifecycleDeps,
           agents: {
             agents: createAgentsAdapter({ cliDir: REPO_ROOT, root: worktree, project: "software-factory", bunPath: BUN, exec: executor }),
@@ -1982,11 +1983,12 @@ const retryFixture = (supervisor: string[]) => {
   };
   const pass = (now: () => Date, bootTime?: () => number | null) =>
     reconcile({
-      targets: () => [
+      targets: async () => [
         {
           project: "software-factory",
           loop: "ralph",
           worktree,
+          report: await lifecycleDeps.lifecycle.loopState(),
           lifecycle: lifecycleDeps,
           agents: {
             agents: createAgentsAdapter({ cliDir: REPO_ROOT, root: worktree, project: "software-factory", bunPath: BUN, exec: executor }),
