@@ -196,10 +196,9 @@ const PHONE_BUDGET: Readonly<Record<string, number>> = {
   "factory:/settings/notifications": 1.5,
   "/evals tab Runs": 1.5,
   "/evals tab Test set": 15,
-  "/evals tab Suggestions": 8.5,
-  "/evals tab Inbox": 4.5,
-  // 6.98 screens with one host's arrow and 7.01 with another's, as on CI: see above.
-  "/evals tab Proposals": 7.5,
+  "/evals tab Suggestions": 1.5,
+  "/evals tab Inbox": 1.5,
+  "/evals tab Proposals": 1.7,
   "/usage tab Tasks": 2.6,
   "/usage tab Loops": 2.9,
   "/usage tab Models": 2.2,
@@ -662,7 +661,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           return list.firstElementChild!.getBoundingClientRect().left < list.getBoundingClientRect().left - 1;
         });
         expect(runsHidden).toBe(true);
-        await page.locator('[data-report-page] td:nth-child(4) button').first().tap();
+        await page.locator('[data-record^="evals-proposals:"]').first().tap();
+        await page.locator("[data-detail-sheet]").getByRole("region", { name: "Runs" }).getByRole("button").first().tap();
         await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Runs");
       } finally {
         await context.close();
@@ -1460,9 +1460,13 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       await onRuns(SCREENS[0], async (page) => {
         const chosen = page.locator('[role="tab"][aria-selected="true"]');
         await page.getByRole("tab", { name: /^Proposals/ }).tap();
-        await page.locator("[data-page-body]").getByRole("button", { name: "nightly-31", exact: true }).first().click();
-        await sheetOf(page).waitFor();
+        // The run behind it, which no row names first: a proposal's sheet lists its runs.
+        await page.locator('[data-record^="evals-proposals:"]').filter({ hasText: "from nightly-31" }).first().tap();
+        await sheetOf(page).getByRole("region", { name: "Runs" }).getByRole("button", { name: /^nightly-31/ }).first().tap();
+        await foldOf(page, "Run details").waitFor();
         await still(page);
+        // The proposal's sheet has closed: a sheet never opens on a sheet.
+        expect(await sheetOf(page).count()).toBe(1);
         expect(await chosen.textContent()).toBe("Runs");
         await headerOf(page, "Run details").tap();
         await foldOf(page, "Run details").getByText("nightly-31", { exact: true }).waitFor();
@@ -1514,6 +1518,279 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await card.getByRole("columnheader", { name: "Outcome" }).first().waitFor();
         await card.getByRole("button", { name: "I disagree" }).first().waitFor();
         expect(await sheetOf(page).count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  describe("the eval lists (#1055)", () => {
+    const { EVALS, sheetOf, footOf, foldOf, showAll, said, onRuns, sideways, answerWrite, letAnswer, sent } = evalRuns();
+    type List = "inbox" | "proposals" | "suggestions";
+    const TAB: Record<List, RegExp> = { inbox: /^Inbox/, proposals: /^Proposals/, suggestions: /^Suggestions/ };
+    const listed = (page: Page, list: List): Locator => page.locator(`[data-record^="evals-${list}:"]`);
+    const chosen = (page: Page): Locator => page.locator('[role="tab"][aria-selected="true"]');
+    const button = (page: Page, name: string): Locator => footOf(page).getByRole("button", { name, exact: true });
+    const idOf = async (row: Locator): Promise<string> => (await row.getAttribute("data-record"))!.replace(/^[^:]*:/, "");
+
+    /** On one of the lists, at a phone's size. */
+    const onList = (screen: { width: number; height: number }, list: List, check: (page: Page) => Promise<void>): Promise<void> =>
+      onRuns(screen, async (page) => {
+        await page.getByRole("tab", { name: TAB[list] }).tap();
+        await listed(page, list).first().waitFor();
+        await check(page);
+      });
+    async function openRow(page: Page, row: Locator): Promise<void> {
+      await row.tap();
+      await sheetOf(page).waitFor();
+      await still(page);
+    }
+    const closed = (page: Page): Promise<void> => sheetOf(page).waitFor({ state: "detached" });
+
+    it("show 8 waiting runs, in the read's order, with what each would use and who asked", async () => {
+      await onList(SCREENS[1], "inbox", async (page) => {
+        const rows = listed(page, "inbox");
+        expect(await rows.count()).toBe(8);
+        expect(said(await rows.nth(0).innerText())).toMatch(/^PR #870 up to 2 trials, about \S+ \S+ · by improver$/);
+        expect(said(await rows.nth(1).innerText())).toBe("test set (tags: auth, bug) trials picked at start · by sam");
+        await showAll(page).tap();
+        await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(14);
+      });
+    });
+
+    it.each(SCREENS)("have a waiting run's reason and expected usage over Start, and Dismiss apart from it, at $width px", async (screen) => {
+      await onList(screen, "inbox", async (page) => {
+        // The one with the longest reason.
+        await openRow(page, listed(page, "inbox").nth(4));
+        await sheetOf(page).getByText(/^Cheaper executor: .* gets to see\.$/).waitFor();
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        const [dismiss, usage, start] = await Promise.all([boxOf(button(page, "Dismiss")), boxOf(footOf(page).getByText(/^Expected usage: up to 112 trials: about .* tokens, about .* median trial$/)), boxOf(button(page, "Start"))]);
+        expect(dismiss.y + dismiss.height).toBeLessThanOrEqual(usage.y);
+        expect(usage.y + usage.height).toBeLessThanOrEqual(start.y);
+        for (const { height } of [dismiss, start]) expect(height).toBeGreaterThanOrEqual(44);
+        expect(start.y + start.height).toBeLessThanOrEqual(screen.height);
+      });
+    });
+
+    it("dismiss a waiting run only once asked, and say so above the list", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/dismiss", { ok: true, removed: "x" });
+        const row = listed(page, "inbox").first();
+        const entry = await idOf(row);
+        await openRow(page, row);
+        await button(page, "Dismiss").tap();
+        expect(await button(page, "Start").isDisabled()).toBe(true);
+        await button(page, "Cancel").tap();
+        expect(await button(page, "Dismiss").evaluate((at) => at === document.activeElement)).toBe(true);
+        expect(await sent(page)).toEqual([]);
+        await button(page, "Dismiss").tap();
+        await button(page, "Confirm dismiss").tap();
+        await closed(page);
+        const answer = await boxOf(page.locator("[data-page-body]").getByText("Dismissed. It leaves the inbox.", { exact: true }));
+        expect(answer.y + answer.height).toBeLessThanOrEqual((await boxOf(row)).y);
+        expect(await sent(page)).toEqual([{ entry }]);
+      });
+    });
+
+    it("open a run that was started on Runs, in its own sheet", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/start", { ok: true, run: "eval-59" });
+        const row = listed(page, "inbox").nth(1);
+        const entry = await idOf(row);
+        await openRow(page, row);
+        await button(page, "Start").tap();
+        await foldOf(page, "Run details").waitFor();
+        await still(page);
+        expect(await chosen(page).textContent()).toBe("Runs");
+        expect(await sheetOf(page).count()).toBe(1);
+        expect(await sent(page)).toEqual([{ entry }]);
+      });
+    });
+
+    it("keep the sheet of a run that could not be started, with the reason", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/start", { ok: false, why: "no lineup opus" });
+        await openRow(page, listed(page, "inbox").first());
+        await button(page, "Start").tap();
+        await footOf(page).getByText("Not started: no lineup opus", { exact: true }).waitFor();
+        expect(await button(page, "Start").isEnabled()).toBe(true);
+      });
+    });
+
+    it("say above the list what an action answered after its sheet was closed", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/start", { ok: false, why: "no lineup opus" }, true);
+        await openRow(page, listed(page, "inbox").first());
+        await button(page, "Start").tap();
+        await button(page, "Starting…").waitFor();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await letAnswer(page);
+        await page.locator("[data-page-body]").getByText("Not started: no lineup opus", { exact: true }).waitFor();
+      });
+    });
+
+    it("group the proposals by what they need", async () => {
+      await onList(SCREENS[1], "proposals", async (page) => {
+        const lists = page.locator("[data-page-body] [data-slot=record-list]");
+        expect(await lists.locator("> p").allInnerTexts()).toEqual(["Ready for a PR 4", "Waiting on you 7"]);
+        expect(await lists.nth(0).getByRole("listitem").count()).toBe(4);
+        expect(await lists.nth(1).getByRole("listitem").count()).toBe(5);
+        const ready = said(await lists.nth(0).getByRole("listitem").first().innerText());
+        expect(ready).toMatch(/^Cost · Lineup Passed 5 of 5 conditions · from \S+ · \w+ \d+$/);
+        await lists.nth(1).getByRole("button", { name: "Show all 7", exact: true }).tap();
+        await expect.poll(() => lists.nth(1).getByRole("listitem").count(), { timeout: RENDER_TIMEOUT_MS }).toBe(7);
+        const folds = page.locator("[data-page-body] [data-slot=fold] h3 button");
+        expect((await folds.allInnerTexts()).map(said)).toEqual(["Being tested 5", "Settled 8 4 failed, 3 confirmed, 1 dismissed"]);
+        expect(await folds.evaluateAll((all) => all.map((fold) => fold.getAttribute("aria-expanded")))).toEqual(["false", "false"]);
+      });
+    });
+
+    it.each(SCREENS)("have a proposal's verdict with what failed first, and no action on a settled one, at $width px", async (screen) => {
+      await onList(screen, "proposals", async (page) => {
+        await page.locator("[data-page-body] [data-slot=fold] h3 button").filter({ hasText: "Settled" }).tap();
+        await openRow(page, listed(page, "proposals").filter({ hasText: "Failed" }).first());
+        const verdict = await sheetOf(page).getByRole("region", { name: "Verdict" }).getByRole("listitem").allInnerTexts();
+        const passed = verdict.map((line) => line.startsWith("pass"));
+        expect(passed).toEqual([...passed].sort((x, y) => Number(x) - Number(y)));
+        expect(new Set(passed).size, "the verdict has conditions of both kinds").toBe(2);
+        expect(await footOf(page).count()).toBe(0);
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+      });
+    });
+
+    it("open a proposal's PR from its sheet, which stays and links to it", async () => {
+      await onList(SCREENS[0], "proposals", async (page) => {
+        const row = listed(page, "proposals").first();
+        const proposal = await idOf(row);
+        await answerWrite(page, "/evals/proposals/open-pr", { ok: true, kind: "opened", number: 77, url: "https://github.com/example-org/ralph/pull/77", proposal, autoMerge: false });
+        await openRow(page, row);
+        expect((await boxOf(button(page, "Open PR"))).height).toBeGreaterThanOrEqual(44);
+        await button(page, "Open PR").tap();
+        const link = footOf(page).getByRole("link", { name: "PR #77" });
+        await link.waitFor();
+        expect(await link.getAttribute("href")).toBe("https://github.com/example-org/ralph/pull/77");
+        expect(await sent(page)).toEqual([{ proposal }]);
+      });
+    });
+
+    it("say above the list what Open PR answered after its sheet was closed", async () => {
+      await onList(SCREENS[0], "proposals", async (page) => {
+        await answerWrite(page, "/evals/proposals/open-pr", { ok: false, why: "the proposal is failed" }, true);
+        await openRow(page, listed(page, "proposals").first());
+        await button(page, "Open PR").tap();
+        await button(page, "Opening…").waitFor();
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await letAnswer(page);
+        await page.locator("[data-page-body]").getByText("the proposal is failed", { exact: true }).waitFor();
+      });
+    });
+
+    it("open on their own tab again after a reload, with the sheet, and lead on from there", async () => {
+      await onList(SCREENS[0], "proposals", async (page) => {
+        await openRow(page, listed(page, "proposals").first());
+        const title = await sheetOf(page).getByRole("heading").first().innerText();
+        await page.reload({ timeout: RENDER_TIMEOUT_MS });
+        await sheetOf(page).getByRole("region", { name: "Runs" }).waitFor();
+        await still(page);
+        expect(await chosen(page).textContent()).toMatch(TAB.proposals);
+        expect(await sheetOf(page).getByRole("heading").first().innerText()).toBe(title);
+        await sheetOf(page).getByRole("region", { name: "Runs" }).getByRole("button").first().tap();
+        await foldOf(page, "Run details").waitFor();
+        expect(await chosen(page).textContent()).toBe("Runs");
+      });
+    });
+
+    it.each([
+      { mark: "In Inbox", action: "Go to Inbox", to: /^Inbox/ },
+      { mark: "To confirm", action: "Go to Test set", to: /^Test set/ },
+    ])("lead from a proposal marked $mark to the tab where it waits, and leave no sheet behind", async ({ mark, action, to }) => {
+      await onList(SCREENS[0], "proposals", async (page) => {
+        await openRow(page, listed(page, "proposals").filter({ hasText: mark }).first());
+        await button(page, action).tap();
+        await expect.poll(() => chosen(page).textContent(), { timeout: RENDER_TIMEOUT_MS }).toMatch(to);
+        await closed(page);
+        await page.getByRole("tab", { name: TAB.proposals }).tap();
+        await listed(page, "proposals").first().waitFor();
+        expect(await sheetOf(page).count()).toBe(0);
+      });
+    });
+
+    it.each(SCREENS)("say why a pull request is suggested, in two signals on the row and all of them in the sheet, at $width px", async (screen) => {
+      await onList(screen, "suggestions", async (page) => {
+        const rows = listed(page, "suggestions");
+        expect(await rows.count()).toBe(8);
+        const row = rows.filter({ hasText: "+5" });
+        expect(said(await row.innerText())).toMatch(/^Stop the importer .* #930 · \w+ \d+ · blocked, parked \+5$/);
+        await openRow(page, row);
+        const why = sheetOf(page).getByRole("region", { name: "Why it is suggested" });
+        expect(await why.getByRole("listitem").count()).toBe(7);
+        await why.getByText("many review rounds", { exact: true }).waitFor();
+        expect(await sheetOf(page).getByRole("link", { name: "example-org/kitchen-sink#930", exact: true }).getAttribute("href")).toBe("https://github.com/example-org/kitchen-sink/pull/930");
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await showAll(page).tap();
+        await expect.poll(() => rows.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(26);
+      });
+    });
+
+    it("add a suggestion through the form in its sheet, which keeps what was typed over Back and a refusal", async () => {
+      await onList(SCREENS[0], "suggestions", async (page) => {
+        const foot = sheetOf(page).locator("[data-sheet-foot]:not([hidden])");
+        const tags = sheetOf(page).getByLabel("Tags (comma-separated)");
+        const toForm = async (): Promise<void> => {
+          await foot.getByRole("button", { name: "Add to test set", exact: true }).tap();
+          await tags.waitFor();
+          await still(page);
+        };
+        await openRow(page, listed(page, "suggestions").first());
+        await toForm();
+        expect(await sheetOf(page).count()).toBe(1);
+        expect(await sheetOf(page).getByLabel("Repository (owner/name)").inputValue()).toBe("example-org/kitchen-sink");
+        expect(await sheetOf(page).getByLabel("Merged PRs").inputValue()).toBe("930");
+        expect(await sheetOf(page).getByLabel("Reason").inputValue()).toMatch(/^blocked twice before it merged; parked twice/);
+        expect(await sideways(page)).toBeLessThanOrEqual(0);
+        await tags.fill("import");
+        await sheetOf(page).getByRole("button", { name: "Back", exact: true }).tap();
+        await tags.waitFor({ state: "detached" });
+        await toForm();
+        expect(await tags.inputValue()).toBe("import");
+
+        await answerWrite(page, "/evals/set/add", { ok: false, why: "The set is being changed." });
+        await foot.getByRole("button", { name: "Add", exact: true }).tap();
+        await foot.getByText("Not added: The set is being changed.", { exact: true }).waitFor();
+        expect(await tags.inputValue()).toBe("import");
+
+        await answerWrite(page, "/evals/set/add", { ok: true, id: "c-new", sha: "0000000" });
+        await foot.getByRole("button", { name: "Add", exact: true }).tap();
+        await closed(page);
+        const answer = await boxOf(page.locator("[data-page-body]").getByText("Added example-org/kitchen-sink#930 as case c-new. It shows in the Test set.", { exact: true }));
+        expect(answer.y + answer.height).toBeLessThanOrEqual((await boxOf(listed(page, "suggestions").first())).y);
+        expect(await sent(page)).toEqual([expect.objectContaining({ repo: "example-org/kitchen-sink", prs: [930], tags: ["import"] })]);
+      });
+    });
+
+    it("stay tables and cards on a desktop", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await page.goto(`${demo!.origin}${EVALS}`, { timeout: RENDER_TIMEOUT_MS });
+        const body = page.locator("[data-page-body]");
+        const drawn: Record<List, Locator> = {
+          inbox: body.getByRole("row").getByRole("button", { name: "Dismiss" }),
+          proposals: body.getByRole("row").getByRole("button", { name: "Open PR" }),
+          suggestions: body.locator("[data-item-card]").getByRole("button", { name: "Add", exact: true }),
+        };
+        const counts: Record<List, number> = { inbox: 14, proposals: 4, suggestions: 26 };
+        for (const list of ["inbox", "proposals", "suggestions"] as const) {
+          await page.getByRole("tab", { name: TAB[list] }).click();
+          await drawn[list].first().waitFor();
+          expect(await drawn[list].count(), list).toBe(counts[list]);
+          expect(await listed(page, list).count(), list).toBe(0);
+        }
       } finally {
         await context.close();
       }
@@ -11256,6 +11533,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
       (page) => page.locator("[data-detail-sheet]").getByText(words).first().waitFor(),
     ];
 
+    /** The first row of another tab of Evals that has `words`. */
+    const evalRow = (name: string, words: string): readonly Opener[] => [
+      (page) => page.getByRole("tab", { name: new RegExp(`^${name}`) }).click(),
+      (page) => page.locator("[data-page-body] [data-record]").filter({ hasText: words }).first().click(),
+    ];
+
     /** Where each sheet is, what opens it, and the button that saves it (none: it only lists or explains). */
     const SHEETS: readonly { sheet: string; path: string; open: readonly Opener[]; save: RegExp | null; asksNothing?: true }[] = [
       { sheet: "models", path: ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), open: [press(/^Models/)], save: /^Save lineup$/ },
@@ -11290,6 +11573,12 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         open: [...evalCase("eval-55", /this one is not in the set\.$/), press("Add this case to the test set"), (page) => page.locator("[data-case-form]").getByPlaceholder("2731, 2740").waitFor()],
         save: /^Add$/,
       },
+      { sheet: "eval inbox entry", path: ofProject("/evals"), open: evalRow("Inbox", "PR #870"), save: /^Start$/, asksNothing: true },
+      { sheet: "eval inbox entry, asked to dismiss", path: ofProject("/evals"), open: [...evalRow("Inbox", "PR #870"), press("Dismiss")], save: /^Confirm dismiss$/, asksNothing: true },
+      { sheet: "eval proposal", path: ofProject("/evals"), open: evalRow("Proposals", "Passed"), save: /^Open PR$/, asksNothing: true },
+      { sheet: "eval proposal that waits in the Inbox", path: ofProject("/evals"), open: evalRow("Proposals", "In Inbox"), save: /^Go to Inbox$/, asksNothing: true },
+      { sheet: "eval suggestion", path: ofProject("/evals"), open: evalRow("Suggestions", "+5"), save: /^Add to test set$/, asksNothing: true },
+      { sheet: "eval suggestion, being added", path: ofProject("/evals"), open: [...evalRow("Suggestions", "+5"), press("Add to test set"), (page) => page.getByLabel("Merged PRs").waitFor()], save: /^Add$/ },
       { sheet: "new eval run", path: ofProject("/evals"), open: [press("New run")], save: /^Start$/ },
       { sheet: "new eval run, all of it open", path: ofProject("/evals"), open: [press("New run"), press("Set them"), press(/^live, /), press(/^candidate, /), press(/^Judging & limits/)], save: /^Start$/ },
       {

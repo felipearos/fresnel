@@ -1240,11 +1240,15 @@ export function demoEvalProposals(context: DemoPageContext): EvalProposalsView {
   const caseId = (index: number): string => (plan.cases.length === 0 ? at(CASE_POOL, index)[0] : at(plan.cases, index).id);
   const proposals = rows.map(([kind, status, goal], index): EvalProposalRowView => {
     const settled = status === "passed" || status === "failed";
+    // The showcase has a full-set run nobody started yet, and a subset run the operator dismissed.
+    const showcase = plan.profile === "showcase";
+    const unstarted = showcase && index === 5;
+    const dismissed = showcase && index === 23;
     const onSet = isSetKind(kind);
     const prompt = kind === "judge-prompt" || kind === "analyst-prompt";
     // A proposal that failed its subset run never earns the full one.
     const subset = onSet || prompt || status === "proposed" ? null : at(runIds, index + 1);
-    const full = onSet || prompt || !(status === "full-run" || status === "passed" || (status === "failed" && index % 2 === 0)) ? null : at(runIds, index);
+    const full = onSet || prompt || unstarted || !(status === "full-run" || status === "passed" || (status === "failed" && index % 2 === 0)) ? null : at(runIds, index);
     const pool = at(CASE_POOL, 39 - index);
     const suggestion: EvalProposalSuggestionView = kind === "check"
       ? { kind, case: caseId(index), test: `src/${caseId(index)}.test.ts` }
@@ -1260,7 +1264,9 @@ export function demoEvalProposals(context: DemoPageContext): EvalProposalsView {
       verdict: settled ? { pass: status === "passed", conditions: settledConditions(goal, status === "passed", 8 + (index % 5)) } : null,
       reason: status === "failed"
         ? (full === null && !prompt ? "the subset run did not pass its guardrails, so no full-set run was started" : index % 3 === 0 ? "the full-set run stopped (batch-cap)" : "the guardrails failed on the full set")
-        : status === "confirmed" ? `confirmed by ${at(PEOPLE, index)}` : null,
+        : status === "confirmed" ? `confirmed by ${at(PEOPLE, index)}`
+          : unstarted ? "the subset run was promising"
+            : dismissed ? `its subset run (inbox entry rec-${shaOf(context, "inbox:dismissed").slice(0, 8)}) was dismissed from the inbox` : null,
       createdAt: agoOf(context, (index + 1) * 11 * HOUR + (index % 4) * 17 * MINUTE),
       runs: { subset, full },
     };
