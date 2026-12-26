@@ -149,6 +149,26 @@ describe.skipIf(CHROMIUM === null)("push alerts", () => {
       await context.close();
     });
 
+    it("on a phone, put this device first in the list once they are on, and turn off with its removal (#1049)", async () => {
+      const context = await profile({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      const page = await context.newPage();
+      await page.goto(`${origin}${PAGE}`);
+      const before = await hostDevices();
+      await page.getByRole("button", { name: TURN_ON }).tap();
+      await page.getByText("Alerts are on for this device").waitFor();
+      const first = page.locator('[data-record^="push-device:"]').first();
+      await first.filter({ hasText: "This device" }).tap();
+      const sheet = page.locator("[data-detail-sheet]");
+      await sheet.getByRole("button", { name: "Remove…" }).tap();
+      await sheet.getByRole("button", { name: "Turn off and remove" }).tap();
+      await sheet.waitFor({ state: "detached" });
+      await page.getByText("Alerts are off for this device.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: TURN_ON }).waitFor();
+      await expect.poll(hostDevices, SOON).toEqual(before);
+      expect(await page.evaluate(() => localStorage.getItem("test-subscription"))).toBeNull();
+      await context.close();
+    });
+
     it("are said to be off, and are repaired, when the host does not know the subscription or its key", async () => {
       const cases = [
         { key: [4, ...Array<number>(64).fill(0)], text: /does not have it in its list/ },

@@ -382,9 +382,19 @@ The host applies the choice before it sends. The CLI verb is
 test** goes to every device, whatever it chose.
 
 `ui/push-model.ts` holds the page's rules, `ui/push-browser.ts` the browser's
-side, `ui/push-settings.tsx` the page and `ui/push-choices.tsx` a device's
-choices. The demo shows it with made-up
-devices and registers none.
+side, `ui/push-settings.tsx` the page, `ui/push-choices.tsx` a device's
+choices, `ui/push-edits.ts` the changes not saved yet and `ui/push-outcomes.tsx` what
+is said of a change or a test. The demo shows the page with made-up devices and
+registers none.
+
+On a phone (`ui/push-settings-phone.tsx`, #1049) the page is the host's warning, this
+device with its one button, then a row for each device: this one first, then failing, silent and
+unusable ones, then the rest, each with its most serious fact. A tap on a row opens
+its sheet, with every fact, **Choose alerts**, **Rename** and **Remove…**, which asks
+first. The alerts are chosen in the same sheet, with Save always in sight. A choice or a
+name not saved stays when the sheet closes or the phone is turned: the page says whose
+it is until it is saved or cancelled, and does not reload meanwhile. From `md` up the
+page keeps its two cards.
 
 ### The service worker
 
