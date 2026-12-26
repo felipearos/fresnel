@@ -1002,7 +1002,7 @@ export function ChatSheet({
   );
   const phoneSource: PhoneSource =
     state.refusal !== null && state.chat === null
-      ? { tone: "bad", text: "Could not start", detail: noticeText(state.refusal), rest: <CommandNotice error={state.refusal} /> }
+      ? { tone: "bad", text: "Could not start", detail: noticeText(state.refusal), rest: <AnswerLine><CommandNotice error={state.refusal} /></AnswerLine> }
       : header !== null
         ? header.detail === null
           ? { waiting: "Making the connector's worktree…" }
