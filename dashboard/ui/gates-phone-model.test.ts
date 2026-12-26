@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { GateRunStepState, GateRunView } from "../contracts";
-import { addGateDetail, commandText, gateIds, gateMark, listValue } from "./gates-phone-model";
+import { addGateDetail, commandText, gateMark, listValue } from "./gates-phone-model";
 
 const run = (over: Partial<GateRunView> = {}): GateRunView => ({
   gate: "test", command: "bun run test", state: "passed", startedAt: "2026-11-04T15:00:00.000Z", durationMs: 1_000, exitCode: 0,
@@ -41,68 +41,6 @@ describe("gateMark", () => {
     expect(gateMark({ ...same, row: "new", problem: true })).toEqual({ tone: "bad", label: "New" });
     expect(gateMark({ ...same, run: run(), problem: true })).toEqual({ tone: "bad", label: "Passed" });
     expect(gateMark({ ...same, problem: true })).toEqual({ tone: "bad", label: "Has a problem" });
-  });
-});
-
-describe("gateIds", () => {
-  const rows = (...names: string[]) => names.map((name) => ({ name, command: "x" }));
-  /** The ids after each list in turn, as the page carries them from one render to the next. */
-  const through = (...lists: string[][]): string[][] => {
-    let last: Parameters<typeof gateIds>[0] = null;
-    return lists.map((names) => {
-      const gates = rows(...names);
-      const ids = gateIds(last, gates);
-      last = { gates, ids };
-      return ids;
-    });
-  };
-
-  it("starts from the names, made unique", () => {
-    expect(through(["lint", "test", "", "lint", "lint"])).toEqual([["lint", "test", "row-2", "lint~2", "lint~3"]]);
-    expect(through(["", "row-0"])).toEqual([["row-0", "row-0~2"]]);
-  });
-
-  it("keeps the id through a rename that passes another gate's name", () => {
-    const earlier = through(["tes", "test"], ["test", "test"], ["tests", "test"], ["", "test"]);
-    expect(earlier).toEqual(earlier.map(() => ["tes", "test"]));
-    const later = through(["test", "tes"], ["test", "test"], ["test", "tests"], ["test", ""]);
-    expect(later).toEqual(later.map(() => ["test", "tes"]));
-  });
-
-  it("keeps the others when a row goes, and does not give its id away", () => {
-    expect(through(["a", "b", "c"], ["a", "c"], ["a", "c", ""])).toEqual([["a", "b", "c"], ["a", "c"], ["a", "c", "row-2"]]);
-  });
-
-  it("gives each blank row its own id", () => {
-    expect(through(["a"], ["a", ""], ["a", "", ""]).at(-1)).toEqual(["a", "row-1", "row-2"]);
-    // The renamed row still holds the id the new blank row would get.
-    expect(through(["a", ""], ["a", "b"], ["b"], ["b", ""]).at(-1)).toEqual(["row-1", "row-1~2"]);
-  });
-
-  it("follows the names in a reorder", () => {
-    expect(through(["a", "b", "c"], ["ax", "b", "c"], ["c", "ax", "b"]).at(-1)).toEqual(["c", "a", "b"]);
-  });
-
-  it("is back at the first ids after a reset", () => {
-    const first = ["a", "b", "c"];
-    expect(through(first, ["a", "bx", "c"], first).at(-1)).toEqual(first);
-    expect(through(first, ["a", "c"], ["a", "c", ""], first).at(-1)).toEqual(first);
-    expect(through(first, ["c", "a", "b"], first).at(-1)).toEqual(first);
-  });
-
-  it("finds the saved gates by the draft's ids, for a page locked over an unsaved draft", () => {
-    const [, , ids] = through(["lint", "test"], ["lint", "tests"], ["lint", "tests", ""]);
-    expect(ids).toEqual(["lint", "test", "row-2"]);
-    const draft = { gates: rows("lint", "tests", "linty"), ids: ids! };
-    expect(gateIds(draft, rows("lint", "test"))[0]).toBe("lint");
-    // The draft's own ids are asked of the draft, so the lock changes none of them.
-    expect(gateIds(draft, draft.gates)).toEqual(ids);
-  });
-
-  it("gives the same ids for the same input", () => {
-    const last = { gates: rows("a", "b"), ids: ["a", "b"] };
-    expect(gateIds(last, rows("b", "", "c"))).toEqual(gateIds(last, rows("b", "", "c")));
-    expect(last.ids).toEqual(["a", "b"]);
   });
 });
 

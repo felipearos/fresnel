@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MergeRuleView, ProjectSettingsView, SettingsWorktreeView } from "../contracts";
-import { MERGE_LABEL, settingsModel } from "./settings-model";
+import { MERGE_LABEL, settingsModel, type SettingsRow, worktreesInOrder, worktreesLine, worktreeTitle, worktreeUse } from "./settings-model";
 import { timeFormat } from "./time-format";
 
 // The page passes its global-zone formatter; UTC keeps the expected stamp fixed.
@@ -177,5 +177,42 @@ describe("settingsModel", () => {
     expect(settingsModel(view({ config: malformed }), STAMP).worktreeSetup).toEqual([{ name: "ok", command: "x", timeoutSeconds: 3, installsDependencies: true }]);
     const notList = { repo: "a/b", owner: null, baseBranch: "main", displayName: null, worktreeSetup: "nope" } as unknown as ProjectSettingsView["config"];
     expect(settingsModel(view({ config: notList }), STAMP).worktreeSetup).toEqual([]);
+  });
+});
+
+describe("the worktrees on a phone", () => {
+  const row = (over: Partial<SettingsRow>): SettingsRow => ({ path: "/wt/x", branch: "main", loop: null, use: "idle", tone: "neutral", detail: null, ...over });
+
+  it("puts strays first, then the main checkout, idle and in use, and keeps the order within each", () => {
+    const main = row({ path: "/main", use: "unowned" });
+    const used = [row({ path: "/used-1", use: "in-use", tone: "good" }), row({ path: "/used-2", use: "in-use", tone: "good" })] as const;
+    const idle = [row({ path: "/idle-1" }), row({ path: "/idle-2" })] as const;
+    const stray = [row({ path: "/stray-1", use: "unowned", tone: "warn" }), row({ path: "/stray-2", use: "unowned", tone: "warn" })] as const;
+    const rows = [main, used[0], idle[0], stray[0], used[1], stray[1], idle[1]];
+    const before = [...rows];
+    expect(worktreesInOrder(rows)).toEqual([...stray, main, ...idle, ...used]);
+    expect(rows).toEqual(before);
+  });
+
+  it("tells the main checkout from a stray in the model's own rows", () => {
+    const rows = settingsModel(view(), STAMP).rows!;
+    expect(worktreesInOrder(rows).map(worktreeTitle)).toEqual(["gone", "loggd", "rulo", "rafa"]);
+  });
+
+  it("counts every use, also with 0", () => {
+    expect(worktreesLine(settingsModel(view(), STAMP).rows!)).toBe("4: 1 in use, 1 idle, 2 unowned");
+    expect(worktreesLine([row({})])).toBe("1: 0 in use, 1 idle, 0 unowned");
+    expect(worktreesLine([])).toBe("None");
+  });
+
+  it("says the use in the line's words", () => {
+    expect((["in-use", "idle", "unowned"] as const).map((use) => worktreeUse(row({ use })))).toEqual(["in use", "idle", "unowned"]);
+  });
+
+  it("names a worktree by its loop, else by its folder", () => {
+    expect(worktreeTitle(row({ loop: "rafa", path: "/wt/other" }))).toBe("rafa");
+    expect(worktreeTitle(row({ path: "/wt/stray" }))).toBe("stray");
+    expect(worktreeTitle(row({ path: "/wt/stray/" }))).toBe("stray");
+    expect(worktreeTitle(row({ path: "/" }))).toBe("/");
   });
 });

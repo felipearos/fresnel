@@ -1,6 +1,6 @@
 /**
- * A project's Gates settings on a phone (#1041): the mark on a gate's row, a
- * steady id for each row of the draft, and what a command field may hold.
+ * A project's Gates settings on a phone (#1041): the mark on a gate's row and
+ * what a command field may hold.
  * Pure; the phone's Gates page draws it.
  */
 import type { GateRunView } from "../contracts";
@@ -29,45 +29,6 @@ export function gateMark({ row, run, gate, problem }: { row: RowState; run: Gate
   const mark: Mark | null =
     row === "new" ? { tone: "info", label: "New" } : row === "changed" ? { tone: "warn", label: "Edited" } : runMark(run, gate);
   return problem ? { tone: "bad", label: mark?.label ?? "Has a problem" } : mark;
-}
-
-type GateRows = readonly { name: string; command: string }[];
-
-/**
- * An id per row of the draft, which has none of its own: a name changes with
- * every letter typed, and an open sheet must stay on its gate. Each pass
- * claims ids of the last list, the surest match first, over every row before
- * the next pass: a row being renamed must not take the id of the gate whose
- * name it equals for a moment.
- */
-export function gateIds(last: { gates: GateRows; ids: readonly string[] } | null, gates: GateRows): string[] {
-  const lastGates = last?.gates ?? [];
-  const lastIds = last?.ids ?? [];
-  const claimed = new Set<number>();
-  const ids: (string | undefined)[] = gates.map(() => undefined);
-  const pass = (match: (name: string, index: number) => number): void => {
-    gates.forEach(({ name }, index) => {
-      if (ids[index] !== undefined) return;
-      const from = match(name, index);
-      if (from < 0 || from >= lastGates.length || claimed.has(from)) return;
-      claimed.add(from);
-      ids[index] = lastIds[from];
-    });
-  };
-  pass((name, index) => (lastGates[index]?.name === name ? index : -1));
-  pass((name) => lastGates.findIndex((gate, from) => gate.name === name && !claimed.has(from)));
-  // A rename. In a shorter list the unclaimed id is the removed row's, and goes with it.
-  if (gates.length >= lastGates.length) pass((_, index) => index);
-
-  const taken = new Set(lastIds);
-  return ids.map((id, index) => {
-    if (id !== undefined) return id;
-    const base = gates[index]?.name.trim() || `row-${index}`;
-    let fresh = base;
-    for (let n = 2; taken.has(fresh); n += 1) fresh = `${base}~${n}`;
-    taken.add(fresh);
-    return fresh;
-  });
 }
 
 /** A row's value for a list of names: how many, then which, since the end is cut on a narrow screen. */

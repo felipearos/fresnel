@@ -161,3 +161,29 @@ export function settingsModel(view: ProjectSettingsView, format: (iso: string) =
     worktreeSetup: config === null ? null : worktreeSetupOf(config),
   };
 }
+
+/** What to look at first: a stray, then the main checkout (unowned by design, so its tone is not a stray's), idle, in use. */
+function worktreeRank({ use, tone }: SettingsRow): number {
+  if (use === "unowned") return tone === "warn" ? 0 : 1;
+  return use === "idle" ? 2 : 3;
+}
+
+/** The worktrees as a phone lists them; rows of one rank keep their order. */
+export function worktreesInOrder(rows: readonly SettingsRow[]): SettingsRow[] {
+  return [...rows].sort((a, b) => worktreeRank(a) - worktreeRank(b));
+}
+
+/** The worktrees in one line. Every use is named, also with 0, so the line reads the same way each time. */
+export function worktreesLine(rows: readonly SettingsRow[]): string {
+  if (rows.length === 0) return "None";
+  const count = (use: WorktreeUse): number => rows.filter((row) => row.use === use).length;
+  return `${rows.length}: ${count("in-use")} in use, ${count("idle")} idle, ${count("unowned")} unowned`;
+}
+
+/** The use in words, as `worktreesLine` has it. */
+export const worktreeUse = ({ use }: SettingsRow): string => (use === "in-use" ? "in use" : use);
+
+/** The loop's name, or the folder's when no loop owns the worktree. */
+export function worktreeTitle({ loop, path }: SettingsRow): string {
+  return loop ?? path.split("/").filter((part) => part !== "").at(-1) ?? path;
+}
