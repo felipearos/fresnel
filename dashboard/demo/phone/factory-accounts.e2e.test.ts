@@ -188,6 +188,8 @@ phoneSuite(SCREEN, () => {
         await button(sheet(page), "Remove…").tap();
         await page.evaluate(() => void ((window as unknown as Registry).__refuse = "an agent holds it"));
         await button(sheet(page), "Remove backup").tap();
+        // The step back lands after the answer: until it does, both views hold the line.
+        await sheet(page).getByRole("heading", { name: "backup", exact: true }).waitFor();
         await sheet(page).getByText("an agent holds it").waitFor();
         await button(sheet(page), "Remove…").tap();
         await page.evaluate(() => void ((window as unknown as Registry).__refuse = null));
