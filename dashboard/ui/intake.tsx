@@ -54,7 +54,7 @@ import type {
   IntakeTicketView,
   IntakeView,
 } from "../contracts";
-import { CHILE_TIME_LABEL, chileDate, chileDateTime, chileTime, instantMs } from "./chile-time";
+import { CHILE_TIME_LABEL, chileDate, chileDateTime, chileDayMonth, chileTime, instantMs } from "./chile-time";
 import {
   ALL,
   applyFilters,
@@ -79,7 +79,6 @@ import {
   overrideValue,
   ownershipLabel,
   sortTickets,
-  testReports,
   TICKET_TABS,
   ticketNumbers,
   ticketsOf,
@@ -101,6 +100,9 @@ import type { CommandError } from "./command-model";
 import { latestRank, latestStep, stepLabel, trailEntries } from "./intake-trail";
 import { TrailEntryItem } from "./trail-entry";
 import { INTAKE_FILTERS_SHEET, IntakeFiltersPhone, IntakeTicketSheet, IntakeTicketsPhone } from "./intake-phone";
+import { METRICS_EMPTY, metricsNotes, precisionSentence } from "./intake-metrics-model";
+import { IntakeMetricsPhone, IntakeMetricsSheet, METRICS_ROW_SHEET, METRICS_SORT_SHEET, useMetricsPlace, type MetricsPlace } from "./intake-metrics-phone";
+import { MetricsTabList, PrecisionTabList } from "./intake-metrics-tabs";
 import { IntakeThemeSelector } from "./intake-theme";
 import { TabStrip } from "./tab-strip";
 import { intakeSignal } from "./intake-signal-model";
@@ -129,6 +131,28 @@ function Stale<T>({ read }: { read: Read<T> }) {
   useOldData(oldDataOf(read));
   if (read.state !== "error" || read.data === null) return null;
   return <p className="text-xs text-muted-foreground">No se pudo actualizar: {read.message}</p>;
+}
+
+/** The first read of a section failed. On a phone it offers another try, since the next one by itself is a minute away. */
+function FailedRead<T>({ title, read, refresh }: { title: string; read: Extract<Read<T>, { state: "error" }>; refresh: () => void }) {
+  /** The failure "Reintentar" was pressed on: the read stays that one until the new try lands. */
+  const [retried, setRetried] = useState<Read<T> | null>(null);
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription>{read.message}</AlertDescription>
+      <Button
+        variant="outline"
+        className="mt-2 h-11 justify-self-start md:hidden"
+        onClick={() => {
+          setRetried(read);
+          refresh();
+        }}
+      >
+        {retried === read ? "Reintentando…" : "Reintentar"}
+      </Button>
+    </Alert>
+  );
 }
 
 /* ------------------------------------------------------------ data table */
@@ -719,36 +743,27 @@ const PRECISION_CORRECTION_COLUMNS: ColumnDef<IntakePrecisionCorrection>[] = [
 ];
 
 /** How often confirmers correct the clerk: the share of fields and tickets left as proposed, and each correction. */
-function PrecisionTables({ view }: { view: IntakePrecisionView }) {
-  const [tab, setTab] = useState("field");
+function PrecisionTables({ view, tab, onTab }: { view: IntakePrecisionView; tab: MetricsPlace["precision"]; onTab: (tab: MetricsPlace["precision"]) => void }) {
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      <p className="text-xs text-muted-foreground">
-        {view.confirmed === 0
-          ? "Todavía no hay tickets confirmados con una propuesta del agente para comparar."
-          : `${view.exact} de ${view.confirmed} tickets confirmados quedaron tal como los propuso el agente (${percent(view.precision)}). Cada cambio de una persona al confirmar cuenta como una corrección.`}
-      </p>
-      <TabStrip variant="default" chosen={tab}>
-        <TabsTrigger value="field">Por campo</TabsTrigger>
-        <TabsTrigger value="week">Por semana</TabsTrigger>
-        <TabsTrigger value="corrections">Correcciones ({view.corrections.length})</TabsTrigger>
-      </TabStrip>
+    <Tabs value={tab} onValueChange={(value) => onTab(value as MetricsPlace["precision"])} className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+      <p className="text-xs text-muted-foreground">{precisionSentence(view)}</p>
+      <PrecisionTabList chosen={tab} corrections={view.corrections.length} />
       <TabsContent value="field" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={PRECISION_FIELD_COLUMNS} data={view.byField} empty="Sin tickets confirmados." />
+        <DataTable columns={PRECISION_FIELD_COLUMNS} data={view.byField} empty={METRICS_EMPTY["precision-field"]} />
       </TabsContent>
       <TabsContent value="week" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={PRECISION_WEEK_COLUMNS} data={view.byWeek} empty="Sin tickets confirmados." />
+        <DataTable columns={PRECISION_WEEK_COLUMNS} data={view.byWeek} empty={METRICS_EMPTY["precision-week"]} />
       </TabsContent>
       <TabsContent value="corrections" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={PRECISION_CORRECTION_COLUMNS} data={view.corrections} empty="Nadie ha corregido al agente todavía." />
+        <DataTable columns={PRECISION_CORRECTION_COLUMNS} data={view.corrections} empty={METRICS_EMPTY.corrections} />
       </TabsContent>
     </Tabs>
   );
 }
 
 /** `view` is null while the metrics are read: the tabs and headings draw, placeholder rows hold each table. */
-function MetricsTables({ view }: { view: IntakeMetricsView | null }) {
-  const [tab, setTab] = useState("reporter");
+function MetricsTables({ view, place: { tab, precision }, onPlace }: { view: IntakeMetricsView | null; place: MetricsPlace; onPlace: (next: Partial<MetricsPlace>) => void }) {
+  const setTab = (value: string) => onPlace({ tab: value as MetricsPlace["tab"] });
   if (view === null) {
     return (
       <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 overflow-hidden">
@@ -771,50 +786,30 @@ function MetricsTables({ view }: { view: IntakeMetricsView | null }) {
       </Tabs>
     );
   }
-  if (!view.available) {
-    return (
-      <Alert>
-        <AlertTitle>Sin métricas</AlertTitle>
-        <AlertDescription>{view.reason ?? "El clerk todavía no ha registrado reportes."}</AlertDescription>
-      </Alert>
-    );
-  }
   return (
     <Tabs value={tab} onValueChange={setTab} className="min-h-0 flex-1 overflow-hidden">
       <MetricsTabList chosen={tab} />
       <TabsContent value="reporter" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={reportColumns("Reportero", reporterLabel)} data={view.byReporter} empty="Sin reportes registrados." />
+        <DataTable columns={reportColumns("Reportero", reporterLabel)} data={view.byReporter} empty={METRICS_EMPTY.reporter} />
       </TabsContent>
       <TabsContent value="app" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={reportColumns("App", (row) => row.key)} data={view.byApp} empty="Sin reportes registrados." />
+        <DataTable columns={reportColumns("App", (row) => row.key)} data={view.byApp} empty={METRICS_EMPTY.app} />
       </TabsContent>
       <TabsContent value="week" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={reportColumns("Semana", (row) => row.key)} data={view.byWeek} empty="Sin reportes registrados." />
+        <DataTable columns={reportColumns("Semana", (row) => row.key)} data={view.byWeek} empty={METRICS_EMPTY.week} />
       </TabsContent>
       <TabsContent value="participation" className="flex min-h-0 overflow-hidden">
-        <DataTable columns={PARTICIPATION_COLUMNS} data={view.participation} empty="Nadie ha reportado todavía." />
+        <DataTable columns={PARTICIPATION_COLUMNS} data={view.participation} empty={METRICS_EMPTY.participation} />
       </TabsContent>
       <TabsContent value="precision" className="flex min-h-0 flex-col overflow-hidden">
-        <PrecisionTables view={view.precision} />
+        <PrecisionTables view={view.precision} tab={precision} onTab={(next) => onPlace({ precision: next })} />
       </TabsContent>
-      {testReports(view) !== null && <p className="text-xs text-muted-foreground">{testReports(view)}</p>}
-      {view.skippedLines > 0 && (
-        <p className="text-xs text-muted-foreground">Se omitieron {view.skippedLines} líneas ilegibles del registro.</p>
-      )}
+      {metricsNotes(view)?.lines.map((line) => (
+        <p key={line} className="text-xs text-muted-foreground">
+          {line}
+        </p>
+      ))}
     </Tabs>
-  );
-}
-
-/** The metrics' tabs, the same before and after the read. */
-function MetricsTabList({ chosen }: { chosen: string }) {
-  return (
-    <TabStrip variant="default" chosen={chosen}>
-      <TabsTrigger value="reporter">Por reportero</TabsTrigger>
-      <TabsTrigger value="app">Por app</TabsTrigger>
-      <TabsTrigger value="week">Por semana</TabsTrigger>
-      <TabsTrigger value="participation">Participación</TabsTrigger>
-      <TabsTrigger value="precision">Precisión</TabsTrigger>
-    </TabStrip>
   );
 }
 
@@ -867,7 +862,8 @@ function Login({ onDone }: { onDone: () => void }) {
   return (
     <Card className="max-h-full min-h-0 w-full max-w-md overflow-y-auto max-md:rounded-none max-md:bg-transparent max-md:shadow-none max-md:ring-0 max-md:[--card-spacing:--spacing(1)]">
       <CardHeader>
-        <CardTitle>Métricas protegidas</CardTitle>
+        {/* A phone's header says Métricas already, and a keyboard leaves no room to say it twice. */}
+        <CardTitle className="max-md:hidden">Métricas protegidas</CardTitle>
         <CardDescription>Ingresa la contraseña de las métricas para verlas.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -875,6 +871,7 @@ function Login({ onDone }: { onDone: () => void }) {
           <Input
             ref={field}
             type="password"
+            className="max-md:h-11"
             autoComplete="current-password"
             autoFocus
             aria-label="Contraseña"
@@ -889,7 +886,7 @@ function Login({ onDone }: { onDone: () => void }) {
               {loginProblem(problem)}
             </p>
           )}
-          <Button type="submit" disabled={busy || waiting || password === ""}>
+          <Button type="submit" className="max-md:h-11" disabled={busy || waiting || password === ""}>
             {busy ? "Verificando..." : waiting ? waitLabel((waitUntil - nowMs) / 1000) : "Entrar"}
           </Button>
         </form>
@@ -911,17 +908,23 @@ function SessionLine({
 }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const phone = useIsMobile();
   if (access === "local" && generatedAt === null) return null;
+  const today = generatedAt !== null && chileDate(generatedAt) === chileDate(Date.now());
+  // A phone's one line has room for the hour of today or for an earlier day, not for both.
+  const computed = generatedAt === null ? null : phone && !today ? chileDayMonth(generatedAt) : computedAtLabel(generatedAt, Date.now());
   const pieces = [
     ...(access === "unlocked" ? ["Sesión abierta"] : []),
-    ...(generatedAt === null ? [] : [`Métricas calculadas ${computedAtLabel(generatedAt, Date.now())} (${CHILE_TIME_LABEL})`]),
+    // One line on a phone, whose help says that the page's hours are Chile's.
+    ...(computed === null ? [] : [phone ? `Calculadas ${computed}` : `Métricas calculadas ${computed} (${CHILE_TIME_LABEL})`]),
   ];
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
       {access === "unlocked" && <span aria-hidden="true" className="size-2 rounded-full bg-status-good" />}
-      <span>{pieces.join(" · ")}</span>
+      {/* From no width of its own on a phone, so what does not fit wraps here and "Cerrar sesión" stays on the line. */}
+      <span className="max-md:min-w-0 max-md:flex-1">{pieces.join(" · ")}</span>
       {failed && (
-        <span role="alert" className="text-destructive">
+        <span role="alert" className="text-destructive max-md:order-last max-md:basis-full">
           {LOGOUT_PROBLEM}
         </span>
       )}
@@ -929,7 +932,8 @@ function SessionLine({
         <Button
           variant="ghost"
           size="sm"
-          className="ml-auto"
+          // No mark on a phone: the line has no room for it at 360 px.
+          className="ml-auto max-md:-mr-2 max-md:h-11 max-md:px-2"
           disabled={busy}
           onClick={async () => {
             setBusy(true);
@@ -939,7 +943,7 @@ function SessionLine({
             setFailed(problem !== null);
           }}
         >
-          <LogOut />
+          <LogOut className="max-md:hidden" />
           {busy ? "Cerrando..." : "Cerrar sesión"}
         </Button>
       )}
@@ -947,7 +951,11 @@ function SessionLine({
   );
 }
 
-function Metrics({ project }: { project: string }) {
+/**
+ * `refusedAt` is when the numbers the server last refused this browser were
+ * read. The page holds it, since leaving the section must not forget it.
+ */
+function Metrics({ project, refusedAt, onRefused }: { project: string; refusedAt: number | null; onRefused: (at: number) => void }) {
   const sessionRead = useIntakeSession(project);
   const session = sessionRead.read;
   const access = shown(session)?.access ?? null;
@@ -957,8 +965,28 @@ function Metrics({ project }: { project: string }) {
   const metrics = metricsRead.read;
   // A refused metrics read means access is gone: the gated numbers must not
   // stay up as merely stale, the way an open read's data does.
-  const refused = metrics.state === "error" && (metrics.status === 401 || metrics.status === 403);
+  // A failed read keeps the last body and when it was read: after a refusal, a
+  // read that fails for another reason must not bring the same numbers back.
+  const readAt = metrics.state === "error" ? (metrics.at?.getTime() ?? null) : null;
+  const refusedNow = metrics.state === "error" && (metrics.status === 401 || metrics.status === 403);
+  const refused = refusedNow || (readAt !== null && readAt === refusedAt);
+  useEffect(() => {
+    if (refusedNow && readAt !== null) onRefused(readAt);
+  }, [refusedNow, readAt, onRefused]);
   const metricsView = refused ? null : shown(metrics);
+  const phone = useIsMobile();
+  const sheet = useDetailSheet(METRICS_ROW_SHEET);
+  const { isOpen: sorting, close: closeSort } = useDetailSheet(METRICS_SORT_SHEET);
+  const [place, setPlace] = useMetricsPlace(sheet);
+  const { isOpen: reading, close: closeRow } = sheet;
+  // Nothing here to open a sheet on: left in the history, it would be a Back
+  // that does nothing. While a read is still out, what it holds is not known.
+  const listed = phone && (session.state === "loading" || open) && !refused && (metricsView === null ? metrics.state !== "error" : metricsView.available);
+  useEffect(() => {
+    if (listed) return;
+    if (reading) closeRow();
+    if (sorting) closeSort();
+  }, [listed, reading, sorting, closeRow, closeSort]);
   // After a login or a logout the session's answer changes: read it again now.
   // Only the session: metrics are read only while it is open, so a login
   // subscribes them fresh, and re-reading them on a logout would race the
@@ -976,12 +1004,7 @@ function Metrics({ project }: { project: string }) {
     );
   }
   if (session.state === "error" && session.data === null) {
-    return (
-      <Alert variant="destructive">
-        <AlertTitle>No se pudo consultar el acceso</AlertTitle>
-        <AlertDescription>{session.message}</AlertDescription>
-      </Alert>
-    );
+    return <FailedRead title="No se pudo consultar el acceso" read={session} refresh={again} />;
   }
   if (access === "unconfigured") {
     return (
@@ -994,14 +1017,14 @@ function Metrics({ project }: { project: string }) {
   }
   if (access === "locked") {
     return (
-      // On a phone the card has no box; the 4px it keeps are for the ring of a focused field, which its scrolling would cut.
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden max-md:-mx-1">
+      // At the top on a phone, not centred, so the keyboard covers none of it.
+      <div className="flex min-h-0 flex-1 items-center justify-center md:overflow-hidden max-md:flex-none">
         <Login onDone={again} />
       </div>
     );
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 md:overflow-hidden">
       <SessionLine
         access={access === "unlocked" ? "unlocked" : "local"}
         generatedAt={metricsView?.available ? metricsView.generatedAt : null}
@@ -1014,15 +1037,29 @@ function Metrics({ project }: { project: string }) {
       />
       <Stale read={session} />
       {!refused && <Stale read={metrics} />}
-      {metricsView !== null ? (
-        <MetricsTables view={metricsView} />
-      ) : metrics.state === "error" ? (
-        <Alert variant="destructive">
-          <AlertTitle>No se pudieron cargar las métricas</AlertTitle>
-          <AlertDescription>{metrics.message}</AlertDescription>
+      {metricsView !== null && !metricsView.available ? (
+        <Alert>
+          <AlertTitle>Sin métricas</AlertTitle>
+          <AlertDescription>{metricsView.reason ?? "El clerk todavía no ha registrado reportes."}</AlertDescription>
         </Alert>
+      ) : metricsView === null && metrics.state === "error" ? (
+        <FailedRead
+          title="No se pudieron cargar las métricas"
+          read={metrics}
+          refresh={() => {
+            // A refusal is the session's to explain: read again, it puts the password form here.
+            if (refused) again();
+            metricsRead.refresh();
+          }}
+        />
+      ) : phone ? (
+        <>
+          <IntakeMetricsPhone project={project} view={metricsView} place={place} onPlace={setPlace} sheet={sheet} toTop={toTop} />
+          {/* Drawn only here: it remembers its last row, and must not show one after the numbers are refused. */}
+          <IntakeMetricsSheet sheet={sheet} view={metricsView} />
+        </>
       ) : (
-        <MetricsTables view={null} />
+        <MetricsTables view={metricsView} place={place} onPlace={setPlace} />
       )}
     </div>
   );
@@ -1172,6 +1209,7 @@ function Intake({ project }: { project: string }) {
   const view = shown(tickets);
   const sessionEnded = useSessionEnded();
   const [section, setSection] = useState<IntakeSection>("tickets");
+  const [refusedAt, setRefusedAt] = useState<number | null>(null);
   // The same read the Métricas section makes (one query per URL), for the sidebar's lock.
   const access = shown(useIntakeSession(project).read)?.access ?? null;
   const phone = useIsMobile();
@@ -1183,24 +1221,26 @@ function Intake({ project }: { project: string }) {
   useEffect(() => {
     if (filtering && !(phone && hasTickets)) closeFilters();
   }, [filtering, phone, hasTickets, closeFilters]);
-  // The browser's Forward can open a closed sheet again from Métricas: both are the tickets', so the tickets come with it.
+  const { isOpen: reading } = useDetailSheet(METRICS_ROW_SHEET);
+  const { isOpen: sorting } = useDetailSheet(METRICS_SORT_SHEET);
+  // The browser's Forward can open a closed sheet again from the other section: its own comes with it.
   useEffect(() => {
     if (sheet.isOpen || filtering) setSection("tickets");
-  }, [sheet.isOpen, filtering]);
-  /** The failure "Reintentar" was pressed on: the read stays that one until the new try lands. */
-  const [retried, setRetried] = useState<Read<IntakeView> | null>(null);
-  // On a phone the tickets scroll with the page; the numbers still scroll in a box of their own (#1072).
-  const inPage = section === "tickets";
+    if (reading || sorting) setSection("metrics");
+  }, [sheet.isOpen, filtering, reading, sorting]);
   return (
-    <SidebarProvider className={inPage ? "md:h-dvh md:min-h-0 md:overflow-hidden" : "h-dvh min-h-0 overflow-hidden"}>
+    <SidebarProvider className="md:h-dvh md:min-h-0 md:overflow-hidden">
       <IntakeSidebar
         section={section}
-        onNavigate={setSection}
+        onNavigate={(next) => {
+          setSection(next);
+          if (phone) toTop();
+        }}
         title={view?.title ?? null}
         links={view?.links ?? []}
         metricsNeedPassword={metricsLocked(access)}
       />
-      <SidebarInset className={inPage ? "min-w-0 md:h-dvh md:overflow-hidden" : "h-dvh overflow-hidden"}>
+      <SidebarInset className="min-w-0 md:h-dvh md:overflow-hidden">
         <header data-frame-header className="flex h-14 shrink-0 items-center gap-3 border-b px-4 max-md:sticky max-md:top-0 max-md:z-20 max-md:bg-background/80 max-md:backdrop-blur">
           <SidebarTrigger aria-label="Mostrar u ocultar menú" />
           <Separator orientation="vertical" className="data-[orientation=vertical]:h-4 max-md:hidden" />
@@ -1221,49 +1261,33 @@ function Intake({ project }: { project: string }) {
         </header>
         {sessionEnded && <SessionEndedStrip text="Tu sesión terminó." action="Iniciar sesión" />}
         {!sessionEnded && <OldDataLine clock={CLOCK} words={oldDataText} />}
-        <div
-          data-page-body={inPage || undefined}
-          data-thumb={inPage || undefined}
-          className={cn("flex min-h-0 flex-1 flex-col gap-2 px-4 py-3 md:px-6", inPage ? "md:overflow-hidden" : "overflow-hidden")}
-        >
-          {/* A phone's header has the title, and its ticket list says when it was read. */}
-          <div className={cn("flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1", inPage && "max-md:contents")}>
+        {/* On a phone the page scrolls as one, and only its header stays in place. */}
+        <div data-page-body data-thumb className="flex min-h-0 flex-1 flex-col gap-2 px-4 py-3 md:overflow-hidden md:px-6">
+          {/* A phone's header has the title, and each section says when it was read. */}
+          <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 max-md:contents">
             <h2 className="text-base font-medium max-md:sr-only">{section === "tickets" ? "Tickets" : "Métricas"}</h2>
             {view !== null && view.generatedAt !== null && (
-              <p className={cn("text-xs text-muted-foreground", inPage && "max-md:hidden")}>
+              <p className="text-xs text-muted-foreground max-md:hidden">
                 Actualizado: {chileDateTime(view.generatedAt)} ({CHILE_TIME_LABEL}){modeNotice(view.mode)}
               </p>
             )}
           </div>
-          <div className={inPage ? "flex min-h-0 flex-1 flex-col md:overflow-hidden" : "hidden"}>
-            {inPage && <Stale read={tickets} />}
+          <div className={section === "tickets" ? "flex min-h-0 flex-1 flex-col md:overflow-hidden" : "hidden"}>
+            {section === "tickets" && <Stale read={tickets} />}
             {/* Loading and ready draw the same `Tickets` in the same slot, so
                 filters typed before the read lands survive it. */}
             {view === null && tickets.state === "error" ? (
-              <Alert variant="destructive">
-                <AlertTitle>No se pudieron cargar los tickets</AlertTitle>
-                <AlertDescription>{tickets.message}</AlertDescription>
-                <Button
-                  variant="outline"
-                  className="mt-2 h-11 justify-self-start md:hidden"
-                  onClick={() => {
-                    setRetried(tickets);
-                    refresh();
-                  }}
-                >
-                  {retried === tickets ? "Reintentando…" : "Reintentar"}
-                </Button>
-              </Alert>
+              <FailedRead title="No se pudieron cargar los tickets" read={tickets} refresh={refresh} />
             ) : view !== null && !view.available ? (
               <Alert>
                 <AlertTitle>Sin tickets</AlertTitle>
                 <AlertDescription>{view.reason ?? "Todavía no hay tickets."}</AlertDescription>
               </Alert>
             ) : (
-              <Tickets view={view} shown={inPage} sheet={sheet} />
+              <Tickets view={view} shown={section === "tickets"} sheet={sheet} />
             )}
           </div>
-          {section === "metrics" && <Metrics project={project} />}
+          {section === "metrics" && <Metrics project={project} refusedAt={refusedAt} onRefused={setRefusedAt} />}
           {/* Outside the list: a filter, or a read with no tickets to give, can take the row from under an open sheet. */}
           <IntakeTicketSheet sheet={sheet} view={view} />
         </div>

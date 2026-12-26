@@ -238,10 +238,10 @@ export const BOARD_ORDER: TicketSort = { by: "board", direction: "asc" };
 export const TICKET_SORT_CHOICES = [{ by: "board", label: "Orden del tablero" }, ...TICKET_SORTS] as const;
 
 /**
- * The sort of a list, as the filter sheet's last groups; Métricas is to use it
- * for its own columns (#1072). `unsorted` is the
- * choice that keeps the list's own order, which has no direction to choose.
- * The direction comes under the columns, so its arrival moves none of them.
+ * The sort of a list, as the filter sheet's last groups: the tickets' and
+ * Métricas' own columns (#1072). `unsorted` is the choice that keeps the
+ * list's own order, which has no direction to choose. The direction comes
+ * under the columns, so its arrival moves none of them.
  */
 export function sortGroups<By extends string>(
   choices: readonly { by: By; label: string }[],
@@ -280,17 +280,17 @@ export function sortGroups<By extends string>(
 /** Numeric, so INT-9 comes before INT-10; one for all, since making a collator is the slow part of a comparison. */
 const COLLATOR = new Intl.Collator("es", { numeric: true });
 
-/** What a ticket sorts by in one column. The direction turns `values` around, never `group`. */
-interface SortKey {
+/** What an item sorts by in one column. The direction turns `values` around, never `group`. */
+export interface SortKey {
   /** 0 a value the column knows, 1 one outside its order, 2 none. */
   group: 0 | 1 | 2;
-  /** Compared in turn; the same kinds for every ticket of a column. */
+  /** Compared in turn; the same kinds for every item of a column. */
   values: readonly (string | number)[];
 }
 
 const MISSING: SortKey = { group: 2, values: [] };
-const textKey = (value: string | null): SortKey => (value === null || value.trim() === "" ? MISSING : { group: 0, values: [value] });
-const numberKey = (value: number | null): SortKey => (value === null || !Number.isFinite(value) ? MISSING : { group: 0, values: [value] });
+export const textKey = (value: string | null): SortKey => (value === null || value.trim() === "" ? MISSING : { group: 0, values: [value] });
+export const numberKey = (value: number | null): SortKey => (value === null || !Number.isFinite(value) ? MISSING : { group: 0, values: [value] });
 const rankKey = (order: readonly string[], value: string | null): SortKey => {
   if (value === null || value.trim() === "") return MISSING;
   const at = ranked(order, value);
@@ -334,20 +334,25 @@ function compareValues(a: SortKey["values"], b: SortKey["values"]): number {
 }
 
 /**
- * The tickets in the order chosen on a phone, as a new array. A ticket with no
- * value goes last in both directions: a phone's row does not show most
- * columns, so blanks first would look like no sort at all. Equal tickets keep
- * the order given in both directions, which is why descending turns the
- * comparison around and not the result.
+ * The items in the order of their keys, as a new array. An item with no value
+ * goes last in both directions: a phone's row does not show most columns, so
+ * blanks first would look like no sort at all. Equal items keep the order
+ * given in both directions, which is why descending turns the comparison
+ * around and not the result.
  */
+export function sortByKey<Item>(items: readonly Item[], keyOf: (item: Item) => SortKey, direction: SortDirection): Item[] {
+  const sign = direction === "asc" ? 1 : -1;
+  return items
+    .map((item) => ({ item, key: keyOf(item) }))
+    .sort((a, b) => a.key.group - b.key.group || sign * compareValues(a.key.values, b.key.values))
+    .map(({ item }) => item);
+}
+
+/** The tickets in the order chosen on a phone, as a new array. */
 export function sortTickets(tickets: readonly IntakeTicketView[], sort: TicketSort): IntakeTicketView[] {
   const { by } = sort;
   if (by === "board") return [...tickets];
-  const sign = sort.direction === "asc" ? 1 : -1;
-  return tickets
-    .map((ticket) => ({ ticket, key: sortKey(ticket, by) }))
-    .sort((a, b) => a.key.group - b.key.group || sign * compareValues(a.key.values, b.key.values))
-    .map(({ ticket }) => ticket);
+  return sortByKey(tickets, (ticket) => sortKey(ticket, by), sort.direction);
 }
 
 /** A rate as a whole percent; a rate with nothing under it is a dash, never NaN. */
