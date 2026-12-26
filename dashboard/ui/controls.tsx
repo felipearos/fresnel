@@ -83,7 +83,7 @@ import { lazyNamed } from "./lazy";
 import { keepLineupRestart, useLineupDraftCount, useLineupRestart } from "./lineup-drafts";
 import { HelpTip } from "./help-tip";
 import { leftBehind, loopNotices, type NoticeKind, shownStatus } from "./loop-notices-model";
-import { type BarAnswer, LoopActionBar } from "./loop-bar";
+import { type BarAnswer, focusControls, LoopActionBar, type LoopActionBarProps } from "./loop-bar";
 import { loopAnswer } from "./loop-bar-model";
 import { LoopNotices, type NoticeParts } from "./loop-phone";
 import { MenuGlyph, sends, Unsaved } from "./menu-glyph";
@@ -96,6 +96,7 @@ import { readAnswer, settleCommand, settleResult } from "./form-draft-session";
 import { RELAY_QUEUED } from "./remote-model";
 import { pageFetch, useSessionEnded } from "./session";
 import { LineupLoading } from "./split-loading";
+import { useSideSheetPlace } from "./use-keyboard";
 import { useTimeFormat } from "./use-reads";
 import {
   type Tone,
@@ -864,6 +865,7 @@ export function Controls({
   now,
   unread = null,
   create,
+  ask = null,
   children,
 }: {
   entry: DashboardLoop;
@@ -885,6 +887,8 @@ export function Controls({
   unread?: string | null;
   /** With `page`: what makes a checkout, for a loop that has none. */
   create?: React.ReactNode;
+  /** With `page`: the chat with the loop, for its row in the Controls sheet. */
+  ask?: LoopActionBarProps["ask"];
   /** With `foot`: whether its sheet is open, so that an answer drawn in it has been seen. */
   shown?: boolean;
   /** Where the state is kept, for a page that may draw this loop's controls in another place while a command is out. */
@@ -1111,6 +1115,7 @@ export function Controls({
     };
   }, [inFoot, dispatch, setSettingsOpen]);
 
+  const modelsPlace = useSideSheetPlace(settingsOpen);
   const models = (
     <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
       <SheetTrigger asChild>
@@ -1127,9 +1132,10 @@ export function Controls({
       </SheetTrigger>
       <SheetContent
         className="w-full gap-0 overflow-y-auto sm:max-w-2xl"
+        style={modelsPlace}
         onCloseAutoFocus={contextMenu || onPage ? (event) => {
           event.preventDefault();
-          if (onPage) document.querySelector<HTMLElement>("[data-action-bar] [data-record$=':controls']")?.focus({ preventScroll: true });
+          if (onPage) focusControls();
           else (inFoot ? more : menuTrigger).current?.focus();
         } : undefined}
       >
@@ -1142,7 +1148,8 @@ export function Controls({
           </SheetTitle>
           <SheetDescription>Which model runs each stage of this loop.</SheetDescription>
         </SheetHeader>
-        <div className="p-4">
+        {/* On a phone the editor's bar stands at the sheet's foot, however short the form is. */}
+        <div className="p-4 max-md:flex max-md:flex-1 max-md:flex-col">
           <LineupEditor
             loop={entry.loop}
             role={entry.role}
@@ -1666,6 +1673,7 @@ export function Controls({
           onRun={run}
           onGate={(phase, armed) => void send(armed ? "disarm-gate" : "arm-gate", { phase })}
           onModels={() => setSettingsOpen(true)}
+          ask={ask}
           drafts={draftChanges}
         />
       </div>

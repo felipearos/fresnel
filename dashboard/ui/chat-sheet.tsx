@@ -40,9 +40,11 @@ import { Conversation, ConversationContent, ConversationScrollButton } from "@/c
 import { CopyButton } from "@/components/copy-button";
 import { Message, MessageActions, MessageContent, MessageMeta, MessageResponse } from "@/components/ai-elements/message";
 import { PromptInput, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar, PromptInputTools } from "@/components/ai-elements/prompt-input";
+import { usePhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { page } from "./api";
 import { AnswerLine, CommandNotice } from "./command";
+import { noticeText } from "./command-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
 import { useTimeFormat } from "./use-reads";
@@ -73,7 +75,9 @@ import {
   type ToolBlock,
   type ToolKind,
 } from "./chat-model";
+import { PRESS } from "./phone-parts";
 import { DisabledTip, Tip } from "./tip";
+import { useSideSheetPlace } from "./use-keyboard";
 
 const TONE_TEXT: Record<StatusTone, string> = {
   neutral: "text-muted-foreground",
@@ -154,7 +158,7 @@ function ToolRow({ tool }: { tool: ToolBlock }) {
     <Collapsible data-chat="tool" data-tool-state={tool.state} className="group/tool">
       <CollapsibleTrigger
         disabled={!detail}
-        className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-transparent"
+        className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs max-md:min-h-8 hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-transparent"
       >
         <Icon className={cn("size-3.5 shrink-0", tool.state === "error" ? "text-status-bad" : "text-muted-foreground")} />
         <span className={cn("min-w-0 truncate", tool.state === "running" ? "shimmer" : tool.state === "error" ? "text-status-bad" : "text-muted-foreground")}>
@@ -216,7 +220,7 @@ function WorkLog({ tools, live }: { tools: ToolBlock[]; live: boolean }) {
   if (tools.length === 1) return <div data-chat="work">{tools.map((tool, index) => <ToolRow key={index} tool={tool} />)}</div>;
   return (
     <Collapsible open={open} onOpenChange={setOpen} data-chat="work" className="group/work">
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-muted/50">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-muted/50 max-md:min-h-8">
         {running ? (
           <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
         ) : failed ? (
@@ -357,7 +361,7 @@ function AgentMessage({ entry, loop, time }: { entry: Extract<Entry, { kind: "ag
 function SeedChip({ entry }: { entry: Extract<Entry, { kind: "seed" }> }) {
   return (
     <Collapsible data-chat="seed" className="group/seed flex flex-col items-end gap-2 self-end">
-      <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs text-muted-foreground select-none hover:text-foreground">
+      <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs text-muted-foreground select-none hover:text-foreground max-md:min-h-8">
         <Paperclip className="size-3" />
         Evidence sent with the first message
         <ChevronRight className="size-3 transition-transform group-data-[state=open]/seed:rotate-90" />
@@ -888,6 +892,52 @@ function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="rounded border bg-muted/60 px-1 font-sans text-[10px] text-muted-foreground">{children}</kbd>;
 }
 
+/** Where a phone's chat started from: a line, and the rest behind a tap on it. */
+type PhoneSource = { waiting: string } | { tone: "good" | "warn" | "bad" | "info"; text: string; detail: string; rest: ReactNode };
+
+/**
+ * The header on a phone: a line for the name and one for the source, at most
+ * 64 px, since the keyboard leaves the chat little more than half the screen.
+ * A chat that could not start opens the rest by itself: it is all there is to read.
+ */
+function PhoneHeader({ name, title, answering, source }: { name: string; title: string; answering: boolean; source: PhoneSource }) {
+  const [turned, setTurned] = useState<boolean | null>(null);
+  const waiting = "waiting" in source;
+  const more = !waiting && (turned ?? source.tone === "bad");
+  return (
+    <>
+      <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b py-1 pr-14 pl-4">
+        <Blobatar name={name} className="size-9" blobatar={{ expression: answering ? thinking : idle, animate: "always" }} />
+        <div className="min-w-0 flex-1">
+          <SheetTitle className="truncate text-base leading-5">{title}</SheetTitle>
+          <SheetDescription asChild className="text-xs" data-chat-source="">
+            <div>
+              {waiting ? (
+                <span className="flex h-8 items-center">
+                  <span className="shimmer truncate">{source.waiting}</span>
+                </span>
+              ) : (
+                <button type="button" aria-expanded={more} aria-label={`${source.text}${source.detail === "" ? "" : ` · ${source.detail}`}`} className={cn("flex h-8 max-w-full items-center gap-1 rounded-sm text-left", PRESS)} onClick={() => setTurned(!more)}>
+                  <span className="min-w-0 truncate">
+                    <span className={cn("font-medium", TONE_TEXT[source.tone])}>{source.text}</span>
+                    {source.detail !== "" && ` · ${source.detail}`}
+                  </span>
+                  <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", more && "rotate-90")} />
+                </button>
+              )}
+            </div>
+          </SheetDescription>
+        </div>
+      </SheetHeader>
+      {more && (
+        <div data-chat-source-more="" className="min-h-0 max-h-40 overflow-y-auto border-b px-4 py-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {source.rest}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * The chat with the agent that hit a block: the loop's own session, forked,
  * talked to over the server's redacted stream (spec #251). Or, with `create`,
@@ -899,6 +949,7 @@ export function ChatSheet({
   live,
   open,
   onOpenChange,
+  onClosed,
   ...target
 }: ChatSheetTarget & {
   /** From `useTalk` or `useCreateChat`: the chat lives with its button, so the button can show its state. */
@@ -907,6 +958,8 @@ export function ChatSheet({
   live: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Puts focus back, for a chat whose button went with the sheet it was in. */
+  onClosed?: () => void;
 }) {
   const { state, dispatch, actions } = chat;
   const loop = target.loop ?? "";
@@ -914,6 +967,8 @@ export function ChatSheet({
   const [draft, setDraft] = useState("");
   const [armingFix, setArmingFix] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const phone = usePhone();
+  const place = useSideSheetPlace(open && phone);
   const started = state.chat?.create ?? null;
   // A create chat is one by the prop, or by the server's answer once started.
   const creating = started ?? target.create ?? null;
@@ -941,67 +996,101 @@ export function ChatSheet({
   };
   const submit = () => ask(draft.trim());
   const fix = state.mode === "fix";
+  // Drawn only when it has something: an empty strip on a phone would still be a line across the chat.
+  const stopAndFix = controls.modeShown && (
+    <StopAndFix state={state} controls={controls} loop={loop} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
+  );
+  const phoneSource: PhoneSource =
+    state.refusal !== null && state.chat === null
+      ? { tone: "bad", text: "Could not start", detail: noticeText(state.refusal), rest: <CommandNotice error={state.refusal} /> }
+      : header !== null
+        ? header.detail === null
+          ? { waiting: "Making the connector's worktree…" }
+          : { tone: "info", text: header.note, detail: "", rest: header.detail }
+        : source === null
+          ? { waiting: "Finding the session behind the block…" }
+          : { tone: source.resumed ? "good" : "warn", text: source.text, detail: source.detail, rest: <>{source.text} · {source.detail}<br />{source.title}</> };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-4xl" data-chat-panel="">
-        <SheetHeader className="gap-3 border-b px-4 py-3 pr-12 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <Blobatar name={header?.title ?? loop} className="size-10" blobatar={{ expression: answering ? thinking : idle, animate: "always" }} />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <SheetTitle className="flex flex-wrap items-baseline gap-x-2 text-base">
-                {header !== null ? (
-                  <span>{header.title}</span>
-                ) : (
-                  <>
-                    <span>Talk to {loop}</span>
-                    {shownTicket !== null && <span className="font-mono text-sm font-normal text-muted-foreground">#{shownTicket}</span>}
-                  </>
-                )}
-              </SheetTitle>
-              {/* A div, not Radix's default p: a refusal's problems are a list. */}
-              <SheetDescription asChild className="flex items-start gap-1.5 text-xs" data-chat-source="">
-                <div>
-                  {state.refusal !== null && state.chat === null ? (
-                    <AnswerLine className="text-status-bad">
-                      Could not start: <CommandNotice error={state.refusal} />
-                    </AnswerLine>
-                  ) : header !== null ? (
-                    header.detail === null ? (
-                      <span className="shimmer">Making the connector's worktree…</span>
-                    ) : (
-                      <>
-                        <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-info" />
-                        <span className="min-w-0 space-y-0.5 break-words">
-                          <span className="block">{header.detail}</span>
-                          <span className="block font-medium">{header.note}</span>
-                        </span>
-                      </>
-                    )
-                  ) : source === null ? (
-                    <span className="shimmer">Finding the session behind the block…</span>
+      <SheetContent
+        side="right"
+        className="w-full gap-0 sm:max-w-4xl"
+        style={place}
+        data-chat-panel=""
+        onCloseAutoFocus={onClosed && ((event) => {
+          event.preventDefault();
+          onClosed();
+        })}
+      >
+        {phone ? (
+          <>
+            <PhoneHeader
+              name={header?.title ?? loop}
+              title={header?.title ?? `Talk to ${loop}${shownTicket === null ? "" : ` #${shownTicket}`}`}
+              answering={answering}
+              source={phoneSource}
+            />
+            {/* Apart from the header, which stays two lines; it scrolls where the keyboard leaves no room for all of it. */}
+            <div className="min-h-0 overflow-y-auto border-b px-4 py-2 empty:hidden">{stopAndFix}</div>
+          </>
+        ) : (
+          <SheetHeader className="gap-3 border-b px-4 py-3 pr-12 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <Blobatar name={header?.title ?? loop} className="size-10" blobatar={{ expression: answering ? thinking : idle, animate: "always" }} />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <SheetTitle className="flex flex-wrap items-baseline gap-x-2 text-base">
+                  {header !== null ? (
+                    <span>{header.title}</span>
                   ) : (
                     <>
-                      {source.resumed ? (
-                        <History className="mt-0.5 size-3.5 shrink-0 text-status-good" />
-                      ) : (
-                        <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-warn" />
-                      )}
-                      <Tip content={source.title}>
-                        <span className="min-w-0 break-words">
-                          <span className={cn("font-medium", source.resumed ? "text-status-good" : "text-status-warn")}>{source.text}</span> · {source.detail}
-                        </span>
-                      </Tip>
+                      <span>Talk to {loop}</span>
+                      {shownTicket !== null && <span className="font-mono text-sm font-normal text-muted-foreground">#{shownTicket}</span>}
                     </>
                   )}
-                </div>
-              </SheetDescription>
+                </SheetTitle>
+                {/* A div, not Radix's default p: a refusal's problems are a list. */}
+                <SheetDescription asChild className="flex items-start gap-1.5 text-xs" data-chat-source="">
+                  <div>
+                    {state.refusal !== null && state.chat === null ? (
+                      <AnswerLine className="text-status-bad">
+                        Could not start: <CommandNotice error={state.refusal} />
+                      </AnswerLine>
+                    ) : header !== null ? (
+                      header.detail === null ? (
+                        <span className="shimmer">Making the connector's worktree…</span>
+                      ) : (
+                        <>
+                          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-info" />
+                          <span className="min-w-0 space-y-0.5 break-words">
+                            <span className="block">{header.detail}</span>
+                            <span className="block font-medium">{header.note}</span>
+                          </span>
+                        </>
+                      )
+                    ) : source === null ? (
+                      <span className="shimmer">Finding the session behind the block…</span>
+                    ) : (
+                      <>
+                        {source.resumed ? (
+                          <History className="mt-0.5 size-3.5 shrink-0 text-status-good" />
+                        ) : (
+                          <Sparkles className="mt-0.5 size-3.5 shrink-0 text-status-warn" />
+                        )}
+                        <Tip content={source.title}>
+                          <span className="min-w-0 break-words">
+                            <span className={cn("font-medium", source.resumed ? "text-status-good" : "text-status-warn")}>{source.text}</span> · {source.detail}
+                          </span>
+                        </Tip>
+                      </>
+                    )}
+                  </div>
+                </SheetDescription>
+              </div>
             </div>
-          </div>
-          {controls.modeShown && (
-            <StopAndFix state={state} controls={controls} loop={loop} onStop={() => void actions.stopAndFix()} onStopWaiting={actions.stopWaiting} />
-          )}
-        </SheetHeader>
+            {stopAndFix}
+          </SheetHeader>
+        )}
 
         <Conversation className="min-h-0" data-chat-transcript="">
           <ConversationContent className={cn(COLUMN, "gap-6 px-4 py-6 sm:px-6")} scrollClassName="scroll-fade-y">
@@ -1023,7 +1112,8 @@ export function ChatSheet({
           <ConversationScrollButton className="bottom-3" />
         </Conversation>
 
-        <div className="border-t px-4 pt-3 pb-4 sm:px-6">
+        {/* On a phone it keeps its height before the chat does, and scrolls past most of the screen: the message is its first part. */}
+        <div className="border-t px-4 pt-3 pb-4 max-md:max-h-[70%] max-md:shrink-0 max-md:overflow-y-auto max-md:pt-2 max-md:pb-2 sm:px-6">
           <div className={cn(COLUMN, "space-y-2")}>
             {controls.banner !== null && (
               <p data-chat-banner="" className={cn("flex items-start gap-1.5 text-xs", TONE_TEXT[controls.banner.tone])}>

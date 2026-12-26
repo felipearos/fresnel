@@ -2716,6 +2716,16 @@ line above the buttons: a tap opens all of it, and **Dismiss** takes it away.
 Until the controls are read, Pause is off and the line above it says so. A wider
 screen keeps the buttons in the header.
 
+Two of those rows open a sheet of their own (#1012). **Models** has a closed row
+per stage with its tool and model, and a dot when it has a change not saved; a
+tap opens its fields in place, one stage at a time. The reviewers come next, then
+the tool versions and **Refresh models**. The save bar is one line and its
+buttons, always at the sheet's foot; a change to the orchestrator has two ways to
+save there, and Discard is then its icon. **Ask <loop>** opens the chat, under the
+agent card's rule: the loop is stopped or halted, or a chat exists, and then the
+row says **Answering…**, **New answer** or **Continue chat**. The page holds the
+chat, so turning the phone keeps it.
+
 The rest of the page has another order there too (#1008): a summary strip in
 place of the four numbers, and then every section as a closed fold with one line
 of its state: Activity, Issues, Repositories, Plugins, Notifications, Raw log,
@@ -3628,7 +3638,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the backlog's stuck-ticket rows, on a phone in their sheet (targeting the loop whose `<loop>-blocked`
   label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
   loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
-- `ui/chat-sheet.tsx` — the chat sheet: source header, Stop & fix, the
+- `ui/use-keyboard.ts` — where a phone's keyboard is, so a sheet's foot stands
+  above it: the detail sheet, the Models sheet and the chat.
+- `ui/chat-sheet.tsx` — the chat sheet: source header (on a phone two lines, a
+  tap on the source showing the rest, with Stop & fix under it), Stop & fix, the
   transcript in a centred reading column (each answer under the loop's own
   creature and name, its tool calls folded into a work log that says what
   they did — "Ran 2 commands, read a file" — a live "Working for 12s" while

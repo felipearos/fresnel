@@ -4,7 +4,7 @@
  * them what became of the last command. `loop-bar-model.ts` decides what each
  * holds; `controls.tsx` sends, asks and keeps the state.
  */
-import { Check, ChevronRight, SlidersHorizontal, X } from "lucide-react";
+import { Check, ChevronRight, MessageSquare, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 
 import type { ControlView, DashboardLoop, Phase } from "../contracts";
@@ -55,9 +55,14 @@ export interface LoopActionBarProps {
   onRun: (item: MenuItem) => void;
   onGate: (phase: Phase, armed: boolean) => void;
   onModels: () => void;
+  /** The chat about what happened, and what its row says; null where none is offered. */
+  ask: { label: ReactNode; onOpen: () => void } | null;
   /** Lineup changes not saved yet. */
   drafts: number;
 }
+
+/** Where focus goes when a sheet that the Controls sheet opened closes: its own row went with that sheet. */
+export const focusControls = (): void => document.querySelector<HTMLElement>("[data-action-bar] [data-record$=':controls']")?.focus({ preventScroll: true });
 
 /** The bar before the loop is read, so nothing moves up when it is. */
 export const LoopBarWaiting = () => (
@@ -69,7 +74,7 @@ export const LoopBarWaiting = () => (
   </ActionBar>
 );
 
-export function LoopActionBar({ entry, status, controls, busy, off, isOut, progress, queued, unread, answer, onDismiss, onRun, onGate, onModels, drafts }: LoopActionBarProps) {
+export function LoopActionBar({ entry, status, controls, busy, off, isOut, progress, queued, unread, answer, onDismiss, onRun, onGate, onModels, ask, drafts }: LoopActionBarProps) {
   const sheet = useDetailSheet("loop-bar");
   const { main, reading, deny } = loopBar(entry, controls);
   const out = main !== null && isOut(main);
@@ -148,6 +153,15 @@ export function LoopActionBar({ entry, status, controls, busy, off, isOut, progr
                       sheet.close();
                       onModels();
                     }}
+                    ask={
+                      ask && {
+                        label: ask.label,
+                        onOpen: () => {
+                          sheet.close();
+                          ask.onOpen();
+                        },
+                      }
+                    }
                     onRun={(item) => {
                       // The question comes over the page, and the answer above the bar: neither is under the sheet.
                       sheet.close();
@@ -212,6 +226,7 @@ function ControlRows({
   heard,
   onGate,
   onModels,
+  ask,
   onRun,
 }: {
   entry: DashboardLoop;
@@ -223,6 +238,7 @@ function ControlRows({
   heard: string;
   onGate: (phase: Phase, armed: boolean) => void;
   onModels: () => void;
+  ask: LoopActionBarProps["ask"];
   onRun: (item: MenuItem) => void;
 }) {
   const tf = useTimeFormat();
@@ -262,6 +278,12 @@ function ControlRows({
             );
           })}
         </section>
+      )}
+      {ask !== null && (
+        <button type="button" data-talk-row className={ROW} onClick={ask.onOpen}>
+          <MessageSquare aria-hidden />
+          <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">{ask.label}</span>
+        </button>
       )}
       <button type="button" className={ROW} onClick={onModels}>
         <MenuGlyph icon="settings" />
