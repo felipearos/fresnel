@@ -90,7 +90,8 @@ function FigureRow({ row }: { row: SpendFigure[] }) {
   );
 }
 
-function DetailList({ title, rows }: { title: string; rows: { key: string; label: ReactNode; value: string }[] }) {
+/** Names at the left and figures at the right, under a title: a fold and the sheets of the tables draw it. */
+export function DetailList({ title, rows }: { title: string; rows: { key: string; label: ReactNode; value: string }[] }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="space-y-1.5">
@@ -109,7 +110,7 @@ function DetailList({ title, rows }: { title: string; rows: { key: string; label
   );
 }
 
-const textRows = (rows: SpendFigure[]) => rows.map(({ label, value }) => ({ key: label, label, value }));
+export const textRows = (rows: SpendFigure[]) => rows.map(({ label, value }) => ({ key: label, label, value }));
 
 function Details({ ov, hints, read, note }: { ov: SpendOverview; hints: SpendFigure[]; read: string; note: string }) {
   return (
