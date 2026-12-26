@@ -4,6 +4,7 @@ import type { EvalArmTotalView, EvalCaseArmView, EvalCaseView, EvalNoiseStatusVi
 import type { EvalProposalRowView, EvalsView } from "../contracts";
 import { armLine, armProblems, attentionCount, estimateChips, judgeFamilies, judgeProblems, judgingSummary, knownJudgeModels, knownOverlays, openablePrCount, pickAgainst, pickBetter, runAnswer, runDecision, runHeadline, runMark, runProgress, setupChecklist, slugArmName, type CalibrationForm } from "./evals-model";
 import { armContested, armFacts, caseArmFacts, caseFacts, caseOrder, contestedLine, guardrailConditions, modelLines, plotLine, progressLabel, repoSlug, sourceTitle, type QualityCostPoint } from "./evals-model";
+import { conditionsMet, inboxShortCost, proposalGroups, proposalMark, proposalNextTab, proposalStanding, proposalTitle, settledSummary, signalsLine, signalWord, verdictConditions } from "./evals-model";
 import { proposalLabel, proposalOpensPr, proposalStatus, proposalVerdictSummary, suggestionConfirm, suggestionLine, accuracyAxisLines, judgeAccuracyHeadline, accuracyLabel, contestedExcludedLabel, armGapLabel, calibrationBody, calibrationCaseId, calibrationCountLabel, calibrationDefaults, calibrationVerdictLabel, goalVerdictLabel, guardrailConditionLabel, defaultNoiseFloorArms, floorRunLabel, gapLabel, noiseFloorForm, noiseFloorPlan, noiseStatusLabel, missingLine, suggestionAddForm, suggestionLabel, SUGGESTION_REASON_MAX, armLabel, armResolutionFor, caseHasGrade, graderLabel, judgeScoreLabel, judgeTotalLabel, objectiveLabel, objectiveTotalLabel, runHasGrades, buildCaseAdd, buildCaseCheck, buildCaseEdit, buildPlan, caseEditForm, caseLabel, defaultCaseRepo, lastRunLabel, saturationNote, parseTags, setVersionLabel, contestedFor, defaultForm, estimate, inboxCost, restoreForm, selectSetCases, setTagsOffered, firstTrialLabel, parsePrs, spreadLabel, modelsLabel, patchOpens, qualityCostPlot, rankingLabel, runConfigLabel, runStatus, sourceLabel, type RunForm } from "./evals-model";
 
 const form = (over: Partial<RunForm> = {}): RunForm => ({ ...defaultForm(null), prs: "2731", ...over });
@@ -140,6 +141,17 @@ describe("inboxCost", () => {
     expect(inboxCost(4, null)).toBe("up to 4 trials; no run yet to estimate usage from");
     expect(inboxCost(4, { trialSeconds: null, trialTokens: null, trials: 0 })).toBe("up to 4 trials; no run yet to estimate usage from");
     expect(inboxCost(null, history)).toBe("trials picked from the test set at start");
+  });
+});
+
+describe("inboxShortCost", () => {
+  it("says the trials and the time, and leaves out what it cannot know (#1055)", () => {
+    const history = { trialSeconds: 2760, trialTokens: 250_000, trials: 9 };
+    expect(inboxShortCost(2, history)).toBe("up to 2 trials, about 1h 32m");
+    expect(inboxShortCost(1, { ...history, trialSeconds: null })).toBe("up to 1 trial");
+    expect(inboxShortCost(1, null)).toBe("up to 1 trial");
+    expect(inboxShortCost(4, null)).toBe("up to 4 trials");
+    expect(inboxShortCost(null, history)).toBe("trials picked at start");
   });
 });
 
@@ -605,6 +617,31 @@ describe("suggestionLabel", () => {
   });
 });
 
+describe("signalWord and signalsLine (#1055)", () => {
+  it.each([
+    ["blocked", "blocked"],
+    ["parked", "parked"],
+    ["reverted", "reverted"],
+    ["reviewRounds", "many review rounds"],
+    ["doctor", "needed a doctor"],
+    ["slow", "slow"],
+    ["finishedByPerson", "finished by a person"],
+    ["brandNew", "brandNew"],
+    ["constructor", "constructor"],
+  ])("says %s as %s", (signal, word) => {
+    expect(signalWord(signal)).toBe(word);
+  });
+
+  it("names the first two signals and counts the rest", () => {
+    const reasons = (...signals: string[]) => signals.map((signal) => ({ signal, text: `why ${signal}` }));
+    expect(signalsLine(reasons("reverted", "reviewRounds", "blocked", "parked", "doctor", "slow", "finishedByPerson"))).toBe("reverted, many review rounds +5");
+    expect(signalsLine(reasons("slow", "doctor", "blocked"))).toBe("slow, needed a doctor +1");
+    expect(signalsLine(reasons("slow", "doctor"))).toBe("slow, needed a doctor");
+    expect(signalsLine(reasons("blocked"))).toBe("blocked");
+    expect(signalsLine([])).toBeNull();
+  });
+});
+
 describe("the noise floor (#859)", () => {
   const entry = (id: string, status: EvalSetRowView["status"] = "active"): EvalSetRowView =>
     ({ id, title: `Case ${id}`, tags: [], status, repo: "acme/app", prs: [1], graders: ["gates"], addedAt: "2026-11-01T00:00:00Z", addedBy: "felipe", lastRun: null, saturation: null, calibrations: 0 });
@@ -772,6 +809,95 @@ describe("proposalOpensPr", () => {
   });
 });
 
+describe("a proposal's place on a phone (#1055)", () => {
+  const KINDS = ["prompt-overlay", "lineup", "judge-prompt", "analyst-prompt", "case", "check", "retire-suggestion"] as const;
+  const STATUSES = ["proposed", "subset-run", "full-run", "passed", "failed", "suggested", "confirmed"] as const;
+  const SET_KINDS: readonly string[] = ["case", "check", "retire-suggestion"];
+  const PROMPT_KINDS: readonly string[] = ["judge-prompt", "analyst-prompt"];
+  const every = STATUSES.flatMap((status) => KINDS.map((kind) => ({ id: `${status}/${kind}`, status, kind, reason: null, runs: { subset: "eval-1", full: "eval-2" } })));
+
+  it("sends a proposed one to the Inbox and a suggested set change to the Test set, nothing else anywhere", () => {
+    for (const row of every) {
+      const tab = row.status === "proposed" && !PROMPT_KINDS.includes(row.kind) ? "inbox"
+        : row.status === "suggested" && SET_KINDS.includes(row.kind) ? "set" : null;
+      expect(proposalNextTab(row), row.id).toBe(tab);
+    }
+  });
+
+  it("puts every status and kind in exactly one group, in the read's order", () => {
+    const ids = (rows: readonly { id: string }[]): string[] => rows.map((row) => row.id);
+    const expected = {
+      ready: ["passed/prompt-overlay", "passed/lineup", "passed/judge-prompt", "passed/analyst-prompt"],
+      waiting: [
+        "proposed/prompt-overlay", "proposed/lineup", "proposed/case", "proposed/check", "proposed/retire-suggestion",
+        "suggested/case", "suggested/check", "suggested/retire-suggestion",
+      ],
+      testing: [
+        "proposed/judge-prompt", "proposed/analyst-prompt",
+        ...KINDS.map((kind) => `subset-run/${kind}`), ...KINDS.map((kind) => `full-run/${kind}`),
+        "suggested/prompt-overlay", "suggested/lineup", "suggested/judge-prompt", "suggested/analyst-prompt",
+      ],
+      settled: [
+        "passed/case", "passed/check", "passed/retire-suggestion",
+        ...KINDS.map((kind) => `failed/${kind}`), ...KINDS.map((kind) => `confirmed/${kind}`),
+      ],
+    };
+    expect(Object.values(expected).flat().sort()).toEqual(ids(every).sort());
+    const groups = proposalGroups(every);
+    expect({ ready: ids(groups.ready), waiting: ids(groups.waiting), testing: ids(groups.testing), settled: ids(groups.settled) }).toEqual(expected);
+    // Read the other way round, each group turns with it: the read's order, not one of its own.
+    expect(ids(proposalGroups([...every].reverse()).settled)).toEqual([...expected.settled].reverse());
+    expect(proposalGroups([])).toEqual({ ready: [], waiting: [], testing: [], settled: [] });
+  });
+
+  it("counts the settled ones by outcome, zeros left out", () => {
+    const rows = (["failed", "passed", "confirmed", "failed", "passed", "failed"] as const).map((status) => ({ ...every[0]!, status }));
+    expect(settledSummary(rows)).toBe("2 passed, 3 failed, 1 confirmed");
+    expect(settledSummary([{ ...every[0]!, status: "failed" }])).toBe("1 failed");
+    expect(settledSummary([])).toBe("");
+  });
+
+  it("marks each status in a word or two, and a fresh prompt by its re-judge", () => {
+    const marks = {
+      proposed: { label: "In Inbox", tone: "info" },
+      "subset-run": { label: "Subset run", tone: "info" },
+      "full-run": { label: "Full run", tone: "info" },
+      passed: { label: "Passed", tone: "good" },
+      failed: { label: "Failed", tone: "bad" },
+      suggested: { label: "To confirm", tone: "warn" },
+      confirmed: { label: "Confirmed", tone: "done" },
+    };
+    for (const row of every) {
+      const rejudge = row.status === "proposed" && PROMPT_KINDS.includes(row.kind);
+      expect(proposalMark(row), row.id).toEqual(rejudge ? { label: "Re-judge", tone: "info" } : marks[row.status]);
+    }
+  });
+
+  it("tells a run that waits in the Inbox, and one dismissed from it, from one that goes", () => {
+    const lineup = { status: "full-run", kind: "lineup", reason: null, runs: { subset: "eval-1", full: null } } as const;
+    expect(proposalNextTab(lineup)).toBe("inbox");
+    expect(proposalMark(lineup).label).toBe("In Inbox");
+    expect(proposalStanding(lineup)).toBe("Full-set run waiting in the Inbox");
+    expect(proposalStanding({ ...lineup, runs: { subset: "eval-1", full: "eval-2" } })).toBe("Full-set run");
+    // As `evals/eval-proposals.ts` words them; its own tests pin the words.
+    for (const row of [
+      { ...lineup, reason: "its full-set run (inbox entry rec-full) was dismissed from the inbox" },
+      { ...lineup, status: "proposed", reason: "its subset run (inbox entry rec-subset) was dismissed from the inbox" },
+    ] as const) {
+      expect(proposalNextTab(row), row.status).toBeNull();
+      expect(proposalGroups([row]).settled, row.status).toEqual([row]);
+      expect(proposalMark(row), row.status).toEqual({ label: "Dismissed", tone: "quiet" });
+      expect(proposalStanding(row), row.status).toBe("Dismissed from the Inbox");
+      expect(settledSummary([row]), row.status).toBe("1 dismissed");
+    }
+  });
+
+  it("titles a proposal with its target when there is one", () => {
+    expect(proposalTitle({ goal: "quality", kind: "case", target: "add acme/app#820" })).toBe("Quality · New case: add acme/app#820");
+    expect(proposalTitle({ goal: "cost", kind: "lineup" })).toBe("Cost · Lineup");
+  });
+});
+
 describe("proposalStatus", () => {
   it("labels each step shortly and colours only the outcomes", () => {
     expect(proposalStatus("proposed")).toEqual({ label: "Subset run waiting in the Inbox", tone: "neutral" });
@@ -848,6 +974,30 @@ describe("proposalVerdictSummary", () => {
   });
 });
 
+
+describe("conditionsMet and verdictConditions (#1055)", () => {
+  const condition = (id: string, pass: boolean) => ({ id, pass, reason: "why" });
+
+  it("counts the conditions met, or nothing without any", () => {
+    expect(conditionsMet({ pass: true, conditions: ["a", "b", "c", "d", "e"].map((id) => condition(id, true)) })).toBe("5 of 5 conditions");
+    expect(conditionsMet({ pass: true, conditions: [condition("a", true)] })).toBe("1 of 1 condition");
+    expect(conditionsMet({ pass: false, conditions: [condition("a", true), condition("b", false)] })).toBe("1 of 2 conditions");
+    expect(conditionsMet({ pass: true, conditions: [] })).toBeNull();
+    expect(conditionsMet(null)).toBeNull();
+  });
+
+  it("lists the failed ones first, otherwise in order, and leaves the verdict as it was", () => {
+    const verdict = { pass: false, conditions: [condition("a", true), condition("b", false), condition("c", true), condition("d", false)] };
+    expect(verdictConditions(verdict)).toEqual([
+      { pass: false, label: "fail · b: why" },
+      { pass: false, label: "fail · d: why" },
+      { pass: true, label: "pass · a: why" },
+      { pass: true, label: "pass · c: why" },
+    ]);
+    expect(verdict.conditions.map((entry) => entry.id)).toEqual(["a", "b", "c", "d"]);
+    expect(verdictConditions(null)).toEqual([]);
+  });
+});
 
 describe("slugArmName", () => {
   it("lowercases and turns runs of other characters into one dash, keeping a trailing one while typing", () => {

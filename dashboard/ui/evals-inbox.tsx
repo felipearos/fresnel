@@ -7,6 +7,7 @@
  * The inbox is a relayed snapshot and start and dismiss are relayed commands,
  * so the remote page does all of it. The order is the server's (oldest
  * first): the page never re-sorts. The usage estimate is in `evals-model.ts`.
+ * On a phone the entries are rows with a sheet each (`evals-inbox-phone.tsx`).
  */
 import { CircleAlert } from "lucide-react";
 import { useState } from "react";
@@ -15,28 +16,19 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { usePhone } from "@/hooks/use-mobile";
 import type { EvalInboxRowView, EvalInboxWriteResult, EvalsView } from "../contracts";
-import { AnswerLine, CommandNotice, useCommand } from "./command";
+import { AnswerLine, useCommand } from "./command";
+import { InboxPhone } from "./evals-inbox-phone";
+import { dismissNotice, startNotice } from "./evals-list-parts";
 import { inboxCost } from "./evals-model";
-import { evalsScreen } from "./evals-screen-model";
+import { evalsScreen, knownRows } from "./evals-screen-model";
 import { Quiet } from "./label";
-import { SkeletonTable } from "./loading";
+import { SkeletonRows, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
 import { ReadNote } from "./read-note";
 import { useEvalInbox, useEvals, useTimeFormat } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
-
-/** A write's answer as the row's notice: the transport error, the CLI's refusal verbatim, or `done` (given the answer). */
-function writeNotice(
-  result: Awaited<ReturnType<ReturnType<typeof useCommand>["send"]>>,
-  refused: string,
-  done: (value: EvalInboxWriteResult | null) => string,
-): React.ReactNode {
-  if (!result.ok) return <CommandNotice error={result.error} />;
-  const value = result.value as EvalInboxWriteResult | null;
-  if (value !== null && !value.ok) return <span>{refused}: {value.why}</span>;
-  return <span className="text-status-good">{done(value)}</span>;
-}
 
 /** Start one entry: the only way anything in the inbox runs. A started run is opened on the Runs screen. */
 function StartAction({ row, onChanged, onNotice, onOpenRun }: { row: EvalInboxRowView; onChanged: () => void; onNotice: (notice: React.ReactNode) => void; onOpenRun: (id: string) => void }) {
@@ -46,9 +38,7 @@ function StartAction({ row, onChanged, onNotice, onOpenRun }: { row: EvalInboxRo
     onNotice(null);
     const result = await start.send<EvalInboxWriteResult>({ entry: row.id });
     onChanged();
-    // A queued remote start answers null: the run has no id until the machine takes it.
-    onNotice(writeNotice(result, "Not started", (value) =>
-      value?.ok && value.run !== undefined ? `Started ${value.run}. It shows in Runs as its trials run.` : "Started. It shows in Runs as its trials run."));
+    onNotice(startNotice(result));
     if (result.ok && result.value !== null && result.value.ok && result.value.run !== undefined) onOpenRun(result.value.run);
   };
 
@@ -71,7 +61,7 @@ function DismissAction({ row, onChanged, onNotice }: { row: EvalInboxRowView; on
     const result = await dismiss.send<EvalInboxWriteResult>({ entry: row.id });
     setArmed(false);
     onChanged();
-    onNotice(writeNotice(result, "Not dismissed", () => "Dismissed. It leaves the inbox."));
+    onNotice(dismissNotice(result));
   };
 
   if (!armed) {
@@ -130,6 +120,7 @@ function InboxRow({ row, history, onChanged, onOpenRun }: { row: EvalInboxRowVie
 const INBOX_COLUMNS = ["Runs", "Why", "Recommended by", "Expected usage"] as const;
 
 export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void }) {
+  const phone = usePhone();
   const { read, refresh } = useEvalInbox();
   const { read: evalsRead, refresh: refreshEvals } = useEvals();
   const screen = evalsScreen(read, (view) => view.entries.length);
@@ -150,11 +141,12 @@ export function EvalInboxScreen({ onOpenRun }: { onOpenRun: (id: string) => void
         </Alert>
       )}
       {screen.show === "failed" && <Quiet>{screen.message}</Quiet>}
-      {screen.show === "loading" && <SkeletonTable columns={INBOX_COLUMNS} rows={3} className="rounded-none border-0" />}
+      {screen.show === "loading" && (phone ? <SkeletonRows count={5} /> : <SkeletonTable columns={INBOX_COLUMNS} rows={3} className="rounded-none border-0" />)}
       {screen.show === "empty" && (
         <Quiet>Nothing waiting. Agents and the Run screen's Add to inbox put runs here; nothing here starts by itself.</Quiet>
       )}
-      {entries.length > 0 && (
+      <InboxPhone phone={phone} rows={knownRows(screen, (view) => view.entries)} history={history} onChanged={changed} onOpenRun={onOpenRun} />
+      {!phone && entries.length > 0 && (
         <Table>
           <TableHeader>
             <TableRow>

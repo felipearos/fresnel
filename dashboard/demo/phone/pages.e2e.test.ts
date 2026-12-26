@@ -401,7 +401,8 @@ phoneSuite(null, () => {
           return list.firstElementChild!.getBoundingClientRect().left < list.getBoundingClientRect().left - 1;
         });
         expect(runsHidden).toBe(true);
-        await page.locator('[data-report-page] td:nth-child(4) button').first().tap();
+        await page.locator('[data-record^="evals-proposals:"]').first().tap();
+        await page.locator("[data-detail-sheet]").getByRole("region", { name: "Runs" }).getByRole("button").first().tap();
         await expect.poll(chosenInView, { timeout: RENDER_TIMEOUT_MS }).toContain("Runs");
       } finally {
         await context.close();
