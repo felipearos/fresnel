@@ -22,6 +22,8 @@ phoneSuite(SCREEN, () => {
     const zone = (page: Page): Locator => page.locator("#time-zone");
     const memory = (page: Page): Locator => page.locator("#loop-memory");
     const save = (scope: Locator): Locator => scope.getByRole("button", { name: /^Sav/ });
+    /** How far the page can be scrolled. */
+    const scrolls = (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
     const pick = async (page: Page, group: Locator, option: string): Promise<void> => {
       await group.getByRole("combobox").first().tap();
       await page.getByRole("option", { name: option }).tap();
@@ -99,7 +101,7 @@ phoneSuite(SCREEN, () => {
           expect(await zone(page).innerText()).toMatch(/Now: \d\d:\d\d · UTC\S+ in \S+/);
           expect(await memory(page).getByRole("combobox").innerText()).toBe("Default (50% memory, 25% swap)");
           expect(await save(body(page)).count()).toBe(0);
-          expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), `scrolls at ${screen.width}px`).toBeLessThanOrEqual(0);
+          expect(await scrolls(page), `scrolls at ${screen.width}px`).toBeLessThanOrEqual(0);
           for (const group of [zone(page), memory(page)]) {
             const select = await boxOf(group.getByRole("combobox"));
             expect(select.width).toBe(screen.width - 32);
@@ -152,7 +154,7 @@ phoneSuite(SCREEN, () => {
         };
         await pick(page, zone(page), "A named zone");
         const field = zone(page).getByRole("combobox", { name: "Time zone", exact: true });
-        expect(await save(zone(page)).isDisabled(), "no zone named yet").toBe(true);
+        await wrong(zone(page), "Name a zone to save it.");
         await field.fill("Mars/Olympus");
         await wrong(zone(page), "Not a time zone this browser knows: pick one from the list.");
         await pick(page, memory(page), "Custom");
@@ -183,6 +185,11 @@ phoneSuite(SCREEN, () => {
           expect(left.y).toBe(right.y);
           expect(left.width).toBe(right.width);
           expect(right.x).toBeGreaterThan(left.x + left.width);
+          for (const screen of SCREENS) {
+            await page.setViewportSize(screen);
+            await settled(page, screen.width);
+            expect(await scrolls(page), `scrolls at ${screen.width}px`).toBeLessThanOrEqual(0);
+          }
           await fits(page, "both open");
 
           await high.fill("16G");
@@ -220,6 +227,16 @@ phoneSuite(SCREEN, () => {
           await fits(page, "remote");
         },
         { stored: CUSTOM, remote: true },
+      );
+    });
+
+    it("says on the remote page that this browser does not know the stored zone, whose clock it cannot show", async () => {
+      await withHost(
+        async (page) => {
+          await zone(page).getByText("Mars/Olympus", { exact: true }).waitFor();
+          await zone(page).getByText("This browser does not know that zone, so times are in its own.").waitFor();
+        },
+        { stored: { timeZone: "Mars/Olympus" }, remote: true },
       );
     });
 

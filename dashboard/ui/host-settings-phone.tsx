@@ -21,11 +21,11 @@ import type { DraftSnapshot, FormDraftSession } from "./form-draft-session";
 import { HelpTip } from "./help-tip";
 import type { TimeZoneForm } from "./host-settings-model";
 import { Loading } from "./loading";
-import { LOOP_MEMORY_LABELS, loopMemoryFieldProblems, loopMemoryNow, type LoopMemoryForm } from "./loop-memory-model";
+import { LOOP_MEMORY_APPLIES, LOOP_MEMORY_LABELS, loopMemoryFieldProblems, loopMemoryNow, type LoopMemoryForm } from "./loop-memory-model";
 import { TONE_TEXT } from "./shell-parts";
 
-/** A zone and a size are not prose: a phone's keyboard must not capitalise, correct or complete them. */
-const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false } as const;
+/** A zone and a size are not prose: a phone's keyboard must not capitalise or correct them. */
+const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
 /** What both groups are handed: their words, and the draft their section holds. */
 interface GroupProps<Form> {
@@ -56,7 +56,7 @@ export function TimeZoneOnPhone({
   /** Automatic's words, with this browser's zone in them. */
   automatic: string;
   zones: readonly string[];
-  /** The typed text names no zone; false while the field is empty, which only keeps Save off. */
+  /** The typed text names no zone; false while the field is empty. */
   unknown: boolean;
   /** The effective zone's clock. */
   now: ReactNode;
@@ -67,13 +67,20 @@ export function TimeZoneOnPhone({
   const { draft, base } = state;
   const listId = useId();
   const problemId = useId();
-  const problem = unknown && state.problems.length > 0;
+  // An empty field is not wrong yet, but Save appears with it and is off: say what it waits for.
+  const empty = draft?.mode === "named" && draft.typed.trim() === "";
   return (
     <Group
       {...group}
       loading="Loading the time zone…"
       stored={base === null ? null : base.mode === "automatic" ? automatic : base.typed}
-      facts={now}
+      facts={
+        <>
+          {/* Locked, there is no field to mark, and the clock is then of another zone than the one above it. */}
+          {command.disabled && unknown && <p className={cn("text-xs", TONE_TEXT.warn)}>This browser does not know that zone, so times are in its own.</p>}
+          {now}
+        </>
+      }
       waits={afterSaving}
     >
       {draft !== null && (
@@ -98,7 +105,7 @@ export function TimeZoneOnPhone({
                 placeholder="Search a zone, e.g. America/Santiago"
                 aria-label="Time zone"
                 aria-invalid={unknown}
-                aria-describedby={problem ? problemId : undefined}
+                aria-describedby={unknown || empty ? problemId : undefined}
                 disabled={command.disabled}
                 onChange={(event) => session.edit({ ...draft, typed: event.target.value })}
               />
@@ -109,7 +116,8 @@ export function TimeZoneOnPhone({
               </datalist>
             </>
           )}
-          {problem && <p id={problemId} className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
+          {empty && <p id={problemId} className="text-xs text-muted-foreground">Name a zone to save it.</p>}
+          {unknown && <p id={problemId} className={cn("text-xs", TONE_TEXT.warn)}>{state.problems.join(" ")}</p>}
         </>
       )}
     </Group>
@@ -132,7 +140,7 @@ export function LoopMemoryOnPhone(group: GroupProps<LoopMemoryForm>) {
       facts={base !== null && <p className="text-xs text-muted-foreground">{loopMemoryNow(base)}</p>}
       waits={
         state.dirty > 0 && (
-          <p className="text-xs text-muted-foreground">A change applies when a loop next starts; running loops share whatever limit was set last.</p>
+          <p className="text-xs text-muted-foreground">{LOOP_MEMORY_APPLIES}</p>
         )
       }
     >
@@ -286,6 +294,8 @@ function SizeOnPhone({
       </Label>
       <Input
         {...AS_TYPED}
+        // Not on the zone's field: some browsers then hide its list too.
+        autoComplete="off"
         id={id}
         className="h-11"
         value={value}

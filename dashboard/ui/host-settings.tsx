@@ -31,7 +31,7 @@ import type { DraftSnapshot } from "./form-draft-session";
 import { browserTimeZone, hostTimeZoneFields, isKnownTimeZone, sameZone, timeZoneOptions, wantedZone, zoneClock, type TimeZoneForm } from "./host-settings-model";
 import { ChangedOnTheMachine, LoopMemoryOnPhone, TimeZoneOnPhone } from "./host-settings-phone";
 import { Loading } from "./loading";
-import { LOOP_MEMORY_LABELS, loopMemoryFieldProblems, loopMemoryFields, type LoopMemoryForm } from "./loop-memory-model";
+import { LOOP_MEMORY_APPLIES, LOOP_MEMORY_EFFECT, LOOP_MEMORY_LABELS, loopMemoryFieldProblems, loopMemoryFields, type LoopMemoryForm } from "./loop-memory-model";
 import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { TONE_TEXT } from "./shell-parts";
@@ -256,7 +256,7 @@ function LoopMemorySection({ phone }: { phone: boolean }) {
       <LoopMemoryOnPhone
         id="loop-memory"
         title={MEMORY_TITLE}
-        help={`${MEMORY_BLURB} ${MEMORY_HELP} Past the limit, the loops slow down.`}
+        help={`${MEMORY_BLURB} ${MEMORY_HELP} ${LOOP_MEMORY_EFFECT}`}
         state={state}
         session={session}
         command={command}
@@ -322,7 +322,7 @@ function LoopMemorySection({ phone }: { phone: boolean }) {
           </>
         )}
         <p className="text-xs text-muted-foreground">
-          Past the limit, the loops slow down. A change applies when a loop next starts; running loops share whatever limit was set last.
+          {LOOP_MEMORY_EFFECT} {LOOP_MEMORY_APPLIES}
         </p>
       </div>
     </FormSection>

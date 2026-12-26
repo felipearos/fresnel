@@ -61,7 +61,6 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/demo/phone/pages.e2e.test.ts": 27,
   "dashboard/demo/phone/labels.e2e.test.ts": 27,
   "dashboard/demo/phone/settings-general.e2e.test.ts": 25,
-  "dashboard/demo/phone/factory-general.e2e.test.ts": 10,
   "dashboard/demo/phone/settings-gates.e2e.test.ts": 7,
   "dashboard/demo/phone/settings-connectors.e2e.test.ts": 7,
   // 39 s on CI before the cases behind a login (#859) and those whose session

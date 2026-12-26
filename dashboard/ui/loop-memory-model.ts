@@ -18,6 +18,11 @@ export const LOOP_MEMORY_LABELS: Record<LoopMemoryMode, string> = {
   custom: "Custom",
 };
 
+/** What the limit does. */
+export const LOOP_MEMORY_EFFECT = "Past the limit, the loops slow down.";
+/** When a change to it is felt. */
+export const LOOP_MEMORY_APPLIES = "A change applies when a loop next starts; running loops share whatever limit was set last.";
+
 /** The loop memory form: the mode, and the text typed for a custom limit. */
 export interface LoopMemoryForm {
   mode: LoopMemoryMode;
