@@ -3,12 +3,17 @@ import { describe, expect, it } from "vitest";
 
 import type { ClaudeAccountsLoopView, ClaudeAccountsTargetView, ClaudeAccountsView, ClaudeAccountView } from "../contracts";
 import {
+  accountCounts,
+  accountMark,
   accountOptions,
   agentCounts,
   agentNeed,
   agentOrder,
   agentRow,
   allAgentsRow,
+  accountsByNeed,
+  accountState,
+  accountWho,
   attentionCount,
   choiceLine,
   defaultOnLimit,
@@ -26,7 +31,10 @@ import {
   loginCommand,
   NEXT_ANY,
   normalizeName,
+  type RemovalGroup,
+  removalGroups,
   removalImpact,
+  removalLine,
   requestFromForm,
   restoreRequest,
   savedLine,
@@ -390,5 +398,109 @@ describe("the agents on a phone", () => {
     expect(firstWaiters(names, 11)).toEqual({ shown: ["coder"], more: 2 });
     expect(firstWaiters(names, 2)).toEqual({ shown: ["coder"], more: 2 });
     expect(firstWaiters([])).toEqual({ shown: [], more: 0 });
+  });
+});
+
+describe("the accounts on a phone", () => {
+  const until = "2026-11-25T14:03:00Z";
+  const spent = (name: string, limitedUntil = until): ClaudeAccountView => ({ ...account(name), limitedUntil });
+  const out = (name: string): ClaudeAccountView => ({ ...account(name), loggedIn: false });
+  const both = { ...spent("both"), loggedIn: false };
+  const past = spent("past", "2026-11-25T11:00:00Z");
+  const all = [A, out("out-1"), spent("spent-1"), both, past, spent("spent-2"), out("out-2")];
+
+  it("reads one state per account, logged out before limited", () => {
+    expect(all.map((entry) => accountState(entry, NOW))).toEqual(["available", "logged-out", "limited", "logged-out", "available", "limited", "logged-out"]);
+  });
+
+  it("lists the ones in need first and keeps the order given inside each state", () => {
+    const given = [...all];
+    expect(accountsByNeed(given, NOW).map((entry) => entry.name)).toEqual(["spent-1", "spent-2", "out-1", "both", "out-2", "acme-a", "past"]);
+    expect(given).toEqual(all);
+  });
+
+  it("marks each state, with the minutes written out", () => {
+    expect(accountMark(spent("x"), NOW)).toEqual({ tone: "warn", label: "Resets in 2 h 3 min" });
+    expect(accountMark(spent("x", "2026-11-25T12:45:00Z"), NOW).label).toBe("Resets in 45 min");
+    expect(accountMark(spent("x", "2026-11-25T14:00:00Z"), NOW).label).toBe("Resets in 2 h");
+    expect(accountMark(spent("x", "2026-11-26T14:03:00Z"), NOW).label).toBe("Resets in 1 d 2 h");
+    expect(accountMark(spent("x", "2026-11-25T12:00:30Z"), NOW).label).toBe("Resets in under a minute");
+    expect(accountMark(both, NOW)).toEqual({ tone: "warn", label: "Not logged in" });
+    expect(accountMark(past, NOW)).toEqual({ tone: "good", label: "Available" });
+  });
+
+  it("says who an account is, and never calls a login without an address logged out", () => {
+    expect(accountWho(A)).toBe("a@example.org");
+    expect(accountWho(B)).toBe("Logged in, address unknown");
+    expect(accountWho(out("x"))).toBe("No login yet");
+  });
+
+  it("names the accounts the attention count counts, and counts the found ones", () => {
+    const found = { configDir: "/home/dev/.claude", suggestedName: "claude", loggedIn: true, email: null, organization: null, registeredAs: null };
+    const counts = accountCounts({ accounts: all, detected: [found, { ...found, registeredAs: "acme-a" }] }, NOW);
+    expect(counts).toEqual({ limited: ["spent-1", "spent-2"], loggedOut: ["out-1", "both", "out-2"], found: 1 });
+    expect(counts.limited.length + counts.loggedOut.length).toBe(attentionCount(all, NOW));
+    expect(accountCounts({ accounts: [], detected: [] }, NOW)).toEqual({ limited: [], loggedOut: [], found: 0 });
+  });
+});
+
+describe("removing an account, by outcome", () => {
+  const only = { use: ["acme-a"], onLimit: "wait" as const };
+  const config = (name: string, rule: ClaudeAccountsTargetView["rule"]): ClaudeAccountsLoopView => ({ ...loop(name, false, rule, run), source: "config-loop" });
+
+  it("puts followers, own rules and committed loop rules that land together in one group, in the page's order", () => {
+    const loops = [loop("medic", true, only, run), loop("coder", false, only, run), config("triager", only), loop("clerk", false, only, run)];
+    expect(removalGroups({ accounts: THREE, project: target(only, "config"), loops }, "acme-a")).toEqual([
+      { fallsTo: "machine login", toMachine: true, keeps: false, agents: ["medic", "coder", "triager", "clerk"], project: false },
+    ]);
+  });
+
+  it("orders the machine login first, then other moves, then who keeps running", () => {
+    const project = target({ use: ["acme-b", "acme-a"], onLimit: "next" }, "override-project");
+    const onB = { ...run, account: "acme-b" };
+    const loops = [
+      loop("coder", false, project.rule, onB),
+      loop("triager", true, { use: ["acme-a", "acme-b"], onLimit: "next" }, run),
+      loop("medic", true, { use: ["acme-c"], onLimit: "wait" }, { ...run, account: "acme-c" }),
+      loop("clerk", true, only, run),
+    ];
+    const groups = removalGroups({ accounts: THREE, project: { ...project, choice: onB }, loops }, "acme-a");
+    expect(groups).toEqual([
+      { fallsTo: "machine login", toMachine: true, keeps: false, agents: ["clerk"], project: false },
+      { fallsTo: "acme-b", toMachine: false, keeps: false, agents: ["triager"], project: false },
+      { fallsTo: "acme-b", toMachine: false, keeps: true, agents: ["coder"], project: false },
+    ]);
+  });
+
+  it("says the project's default changes only when no loop follows it", () => {
+    const own = loop("medic", true, { use: ["acme-a", "acme-b"], onLimit: "next" }, run);
+    expect(removalGroups({ accounts: THREE, project: target(only, "config"), loops: [own] }, "acme-a")).toEqual([
+      { fallsTo: "machine login", toMachine: true, keeps: false, agents: [], project: true },
+      { fallsTo: "acme-b", toMachine: false, keeps: false, agents: ["medic"], project: false },
+    ]);
+    expect(removalGroups({ accounts: THREE, project: target(own.rule, "config"), loops: [own] }, "acme-a")).toEqual([
+      { fallsTo: "acme-b", toMachine: false, keeps: false, agents: ["medic"], project: true },
+    ]);
+  });
+
+  it("has nothing to say for an account no rule names", () => {
+    expect(removalGroups({ accounts: THREE, project: target(only, "config"), loops: [loop("coder", false, only, run)] }, "acme-c")).toEqual([]);
+    expect(removalGroups({ accounts: THREE, project: null, loops: [loop("coder", false, null, run)] }, "acme-a")).toEqual([]);
+  });
+
+  it("writes each group as a line, singular and plural", () => {
+    const group = (agents: number, keeps: boolean, fallsTo: string): RemovalGroup => ({
+      fallsTo,
+      toMachine: fallsTo === "machine login",
+      keeps,
+      agents: Array.from({ length: agents }, (_, index) => `loop-${index}`),
+      project: agents === 0,
+    });
+    expect(removalLine(group(9, false, "machine login"))).toBe("9 agents move to machine login");
+    expect(removalLine(group(1, false, "acme-b"))).toBe("1 agent moves to acme-b");
+    expect(removalLine(group(1, true, "acme-a"))).toBe("1 agent keeps acme-a");
+    expect(removalLine(group(2, true, "acme-a"))).toBe("2 agents keep acme-a");
+    expect(removalLine(group(0, false, "acme-b"))).toBe("The project's default moves to acme-b");
+    expect(removalLine(group(0, true, "acme-a"))).toBe("The project's default keeps acme-a");
   });
 });

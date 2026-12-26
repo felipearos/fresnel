@@ -5,7 +5,8 @@
  * spent account agents wait on; each row says whether it follows the Factory
  * (the machine login), the project, or sets its own. **Accounts**, in the
  * Factory's Settings: the accounts this machine has, registered and found,
- * adding, logging in, retrying and removing them.
+ * adding, logging in, retrying and removing them; on a phone that half is
+ * `claude-accounts-phone.tsx`.
  *
  * On a phone the Agents half is rows and a sheet (`agent-accounts-phone.tsx`).
  *
@@ -35,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { AgentAccountsPhone } from "./agent-accounts-phone";
 import { Confirming } from "./agents";
 import { FormSection } from "./form-section";
+import { AccountsOnPhone } from "./claude-accounts-phone";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
 import { copyText } from "./copy-text";
 import {
@@ -74,19 +76,21 @@ type Show = "agents" | "accounts";
 
 export function ClaudeAccounts({ project, show, className }: { project: string; show: Show; className?: string }) {
   const { read, refresh } = useClaudeAccounts(project);
+  const agents = show === "agents";
   // A 404 draws nothing, so there is no old data on the screen either.
   useOldData(read.state === "error" && read.status === 404 ? null : oldDataOf(read));
   const phone = usePhone();
   // The route is local only, so its lock says whether this is the remote page.
   const remote = useCommandAvailability(PATH).why === LOCAL_ONLY;
-  // The remote page (which reads nothing, so stays loading), or a server without the route.
-  if (read.state === "loading" && remote) return null;
+  // The remote page reads nothing, so it stays loading. The Factory's page is nothing but this
+  // section, so there it says why; a project's Agents page has more on it.
+  if (read.state === "loading" && remote) return agents ? null : <LocalOnlyNote route={PATH} />;
+  // A server without the route.
   if (read.state === "error" && read.status === 404) return null;
   // A failed poll after a good one keeps the last answer.
   const view: ClaudeAccountsView | null = read.state === "loading" ? null : read.data;
   const now = Date.now();
-  const agents = show === "agents";
-  const section = (
+  const wide = (
     <FormSection
       className={className}
       title={agents ? "Accounts per agent" : "Registered accounts"}
@@ -130,21 +134,30 @@ export function ClaudeAccounts({ project, show, className }: { project: string; 
       </div>
     </FormSection>
   );
-  if (!agents) return section;
+  if (agents) {
+    return (
+      <>
+        {!phone && wide}
+        {/* At every width: it holds the sheet, and a phone turned on its side keeps an open one. */}
+        <AgentAccountsPhone
+          key={project}
+          project={project}
+          phone={phone}
+          view={view}
+          error={read.state === "error" ? read.message : null}
+          now={now}
+          refresh={refresh}
+          className={className}
+        />
+      </>
+    );
+  }
+  const failed = read.state === "error" && view === null ? read.message : (view?.problem ?? null);
   return (
     <>
-      {!phone && section}
-      {/* At every width: it holds the sheet, and a phone turned on its side keeps an open one. */}
-      <AgentAccountsPhone
-        key={project}
-        project={project}
-        phone={phone}
-        view={view}
-        error={read.state === "error" ? read.message : null}
-        now={now}
-        refresh={refresh}
-        className={className}
-      />
+      {/* At both widths: its sheet stays open on a phone turned on its side. */}
+      <AccountsOnPhone phone={phone} project={project} view={view} failed={failed} now={now} refresh={refresh} />
+      {!phone && wide}
     </>
   );
 }
