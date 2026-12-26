@@ -37,7 +37,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   // The phone suite, one file per screen (#1155): what each took on CI on
   // 2026-12-26, its build of the demo not counted. Frame, loop, backlog, usage and
   // intake gained tests after that run, and are scaled by their number of tests.
-  // Factory accounts came after it too: an estimate, from its number of tests.
+  // Factory accounts and notifications came after it too: estimates, from their number of tests.
   "dashboard/demo/phone/tickets.e2e.test.ts": 211,
   "dashboard/demo/phone/agents.e2e.test.ts": 204,
   "dashboard/demo/phone/loop.e2e.test.ts": 200,
@@ -60,7 +60,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "dashboard/demo/phone/pages.e2e.test.ts": 27,
   "dashboard/demo/phone/labels.e2e.test.ts": 27,
   "dashboard/demo/phone/settings-general.e2e.test.ts": 25,
-  "dashboard/demo/phone/factory-notifications.e2e.test.ts": 17,
+  "dashboard/demo/phone/factory-notifications.e2e.test.ts": 55,
   "dashboard/demo/phone/settings-gates.e2e.test.ts": 7,
   "dashboard/demo/phone/settings-connectors.e2e.test.ts": 7,
   // 39 s on CI before the cases behind a login (#859) and those whose session

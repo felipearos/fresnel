@@ -136,13 +136,14 @@ export function DevicesOnPhone({
         </AnswerLine>
       </div>
     );
-  /** What a sheet's command answered, over its buttons, and why they are off. */
-  const answer = (id: string): ReactNode => (
-    <>
-      {why !== null && <p className={cn("w-full text-xs", TONE_TEXT.warn)}>{why}</p>}
-      {line(id)}
-    </>
-  );
+  /** What a sheet's command answered, over its buttons, and why they are off. In the view in front only: the first stays drawn under the second. */
+  const answer = (id: string, inView: string | null): ReactNode =>
+    sheet.view === inView && (
+      <>
+        {why !== null && <p className={cn("w-full text-xs", TONE_TEXT.warn)}>{why}</p>}
+        {line(id)}
+      </>
+    );
 
   const removeView = (id: string, name: string, mine: boolean): SheetView => {
     const running = busy === id || (mine && busy === "off");
@@ -155,7 +156,7 @@ export function DevicesOnPhone({
       ),
       foot: (
         <>
-          {answer(id)}
+          {answer(id, REMOVE)}
           <div className="flex w-full gap-2">
             <Button variant="outline" className="h-11" disabled={running} onClick={sheet.back}>
               Cancel
@@ -220,7 +221,7 @@ export function DevicesOnPhone({
       ),
       foot: (
         <>
-          {answer(id)}
+          {answer(id, CHOOSE)}
           <div className="flex w-full gap-2">
             <Button
               variant="outline"
@@ -250,7 +251,7 @@ export function DevicesOnPhone({
         body: <DetailFields fields={[{ label: "Cannot be used", value: <span className={TONE_TEXT.warn}>{entry.why}</span> }]} />,
         foot: (
           <>
-            {answer(id)}
+            {answer(id, null)}
             {removeButton(false)}
           </>
         ),
@@ -303,7 +304,7 @@ export function DevicesOnPhone({
       ),
       foot: (
         <>
-          {answer(id)}
+          {answer(id, null)}
           {name !== null ? (
             <div className="flex w-full gap-2">
               <Button variant="outline" className="h-11 flex-1" disabled={busy !== null} onClick={() => setTyped(null)}>

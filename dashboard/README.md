@@ -383,7 +383,16 @@ test** goes to every device, whatever it chose.
 
 `ui/push-model.ts` holds the page's rules, `ui/push-browser.ts` the browser's
 side, `ui/push-settings.tsx` the page and `ui/push-choices.tsx` a device's
-choices. The demo shows it with made-up
+choices.
+
+On a phone (`ui/push-settings-phone.tsx`, #1049) the page is the host's warning, this
+device with its one button, then a row for each device: this one first, then failing, silent and
+unusable ones, then the rest, each with its most serious fact. A tap on a row opens
+its sheet, with every fact, **Choose alerts**, **Rename** and **Remove…**, which asks
+first. The alerts are chosen in the same sheet, with Save always in sight. A choice not saved
+stays when the sheet closes: the page says whose it is until it is saved or
+cancelled, and does not reload meanwhile. From `md` up the page keeps its two cards.
+The demo shows it with made-up
 devices and registers none.
 
 ### The service worker
