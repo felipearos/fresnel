@@ -265,7 +265,7 @@ export interface ReconcileTarget {
   /**
    * The loop's row of its project's one shared read, which the pass decides
    * on. It ages while earlier loops are restarted, so nothing is started on
-   * it alone (`startObjection`).
+   * it alone (`rereadObjection`).
    */
   report: LoopStateReport;
   /** The same deps `/api/start` builds for this loop's checkout. */
@@ -806,6 +806,23 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
       // A loop that is up again, or that the pass acts on, forgets what was
       // said about it, so a later identical death is said again.
       if (report.liveness === "alive") deps.said?.delete(saidKey);
+      // What the pass does to a loop — a start, or the one alert of a spent
+      // bound — waits for this second read. A key of its own, because the pass
+      // forgets the loop's other line before it gets here.
+      const rereadKey = `reread:${named(target)}`;
+      if (report.liveness === "alive") deps.said?.delete(rereadKey);
+      const objected = async (): Promise<boolean> => {
+        const objection = await rereadObjection(target, verdict, bootMs);
+        if (objection === null || !objection.unseen) deps.said?.delete(rereadKey);
+        if (objection === null) return false;
+        skip(objection.why);
+        // Down by the shared read, and nobody can say it still is: the one
+        // objection that can stand for ever, so the one that is said.
+        if (objection.unseen && deps.said !== undefined) {
+          sayOnce(deps.said, rereadKey, `${report.run ?? ""}\0${objection.why}`, `reconcile: ${named(target)} could not be seen, so it is left alone: ${objection.why}`, log);
+        }
+        return true;
+      };
       if (!verdict.restart) {
         if (verdict.retry === undefined) {
           skip(verdict.why);
@@ -814,9 +831,9 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
           // which stays stopped only when it does not predate this boot or its
           // record cannot prove the shutdown — #6 restarts the rest, reversing
           // #520's rule for shutdowns only), and a supervisor that could not be
-          // seen. A worktree with no record reads `unknown` too, whether it
-          // was never started or its read failed, and the two cannot be told
-          // apart here, so it stays silent with live supervisors.
+          // seen. A worktree with no record reads `unknown` too, whether it was
+          // never started or its record could not be read, and the two cannot be
+          // told apart here, so it stays silent with live supervisors.
           if (report.recorded && report.liveness === "dead") sayLoop(verdict.why, `is down and stays stopped: ${verdict.why}`);
           else if (report.recorded && report.liveness === "unknown") {
             sayLoop(
@@ -835,7 +852,7 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
           if (report.liveness === "unknown") sayLoop(why, `could not be seen, so the retry waits: ${why}`);
         } else {
           deps.said?.delete(saidKey);
-          await retryStopped(deps, target, report, { why: verdict.why, cause: verdict.retry.cause }, bootMs, pass, { skip, declined });
+          await retryStopped(deps, target, report, { why: verdict.why, cause: verdict.retry.cause }, pass, { skip, declined, objected });
         }
         continue;
       }
@@ -866,15 +883,12 @@ export async function reconcile(deps: ReconcileDeps): Promise<ReconcilePass> {
       const remembered = recall(deps.seen, target.worktree, now().getTime() - windowMs);
       const attemptsNow = Math.max(past.attempts.length, remembered.attempts.length);
       if (attemptsNow >= limit) {
-        const alerted = await raiseCap(deps, target, dead, past, remembered, limit, windowMs);
+        const alerted = await raiseCap(deps, target, dead, past, remembered, limit, windowMs, objected);
+        if (alerted === null) continue;
         pass.capped.push({ loop: target.loop, project: target.project, attempts: attemptsNow, alerted });
         continue;
       }
-      const objection = await startObjection(target, bootMs);
-      if (objection !== null) {
-        skip(objection);
-        continue;
-      }
+      if (await objected()) continue;
       if (verdict.shutdown === true) {
         log(`reconcile: ${named(target)} was stopped by the host shutdown before this boot — restarting`);
       }
@@ -932,25 +946,26 @@ async function pendingStop(target: ReconcileTarget): Promise<string | null> {
 }
 
 /**
- * Why the loop must not be started after all, or null: read again through its
- * OWN lifecycle adapter, right before the start, because the shared read is as
- * old as every restart the pass made before this one. Only the same decision
- * over the same run may start it; an operator's Start, or a new ending, in
- * between is the next pass's to decide on. The adapter's guarded executor turns
- * a read that fails into `unknown`, which is never the same decision.
+ * Why the pass must leave the loop alone after all, or null: read again through
+ * its OWN lifecycle adapter, right before a start or a cap alert, because the
+ * shared read is as old as every restart the pass made before this one. Only
+ * the same decision over the same run goes ahead; an operator's Start, or a new
+ * ending, in between is the next pass's to decide on. The adapter's guarded
+ * executor turns a read that fails into `unknown`, which is never the same
+ * decision. `unseen` marks a loop this read could not see at all.
  */
-async function startObjection(target: ReconcileTarget, bootMs: number | null): Promise<string | null> {
+async function rereadObjection(target: ReconcileTarget, before: Verdict, bootMs: number | null): Promise<{ why: string; unseen: boolean } | null> {
   const fresh = await target.lifecycle.lifecycle.loopState();
   // Not `decide`'s "never started": the shared read saw a record here.
-  if (!fresh.recorded) return `its record could not be read again before the start: ${fresh.why}`;
-  const before = decide(target.report, bootMs);
-  const now = decide(fresh, bootMs);
-  const why = now.restart ? now.reason : now.why;
-  if (fresh.run !== target.report.run) return `it is on another run (${String(fresh.run)}) since the pass read it: ${why}`;
+  if (!fresh.recorded) return { why: `its record could not be read again: ${fresh.why}`, unseen: true };
+  const after = decide(fresh, bootMs);
+  const why = after.restart ? after.reason : after.why;
+  const objection = (text: string) => ({ why: text, unseen: fresh.liveness === "unknown" });
+  if (fresh.run !== target.report.run) return objection(`it is on another run (${String(fresh.run)}) since the pass read it: ${why}`);
   const cause = (verdict: Verdict): string | null => (verdict.restart ? null : (verdict.retry?.cause ?? null));
-  if (now.restart !== before.restart || cause(now) !== cause(before)) return why;
+  if (after.restart !== before.restart || cause(after) !== cause(before)) return objection(why);
   // `decide` answers a retry whatever the liveness is; only `dead` may start.
-  return fresh.liveness === "dead" ? null : `${why}; supervisor ${fresh.liveness}, so the retry waits`;
+  return fresh.liveness === "dead" ? null : objection(`${why}; supervisor ${fresh.liveness}, so the retry waits`);
 }
 
 /**
@@ -1026,9 +1041,8 @@ async function retryStopped(
   target: ReconcileTarget,
   report: LoopStateReport,
   { why, cause }: { why: string; cause: string },
-  bootMs: number | null,
   pass: ReconcilePass,
-  say: { skip: (why: string) => void; declined: (why: string) => void },
+  say: { skip: (why: string) => void; declined: (why: string) => void; objected: () => Promise<boolean> },
 ): Promise<void> {
   const kinds = RECONCILE_SURFACE.push.kinds;
   const schedule = deps.retrySchedule ?? DEFAULT_RETRY_SCHEDULE_MINUTES;
@@ -1074,6 +1088,9 @@ async function retryStopped(
     // on the record or in this process's memory.
     const alerted = inStretch(capped).length === 0 && remembered.cappedAt === null;
     if (alerted) {
+      // Before it is marked raised: a loop that came back must not be paged
+      // for, nor use up the stretch's only alert.
+      if (await say.objected()) return;
       remembered.cappedAt = nowMs;
       const boundary = boundaryMs === null ? "never" : new Date(boundaryMs).toISOString();
       await push(deps, {
@@ -1108,11 +1125,7 @@ async function retryStopped(
     say.skip(`retry ${String(attemptNo)} of ${String(of)} for ${cause} is due at ${new Date(anchorMs + gapMs).toISOString()}`);
     return;
   }
-  const objection = await startObjection(target, bootMs);
-  if (objection !== null) {
-    say.skip(objection);
-    return;
-  }
+  if (await say.objected()) return;
   const at = nowDate.toISOString();
   const started = await startTarget(target);
   const retry = { attempt: attemptNo, of, cause };
@@ -1204,6 +1217,9 @@ function pastAttempts(
  * that attempt is this stretch's, and an older one belongs to a stretch the
  * window has since slid past. That is what keeps it one alert per stretch
  * rather than one per pass, with nothing remembered between passes.
+ *
+ * Null when the loop's second read objected: nothing is raised or marked
+ * raised, so a loop that came back does not use up the stretch's only alert.
  */
 async function raiseCap(
   deps: ReconcileDeps,
@@ -1213,7 +1229,8 @@ async function raiseCap(
   remembered: SeenAttempts,
   limit: number,
   windowMs: number,
-): Promise<boolean> {
+  objected: () => Promise<boolean>,
+): Promise<boolean | null> {
   // The stretch is keyed to its newest attempt, from whichever source saw one:
   // with pushes failing there is no record, and only this process knows.
   const newestMs = Math.max(
@@ -1226,6 +1243,7 @@ async function raiseCap(
   const recorded = past.cappedAt === null ? 0 : Date.parse(past.cappedAt);
   const alertedMs = Math.max(Number.isNaN(recorded) ? 0 : recorded, remembered.cappedAt ?? 0);
   if (alertedMs >= newestMs) return false;
+  if (await objected()) return null;
   const newest = new Date(newestMs).toISOString();
   remembered.cappedAt = (deps.now?.() ?? new Date()).getTime();
   const minutes = Math.round(windowMs / 60_000);

@@ -1146,16 +1146,19 @@ describe("the pass reads a project once, and a loop again only before starting i
       const seen: Seen = new Map();
       const retrySeen: RetrySeen = new Map();
       const lines: string[] = [];
-      const deps: ReconcileDeps = { ...h.deps, seen, retrySeen, log: (line) => lines.push(line) };
+      const deps: ReconcileDeps = { ...h.deps, seen, retrySeen, said: new Map(), log: (line) => lines.push(line) };
       const pass = await reconcile(deps);
       expect(pass.attempts, label).toEqual([]);
       expect(pass.capped, label).toEqual([]);
       expect(pass.skipped, label).toHaveLength(1);
       expect(pass.skipped[0]!.why, label).toContain(why);
       expect(rereads(h), label).toHaveLength(1);
+      await reconcile(deps);
       expect(startCalls(h), label).toEqual([]);
       expect(h.feed(), label).toEqual([]);
-      expect(lines, label).toEqual([]);
+      // A dead loop nobody could see again stays down, so it is said, once.
+      const unseen = label === "unseen" || label === "fails";
+      expect(lines, label).toEqual(unseen ? [expect.stringContaining("could not be seen, so it is left alone: ")] : []);
       expect([...seen.values(), ...retrySeen.values()].flatMap(({ attempts }) => attempts), label).toEqual([]);
       // Nothing was spent: the next pass, whose two reads agree, starts it.
       delete h.script.reread;
@@ -1178,14 +1181,35 @@ describe("the pass reads a project once, and a loop again only before starting i
     expect(lines).toEqual([]);
   });
 
-  it("does not read again a loop that is capped, waits for its retry gap or has a pending stop", async () => {
+  it("raises no capped alert for a loop that came back, and keeps the stretch's alert for a later death", async () => {
+    const kinds = RECONCILE_SURFACE.push.kinds;
+    const back = { liveness: "alive" as const };
+    const bound = harness("reread-cap", { liveness: "dead", stop: null, reread: back });
+    for (const minutes of [30, 20, 10]) bound.pastAttempt(new Date(bound.nowMs() - minutes * 60_000).toISOString());
+    const spent = harness("reread-spent", { ...RETRY, reread: back });
+    spent.pastAttempt(new Date(spent.nowMs() - 60_000).toISOString(), kinds.retried);
+    for (const [h, kind] of [[bound, kinds.capped], [spent, kinds.retryCapped]] as const) {
+      const deps: ReconcileDeps = { ...h.deps, retrySchedule: [5], seen: new Map(), retrySeen: new Map() };
+      const pass = await reconcile(deps);
+      expect(pass.capped, kind).toEqual([]);
+      expect(pass.skipped[0]?.why, kind).toContain("alive");
+      expect(h.feed().filter((entry) => entry.kind === kind), kind).toEqual([]);
+      delete h.script.reread;
+      expect((await reconcile(deps)).capped, kind).toMatchObject([{ alerted: true }]);
+      expect(h.feed().filter((entry) => entry.kind === kind), kind).toHaveLength(1);
+    }
+  });
+
+  it("does not read again a loop whose capped alert is raised, that waits for its retry gap or has a pending stop", async () => {
     const capped = harness("no-reread-capped");
     for (const minutes of [30, 20, 10]) capped.pastAttempt(new Date(capped.nowMs() - minutes * 60_000).toISOString());
-    expect((await reconcile(capped.deps)).capped).toHaveLength(1);
+    capped.pastAttempt(new Date(capped.nowMs() - 5 * 60_000).toISOString(), RECONCILE_SURFACE.push.kinds.capped);
+    expect((await reconcile(capped.deps)).capped).toMatchObject([{ alerted: false }]);
 
     const spent = harness("no-reread-spent", RETRY);
     spent.pastAttempt(new Date(spent.nowMs() - 60_000).toISOString(), RECONCILE_SURFACE.push.kinds.retried);
-    expect((await reconcile({ ...spent.deps, retrySchedule: [5] })).capped).toHaveLength(1);
+    spent.pastAttempt(new Date(spent.nowMs() - 30_000).toISOString(), RECONCILE_SURFACE.push.kinds.retryCapped);
+    expect((await reconcile({ ...spent.deps, retrySchedule: [5] })).capped).toMatchObject([{ alerted: false }]);
 
     const waiting = harness("no-reread-gap", { ...RETRY, stopAt: "2026-10-20T11:58:00.000Z" });
     expect((await reconcile(waiting.deps)).skipped[0]?.why).toContain("is due at");
