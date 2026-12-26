@@ -775,13 +775,14 @@ function Summary({ data }: { data: DashboardOverview }) {
 
 /** `null` is the dashboard still on its first read. "Nothing to reconcile" waits for it, since only the read can say there is nothing. */
 function Reconciliation({ data }: { data: DashboardOverview | null }) {
+  const { project } = useProjectPage();
   const phone = usePhone();
   const sheet = useDetailSheet("reconciliation");
   return (
     <>
-      {phone ? <ReconciliationPhonePage data={data} sheet={sheet} /> : <ReconciliationTable data={data} />}
+      {phone ? <ReconciliationPhonePage project={project} data={data} sheet={sheet} /> : <ReconciliationTable data={data} />}
       {/* Beside both, so a phone turned on its side keeps the entry it has open, and one that was the last still closes. */}
-      <LeftoverSheet view={data} sheet={sheet} />
+      <LeftoverSheet project={project} view={data} sheet={sheet} />
     </>
   );
 }
@@ -795,14 +796,14 @@ const RECONCILIATION_PROSE = (
   />
 );
 
-function ReconciliationPhonePage({ data, sheet }: { data: DashboardOverview | null; sheet: DetailSheetControl }) {
+function ReconciliationPhonePage({ project, data, sheet }: { project: string; data: DashboardOverview | null; sheet: DetailSheetControl }) {
   const groups = data === null ? null : leftoverGroups(data);
   if (groups?.length === 0) return RECONCILED;
   return (
     <>
       {/* Mounted here too: the header's help button shows its text. */}
       {RECONCILIATION_PROSE}
-      <ReconciliationOnPhone groups={groups} sheet={sheet} />
+      <ReconciliationOnPhone project={project} groups={groups} sheet={sheet} />
     </>
   );
 }

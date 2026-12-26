@@ -10357,11 +10357,35 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
   describe("Reconciliation (#1067)", () => {
     const LEFTOVERS = ofProject("/reconciliation");
-    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one";
+    type Answer = "as it is" | "hangs" | "fails" | "none" | "seven prunable" | "one" | "none in settings" | "in another repository" | "in two repositories";
     const rowsIn = (at: Page | Locator): Locator => at.locator('button[data-slot="record-row"]');
     const groupOf = (page: Page, state: string): Locator => page.getByRole("region", { name: new RegExp(`^${state}`, "i") });
     const words = async (at: Locator): Promise<string> => (await at.innerText()).replace(/\s+/g, " ").trim();
     const sheetOf = (page: Page): Locator => page.locator("[data-detail-sheet]");
+    const actionBar = (page: Page): Locator => page.locator("[data-action-bar]");
+    const SETTINGS = ofProject("/settings/worktrees");
+    const cleanUpPanel = (page: Page): Locator => page.getByRole("region", { name: "Clean up worktrees" });
+
+    /** On Worktrees settings with the panel's top in sight, between the header and what is at the foot, and still unconfirmed. */
+    async function landsOnCleanUp(page: Page): Promise<void> {
+      await cleanUpPanel(page).waitFor();
+      expect(new URL(page.url()).pathname).toBe(SETTINGS);
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('[aria-label="Clean up worktrees"]')?.getBoundingClientRect();
+        const header = document.querySelector("[data-frame-header]")!.getBoundingClientRect();
+        const dock = document.querySelector("[data-phone-dock]")!.getBoundingClientRect();
+        return panel !== undefined && panel.top >= header.bottom && panel.top <= header.bottom + 24 && panel.top + 44 < dock.top;
+      });
+      expect(await cleanUpPanel(page).getByRole("button", { name: "Clean up…" }).count()).toBe(1);
+      expect(await cleanUpPanel(page).getByRole("button", { name: /^Prune/ }).count()).toBe(0);
+    }
+
+    /** Back on the page it came from, with every leftover still there. */
+    async function backToLeftovers(page: Page): Promise<void> {
+      await page.goBack();
+      await page.getByText("4 leftovers, none is a roster loop", { exact: true }).waitFor();
+      expect(new URL(page.url()).pathname).toBe(LEFTOVERS);
+    }
 
     /** The page with its read answered as `answer` says; `answerNow` changes it for the polls that follow. */
     async function openLeftovers(viewport: { width: number; height: number }, answer: Answer, check: (page: Page) => Promise<void>): Promise<void> {
@@ -10377,7 +10401,22 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
             const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
             const how = seen.__answer;
-            if (how === "as it is" || !pathname.endsWith("/loops")) return inner(input, init);
+            const elsewhere = how === "in another repository" || how === "in two repositories";
+            if ((how === "none in settings" || elsewhere) && pathname.endsWith("/settings")) {
+              const { searchParams } = new URL(String(input instanceof Request ? input.url : input), location.href);
+              if (searchParams.get("repo") === "docs") performance.mark("looked-in-docs");
+              const answer = await inner(input, init);
+              // The demo has no checkout of `docs`, so that one cannot be read.
+              if (!answer.ok) return answer;
+              const view = (await answer.json()) as { worktrees: { reconciliation: string | null }[] };
+              // `/loops` lists tmp-bisect; here it is an entry of `web`, beside one of the first repository's own.
+              const worktrees = view.worktrees.filter(({ reconciliation }) => how === "in two repositories" || reconciliation !== "prunable");
+              if (elsewhere && searchParams.get("repo") === "web") {
+                worktrees.push({ path: `/home/demo/worktrees/${how === "in two repositories" ? "kitchen-sink/tmp-bisect" : "web/gone-loop"}`, branch: null, main: false, loop: null, use: "unowned", reconciliation: "prunable" } as (typeof worktrees)[number]);
+              }
+              return Response.json({ ...view, worktrees });
+            }
+            if (how === "as it is" || how === "none in settings" || elsewhere || !pathname.endsWith("/loops")) return inner(input, init);
             if (how === "hangs") return new Promise<Response>(() => {});
             if (how === "fails") return Response.json({ message: "the host is away" }, { status: 500 });
             const data = (await (await inner(input, init)).json()) as object;
@@ -10412,8 +10451,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           `prunable 2 folder gone, safe to clean up. rex-loop ${parent} tmp-bisect ${parent}`,
           "unattributed 1 a record no roster loop owns. spike-loop record owned by zed",
         ]);
-        // Whole and in sight: above the bottom bar, and not cut at the end.
-        const floor = (await boxOf(page.getByRole("navigation").filter({ has: page.getByRole("link", { name: /^Backlog/ }) }).last())).y;
+        // Whole and in sight: above the bars, and not cut at the end.
+        const floor = (await boxOf(actionBar(page))).y;
         for (const title of await rowsIn(page).locator(".font-mono").all()) {
           const box = await boxOf(title);
           expect(box.x + box.width).toBeLessThanOrEqual(screen.width);
@@ -10441,6 +10480,80 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         const said = Object.fromEntries(labels.map((label, at) => [label, values[at]!]));
         expect(said).toMatchObject({ State: state, Path: `/home/demo/worktrees/${SHOWCASE_ID}/${name}`, ...more });
         expect(said["What to do"]).toContain(todo);
+      });
+    });
+
+    it.each(SCREENS)("leads from the bar to the Clean up panel, and Back returns, at $width px", async (screen) => {
+      await openLeftovers(screen, "as it is", async (page) => {
+        const link = actionBar(page).getByRole("link", { name: "Clean up 2 in Settings", exact: true });
+        const [bar, button, places] = [await boxOf(actionBar(page)), await boxOf(link), await boxOf(page.locator("[data-bottom-bar]"))];
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(bar.y + bar.height).toBeLessThanOrEqual(places.y + 1);
+        await link.tap();
+        await landsOnCleanUp(page);
+        await backToLeftovers(page);
+      });
+    });
+
+    it("leads from a prunable entry's sheet to the Clean up panel, and from no other's", async () => {
+      await openLeftovers(SCREENS[1], "as it is", async (page) => {
+        const link = sheetOf(page).getByRole("link", { name: "Clean up in Settings", exact: true });
+        const copy = sheetOf(page).getByRole("button", { name: "Copy path" });
+        for (const name of ["nox-loop", "spike-loop"]) {
+          await rowsIn(page).filter({ hasText: name }).tap();
+          await copy.waitFor();
+          expect(await link.count(), name).toBe(0);
+          await page.goBack();
+          await sheetOf(page).waitFor({ state: "detached" });
+        }
+        await rowsIn(page).filter({ hasText: "rex-loop" }).tap();
+        await copy.waitFor();
+        await still(page);
+        const [main, beside] = [await boxOf(link), await boxOf(copy)];
+        expect(main.height).toBeGreaterThanOrEqual(44);
+        expect(beside.height).toBeGreaterThanOrEqual(44);
+        expect(Math.abs(main.y - beside.y)).toBeLessThanOrEqual(1);
+        expect(main.width).toBeGreaterThan(beside.width);
+        await link.tap();
+        await landsOnCleanUp(page);
+        await backToLeftovers(page);
+      });
+    });
+
+    it("opens the settings page at its top when it has nothing to clean up", async () => {
+      await openLeftovers(SCREENS[0], "none in settings", async (page) => {
+        await actionBar(page).getByRole("link").tap();
+        // Back on the first repository, after the others, one of which cannot be read.
+        const chooser = page.locator("[data-repository-chooser]");
+        await page.waitForFunction(() => performance.getEntriesByName("looked-in-docs").length > 0);
+        await chooser.getByRole("button", { name: "api", pressed: true }).waitFor();
+        await page.getByRole("heading", { name: "Worktrees on this machine" }).waitFor();
+        // Two frames on: a jump would have been made by then.
+        await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        expect(new URL(page.url()).pathname).toBe(SETTINGS);
+        expect(await cleanUpPanel(page).count()).toBe(0);
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        expect(await page.locator("[data-page-body]").getByText("could not be read").count()).toBe(0);
+      });
+    });
+
+    it("finds the panel in another repository of the project, and says which", async () => {
+      await openLeftovers(SCREENS[0], "in another repository", async (page) => {
+        await actionBar(page).getByRole("link").tap();
+        await landsOnCleanUp(page);
+        expect(await cleanUpPanel(page).innerText()).toContain("/home/demo/worktrees/web/gone-loop");
+        await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
+        await backToLeftovers(page);
+      });
+    });
+
+    it("lands on the repository that lists the entry of the sheet, not on the first with something to clean up", async () => {
+      await openLeftovers(SCREENS[0], "in two repositories", async (page) => {
+        await rowsIn(page).filter({ hasText: "tmp-bisect" }).tap();
+        await sheetOf(page).getByRole("link", { name: "Clean up in Settings", exact: true }).tap();
+        await page.locator("[data-repository-chooser]").getByRole("button", { name: "web", pressed: true }).waitFor();
+        await landsOnCleanUp(page);
+        expect(await cleanUpPanel(page).innerText()).toContain("/tmp-bisect");
       });
     });
 
@@ -10480,6 +10593,15 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await rowsIn(group).count()).toBe(5);
         await group.getByRole("button", { name: "Show all 7" }).tap();
         await expect.poll(() => rowsIn(group).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(7);
+        // On a low screen the list is under the bar, and the last row still comes clear of the bar.
+        await page.setViewportSize({ width: 390, height: 560 });
+        await settled(page, 390);
+        const bar = await boxOf(actionBar(page));
+        const under = await boxOf(rowsIn(group).last());
+        expect(under.y + under.height).toBeGreaterThan(bar.y);
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        const clear = await boxOf(rowsIn(group).last());
+        expect(clear.y + clear.height).toBeLessThanOrEqual(bar.y);
       });
     });
 
@@ -10492,6 +10614,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await sheetOf(page).waitFor({ state: "detached" });
         await page.getByText("Nothing to reconcile: every checkout and record belongs to a loop.", { exact: true }).waitFor();
         expect(await page.locator("[data-page-body] section").count()).toBe(0);
+        expect(await actionBar(page).count()).toBe(0);
         expect(new URL(page.url()).pathname).toBe(LEFTOVERS);
       });
     });
@@ -10503,6 +10626,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await loading.waitFor();
         expect(await loading.locator(".rounded-full.size-4").count()).toBe(3);
         expect(await body.innerText()).not.toMatch(/Nothing to reconcile|leftover/);
+        expect(await actionBar(page).count()).toBe(0);
       });
     });
 
@@ -10512,6 +10636,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         await body.getByText("The loops could not be read", { exact: true }).waitFor();
         expect(await body.innerText()).not.toMatch(/Nothing to reconcile|leftover/);
         expect(await rowsIn(body).count()).toBe(0);
+        expect(await actionBar(page).count()).toBe(0);
       });
     });
 
@@ -10525,6 +10650,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
         expect(await page.getByRole("heading", { name: "Reconciliation", level: 2 }).isVisible()).toBe(true);
         expect(await page.getByText("Checkouts Git still lists that are gone or prunable").isVisible()).toBe(true);
         expect(await page.locator('[data-slot="record-row"]').count()).toBe(0);
+        expect(await page.getByRole("link", { name: /^Clean up/ }).count()).toBe(0);
       });
     });
   });
