@@ -53,6 +53,10 @@ const GAP_MS = 2 * 60 * 1000;
 /** Details longer than this can be clicked open. */
 const EXPANDABLE = 110;
 
+/** The same limits on a phone, whose line holds about forty characters. */
+const PHONE = { groups: 5, expanded: 1, steps: 5, expandable: 30 };
+const DESK: typeof PHONE = { groups: VISIBLE_GROUPS, expanded: EXPANDED_GROUPS, steps: VISIBLE_STEPS, expandable: EXPANDABLE };
+
 const FILTER_LABEL: Record<Filter, string> = {
   all: "All",
   stages: "Stages",
@@ -185,17 +189,20 @@ function StepRow({
   live,
   open,
   onToggle,
+  longer,
 }: {
   step: Step;
   previousAt: string | null;
   live: boolean;
   open: boolean;
   onToggle: () => void;
+  /** Details past this many characters open on a tap. */
+  longer: number;
 }) {
   const tf = useTimeFormat();
   const look = stepLook(step);
   const Icon = look.icon;
-  const expandable = detailOf(step).length > EXPANDABLE || detailOf(step).includes("\n");
+  const expandable = detailOf(step).length > longer || detailOf(step).includes("\n");
   const gap = previousAt !== null && Date.parse(step.firstAt) - Date.parse(previousAt) >= GAP_MS;
   const title =
     step.count > 1 ? `${step.count} times, ${tf.stamp(step.firstAt)} – ${tf.stamp(step.at)}` : tf.stamp(step.at);
@@ -271,6 +278,7 @@ function GroupBlock({
   openSteps,
   onToggleStep,
   showSteps,
+  limits,
 }: {
   group: Group;
   live: boolean;
@@ -279,10 +287,11 @@ function GroupBlock({
   openSteps: Set<string>;
   onToggleStep: (key: string) => void;
   showSteps: boolean;
+  limits: typeof PHONE;
 }) {
   const tf = useTimeFormat();
   const [allSteps, setAllSteps] = useState(false);
-  const hidden = allSteps ? 0 : Math.max(0, group.steps.length - VISIBLE_STEPS);
+  const hidden = allSteps ? 0 : Math.max(0, group.steps.length - limits.steps);
   const steps = group.steps.slice(hidden);
   // A stage whose start was seen but not its end has handed over to the next
   // stage; only the live, newest group is still running.
@@ -351,6 +360,7 @@ function GroupBlock({
                 live={live && index === steps.length - 1}
                 open={openSteps.has(step.key)}
                 onToggle={() => onToggleStep(step.key)}
+                longer={limits.expandable}
               />
             ))}
           </ol>
@@ -373,9 +383,11 @@ function toggled(set: Set<string>, key: string): Set<string> {
  * The loop's recent timeline, grouped by stage.
  *
  * `live` marks the newest step as the one the loop is on; it is only true
- * while the supervisor is alive and the loop is running.
+ * while the supervisor is alive and the loop is running. On a `phone` the
+ * newest stage is at the top, where the section opens, and fewer show at first.
  */
-export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; live: boolean; total?: number }) {
+export function ActivityFeed({ recent, live, total, phone = false }: { recent: ActivityView[]; live: boolean; total?: number; phone?: boolean }) {
+  const limits = phone ? PHONE : DESK;
   const [filter, setFilter] = useState<Filter>("all");
   const [showAll, setShowAll] = useState(false);
   // Toggles are stored against each group's default, so a group keeps the
@@ -390,8 +402,9 @@ export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; 
   if (recent.length === 0) return <p className="text-sm text-muted-foreground">No timeline events yet.</p>;
 
   const newest = groups.at(-1)?.key;
-  const hidden = showAll ? 0 : Math.max(0, filtered.length - VISIBLE_GROUPS);
+  const hidden = showAll ? 0 : Math.max(0, filtered.length - limits.groups);
   const visible = filtered.slice(hidden);
+  const foldable = filtered.length > limits.groups;
 
   return (
     <div className="space-y-3">
@@ -417,7 +430,7 @@ export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; 
         <p className="py-2 text-sm text-muted-foreground">Nothing in the recent activity matches this filter.</p>
       ) : (
         <>
-          {hidden > 0 && (
+          {!phone && hidden > 0 && (
             <Button
               size="sm"
               variant="ghost"
@@ -428,8 +441,9 @@ export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; 
             </Button>
           )}
           <ol className="space-y-1">
-            {visible.map((group, index) => {
-              const defaultOpen = filter !== "all" || index >= visible.length - EXPANDED_GROUPS;
+            {(phone ? [...visible].reverse() : visible).map((group, index) => {
+              const age = phone ? index : visible.length - 1 - index;
+              const defaultOpen = filter !== "all" || age < limits.expanded;
               const open = flipped.has(group.key) ? !defaultOpen : defaultOpen;
               return (
                 <GroupBlock
@@ -441,18 +455,24 @@ export function ActivityFeed({ recent, live, total }: { recent: ActivityView[]; 
                   openSteps={openSteps}
                   onToggleStep={(key) => setOpenSteps((set) => toggled(set, key))}
                   showSteps={filter !== "stages"}
+                  limits={limits}
                 />
               );
             })}
           </ol>
-          {showAll && filtered.length > VISIBLE_GROUPS && (
+          {phone && foldable && (
+            <Button variant="link" aria-expanded={showAll} className="h-11 w-full" onClick={() => setShowAll(!showAll)}>
+              {showAll ? "Show fewer" : `Show all ${filtered.length}`}
+            </Button>
+          )}
+          {!phone && showAll && foldable && (
             <Button
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-xs text-muted-foreground"
               onClick={() => setShowAll(false)}
             >
-              Show only the latest {VISIBLE_GROUPS}
+              Show only the latest {limits.groups}
             </Button>
           )}
         </>

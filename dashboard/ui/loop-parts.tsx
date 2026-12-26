@@ -3,17 +3,61 @@
  * it: the facts, the stop reason, the retry. Out of the shell `app.tsx`, so the
  * phone's page can use them without importing the shell that draws it.
  */
-import { CircleAlert, CircleCheck, CircleSlash, RotateCcw, TriangleAlert, Zap } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, CircleAlert, CircleCheck, CircleSlash, Copy, RotateCcw, TriangleAlert, Zap } from "lucide-react";
 
-import type { DashboardLoop, StopKind } from "../contracts";
+import type { DashboardLoop, IssueHistoryView, IssueState, StopKind } from "../contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
+import { copyText } from "./copy-text";
 import { retryLine } from "./retry-model";
-import { Absent, Dot, TONE_TEXT, toneOf } from "./shell-parts";
+import { Absent, Dot, TONE_TEXT, type Tone, toneOf } from "./shell-parts";
 import { Tip } from "./tip";
 import { useTimeFormat } from "./use-reads";
+
+const ISSUE_LABEL: Record<IssueState, string> = {
+  active: "Active",
+  merged: "Merged",
+  pr: "PR open",
+  handoff: "Handed off",
+  blocked: "Blocked",
+  failed: "Failed",
+};
+
+/**
+ * An issue outcome in words, with its tone. A block that waits only on a
+ * person applying a migration reads apart from any other block: the code is
+ * done, and clearing it is a different job from triaging a ticket the loop
+ * could not finish.
+ */
+export const issueWord = ({ state, block }: Pick<IssueHistoryView, "state" | "block">): [word: string, tone: Tone] =>
+  state === "blocked" && block === "migration" ? ["Needs migration", "info"] : [ISSUE_LABEL[state], toneOf(state)];
+
+/** Copies the raw record, and says in its own place whether it did. */
+export function CopyRaw({ text }: { text: string }) {
+  // null: nothing to say; false: the copy failed.
+  const [copied, setCopied] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      onClick={() => void copyText(text).then(setCopied)}
+      // It hides the visible label from a screen reader, so it says the outcome too.
+      aria-label={copied === null ? "Copy raw record" : copied ? "Raw record copied" : "Copy failed"}
+    >
+      {copied ? <Check /> : <Copy />}
+      {copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}
+    </Button>
+  );
+}
 
 /** A status word with its dot, inline. */
 export function Toned({ word }: { word: string }) {

@@ -368,7 +368,8 @@ function AlertRecord({ alert, sheet, showLoop = false }: { alert: NotificationVi
   return (
     <li>
       <RecordRow
-        className="px-4"
+        // The overview's rows reach the edge of the screen; a loop's own stand under a fold's title.
+        className={showLoop ? "px-4" : undefined}
         title={alert.subject}
         strong={!alert.read}
         firstGives={showLoop}
@@ -590,7 +591,6 @@ function AlertSheet({
 function AlertList({
   alerts,
   showLoop,
-  phone,
   row,
   filter,
   onFilter,
@@ -600,8 +600,6 @@ function AlertList({
 }: {
   alerts: NotificationView[];
   showLoop: boolean;
-  /** The rows are a phone's, which reach the edges of the page. */
-  phone: boolean;
   row: (alert: NotificationView) => ReactNode;
   filter: AlertFilter;
   onFilter: (filter: AlertFilter) => void;
@@ -650,27 +648,81 @@ function AlertList({
       {view.page.rows.length === 0 ? (
         <Quiet>No alert matches.</Quiet>
       ) : (
-        <ul data-page-bleed={phone || undefined} className="divide-y">{view.page.rows.map(row)}</ul>
+        <ul className="divide-y">{view.page.rows.map(row)}</ul>
       )}
       <Pager page={view.page} onPage={onAt} noun="alerts" />
     </div>
   );
 }
 
+/** The read state as a group of the filter sheet. */
+const readGroup = (alerts: readonly NotificationView[], filter: AlertFilter, onUnread: (unreadOnly: boolean) => void): FilterGroup => ({
+  id: "read",
+  label: "Read state",
+  kind: "one",
+  rest: EVERY,
+  value: filter.unreadOnly ? "unread" : EVERY,
+  choices: [
+    { value: EVERY, label: "All", count: alerts.length },
+    { value: "unread", label: "Unread", count: alerts.filter((alert) => !alert.read).length },
+  ],
+  onChange: (value) => onUnread(value === "unread"),
+});
+
 /** One loop's feed, on its page. */
 export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: string | null }) {
   const { read, data, error, reload } = recordOf(useLoopNotifications(loop));
   const [filter, setFilter] = useState<AlertFilter>(NO_ALERT_FILTER);
   const [at, setAt] = useState(0);
-  // Read once for the list, not in every row.
   const phone = useIsMobile();
   const sheet = useDetailSheet("loop-alerts");
   const [run, setRun] = useState<OpenedRun>(null);
   // The whole list the filter leaves, not only its page: Next goes past the pager.
   const matching = filterAlerts(data?.notifications ?? [], filter);
-  const rows = openedFrom(sheet, matching, setRun);
   const through = data === null ? null : newestAt(data.notifications.filter((alert) => !alert.read));
+  const marks = data !== null && through !== null && data.unread > 0 ? [{ loop, through }] : [];
+  const unread =
+    data === null ? (
+      error === null ? (
+        <SkeletonRows count={3} />
+      ) : (
+        <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
+      )
+    ) : data.notifications.length === 0 ? (
+      <Quiet tone={emptyFeed(data.problem).tone}>{emptyFeed(data.problem).text}</Quiet>
+    ) : null;
+  // Outside the list, which a filter can empty under an open sheet.
+  const opened = (
+    <AlertSheet
+      sheet={sheet}
+      alerts={data?.notifications ?? []}
+      // After a reload no row was tapped: this page is one list, without the sections the sheet would fall back to.
+      run={sheet.record !== null && run?.includes(sheet.record) ? run : matching.map(alertKey)}
+      filter={filter}
+      onMarked={reload}
+      error={error}
+      find={(record) => (data === null ? undefined : findAlert(record, [data], []))}
+      repoUrlOf={() => repoUrl}
+    />
+  );
 
+  if (phone) {
+    return (
+      <div className="space-y-2">
+        <div className="space-y-2 px-3 empty:hidden">
+          <ReadNote read={read} />
+          {unread}
+        </div>
+        {data !== null && unread === null && (
+          <LoopAlerts alerts={data.notifications} matching={matching} filter={filter} onFilter={setFilter} sheet={sheet} onRun={setRun} />
+        )}
+        <div className="px-3 empty:hidden">
+          <MarkReadButton marks={marks} onDone={reload} />
+        </div>
+        {opened}
+      </div>
+    );
+  }
   return (
     <Card className="gap-4 py-5 shadow-none">
       <CardHeader className="px-5">
@@ -685,19 +737,13 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
         </CardTitle>
         <CardDescription className="text-xs">Every alert this loop raised, and whether each plugin and the ticket got it.</CardDescription>
         <CardAction>
-          <MarkReadButton marks={data !== null && through !== null && data.unread > 0 ? [{ loop, through }] : []} onDone={reload} />
+          <MarkReadButton marks={marks} onDone={reload} />
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-3 px-5">
         <ReadNote read={read} />
-        {data === null ? (
-          error === null ? (
-            <SkeletonRows count={3} />
-          ) : (
-            <Quiet tone="warn">The feed could not be loaded: {error}</Quiet>
-          )
-        ) : data.notifications.length === 0 ? (
-          <Quiet tone={emptyFeed(data.problem).tone}>{emptyFeed(data.problem).text}</Quiet>
+        {data === null || unread !== null ? (
+          unread
         ) : (
           <AlertList
             alerts={data.notifications}
@@ -706,24 +752,68 @@ export function NotificationsPanel({ loop, repoUrl }: { loop: string; repoUrl: s
             at={at}
             onAt={setAt}
             showLoop={false}
-            phone={phone}
-            row={(alert) => (phone ? <AlertRecord key={alert.id} alert={alert} sheet={rows} /> : <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />)}
+            row={(alert) => <AlertRow key={alert.id} alert={alert} repoUrl={repoUrl} />}
           />
         )}
       </CardContent>
-      {/* Outside the list, which a filter can empty under an open sheet. */}
-      <AlertSheet
-        sheet={sheet}
-        alerts={data?.notifications ?? []}
-        // After a reload no row was tapped: this page is one list, without the sections the sheet would fall back to.
-        run={sheet.record !== null && run?.includes(sheet.record) ? run : matching.map(alertKey)}
-        filter={filter}
-        onMarked={reload}
-        error={error}
-        find={(record) => (data === null ? undefined : findAlert(record, [data], []))}
-        repoUrlOf={() => repoUrl}
-      />
+      {opened}
     </Card>
+  );
+}
+
+/** Alerts a loop's own section shows before "Show all". */
+const LOOP_FIRST = 5;
+
+/** One loop's alerts on a phone: a search, the other filters in their sheet, and the rows. */
+function LoopAlerts({
+  alerts,
+  matching,
+  filter,
+  onFilter,
+  sheet,
+  onRun,
+}: {
+  alerts: readonly NotificationView[];
+  matching: readonly NotificationView[];
+  filter: AlertFilter;
+  onFilter: (filter: AlertFilter) => void;
+  sheet: DetailSheetControl;
+  onRun: (run: OpenedRun) => void;
+}) {
+  const [shown, setShown] = useState(LOOP_FIRST);
+  // Another filter is another list: it opens with its first rows.
+  const change = (next: Partial<AlertFilter>) => {
+    setShown(LOOP_FIRST);
+    onFilter({ ...filter, ...next });
+  };
+  const filtered = filterOn(filter);
+  return (
+    <>
+      {/* Kept while a filter is on, so a refresh that shrinks the list never hides the way to clear it. */}
+      {(alerts.length > LOOP_FIRST || filtered) && (
+        <div className="space-y-1 px-3">
+          <div className="flex items-center gap-2">
+            <SearchBox value={filter.query} onChange={(query) => change({ query })} placeholder="Search alerts" label="Search alerts" className="min-w-0 flex-1 [&_input]:h-11" />
+            <FilterSheet
+              id="loop-alerts-filters"
+              groups={[
+                readGroup(alerts, filter, (unreadOnly) => change({ unreadOnly })),
+                facetGroup("kind", { label: "Kind", every: "All kinds" }, alerts, filter.kind, (kind) => change({ kind })),
+              ]}
+              count={matching.length}
+              onClear={() => change(NO_ALERT_FILTER)}
+              texts={{ clear: "Clear filters" }}
+              className="shrink-0"
+            />
+          </div>
+          {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
+          <p role="status" className="text-xs text-muted-foreground tabular-nums empty:hidden">
+            {filtered && (matching.length === 0 ? "No alert matches." : `${matching.length} of ${alerts.length} alerts`)}
+          </p>
+        </div>
+      )}
+      <AlertRecords alerts={matching} shown={shown} onShown={setShown} sheet={sheet} onRun={onRun} showLoop={false} />
+    </>
   );
 }
 
@@ -743,6 +833,7 @@ function AlertRecords({
   onShown,
   sheet,
   onRun,
+  showLoop = true,
 }: {
   alerts: readonly NotificationView[];
   shown: number;
@@ -750,6 +841,7 @@ function AlertRecords({
   sheet: DetailSheetControl;
   /** Told the whole list, also what "Show all" still hides, when one of its rows is opened. */
   onRun: (run: OpenedRun) => void;
+  showLoop?: boolean;
 }) {
   const rows = openedFrom(sheet, alerts, onRun);
   const list = useRef<HTMLUListElement>(null);
@@ -763,7 +855,7 @@ function AlertRecords({
     <>
       <ul ref={list} className="divide-y">
         {alerts.slice(0, shown).map((alert) => (
-          <AlertRecord key={alertKey(alert)} alert={alert} sheet={rows} showLoop />
+          <AlertRecord key={alertKey(alert)} alert={alert} sheet={rows} showLoop={showLoop} />
         ))}
       </ul>
       {more !== null && (
@@ -843,18 +935,7 @@ function PhoneAlerts({
   const change = (next: Partial<AlertFilter>) => onFilter({ ...filter, ...next });
   const clear = () => onFilter(NO_ALERT_FILTER);
   const groups: FilterGroup[] = [
-    {
-      id: "read",
-      label: "Read state",
-      kind: "one",
-      rest: EVERY,
-      value: filter.unreadOnly ? "unread" : EVERY,
-      choices: [
-        { value: EVERY, label: "All", count: alerts.length },
-        { value: "unread", label: "Unread", count: alerts.filter((alert) => !alert.read).length },
-      ],
-      onChange: (value) => change({ unreadOnly: value === "unread" }),
-    },
+    readGroup(alerts, filter, (unreadOnly) => change({ unreadOnly })),
     facetGroup("loop", { label: "Loop", every: "All loops" }, alerts, filter.loop, (loop) => change({ loop })),
     facetGroup("kind", { label: "Kind", every: "All kinds" }, alerts, filter.kind, (kind) => change({ kind })),
   ];
@@ -1063,7 +1144,6 @@ export function NotificationsOverview({
                 at={at}
                 onAt={setAt}
                 showLoop
-                phone={false}
                 row={(alert) => <AlertRow key={alertKey(alert)} alert={alert} repoUrl={repoUrls[alert.loop] ?? null} onLoop={openLoop} />}
               />
             )}

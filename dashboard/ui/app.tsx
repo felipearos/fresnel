@@ -7,14 +7,12 @@ import {
   Bell,
   Bot,
   ChartColumn,
-  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleDot,
   CircleSlash,
   CircleX,
-  Copy,
   Database,
   GitMerge,
   GitPullRequestArrow,
@@ -102,10 +100,12 @@ import { capHeld, capParts } from "./cap-model";
 import { missingCheckouts, supervisorLines } from "./crew-model";
 import { CutText, IssueLink, LabelText, RepoChip } from "./label";
 import { PluginDoctor, type PluginDoctorState, usePluginDoctor } from "./doctor";
+import { PhonePlugins } from "./doctor-phone";
+import { PhoneControlHistory, PhoneRuns } from "./loop-records-phone";
 import { LoopFolds, LoopFoldsLoading, NOTIFICATIONS_LINE, RAW_LOG_LINE } from "./loop-folds";
 import { activitySummary, CONTROL_LINE, controlSummary, costSummary, issuesSummary, type LoopFoldId, pluginsSummary, repositoriesSummary } from "./loop-folds-model";
 import { AuditHistory, NotificationsOverview, NotificationsPanel, RunHistory } from "./feed";
-import { LiveOutput } from "./output";
+import { LiveOutput, PhoneOutput } from "./output";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { talkOnCard } from "./chat-model";
 import { OwnershipPage } from "./ownership";
@@ -116,12 +116,12 @@ import { compactTokens, usd } from "./usage-format";
 import { leftoverGroups } from "./reconciliation-model";
 import { LeftoverSheet, ReconciliationOnPhone } from "./reconciliation-phone";
 import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
-import { copyText } from "./copy-text";
 import { isIntakeSurface, isRemote, page } from "./api";
 import { LocalOnlyNote, useCommandAvailability } from "./command";
 import { LoopBarWaiting } from "./loop-bar";
 import { LoopHead, LoopNow } from "./loop-phone";
-import { CardStopReason, Fact, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
+import { PHONE_BODIES_LOADING, PhoneActivity, PhoneIssues, PhoneRepositories, PhoneRun } from "./loop-sections-phone";
+import { CardStopReason, CopyRaw, Fact, issueWord, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
 import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
 import { SESSION_ENDED, sessionEndedText, snapshotStamp } from "./remote-model";
@@ -221,15 +221,6 @@ const SetupPanel = lazyNamed(() => import("./setup"), "SetupPanel");
 
 /* ------------------------------------------------------------------ tone */
 
-const ISSUE_LABEL: Record<IssueState, string> = {
-  active: "Active",
-  merged: "Merged",
-  pr: "PR open",
-  handoff: "Handed off",
-  blocked: "Blocked",
-  failed: "Failed",
-};
-
 // GitHub's glyphs where it has one: open issue, open PR, merged.
 const ISSUE_ICON: Record<IssueState, React.ComponentType<{ className?: string }>> = {
   active: CircleDot,
@@ -245,17 +236,12 @@ function IssueIcon({ state }: { state: IssueState }) {
   return <Icon className="size-3.5" />;
 }
 
-/**
- * An issue outcome's badge. A block that waits only on a person applying a
- * migration reads apart from any other block: the code is done, and clearing
- * it is a different job from triaging a ticket the loop could not finish.
- */
 function IssueBadge({ issue }: { issue: IssueHistoryView }) {
-  const migration = issue.state === "blocked" && issue.block === "migration";
+  const [word, tone] = issueWord(issue);
   return (
-    <Badge variant="outline" className={cn("gap-1.5", TONE_TINT[migration ? "info" : toneOf(issue.state)])}>
-      {migration ? <Database className="size-3.5" /> : <IssueIcon state={issue.state} />}
-      {migration ? "Needs migration" : ISSUE_LABEL[issue.state]}
+    <Badge variant="outline" className={cn("gap-1.5", TONE_TINT[tone])}>
+      {issue.state === "blocked" && issue.block === "migration" ? <Database className="size-3.5" /> : <IssueIcon state={issue.state} />}
+      {word}
     </Badge>
   );
 }
@@ -1119,33 +1105,14 @@ function Section({ title, children, className }: { title: string; children: Reac
 
 function RawRecord({ value, className }: { value: unknown; className?: string }) {
   const [expanded, setExpanded] = useState(false);
-  // null: nothing to say; false: the copy failed.
-  const [copied, setCopied] = useState<boolean | null>(null);
   const text = JSON.stringify(value, null, 2);
-
-  useEffect(() => {
-    if (copied === null) return;
-    const timer = setTimeout(() => setCopied(null), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  const copy = () => void copyText(text).then(setCopied);
 
   return (
     <Card className={cn("gap-4 py-5 shadow-none", className)}>
       <CardHeader className="px-5">
         <CardTitle className="text-sm">Raw record</CardTitle>
         <CardAction className="flex gap-1.5">
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={copy}
-            // It hides the visible label from a screen reader, so it says the outcome too.
-            aria-label={copied === null ? "Copy raw record" : copied ? "Raw record copied" : "Copy failed"}
-          >
-            {copied ? <Check /> : <Copy />}
-            {copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}
-          </Button>
+          <CopyRaw text={text} />
           <Button variant="ghost" size="xs" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
             <ChevronDown className={cn("transition-transform", expanded && "rotate-180")} />
             {expanded ? "Collapse" : "Expand"}
@@ -1389,7 +1356,7 @@ function LoopDetailLoading({ project, name, phone }: { project: string; name: st
         <>
           <LoopBarWaiting />
           <SkeletonLines count={3} />
-          <LoopFoldsLoading project={project} loop={name} bodies={LOOP_BODIES_LOADING} />
+          <LoopFoldsLoading project={project} loop={name} bodies={PHONE_BODIES_LOADING} />
         </>
       ) : (
         <>
@@ -1518,8 +1485,19 @@ function LoopIssues({ entry, presence, nowMs }: { entry: OverviewLoop; presence:
   );
 }
 
+function LoopFeed({ presence, panel, phone }: { presence: OverviewPresenceView; panel: Read<DashboardLoop>; phone: boolean }) {
+  return (
+    <ActivityFeed
+      recent={recentRows(panel, presence)}
+      total={recentTotal(panel, presence)}
+      live={presence.status === "running" && presence.supervisor === "alive"}
+      phone={phone}
+    />
+  );
+}
+
 /** The loop's stages and its feed. */
-function LoopActivity({ entry, presence, panel, nowMs }: { entry: OverviewLoop; presence: OverviewPresenceView; panel: Read<DashboardLoop>; nowMs: number }) {
+function LoopActivity({ entry, feed, nowMs }: { entry: OverviewLoop; feed: React.ReactNode; nowMs: number }) {
   return (
     <>
       <Section title="Agents">
@@ -1554,13 +1532,7 @@ function LoopActivity({ entry, presence, panel, nowMs }: { entry: OverviewLoop; 
           </ul>
         )}
       </Section>
-      <Section title="Recent activity">
-        <ActivityFeed
-          recent={recentRows(panel, presence)}
-          total={recentTotal(panel, presence)}
-          live={presence.status === "running" && presence.supervisor === "alive"}
-        />
-      </Section>
+      <Section title="Recent activity">{feed}</Section>
     </>
   );
 }
@@ -1759,13 +1731,11 @@ function LoopSections({
     </Card>
   );
   const issues = entry.presence && <LoopIssues entry={entry} presence={entry.presence} nowMs={nowMs} />;
-  const timeline = !entry.presence && entry.timeline !== null && (
-    <Section title="Recent timeline">
-      {/* The run's timeline arrives newest first; the feed reads oldest first. */}
-      <ActivityFeed recent={[...entry.timeline].reverse()} live={false} />
-    </Section>
-  );
-  const activity = entry.presence && <LoopActivity entry={entry} presence={entry.presence} panel={panel} nowMs={nowMs} />;
+  // The run's timeline arrives newest first; the feed reads oldest first.
+  const timelineFeed = entry.timeline !== null && <ActivityFeed recent={[...entry.timeline].reverse()} live={false} phone={phone} />;
+  const timeline = !entry.presence && timelineFeed && <Section title="Recent timeline">{timelineFeed}</Section>;
+  const activityFeed = entry.presence && <LoopFeed presence={entry.presence} panel={panel} phone={phone} />;
+  const activity = entry.presence && <LoopActivity entry={entry} feed={activityFeed} nowMs={nowMs} />;
   const rawLog = <LiveOutput loop={entry.loop} />;
   const notifications = (
     <>
@@ -1798,6 +1768,13 @@ function LoopSections({
 
   if (phone) {
     const pluginsRow = pluginsSummary(doctor.read);
+    const seeAll = (to: string, text: string) => (
+      <div className="px-3">
+        <SeeAll to={to} navigate={navigate}>
+          {text}
+        </SeeAll>
+      </div>
+    );
     return (
       <>
         <LoopFolds
@@ -1813,16 +1790,34 @@ function LoopSections({
           }}
           rows={{
             activity: entry.presence
-              ? { ...activitySummary(recentTotal(panel, entry.presence), entry.actors.length), body: activity }
+              ? { ...activitySummary(recentTotal(panel, entry.presence), entry.actors.length), body: <PhoneActivity actors={entry.actors} nowMs={nowMs} feed={activityFeed} /> }
               : entry.timeline !== null
-                ? { ...activitySummary(entry.timeline.length, entry.actors.length), body: timeline }
+                ? { ...activitySummary(entry.timeline.length, entry.actors.length), body: <div className="px-3">{timelineFeed}</div> }
                 : null,
-            issues: entry.presence && { ...issuesSummary(entry.presence.issues), body: issues },
+            issues: entry.presence && { ...issuesSummary(entry.presence.issues), body: <PhoneIssues entry={entry} presence={entry.presence} nowMs={nowMs} /> },
             repositories:
-              entry.supervisors === undefined ? null : { ...repositoriesSummary(entry), body: <LoopRepositories entry={entry} onChanged={refresh} /> },
-            plugins: pluginsRow && { ...pluginsRow, body: plugins },
-            notifications: { summary: NOTIFICATIONS_LINE, body: notifications },
-            "raw-log": { summary: RAW_LOG_LINE, body: rawLog },
+              entry.supervisors === undefined
+                ? null
+                : {
+                    ...repositoriesSummary(entry),
+                    body: (
+                      // Its buttons keep the inset, and the rows bring their own.
+                      <div className="px-3 [&_[data-slot=record-list]]:-mx-3">
+                        <AgentRepositories entry={entry} onChanged={refresh} list={<PhoneRepositories entry={entry} />} />
+                      </div>
+                    ),
+                  },
+            plugins: pluginsRow && { ...pluginsRow, body: <PhonePlugins doctor={doctor} /> },
+            notifications: {
+              summary: NOTIFICATIONS_LINE,
+              body: (
+                <>
+                  <NotificationsPanel loop={entry.loop} repoUrl={entry.repoUrl} />
+                  {seeAll("/notifications", "Every loop's notifications")}
+                </>
+              ),
+            },
+            "raw-log": { summary: RAW_LOG_LINE, body: <PhoneOutput loop={entry.loop} /> },
             // There from the start, so the rows under it do not move when the usage lands.
             cost: cost
               ? { ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: loopTasks.length }), body: cost }
@@ -1831,10 +1826,10 @@ function LoopSections({
                     ...costSummary("failed"),
                     body: <p className="px-3 text-sm break-words text-muted-foreground">The loop's cost could not be read: {usage.message}</p>,
                   }
-                : { ...costSummary("reading"), body: COST_LOADING },
-            runs: { summary: runsLine, body: runs },
-            control: { ...controlSummary(lastCommand, lastCommand === null ? "" : ageOf(lastCommand.at, nowMs)), body: controlHistory },
-            run: { summary: runFacts.join(", ") || "no run recorded", body: run },
+                : { ...costSummary("reading"), body: PHONE_BODIES_LOADING.cost },
+            runs: { summary: runsLine, body: <PhoneRuns loop={entry.loop} supervisor={entry.supervisor} /> },
+            control: { ...controlSummary(lastCommand, lastCommand === null ? "" : ageOf(lastCommand.at, nowMs)), body: <PhoneControlHistory loop={entry.loop} status={controlStatus} /> },
+            run: { summary: runFacts.join(", ") || "no run recorded", body: <PhoneRun entry={entry} nowMs={nowMs} actions={entry.worktree === null ? null : <WorktreeActions entry={entry} onDone={refresh} />} /> },
           }}
         />
       </>
