@@ -168,3 +168,33 @@ export function gateWaitingFor(run: GateRunView | null, gate: string): string | 
 export function gateRunFailed(run: GateRunView | null): boolean {
   return run !== null && (run.state === "failed" || run.state === "timeout");
 }
+
+/** Whole seconds since `startedAt`: a ticking line with tenths would only flicker. An unreadable or future start is 0 s. */
+function elapsedWords(startedAt: string, now: number): string {
+  const start = Date.parse(startedAt);
+  const seconds = Number.isFinite(start) ? Math.max(0, Math.floor((now - start) / 1000)) : 0;
+  return seconds < 60 ? `${seconds} s` : formatGateDuration(seconds * 1000);
+}
+
+/**
+ * The project's last run in one line, for the phone's row that opens the
+ * gates. `known`: a read has answered, so no run means none yet; `problem`:
+ * the read failed.
+ */
+export function gateRunLine({ run, known, problem, now }: {
+  run: GateRunView | null;
+  known: boolean;
+  problem: string | null;
+  now: number;
+}): { text: string; tone: GateRunTone | "quiet" } {
+  if (run === null) {
+    if (known) return { text: "Not run yet", tone: "quiet" };
+    return { text: problem === null ? "Reading the last run" : "Last run unknown", tone: "quiet" };
+  }
+  const { label, tone } = gateRunStatus(run.state);
+  if (run.state === "running") return { text: `${label} ${run.gate}, ${elapsedWords(gateRunningSince(run, run.gate), now)}`, tone };
+  const steps = run.sequence ?? [];
+  if (steps.length === 0) return { text: `${run.gate} ${label.toLowerCase()}`, tone };
+  const of = `${steps.filter((step) => step.state === "passed").length} of ${steps.length} passed`;
+  return { text: run.state === "passed" ? of : `${label} at ${run.gate}, ${of}`, tone };
+}
