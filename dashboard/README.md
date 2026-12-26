@@ -2220,8 +2220,8 @@ them, and refuses the writes.
   a tap takes that one off; Group by hides nothing, so it is none. While the
   search has text, For you and Waiting are not drawn, and the folds with a match
   are open with every match in them, in both views. By state cuts its lists with
-  `searchStateRows`, which adds a fold **Not queued** for the open tickets that
-  no list has. When nothing matches, "Show everything" clears the search, Show
+  `searchStateRows`, and a search there adds a fold **Not queued** for the open
+  tickets and specs that no list has. When nothing matches, "Show everything" clears the search, Show
   and the repository.
   Below that (#1002, `ui/backlog-phone.tsx`) **For you** takes the place of the
   stuck panels: record rows under Needs a migration, Stuck, Pull requests and To

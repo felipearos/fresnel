@@ -8447,7 +8447,9 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           const box = await boxOf(searchBox(page));
           expect(box.y + box.height).toBeLessThanOrEqual((await boxOf(barOf(page))).y);
 
-          for (const scrolled of [0, 60]) {
+          // As far down as leaves the box just under the header: there a page that got shorter would move it.
+          const under = await page.locator("[data-frame-header]").evaluate((header) => header.getBoundingClientRect().bottom);
+          for (const scrolled of [0, 60, Math.floor(box.y - under)]) {
             await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), scrolled);
             await expect.poll(() => scrollOf(page), { timeout: RENDER_TIMEOUT_MS }).toBe(scrolled);
             const { y: top } = await boxOf(searchBox(page));
@@ -8494,9 +8496,19 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
           await page.getByRole("button", { name: "Clear search" }).tap();
           await forYouFold(page).waitFor();
           expect(await stateFold(page, "Not queued").count()).toBe(0);
-          await type(page, "4128");
-          await expect.poll(() => foldsOf(page), { timeout: RENDER_TIMEOUT_MS }).toEqual([{ title: "Not queued", open: true }]);
-          expect(await recordsIn(page)).toEqual([4128]);
+          // And a spec that nobody queued, open though its tickets have closed.
+          for (const issue of [4128, 4086]) {
+            await searchBox(page).fill("");
+            await type(page, String(issue));
+            await expect.poll(() => foldsOf(page), { timeout: RENDER_TIMEOUT_MS }).toEqual([{ title: "Not queued", open: true }]);
+            expect(await recordsIn(page)).toEqual([issue]);
+          }
+
+          // An `api` ticket that the tree keeps for the `web` one it blocks is not one of web's.
+          await searchBox(page).fill("");
+          await chooseFilters(page, ["Repository", "web"]);
+          await type(page, "4115");
+          await noMatch(page).waitFor();
         });
       });
 
@@ -8565,6 +8577,7 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
             expect(await searchBox(page).inputValue()).toBe("");
             expect(await filterChips(page).count()).toBe(0);
             expect(await label(page)).toBe("Filter");
+            expect(await filterButton(page).evaluate((button) => button === document.activeElement)).toBe(true);
           };
           await chooseFilters(page, ["Repository", "web"], ["Show", "Blocked"]);
           await type(page, "no such ticket");
@@ -8581,6 +8594,8 @@ describe.skipIf(CHROMIUM === null)("the built demo on a phone", () => {
 
           // A repository with no ticket: the sheet has no Show button to close it with.
           await chooseFilters(page, ["Repository", "docs"]);
+          await everything();
+          await chooseFilters(page, ["Repository", "docs"], ["Group by", "State"]);
           await everything();
         });
       });

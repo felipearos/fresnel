@@ -23,6 +23,7 @@ import {
   repoChoices,
   repositoryNotes,
   repoWord,
+  resultCount,
   searchStateRows,
   droppedByNumber,
   droppedTip,
@@ -1149,7 +1150,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
       });
     const everyList = () => stateRows(everyView());
     const numbers = (query: string) => {
-      const { ready, ...lists } = searchStateRows(everyView(), everyList(), query);
+      const { ready, ...lists } = searchStateRows(everyList(), query);
       const of = (items: (typeof lists)["gates"]) => items.map(({ ticket }) => ticket.number);
       return {
         ready: ready.map(({ heading, items }) => [heading, of(items)]),
@@ -1159,8 +1160,8 @@ describe("the rows of By spec on a phone (#1004)", () => {
 
     it("gives the same rows back for a blank query", () => {
       const rows = everyList();
-      expect(searchStateRows(everyView(), rows, "")).toBe(rows);
-      expect(searchStateRows(everyView(), rows, "  ")).toBe(rows);
+      expect(searchStateRows(rows, "")).toBe(rows);
+      expect(searchStateRows(rows, "  ")).toBe(rows);
     });
 
     it("cuts every list to a word, in order, and drops a ready group with no match", () => {
@@ -1176,25 +1177,55 @@ describe("the rows of By spec on a phone (#1004)", () => {
     });
 
     it("finds an open ticket that no list has, which only For you shows without a search", () => {
-      expect(everyList().others).toEqual([]);
-      expect(searchStateRows(everyView(), everyList(), "slow").others).toEqual([expect.objectContaining({ title: "Billing is slow", repo: "api" })]);
+      expect(searchStateRows(everyList(), "slow").others).toEqual([expect.objectContaining({ title: "Billing is slow", repo: "api" })]);
     });
 
     it.each(["5", "#5"])("finds a ticket by its number, typed as %s", (query) => {
       expect(numbers(query)).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [5], gates: [5], specsAndStuck: [], others: [] });
     });
 
+    it("finds an open spec that is not queued, one whose tickets have all closed too, but not a closed one", () => {
+      const tree = [
+        group([node(2)], { number: 30, title: "Billing plan" }),
+        { ...group([node(3, { state: "done" })], { number: 31, title: "Billing, all built" }), complete: true, specStillOpen: true },
+        group([node(4)], { number: 32, title: "Billing, closed", state: null }),
+      ];
+      expect(searchStateRows(stateRows(view({ tree })), "billing").others.map(({ ticket }) => ticket.number)).toEqual([30, 31]);
+    });
+
+    it("leaves out a ticket of another repository that the tree keeps for the one under it", () => {
+      const whole = view({
+        occupied: [{ ...titled(1, "Billing table"), repo: "api", heldBy: 9 }],
+        blocked: [{ ...titled(2, "Billing page"), repo: "web", blockers: [1], stuck: null }],
+        tree: [group([node(1, { state: "occupied", title: "Billing table", repo: "api", children: [node(2, { state: "blocked", title: "Billing page", repo: "web" })] })], { state: "done" })],
+      });
+      const rows = searchStateRows(stateRows(inRepository(whole, "web"), "web"), "billing");
+      expect(rows.blocked.map(({ ticket }) => ticket.number)).toEqual([2]);
+      expect(rows.others).toEqual([]);
+    });
+
     it("leaves the rows it was given as they were", () => {
       const rows = everyList();
-      searchStateRows(everyView(), rows, "billing");
+      searchStateRows(rows, "billing");
       expect(rows).toEqual(everyList());
     });
 
     it("counts a ticket in two lists once", () => {
       const rows = everyList();
-      expect(countStateRows(rows)).toBe(10);
-      expect(countStateRows(searchStateRows(everyView(), rows, "#5"))).toBe(1);
+      // The ten in the lists, #13 and the spec #10.
+      expect(countStateRows(rows)).toBe(12);
+      expect(countStateRows(searchStateRows(rows, "#5"))).toBe(1);
       expect(countStateRows(stateRows(view({})))).toBe(0);
+    });
+  });
+
+  describe("resultCount", () => {
+    it("counts a spec with no ticket yet beside the tickets, once", () => {
+      const groups = [group([node(1), node(2)]), group([], { number: 20, title: "Billing" })];
+      expect(resultCount(groups, "", "open", new Set())).toBe(3);
+      expect(resultCount(groups, "billing", "open", new Set())).toBe(1);
+      expect(resultCount(groups, "", "you", new Set([20]))).toBe(1);
+      expect(resultCount(groups, "nothing like it", "open", new Set())).toBe(0);
     });
   });
 

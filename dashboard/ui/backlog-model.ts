@@ -318,6 +318,15 @@ export function repoChoices(frontier: FrontierRead): string[] {
   return [EVERY_REPO, ...keys, ...(unplaced ? [NO_REPO] : [])];
 }
 
+/** Whether a ticket is one of the repository chosen, not one kept only because another ticket hangs under it. */
+function keeperOf(view: Pick<FrontierView, "human">, choice: string): (ticket: Pick<FrontierTicket, "number" | "repo">) => boolean {
+  if (choice === EVERY_REPO) return () => true;
+  if (choice !== NO_REPO) return (ticket) => ticket.repo === choice;
+  // A closed or untriaged ticket with no label is no question to anybody, so only the ones asked about are listed.
+  const unplaced = new Set(view.human.filter((ticket) => ticket.reason === "no-repository").map((ticket) => ticket.number));
+  return (ticket) => unplaced.has(ticket.number);
+}
+
 /**
  * The backlog cut to one repository's tickets. In the tree a ticket stays when
  * one nested under it does, as in `filterTree`: a blocker in another repository
@@ -325,9 +334,7 @@ export function repoChoices(frontier: FrontierRead): string[] {
  */
 export function inRepository(view: FrontierView, choice: string): FrontierView {
   if (choice === EVERY_REPO) return view;
-  const unplaced = new Set(view.human.filter((ticket) => ticket.reason === "no-repository").map((ticket) => ticket.number));
-  // A closed or untriaged ticket with no label is no question to anybody, so only the ones asked about are listed.
-  const kept = (ticket: FrontierTicket): boolean => (choice === NO_REPO ? unplaced.has(ticket.number) : ticket.repo === choice);
+  const kept = keeperOf(view, choice);
   const prune = (nodes: readonly FrontierTreeNode[]): FrontierTreeNode[] =>
     nodes.flatMap((node) => {
       const children = prune(node.children);
@@ -556,6 +563,15 @@ export function matchCount(groups: readonly FrontierTreeGroup[], query: string, 
   return count;
 }
 
+/**
+ * How many results the filter leaves, as a phone's filter sheet says it: the
+ * tickets, and the specs that have none yet, whose folds are drawn too.
+ */
+export const resultCount = (groups: readonly FrontierTreeGroup[], query: string, show: TreeShow, mine: ReadonlySet<number>): number =>
+  matchCount(groups, query, show, mine) +
+  // For you counts the specs already.
+  (show === "you" ? 0 : groups.filter(({ spec, roots }) => spec !== null && roots.length === 0 && showsSpec(spec, query, show, mine)).length);
+
 /** Every ticket and spec number the filtered tree still draws. */
 export function treeNumbers(groups: readonly FrontierTreeGroup[]): Set<number> {
   const numbers = new Set<number>();
@@ -773,7 +789,7 @@ export interface StateRows {
   blocked: StateRow[];
   gates: StateRow[];
   specsAndStuck: StateRow[];
-  /** Open tickets that none of the lists above has, such as one to triage: For you lists them, so only a search, which hides For you, fills this. */
+  /** Open tickets and specs that none of the lists above has, such as one to triage. For you lists most of them, so they are drawn only in a search, which hides For you. */
   others: StateRow[];
 }
 
@@ -805,9 +821,10 @@ function treeTickets(view: Pick<FrontierView, "tree">): Map<number, Partial<RowT
 /**
  * The rows of By state on a phone. The tree knows more of a ticket than its
  * list does, so a row starts from the tree and the list fills in the rest:
- * then a ticket reads the same here as in By spec.
+ * then a ticket reads the same here as in By spec. `choice` is the repository
+ * the view is cut to.
  */
-export function stateRows(view: FrontierView): StateRows {
+export function stateRows(view: FrontierView, choice: string = EVERY_REPO): StateRows {
   const tree = treeTickets(view);
   const row = ({ number, title, repo }: FrontierTicket, state: TreeState, listed: Partial<RowTicket> = {}, otherwise?: string): StateRow => {
     const known = tree.get(number);
@@ -843,7 +860,7 @@ export function stateRows(view: FrontierView): StateRows {
     afterStandalone = spec === null;
   }
 
-  return {
+  const rows: StateRows = {
     ready,
     // The list decides here: the tree's word on a spec that another repository builds can miss its claim.
     inFlight: view.inFlight.map((claimed) => {
@@ -859,6 +876,7 @@ export function stateRows(view: FrontierView): StateRows {
     ],
     others: [],
   };
+  return { ...rows, others: unlistedRows(view, rows, choice) };
 }
 
 const listed = ({ ready, inFlight, occupied, blocked, gates, specsAndStuck, others }: StateRows): Set<number> =>
@@ -867,18 +885,27 @@ const listed = ({ ready, inFlight, occupied, blocked, gates, specsAndStuck, othe
 /** How many tickets the lists of By state hold. A gate is often a blocked ticket or a spec too, so a ticket in two lists counts once. */
 export const countStateRows = (rows: StateRows): number => listed(rows).size;
 
-/** The open tickets of the tree that no list of By state has. */
-function unlistedRows(view: Pick<FrontierView, "tree">, rows: StateRows): StateRow[] {
+/** The open tickets and specs of the tree that no list of By state has. */
+function unlistedRows(view: Pick<FrontierView, "tree" | "human">, rows: StateRows, choice: string): StateRow[] {
   const seen = listed(rows);
+  const kept = keeperOf(view, choice);
   const found: StateRow[] = [];
-  const walk = ({ number, title, repo, state, stuck, heldBy, frees, detail, children }: FrontierTreeNode): void => {
-    if (state !== "done" && !seen.has(number)) {
-      seen.add(number);
-      found.push({ ticket: { number, state, stuck, heldBy, frees, detail }, title, ...(repo === undefined ? {} : { repo }) });
-    }
-    children.forEach(walk);
+  const add = ({ number, state, stuck, heldBy, frees, detail }: RowTicket, title: string, repo?: string): void => {
+    if (state === "done" || seen.has(number)) return;
+    seen.add(number);
+    found.push({ ticket: { number, state, stuck, heldBy, frees, detail }, title, ...(repo === undefined ? {} : { repo }) });
   };
-  for (const { complete, roots } of view.tree) if (!complete) roots.forEach(walk);
+  const walk = (node: FrontierTreeNode): void => {
+    if (kept(node)) add(node, node.title, node.repo);
+    node.children.forEach(walk);
+  };
+  for (const { spec, roots } of view.tree) {
+    // Its state is null when it has closed, or was not read. It has no repository: it stays while a ticket of it does.
+    if (spec !== null && spec.state !== null) {
+      add({ number: spec.number, state: spec.state, stuck: spec.stuck, heldBy: null, frees: 0, detail: spec.detail }, spec.title ?? issueRef(spec.number));
+    }
+    roots.forEach(walk);
+  }
   return found;
 }
 
@@ -886,7 +913,7 @@ function unlistedRows(view: Pick<FrontierView, "tree">, rows: StateRows): StateR
  * By state cut to the text typed. A ready group with no match goes with its
  * heading: a heading over nothing reads as a spec with no ready ticket.
  */
-export function searchStateRows(view: Pick<FrontierView, "tree">, rows: StateRows, query: string): StateRows {
+export function searchStateRows(rows: StateRows, query: string): StateRows {
   if (query.trim() === "") return rows;
   const hits = (items: readonly StateRow[]): StateRow[] => items.filter(({ ticket, title }) => matchesQuery(query, ticket.number, title));
   return {
@@ -896,7 +923,7 @@ export function searchStateRows(view: Pick<FrontierView, "tree">, rows: StateRow
     blocked: hits(rows.blocked),
     gates: hits(rows.gates),
     specsAndStuck: hits(rows.specsAndStuck),
-    others: hits(unlistedRows(view, rows)),
+    others: hits(rows.others),
   };
 }
 

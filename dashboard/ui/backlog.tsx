@@ -66,7 +66,6 @@ import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import {
   activeBacklogFilters,
-  type BacklogFilter,
   type BacklogLoop,
   type BacklogNote,
   countNodes,
@@ -93,6 +92,7 @@ import {
   matchCount,
   nestHeld,
   openBlockers,
+  resultCount,
   rootIndexOf,
   searchStateRows,
   SHOW_LABEL,
@@ -115,7 +115,7 @@ import {
 } from "./backlog-model";
 import { closedFacts, ticketFacts } from "./backlog-facts";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
-import { PhoneSearch, PhoneSearchLoading } from "./backlog-search-phone";
+import { focusFilterButton, PhoneSearch, PhoneSearchLoading } from "./backlog-search-phone";
 import { PhoneStates, type StateList, useStateJump } from "./backlog-state-phone";
 import { PHONE_MARK_HELP, PhoneTree, type TreeJump, useTreeJump } from "./backlog-tree-phone";
 import { flashRow } from "./flash-row";
@@ -123,7 +123,6 @@ import { type DetailSheetControl, useDetailSheet } from "./use-detail-sheet";
 import { screenProject } from "./screen-project";
 import { matchesQuery, pageOf, paginate } from "./pager-model";
 import { capNote } from "./cap-model";
-import type { FilterGroup } from "./filter-sheet-model";
 import { FilterChips, Pager, SearchBox } from "./pager";
 
 /* ------------------------------------------------------------- primitives */
@@ -1759,57 +1758,14 @@ export function Backlog({
     });
     treeJump.to(issue);
   };
-  // What a phone's search row and its filter sheet work on.
-  const filters = activeBacklogFilters({ repo, show, mode });
-  const removeFilter = (filter: BacklogFilter["id"]) => (filter === "repo" ? setChosen(EVERY_REPO) : chooseShow("open"));
+  const filtered = searching || activeBacklogFilters({ repo, show, mode }).length > 0;
   const clearFilters = () => {
     setQuery("");
     setChosen(EVERY_REPO);
     chooseShow("open");
   };
-  const lists = useMemo(() => (phone && view !== null ? searchStateRows(view, stateRows(view), query) : null), [phone, view, query]);
-  const openTree = view === null ? [] : view.tree.filter((group) => !group.complete);
-  const mineHere = new Set(yours(actors).map((ticket) => ticket.number));
-  const showCount = (value: TreeShow): number => matchCount(openTree, query, value, mineHere);
-  const filterGroups: FilterGroup[] = [
-    ...(choices.length === 0
-      ? []
-      : [
-          {
-            id: "repo",
-            label: "Repository",
-            kind: "one" as const,
-            rest: EVERY_REPO,
-            value: repo,
-            choices: choices.map((choice) => ({ value: choice, label: repoWord(choice) })),
-            onChange: setChosen,
-          },
-        ]),
-    ...(mode === "tree"
-      ? [
-          {
-            id: "show",
-            label: "Show",
-            kind: "one" as const,
-            rest: "open",
-            value: show,
-            choices: TREE_SHOWS.map((value) => ({ value, label: SHOW_LABEL[value], count: showCount(value) })),
-            onChange: (value: string) => chooseShow(value as TreeShow),
-          },
-        ]
-      : []),
-    {
-      id: "group",
-      label: "Group by",
-      kind: "sort",
-      value: mode,
-      choices: [
-        { value: "tree", label: "Spec" },
-        { value: "buckets", label: "State" },
-      ],
-      onChange: (value) => choose(value === "buckets" ? "buckets" : "tree"),
-    },
-  ];
+  const lists = useMemo(() => (phone && view !== null ? stateRows(view, repo) : null), [phone, view, repo]);
+  const found = lists && searchStateRows(lists, query);
   const phoneRows: PhoneRows | null =
     phone && whole !== null
       ? {
@@ -1820,7 +1776,16 @@ export function Backlog({
             whole.tree.length === 0 && !searching ? (
               <Quiet>No specs or tickets to draw.</Quiet>
             ) : (
-              <NoMatch onEverything={searching || filters.length > 0 ? clearFilters : null} />
+              <NoMatch
+                onEverything={
+                  filtered
+                    ? () => {
+                        clearFilters();
+                        focusFilterButton();
+                      }
+                    : null
+                }
+              />
             ),
           sources: {
             actors: everyActor,
@@ -1863,8 +1828,7 @@ export function Backlog({
   });
   return (
     <Clock.Provider value={clock}>
-      {/* While a phone searches, the page keeps at least a screen's height: a shorter one would scroll back and move the box under the typing. */}
-      <section data-thumb-links className={cn("space-y-3", searching && "max-md:min-h-dvh")}>
+      <section data-thumb-links className="space-y-3">
         <BacklogIntro>
           <div className="flex items-center gap-3 max-md:hidden">
             {frontier && (
@@ -1903,11 +1867,16 @@ export function Backlog({
               <PhoneSearch
                 query={query}
                 onQuery={setQuery}
-                groups={filterGroups}
-                count={mode === "tree" ? showCount(show) : lists === null ? 0 : countStateRows(lists)}
+                repos={choices}
+                repo={repo}
+                onRepo={setChosen}
+                show={show}
+                onShow={chooseShow}
+                showCount={(value) => resultCount(view.tree.filter((group) => !group.complete), query, value, new Set(yours(actors).map((ticket) => ticket.number)))}
+                mode={mode}
+                onMode={choose}
+                stateCount={found === null ? 0 : countStateRows(found)}
                 onClear={clearFilters}
-                active={filters}
-                onRemove={removeFilter}
               />
             ) : (
               <RepositoryFilter
@@ -1989,8 +1958,10 @@ export function Backlog({
 
             {/* One block, so that the phone's last line is not the section's
                 last child: hidden there, it would still give the lists above
-                it a bottom margin on a wide screen. */}
-            <div className="max-md:space-y-3">
+                it a bottom margin on a wide screen. While a phone searches it is
+                at least a screen high: a page that got shorter would scroll
+                back, and move the search box above it under the typing. */}
+            <div className={cn("max-md:space-y-3", searching && "max-md:min-h-dvh")}>
               {mode === "tree" ? (
                 <Tree
                   view={view}
@@ -2004,8 +1975,8 @@ export function Backlog({
                   onStandaloneAt={setStandaloneAt}
                   phone={phoneRows && { ...phoneRows, jump: treeJump }}
                 />
-              ) : phoneRows !== null && lists !== null ? (
-                <PhoneStates {...phoneRows} jump={stateJump} project={screenProject() ?? ""} rows={lists} />
+              ) : phoneRows !== null && found !== null ? (
+                <PhoneStates {...phoneRows} jump={stateJump} project={screenProject() ?? ""} rows={found} />
               ) : (
                 <div className="space-y-3">
                   <Section id={anchor("ready")} title="Ready now" detail="one agent per group, in parallel" count={readyCount} open>
