@@ -5,6 +5,9 @@
  */
 import type { PushChoices, PushDeviceRequest, PushDeviceView, PushKindView, PushOutcomeView, PushView } from "../contracts";
 
+export const HERE_BLURB = "Alerts on the browser or app you are using now, even while the dashboard is closed.";
+export const LIST_BLURB = "Every phone and desktop this host sends its alerts to.";
+
 /** What the page needs to know of the browser it runs in. */
 export interface Surface {
   /** The page is the demo, with no host behind it. */
@@ -153,6 +156,9 @@ export function defaultName(userAgent: string, facts: Pick<Surface, "ios">): str
   return browser === undefined || system === undefined ? "This browser" : `${browser} on ${system}`;
 }
 
+/** The host's own limit (`push/store.ts`). */
+export const MAX_DEVICE_NAME = 60;
+
 const OUTCOMES: Record<PushOutcomeView["outcome"], string> = {
   delivered: "Taken by its push service",
   failed: "Not taken",
@@ -272,6 +278,23 @@ export function kindGroups(kinds: readonly PushKindView[], choices: PushChoices)
     group("info", "For information", kinds.filter(({ on }) => !on)),
   ].filter((each) => each.kinds.length > 0);
 }
+
+/** A choice of alerts being made: as the device had it when the first tick was made, and as it is now. */
+export interface ChoiceDraft {
+  before: PushChoices;
+  after: PushChoices;
+  /** The ticked projects, kept while "All projects" is chosen. */
+  listed: string[];
+}
+
+export const newDraft = (choices: PushChoices): ChoiceDraft => ({ before: choices, after: choices, listed: choices.projects ?? [] });
+
+export const tickKind = (draft: ChoiceDraft, id: string, on: boolean): ChoiceDraft => ({ ...draft, after: { ...draft.after, kinds: { ...draft.after.kinds, [id]: on } } });
+export const allProjects = (draft: ChoiceDraft): ChoiceDraft => ({ ...draft, after: { ...draft.after, projects: null } });
+export const theseProjects = (draft: ChoiceDraft, listed = draft.listed): ChoiceDraft => ({ ...draft, listed, after: { ...draft.after, projects: listed } });
+
+/** Only a list emptied here: a device whose projects all left the host can still change its kinds. */
+export const noProjectLeft = (patch: ChoicePatch | null): boolean => patch?.projects?.length === 0;
 
 /** Said when the host has devices but does not send them its alerts, or cannot tell; null when all is well. */
 export function alertsWarning({ alerts, devices }: Pick<PushView, "alerts" | "devices">): string | null {
