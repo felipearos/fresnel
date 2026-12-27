@@ -89,6 +89,11 @@ export function ticketRead(project: string, number: number): ReadTarget<RouteRes
   return { url: apiPath(project, `/api/ticket?number=${number}`), intervalMs: TICKET_POLL_MS };
 }
 
+/** The apps on the machine a ticket can be opened in, read when that menu opens. Local only. */
+export function ticketOpenersRead(project: string): ReadTarget<RouteResponse<"GET /api/ticket/openers">> {
+  return oneShot(apiPath(project, "/api/ticket/openers"));
+}
+
 /** One PR's patch, read when its Code tab opens and again only on Refresh. Local only. */
 export function pullDiffRead(project: string, number: number, repo?: string): ReadTarget<RouteResponse<"GET /api/pull/diff">> {
   return oneShot(apiPath(project, `/api/pull/diff?${pullQuery(number, repo)}`));

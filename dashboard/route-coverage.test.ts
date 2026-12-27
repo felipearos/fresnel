@@ -95,6 +95,7 @@ function machine() {
     intake: stub(),
     pulls: stub(),
     tickets: stub(),
+    ticketOpen: stub(),
     sleep: stub(),
     claudeAccounts: stub(),
     connectors: stub(),

@@ -289,6 +289,9 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/pull": DEMO_PAGE_READS["GET /api/pull"],
   "GET /api/pull/diff": DEMO_PAGE_READS["GET /api/pull/diff"],
   "GET /api/ticket": DEMO_PAGE_READS["GET /api/ticket"],
+  // The demo has no machine, so no app on it.
+  "GET /api/ticket/openers": () => ({ body: { openers: [], problem: null } }),
+  "POST /api/ticket/open": refuse(HOST_PROCESS),
 
   // The chat panel (#105): questions answered, steering refused.
   "POST /api/chat": DEMO_CHAT_ROUTES["POST /api/chat"],

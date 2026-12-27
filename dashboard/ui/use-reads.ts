@@ -29,6 +29,7 @@ import type {
   PullDetailView,
   PullDiffView,
   TicketDetailView,
+  TicketOpenersView,
   GithubReposView,
   ProjectSourcesView,
   GuideView,
@@ -101,6 +102,7 @@ import {
   frontierRead,
   pullDiffRead,
   pullRead,
+  ticketOpenersRead,
   ticketRead,
   fullDashboardRead,
   githubReposRead,
@@ -323,6 +325,11 @@ export function useLoopPanel(project: string, loop: string): Polled<DashboardLoo
 /** One PR in full, for the side panel's PR tab; read only while that tab is shown. */
 export function usePullDetail(project: string, number: number, repo?: string): Polled<PullDetailView> {
   return useReadOn(useQueryStore(), pullRead(project, number, repo));
+}
+
+/** The apps on the machine a ticket can be opened in; read when the Open in menu opens. */
+export function useTicketOpeners(project: string): Polled<TicketOpenersView> {
+  return useReadOn(useQueryStore(), ticketOpenersRead(project));
 }
 
 /** One ticket in full, open or closed, for the side panel's ticket tab; read only while that tab is shown. */

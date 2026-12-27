@@ -47,6 +47,8 @@ import { settingsGroup, type SettingsGroupDeps } from "./settings-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import { ticketDetailGroup } from "./ticket-detail-group";
+import type { TicketOpenAdapter } from "./ticket-open-adapter";
+import { ticketOpenGroup } from "./ticket-open-group";
 import { usageGroup, type UsageGroupDeps } from "./usage-group";
 import type { RouteWorld } from "./route-table";
 
@@ -57,6 +59,7 @@ export interface LocalWorldDeps {
   chat?: ChatGroupDeps;
   control?: ControlGroupDeps;
   ticketDetail?: TicketDetailAdapter;
+  ticketOpen?: TicketOpenAdapter;
   jav?: JavAdapter;
   projectSleep?: ProjectSleepAdapter;
   claudeAccounts?: ClaudeAccountsAdapter;
@@ -99,6 +102,7 @@ export function localWorld(deps: LocalWorldDeps): RouteWorld<LocalContext> {
     ...javGroup(deps.jav),
     ...intakeGroup(deps.intake),
     ...ticketDetailGroup(deps.ticketDetail),
+    ...ticketOpenGroup(deps.ticketOpen, deps.ticketDetail),
     ...projectSleepGroup(deps.projectSleep),
     ...claudeAccountsGroup(deps.claudeAccounts),
     ...connectorsGroup(deps.connectors),
