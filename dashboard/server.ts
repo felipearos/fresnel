@@ -104,6 +104,7 @@ import type { EvalsAdapter } from "./evals-adapter";
 import type { IntakeAdapter } from "./intake-adapter";
 import type { PullDetailAdapter } from "./pull-detail-adapter";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
+import type { TicketOpenAdapter } from "./ticket-open-adapter";
 import type { InterruptFactory, LifecycleFactory, LifecycleGroupDeps } from "./lifecycle-group";
 import type { Onboarding } from "./onboarding";
 import { explainUnlessReady, refuseUnlessReady } from "./onboarding-group";
@@ -174,6 +175,8 @@ export interface ProjectScope {
   projectRepos?: ProjectReposAdapter;
   /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
+  /** Opening a ticket in another app, under `/api/ticket/open*`, local only. Absent, the paths are not served. */
+  ticketOpen?: TicketOpenAdapter;
   /**
    * The project's sleep at `/api/sleep`: one marker every loop of the project
    * reads at its iteration boundary. Absent, the path is not served.
@@ -468,6 +471,8 @@ type ProjectHandlerOptions = Omit<HandlerOptions, "projects" | "adapter" | "usag
   pullsOf?: PullsOf;
   /** The side panel's ticket tab, under `/api/ticket`, local only. Absent, the path is not served. */
   tickets?: TicketDetailAdapter;
+  /** Opening a ticket in another app, under `/api/ticket/open*`, local only. Absent, the paths are not served. */
+  ticketOpen?: TicketOpenAdapter;
   /** The project's sleep, read and set through the harness's CLI. */
   sleep?: ProjectSleepAdapter;
   /** The host's Claude accounts, read and set through the harness's CLI. */
@@ -566,6 +571,7 @@ function createProjectHandler({
   pulls,
   pullsOf,
   tickets,
+  ticketOpen,
   sleep,
   claudeAccounts,
   connectors,
@@ -724,6 +730,7 @@ function createProjectHandler({
         }),
     ...(controls === undefined ? {} : { control: { controls, dashboard, now: () => new Date(now().nowMs) } }),
     ticketDetail: tickets,
+    ticketOpen,
     jav,
     projectSleep: sleep,
     claudeAccounts,
@@ -1026,6 +1033,7 @@ export function createHandler({
         ...(scope.pullsOf === undefined ? {} : { pullsOf: scope.pullsOf }),
         ...(scope.projectRepos === undefined ? {} : { projectRepos: scope.projectRepos }),
         ...(scope.tickets === undefined ? {} : { tickets: scope.tickets }),
+        ...(scope.ticketOpen === undefined ? {} : { ticketOpen: scope.ticketOpen }),
         ...(scope.sleep === undefined ? {} : { sleep: scope.sleep }),
         ...(scope.claudeAccounts === undefined ? {} : { claudeAccounts: scope.claudeAccounts }),
         ...(scope.connectors === undefined ? {} : { connectors: scope.connectors }),

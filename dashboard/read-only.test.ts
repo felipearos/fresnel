@@ -52,6 +52,7 @@ import { REDACT_COMMAND } from "./iteration-output";
 import { INTAKE_SURFACE } from "./intake-adapter";
 import { PULL_DETAIL_SURFACE } from "./pull-detail-adapter";
 import { TICKET_DETAIL_SURFACE } from "./ticket-detail-adapter";
+import { TICKET_OPEN_SURFACE } from "./ticket-open-adapter";
 import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
@@ -94,7 +95,7 @@ const ALLOWED: Record<string, string[]> = {
   // The local route world (#350) and its feature groups: decisions over the
   // route table only; a group that answers its rows (#351, #354, #306) holds the
   // one adapter, read or sequence it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-repos-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./usage-group", "./route-table"],
+  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-repos-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./ticket-open-adapter", "./ticket-open-group", "./usage-group", "./route-table"],
   // The Agents roster rows and project removal (#359): decisions over the
   // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
   "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./crew", "./lifecycle-group", "./route-table"],
@@ -134,6 +135,7 @@ const ALLOWED: Record<string, string[]> = {
   "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
   "remote-only-group.ts": ["./route-table"],
   "projects-group.ts": ["./contracts", "./health", "./local-world", "./route-table"],
+  "ticket-open-group.ts": ["./command-requests", "./local-world", "./route-table", "./ticket-detail-adapter", "./ticket-open-adapter"],
   "ticket-detail-group.ts": ["./local-world", "./route-table", "./ticket-detail-adapter"],
   "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
   // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
@@ -236,6 +238,7 @@ const ALLOWED: Record<string, string[]> = {
     "./pull-detail-adapter",
     "./pull-detail-group",
     "./ticket-detail-adapter",
+    "./ticket-open-adapter",
     "./records-group",
     "./reconcile",
     "./repositories",
@@ -290,6 +293,7 @@ const ALLOWED: Record<string, string[]> = {
     "./projects",
     "./pull-detail-adapter",
     "./ticket-detail-adapter",
+    "./ticket-open-adapter",
     "./records-adapter",
     "./reconcile",
     "./repositories",
@@ -389,6 +393,7 @@ const ALLOWED: Record<string, string[]> = {
   // executor; its GET-only handlers live in `pull-detail-group.ts`.
   "pull-detail-adapter.ts": ["./adapter", "./check-reading", "./contracts", "./executor"],
   // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
+  "ticket-open-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
   "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
   // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
   // and its group validates a body and calls one of them. The group reads a
@@ -613,6 +618,8 @@ describe("the remote bridge's surface", () => {
       "/api/jav/save",
       "/api/sleep",
       "/api/claude-accounts",
+      "/api/ticket/openers",
+      "/api/ticket/open",
       "/api/connectors",
       "/api/connectors/test",
       "/api/connectors/save",
@@ -779,6 +786,7 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(CONNECTORS_SURFACE).map(([key, value]) => [`connectors.${key}`, value] as const),
     ...Object.entries(PULL_DETAIL_SURFACE).map(([key, value]) => [`pull.${key}`, value] as const),
     ...Object.entries(TICKET_DETAIL_SURFACE).map(([key, value]) => [`ticket.${key}`, value] as const),
+    ...Object.entries(TICKET_OPEN_SURFACE).map(([key, value]) => [`ticketOpen.${key}`, value] as const),
   ]);
   const argvOf = ({ script, command, args }: Argv): Argv =>
     script === undefined ? { command, args: [...args] } : { script, args: [...args] };
@@ -904,6 +912,8 @@ describe("the declared read surfaces are a closed list", () => {
       "sleep.status",
       "sleep.wake",
       "ticket.view",
+      "ticketOpen.list",
+      "ticketOpen.open",
       "usagebar.cost",
       "usagebar.usage",
     ]);
@@ -1011,6 +1021,9 @@ describe("the declared read surfaces are a closed list", () => {
       "pull.reviewComments": { command: "gh", args: ["api", "--method", "GET", "--paginate", "--slurp"] },
       // The ticket tab: the project's tracker reads one ticket; the adapter appends only its number.
       "ticket.view": { script: "tracker/tracker.ts", args: ["view", "--json", "--history"] },
+      // Asks each plugin, then has one open a ticket in the operator's own app; the adapter adds only that plugin's name.
+      "ticketOpen.list": { script: "plugins/ticket-openers.ts", args: ["list"] },
+      "ticketOpen.open": { script: "plugins/ticket-openers.ts", args: ["open", "--plugin"] },
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(CONNECTOR_STORE_PROJECT_FLAG).toBe("--project");
@@ -1108,7 +1121,7 @@ describe("the adapter's command surface is read-only", () => {
     // still matched by name. The executor is the one module of the read path
     // that may reach `node:child_process`; the CLI reader only drives the port
     // it is handed.
-    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "project-repos-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts"]) {
+    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "project-repos-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts", "ticket-open-adapter.ts"]) {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(source(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)/);
     }

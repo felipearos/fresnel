@@ -2385,6 +2385,8 @@ export function createPreviewRouter(
     "GET /api/pull": notPreviewed("reads one real PR through gh"),
     "GET /api/pull/diff": notPreviewed("reads one real PR's patch through gh"),
     "GET /api/ticket": notPreviewed("reads one real ticket through the project's tracker"),
+    "GET /api/ticket/openers": notPreviewed(HOST_PROCESS),
+    "POST /api/ticket/open": notPreviewed(HOST_PROCESS),
 
     /* ---- the hosted function's own routes */
     "GET /api/bridge": notPreviewed("remote-only: the hosted function's bridge status"),

@@ -17,6 +17,9 @@
  * And, outside the loop, `doctor` (`doctor.ts`): run by `ralph/plugin-doctor.ts`
  * for an operator, it diagnoses the plugin and carries out the repairs.
  *
+ * And `open-ticket` (`open-ticket.ts`): run by `plugins/ticket-openers.ts` when
+ * an operator opens a ticket in Orca from the dashboard, enabled or not.
+ *
  * Off unless a project lists `orca` in `.ralph/config.json`'s `plugins`, or a
  * run sets `RALPH_PLUGINS=orca`. The verb allowlists in `lifecycle.ts`,
  * `mailbox.ts` and `binding.ts` are what this plugin may ask of Orca, and none
@@ -42,6 +45,9 @@ import {
   parseAdapterState,
 } from "./lifecycle";
 import { answer, deliver, mailboxLine } from "./mailbox";
+import { ORCA_MARK } from "./mark";
+import { findCli, openTicketInOrca } from "./open-ticket";
+import type { TicketRef } from "../ticket-openers";
 
 const present = (value: string | undefined): string | null => {
   const trimmed = (value ?? "").trim();
@@ -51,6 +57,10 @@ const present = (value: string | undefined): string | null => {
 interface Answer {
   ok: boolean;
   why?: string;
+  /** `open-ticket`'s probe: the app's name and mark, and whether it is on this host. */
+  title?: string;
+  mark?: typeof ORCA_MARK;
+  available?: boolean;
 }
 
 const readAdapter = (root: string) => {
@@ -155,6 +165,16 @@ function main(): Answer | null {
     delete process.env.ORCA_TERMINAL_HANDLE;
     const input = JSON.parse(readFileSync(0, "utf8")) as Record<string, unknown>;
     return doctor(contextFrom(root, input), input);
+  }
+  if (hook === "open-ticket") {
+    delete process.env.ORCA_TERMINAL_HANDLE;
+    const input = JSON.parse(readFileSync(0, "utf8")) as { mode?: unknown; ticket?: TicketRef };
+    const cli = findCli();
+    if (input.mode === "probe") return { ok: true, title: "Orca", mark: ORCA_MARK, available: cli !== null };
+    if (cli === null) return { ok: false, why: "Orca's CLI is not installed on this machine" };
+    if (input.mode !== "open" || input.ticket === undefined) return { ok: false, why: "open-ticket needs a ticket" };
+    process.env.RALPH_ORCA_CLI = cli;
+    return openTicketInOrca(root, input.ticket);
   }
   adoptBoundTerminal(root);
   if (hook === "status") {

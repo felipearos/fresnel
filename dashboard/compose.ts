@@ -32,6 +32,7 @@ import { cachedRead, HEALTH_TTL_MS, liveHealth } from "./health";
 import { createIntakeAdapter } from "./intake-adapter";
 import { createPullDetailAdapter, type PullDetailAdapter } from "./pull-detail-adapter";
 import { createTicketDetailAdapter } from "./ticket-detail-adapter";
+import { createTicketOpenAdapter } from "./ticket-open-adapter";
 import { createInterruptAdapter } from "./interrupt-adapter";
 import { createRedactor, followIterationOutput, type Emit, type Follower } from "./iteration-output";
 import { createJavAdapter } from "./jav-adapter";
@@ -252,6 +253,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   const cliExecutor = deps.executor(20_000);
   // The side panel's PR and ticket reads: `gh` and the tracker, on demand.
   const pullsExecutor = deps.executor(30_000);
+  // Opening a ticket in another app may fetch and check out a workspace: past the CLI's own 150s.
+  const ticketOpenExecutor = deps.executor(160_000);
   // Each project keeps one adapter (its in-flight read and frontier cache)
   // and one usage source for as long as the registry lists it at the same roots
   // and worktrees folder: the scope's entry is what Add agent builds on, so a
@@ -370,6 +373,12 @@ export function composeServer(deps: ServerDeps): ComposedServer {
         bunPath: config.bunPath ?? defaultBunPath(),
         project: { id: project.id, root: project.path },
         exec: pullsExecutor,
+      }),
+      ticketOpen: createTicketOpenAdapter({
+        cliDir: harness,
+        root: project.path,
+        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+        exec: ticketOpenExecutor,
       }),
       sleep: {
         status: () => primed(sleepCli.status(), false),
