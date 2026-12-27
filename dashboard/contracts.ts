@@ -1385,6 +1385,25 @@ export interface TicketDetailView {
   readAt: string;
 }
 
+/** An app on the machine a plugin can open a ticket in; `id` is the plugin's name. */
+export interface TicketOpenerView {
+  id: string;
+  title: string;
+  /** The app's icon as one SVG path; null when its plugin gives none. */
+  mark: { viewBox: string; path: string } | null;
+}
+
+/** `GET /api/ticket/openers`. */
+export interface TicketOpenersView {
+  openers: TicketOpenerView[];
+  problem: string | null;
+}
+
+/** `POST /api/ticket/open`: a null `problem` means the app shows it. */
+export interface TicketOpenResult {
+  problem: string | null;
+}
+
 export interface TicketLabelEventView {
   label: string;
   action: "added" | "removed";

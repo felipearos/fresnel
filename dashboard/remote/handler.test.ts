@@ -539,6 +539,8 @@ describe("local-only routes", () => {
     ["POST", "/api/p/alpha/settings/worktrees"],
     ["GET", "/api/p/alpha/settings/worktrees/check"],
     ["POST", "/api/p/alpha/doctor"],
+    ["GET", "/api/p/alpha/ticket/openers"],
+    ["POST", "/api/p/alpha/ticket/open"],
     ["GET", "/api/p/alpha/lineup/catalog"],
     ["POST", "/api/p/alpha/lineup/preview"],
     ["POST", "/api/p/alpha/lineup/edit"],

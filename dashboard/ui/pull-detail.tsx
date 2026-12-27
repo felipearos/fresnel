@@ -73,6 +73,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { issueHref, issueRef, trackerKind } from "./issue-link";
+import { OpenTicketIn } from "./open-ticket-in";
 import { RepoChip } from "./label";
 import { whereOf } from "./panel-link";
 import {
@@ -1325,6 +1326,14 @@ export function TicketDetailPanel({
           </span>
         }
       >
+        {href !== null && (
+          <OpenTicketIn
+            project={project}
+            number={number}
+            ticket={{ ref: detail?.ref ?? issueRef(number), title: detail?.title || row?.title || doneTitle || "", url: href }}
+            repoUrl={repoPage(repoUrl, row?.repo)}
+          />
+        )}
         <Tip content="Read it again">
           <Button variant="ghost" size="icon" className="size-7 text-muted-foreground" aria-label="Refresh" onClick={refresh} disabled={busy}>
             <RotateCw className={cn("size-3.5", busy && "animate-spin")} />

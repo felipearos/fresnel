@@ -35,6 +35,7 @@ import { remoteOnlyGroup } from "./remote-only-group";
 import { settingsGroup } from "./settings-group";
 import { streamGroup, type StreamGroupDeps } from "./stream-group";
 import { ticketDetailGroup } from "./ticket-detail-group";
+import { ticketOpenGroup } from "./ticket-open-group";
 import { usageGroup, type UsageGroupDeps } from "./usage-group";
 import { NOT_SERVED, ROUTE_TABLE, dispatchRoute, routeIdOf, type RouteId, type RouteWorld } from "./route-table";
 
@@ -51,9 +52,11 @@ const CHAT_ROWS: readonly RouteId[] = [
   "POST /api/chat/<id>/handback",
 ];
 const CONTROL_ROWS: readonly RouteId[] = ["POST /api/control"];
-/** The seven small per-project features' rows (#351): handlers once their adapter is given, not served without it. */
+/** The eight small per-project features' rows (#351): handlers once their adapter is given, not served without it. */
 const SMALL_ROWS: readonly RouteId[] = [
   "GET /api/ticket",
+  "GET /api/ticket/openers",
+  "POST /api/ticket/open",
   "GET /api/jav",
   "POST /api/jav/save",
   "GET /api/sleep",
@@ -197,13 +200,14 @@ const control: ControlGroupDeps = {
 // Never called: the test only asks how each row is decided.
 const small = {
   ticketDetail: {},
+  ticketOpen: {},
   jav: {},
   projectSleep: {},
   claudeAccounts: {},
   connectors: {},
   learningsFile: {},
   doctor: {},
-} as Required<Pick<LocalWorldDeps, "ticketDetail" | "jav" | "projectSleep" | "claudeAccounts" | "connectors" | "learningsFile" | "doctor">>;
+} as Required<Pick<LocalWorldDeps, "ticketDetail" | "ticketOpen" | "jav" | "projectSleep" | "claudeAccounts" | "connectors" | "learningsFile" | "doctor">>;
 
 // Never called: the fakes only make the read rows handlers.
 const reads = {
@@ -314,7 +318,7 @@ describe("the local world", () => {
     }
   });
 
-  it("makes the seven small features' rows handlers once their adapters are given, and nothing else", () => {
+  it("makes the eight small features' rows handlers once their adapters are given, and nothing else", () => {
     const served = localWorld(small);
     for (const entry of ROUTE_TABLE) {
       const id = routeIdOf(entry);
@@ -456,6 +460,7 @@ describe("the local world", () => {
       ...Object.keys(chatGroup(chat)),
       ...Object.keys(controlGroup(control)),
       ...Object.keys(ticketDetailGroup(small.ticketDetail)),
+      ...Object.keys(ticketOpenGroup(small.ticketOpen, small.ticketDetail)),
       ...Object.keys(javGroup(small.jav)),
       ...Object.keys(projectSleepGroup(small.projectSleep)),
       ...Object.keys(claudeAccountsGroup(small.claudeAccounts)),

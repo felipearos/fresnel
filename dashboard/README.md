@@ -2252,6 +2252,16 @@ them, and refuses the writes.
   events today), or null where the tracker keeps none. A comment holding only
   the loops' hidden `<!-- ralph:… -->` markers is left out of the list, which
   says how many it left out.
+  **Open in**, in the ticket's header (`ui/open-ticket-in.tsx`), takes it to
+  another app. **T3 Code** is a `t3code://new` link: a new thread with the
+  ticket in its composer, not sent, in the project of that repository. The
+  other entries are the apps the machine's plugins can open a ticket in:
+  `GET /api/ticket/openers` lists them when the menu opens, and
+  `POST /api/ticket/open` `{ "number": 72, "opener": "<plugin>" }` opens one and
+  answers `{ problem }`, null when it opened. Both are local-only, served by
+  `ticket-open-group.ts` over `ticket-open-adapter.ts`, which runs
+  `plugins/ticket-openers.ts`; the ticket's address and title are read here
+  from its number. The remote page shows T3 Code alone, and a phone no menu.
   A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
   opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
   tracker's or GitHub's page, and a right click offers both with their keys.

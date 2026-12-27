@@ -88,6 +88,7 @@ const DECLARED = [
   ["POST", "/api/sleep"],
   ["POST", "/api/claude-accounts"],
   ["POST", "/api/learnings/file"],
+  ["POST", "/api/ticket/open"],
   ["POST", "/api/repos"],
   ["POST", "/api/repos/clone"],
   ["POST", "/api/setup"],

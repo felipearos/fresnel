@@ -5824,6 +5824,16 @@ Every diagnosis and repair is appended to `.ralph/logs/plugin-doctor.jsonl`, the
 loop's repair history. The doctor reads and writes none of the loop's own
 records, so no repair can hold, stop or slow a loop.
 
+A plugin may answer `open-ticket` too, for the dashboard's **Open in** menu:
+`plugins/ticket-openers.ts list` asks every installed plugin, enabled or not,
+whether its app is on this machine (its answer may carry a `mark`, the app's icon
+as `{"viewBox","path"}`), and `open --plugin <name>` has one show a
+ticket (`{"ref","title","url"}` on stdin). The Orca plugin does: it brings up
+the workspace already linked to the ticket, or makes one from the project's
+checkout (adding the project to Orca if needed) and links it. It starts no
+agent. It runs `RALPH_ORCA_CLI`, else `orca-ide` on Linux, where a bare `orca`
+can be the screen reader, and `orca` elsewhere.
+
 **Push devices (`push/`, #869).** The host can keep a list of the operator's own
 phones and desktops and send each of them an encrypted push. A device belongs
 to the host, not to a project (`docs/adr/0002-push-devices-belong-to-the-host.md`).
