@@ -10,6 +10,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 import type { Build, Fetcher, Job } from "./bk-log";
 import {
   judgeChecks,
@@ -20,7 +22,6 @@ import {
   type ChecksReading,
   type CommitChecks,
   type Gh,
-  type GhResult,
   type Verdict,
 } from "./check-reading";
 import type { CancelProbe, CancelledBuild } from "./ci-cancelled";
@@ -117,24 +118,21 @@ const restPayloads = (entries: readonly Entry[], more = { runs: 0, statuses: 0 }
   };
 };
 
-const ok = (stdout: string): GhResult => ({ status: 0, stdout, stderr: "" });
-const failed = (stderr: string): GhResult => ({ status: 1, stdout: "", stderr });
-
 /** A `gh` whose GraphQL quota is spent, so the read goes over REST. */
-const restGh = (answers: Record<keyof RestPayloads, GhResult>, calls: string[] = []): Gh => (args) => {
-  if (args[0] === "pr") return failed(RATE_LIMITED);
+const restGh = (answers: Record<keyof RestPayloads, GhRun>, calls: string[] = []): Gh => (args) => {
+  if (args[0] === "pr") return ghFailed(RATE_LIMITED);
   const path = args[1] ?? "";
   calls.push(path);
   if (path.includes("/pulls/")) return answers.pull;
   if (path.includes("/check-runs")) return answers.runs;
   if (path.includes("/status")) return answers.status;
-  return failed(`unexpected gh ${args.join(" ")}`);
+  return ghFailed(`unexpected gh ${args.join(" ")}`);
 };
 
-const restAnswers = (payloads: RestPayloads): Record<keyof RestPayloads, GhResult> => ({
-  pull: ok(payloads.pull),
-  runs: ok(payloads.runs),
-  status: ok(payloads.status),
+const restAnswers = (payloads: RestPayloads): Record<keyof RestPayloads, GhRun> => ({
+  pull: ghOk(payloads.pull),
+  runs: ghOk(payloads.runs),
+  status: ghOk(payloads.status),
 });
 
 interface Adapter {
@@ -152,7 +150,7 @@ const ADAPTERS: Adapter[] = [
     adapter: "gh pr view",
     via: undefined,
     read: (entries, more) => {
-      const got = readPullRequest("7", null, () => ok(viewPayload(entries)));
+      const got = readPullRequest("7", null, () => ghOk(viewPayload(entries)));
       // `gh pr view` follows every page, so no payload of its own can be
       // partial. The mark is set by hand: the verdict on an incomplete list
       // must not depend on which adapter read it.
@@ -503,13 +501,13 @@ describe("the read of a commit", () => {
 
   it("does not ask for statuses when the check runs call fails", () => {
     const calls: string[] = [];
-    const got = readCommitChecks(HEAD, null, restGh({ ...answers, runs: failed("HTTP 502") }, calls));
+    const got = readCommitChecks(HEAD, null, restGh({ ...answers, runs: ghFailed("HTTP 502") }, calls));
     expect(got).toEqual({ ok: false, error: "HTTP 502" });
     expect(calls).toHaveLength(1);
   });
 
   it("answers ok: false on a ref that cannot be encoded", () => {
-    const gh = vi.fn<Gh>(() => ok("{}"));
+    const gh = vi.fn<Gh>(() => ghOk("{}"));
     expect(readCommitChecks("\ud800", null, gh)).toEqual({ ok: false, error: expect.any(String) });
     expect(gh).not.toHaveBeenCalled();
   });
@@ -524,13 +522,13 @@ describe("the read of a commit", () => {
 });
 
 describe("a read that fails", () => {
-  const BAD: Array<[string, GhResult]> = [
-    ["not JSON", ok("not json")],
-    ["null", ok("null")],
-    ["a list", ok("[]")],
-    ["an empty object", ok("{}")],
-    ["a gh failure", failed("HTTP 502")],
-    ["a gh that did not run", { status: null, stdout: "", stderr: "", error: new Error("spawn gh ENOENT") }],
+  const BAD: Array<[string, GhRun]> = [
+    ["not JSON", ghOk("not json")],
+    ["null", ghOk("null")],
+    ["a list", ghOk("[]")],
+    ["an empty object", ghOk("{}")],
+    ["a gh failure", ghFailed("HTTP 502")],
+    ["a gh that did not run", ghFailed("spawn gh ENOENT")],
   ];
 
   it.each(BAD)("answers ok: false for a commit on %s, whichever call it came from", (_what, answer) => {

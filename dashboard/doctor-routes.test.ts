@@ -13,12 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { defaultBunPath } from "./adapter";
+import { createHarness, type Harness } from "./cli-read";
 import { coderRoster } from "./contracts";
 import type { DoctorView, RuntimeSnapshot } from "./contracts";
 import { createProcessExecutor } from "./control-adapter";
-import { DOCTOR_SURFACE, createDoctorAdapter, parseDoctorOutput } from "./doctor-adapter";
+import { DOCTOR_SURFACE, createDoctorAdapter } from "./doctor-adapter";
 import type { DoctorFactory } from "./doctor-group";
-import { createRecordingExecutor, type RecordedCall } from "./recording-executor";
+import { createRecordingExecutor, type Answer, type RecordedCall } from "./recording-executor";
 import { createHandler } from "./server";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -121,7 +123,10 @@ function recorded(label: string): { handler: (request: Request) => Promise<Respo
   const { root, runtime } = checkout(label, ["mirror"]);
   const { exec, calls } = createRecordingExecutor({ fallback: { status: 0, stdout: JSON.stringify(ANSWER), stderr: "" } });
   const doctor: DoctorFactory = ({ worktree }) =>
-    createDoctorAdapter({ cliDir: HARNESS, root: worktree, bunPath: "/bin/bun", env: { RALPH_PLUGINS: "mirror", RALPH_PROJECT_PLUGINS: "mirror" }, exec });
+    createDoctorAdapter({
+      harness: createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", env: { RALPH_PLUGINS: "mirror", RALPH_PROJECT_PLUGINS: "mirror" }, exec }),
+      root: worktree,
+    });
   const handler = createHandler({ adapter: { read: vi.fn(async () => runtime) }, shell: "", clock: () => ({ nowMs: 0 }), doctor });
   return { handler, calls, root };
 }
@@ -139,7 +144,7 @@ describe("POST /api/doctor", () => {
     ]);
     expect(view.history).toHaveLength(1);
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.invocation).toMatchObject({ command: "/bin/bun", args: [join(HARNESS, "plugins/plugin-doctor.ts")], cwd: root });
+    expect(calls[0]?.invocation).toMatchObject({ command: "/bin/bun", args: [join(HARNESS, "plugins/plugin-doctor.ts")], cwd: root, timeoutMs: 240_000 });
     expect(calls[0]?.invocation.env.RALPH_STATE_ROOT).toBe(root);
     // A page is not a run: the lists on disk say which plugins are on.
     expect(calls[0]?.invocation.env).not.toHaveProperty("RALPH_PLUGINS");
@@ -160,7 +165,7 @@ describe("POST /api/doctor", () => {
     const { runtime } = checkout("throws", ["mirror"]);
     // A spawn that rejects (a timeout, a missing bun) must not take the panel with it.
     const { exec } = createRecordingExecutor({ fallback: { throw: new Error("spawn /bin/bun ENOENT") } });
-    const doctor: DoctorFactory = ({ worktree }) => createDoctorAdapter({ cliDir: HARNESS, root: worktree, bunPath: "/bin/bun", exec });
+    const doctor: DoctorFactory = ({ worktree }) => createDoctorAdapter({ harness: createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", exec }), root: worktree });
     const handler = createHandler({ adapter: { read: vi.fn(async () => runtime) }, shell: "", clock: () => ({ nowMs: 0 }), doctor });
     const response = await post(handler, { loop: "ralph" });
     expect(response.status).toBe(200);
@@ -192,17 +197,35 @@ describe("POST /api/doctor", () => {
 });
 
 describe("reading the doctor's answer", () => {
-  it("turns an unreadable answer into a problem, never an error", () => {
-    expect(parseDoctorOutput("ralph", { status: 1, stdout: "", stderr: "boom" }).problem).toBe("boom");
-    expect(parseDoctorOutput("ralph", { status: 0, stdout: '{"version":2}', stderr: "" }).problem).toMatch(/not version 1/);
+  const run = (answer: Answer) =>
+    createDoctorAdapter({ harness: createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", env: {}, exec: createRecordingExecutor({ fallback: answer }).exec }), root: "/w" }).run("ralph", {
+      action: "diagnose",
+      plugin: null,
+      check: null,
+      repair: null,
+    });
+
+  it.each<[string, Answer, string]>([
+    ["the command's own line", { status: 1, stdout: "", stderr: "loading\nboom\n" }, "boom"],
+    ["the command and its status when it said nothing", { status: 1, stdout: "", stderr: "" }, "plugin-doctor.ts exited 1 without saying why"],
+    ["that it never finished", { status: null, stdout: "", stderr: "" }, "plugin-doctor.ts did not finish"],
+    ["that it did not answer in JSON", { status: 0, stdout: "planted-secret", stderr: "a warning" }, "plugin-doctor.ts answered something other than JSON"],
+    ["another version by name", { status: 0, stdout: '{"version":2}', stderr: "" }, "plugin-doctor.ts printed an answer that is not version 1"],
+    // The CLI prints this, and exits 0, when it could not run at all.
+    ["the doctor's own error", { status: 0, stdout: '{"version":1,"error":"config.json is not JSON"}', stderr: "" }, "config.json is not JSON"],
+  ])("shows %s as the problem, never an error", async (_name, answer, problem) => {
+    expect(await run(answer)).toEqual({ loop: "ralph", plugins: [], steps: [], stopped: null, history: [], problem });
   });
 
-  it("keeps a plugin whose doctor failed to answer, with the reason", () => {
-    const view = parseDoctorOutput("ralph", {
-      status: 0,
-      stdout: JSON.stringify({ ...ANSWER, plugins: [{ plugin: "mirror", supported: true, why: "doctor timed out after 120s", report: null }] }),
-      stderr: "",
-    });
+  it("reads an answer from a doctor that exits non-zero", async () => {
+    const view = await run({ status: 1, stdout: JSON.stringify(ANSWER), stderr: "noise" });
+    expect(view.problem).toBeNull();
+    expect(view.plugins.map((plugin) => plugin.plugin)).toEqual(["mirror"]);
+  });
+
+  it("keeps a plugin whose doctor failed to answer, with the reason", async () => {
+    const plugins = [{ plugin: "mirror", supported: true, why: "doctor timed out after 120s", report: null }];
+    const view = await run({ status: 0, stdout: JSON.stringify({ ...ANSWER, plugins }), stderr: "" });
     expect(view.plugins).toEqual([{ plugin: "mirror", title: "mirror", checks: [], problem: "doctor timed out after 120s" }]);
   });
 });
@@ -220,10 +243,12 @@ describe("the page's side of the doctor names no plugin backend", () => {
 });
 
 describe("against the real doctor", () => {
+  const realHarness = (env: Record<string, string>): Harness =>
+    createHarness({ cliDir: HARNESS, bunPath: defaultBunPath(), env: { ...process.env, ...env }, exec: createProcessExecutor({ timeoutMs: 60_000 }) });
   const real = (label: string, plugins: string[], env: Record<string, string> = {}) => {
     const { root, runtime } = checkout(label, plugins);
     const doctor: DoctorFactory = ({ worktree }) =>
-      createDoctorAdapter({ cliDir: HARNESS, root: worktree, env, exec: createProcessExecutor({ timeoutMs: 60_000 }) });
+      createDoctorAdapter({ harness: realHarness(env), root: worktree });
     return { root, handler: createHandler({ adapter: { read: async () => runtime }, shell: "", clock: () => ({ nowMs: 0 }), doctor }) };
   };
 

@@ -4,8 +4,10 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { applySteps, issueNumberOf, restoreBodies, type ApplyContext, type GhResult, type IssueState } from "./apply";
+import { applySteps, issueNumberOf, restoreBodies, type ApplyContext, type IssueState } from "./apply";
 import { parseStaffingGroup } from "../frontier/next-tasks";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 import { doneOps, readLedger } from "./ledger";
 import { orderOps } from "./order";
 import { splitParentOf } from "./split-specs";
@@ -32,10 +34,10 @@ const plan = (ops: TriageOp[]): TriagePlan => ({
 interface Recorder {
   calls: string[][];
   sleeps: number[];
-  answers: (args: string[]) => GhResult;
+  answers: (args: string[]) => GhRun;
 }
 
-const ok = (stdout = ""): GhResult => ({ ok: true, stdout, stderr: "" });
+const ok = (stdout = ""): GhRun => ghOk(stdout);
 
 const harness = (
   plan: TriagePlan,
@@ -101,7 +103,7 @@ describe("applySteps — rate limits", () => {
       stateOf(),
       (args) =>
         args.includes("duplicate")
-          ? { ok: false, stdout: "", stderr: "HTTP 403: You have exceeded a secondary rate limit" }
+          ? ghFailed("HTTP 403: You have exceeded a secondary rate limit")
           : ok(),
     );
     const report = await applySteps(context);
@@ -117,7 +119,7 @@ describe("applySteps — rate limits", () => {
     const { context } = harness(
       plan([{ op: "add-label", opId: "a1", issue: 100, label: "needs-info" }]),
       stateOf(),
-      () => ({ ok: false, stdout: "", stderr: "HTTP 404: Not Found" }),
+      () => ghFailed("HTTP 404: Not Found"),
     );
     const report = await applySteps(context);
     expect(report.outcome).toBe("failed");
@@ -153,7 +155,7 @@ describe("applySteps — idempotency", () => {
     const killed = harness(
       plan(ops),
       stateOf(),
-      (args) => (args.includes("duplicate") ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok()),
+      (args) => (args.includes("duplicate") ? ghFailed("HTTP 500") : ok()),
       ledger,
     );
     await applySteps(killed.context);
@@ -455,6 +457,190 @@ describe("applySteps — writes", () => {
   });
 });
 
+describe("applySteps — a write this side ended (#1253)", () => {
+  const NOW = "2026-09-30T00:00:00Z";
+  const TIMED_OUT = "gh issue write failed: timed out after 2 minutes; if it was a write, it may have landed";
+  const THROTTLED = ghFailed("HTTP 403: You have exceeded a secondary rate limit");
+  const isWrite = (args: string[]): boolean =>
+    args.includes("--method") || ["create", "comment", "edit", "close"].includes(args[1]!);
+
+  /** GitHub whose every write matching `stops` is ended by this side; `before` and `after` answer the reads around it. */
+  const stopping = (
+    ops: TriageOp[],
+    state: Map<number, IssueState>,
+    stops: (args: string[]) => boolean,
+    before: (args: string[]) => GhRun,
+    after: (args: string[]) => GhRun,
+  ) => {
+    let stopped = false;
+    const made = harness(plan(ops), state, (args) => {
+      if (!isWrite(args)) return stopped ? after(args) : before(args);
+      if (!stops(args)) return ok();
+      stopped = true;
+      return ghUnknown(TIMED_OUT);
+    });
+    return { ...made, sent: () => made.calls.filter((args) => isWrite(args) && stops(args)) };
+  };
+
+  const create: TriageOp = { op: "create-issue", opId: "n1", ref: "child", title: "First slice", body: "## Parent\n\n#100\n" };
+  const comment: TriageOp = { op: "comment", opId: "c1", issue: 100, body: "asked" };
+  const row = (createdAt: string): string =>
+    JSON.stringify([{ number: 412, body: "<!-- ralph:triage-op id=n1 -->\n\n## Parent", createdAt }]);
+  const cases: [string, TriageOp, GhRun, GhRun, GhRun][] = [
+    ["create-issue", create, ok("[]"), ok(row(NOW)), ok(row("2026-09-01T00:00:00Z"))],
+    ["comment", comment, ok(), ok("asked\n\n<!-- ralph:triage-op id=c1 -->"), ok("another comment")],
+  ];
+
+  it.each(cases)("counts a %s that landed as made, sent once", async (_, op, before, landed) => {
+    const { context, sent } = stopping([op], stateOf(), () => true, () => before, () => landed);
+    const report = await applySteps(context);
+    expect(report).toMatchObject({ outcome: "applied", performed: 1, problem: null });
+    expect(sent()).toHaveLength(1);
+    expect(readLedger(context.ledger)[0]).toMatchObject({ opId: op.opId, op: op.op, result: "applied" });
+    if (op.op === "create-issue") {
+      expect(report.created.get("child")).toBe(412);
+      expect(readLedger(context.ledger)[0]).toMatchObject({ issue: 412 });
+    }
+  });
+
+  it.each(cases)("fails a %s that is not there with the doubt, sent once", async (_, op, before, _landed, missing) => {
+    const { context, sent } = stopping([op], stateOf(), () => true, () => before, () => missing);
+    const report = await applySteps(context);
+    expect(report).toMatchObject({ outcome: "failed", rateLimit: null });
+    expect(report.problem).toBe(`stopped at ${op.opId}: ${TIMED_OUT}; looked again and did not find it`);
+    expect(sent()).toHaveLength(1);
+    expect(readLedger(context.ledger)).toEqual([]);
+  });
+
+  it.each(cases)("fails a %s whose look is throttled, and not as a rate limit", async (_, op, before) => {
+    const { context, sent } = stopping([op], stateOf(), () => true, () => before, () => THROTTLED);
+    const report = await applySteps(context);
+    expect(report).toMatchObject({ outcome: "failed", rateLimit: null });
+    expect(report.problem).toBe(`stopped at ${op.opId}: ${TIMED_OUT}; it could not be read back`);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("finds, on the next run, a create whose look failed and which the search index does not have yet", async () => {
+    const first = stopping([create], stateOf(), () => true, () => ok("[]"), () => THROTTLED);
+    expect((await applySteps(first.context)).outcome).toBe("failed");
+
+    const again = harness(plan([create]), stateOf(), (args) => (args.includes("--search") ? ok("[]") : args[1] === "list" ? ok(row(NOW)) : ok()));
+    const report = await applySteps(again.context);
+    expect(report.outcome).toBe("applied");
+    expect(report.created.get("child")).toBe(412);
+    expect(again.calls.some((args) => args[1] === "create")).toBe(false);
+  });
+
+  it("looks for a new issue in the plain list, since the search index lags", async () => {
+    const { context, calls } = stopping([create], stateOf(), () => true, () => ok("[]"), () => ok(row(NOW)));
+    await applySteps(context);
+    expect(calls.at(-1)).toEqual(["issue", "list", "--state", "all", "--limit", "30", "--json", "number,body,createdAt"]);
+  });
+
+  const done = { kind: "done-in" as const, pr: 9, criteria: [{ criterion: "AC 1", cite: "a.ts" }] };
+  const closeDuplicate: TriageOp = { op: "close", opId: "x1", issue: 100, evidence: { kind: "duplicate-of", issue: 7 } };
+  const edge = JSON.stringify([{ number: 77, id: 9000077 }]);
+  const edgesThen = (list: string) => (args: string[]): GhRun =>
+    args[0] !== "api" ? ok() : args[1]!.includes("/dependencies/") ? ok(list) : ok("9000077\n");
+
+  it.each<{
+    name: string;
+    op: TriageOp;
+    labels?: string[];
+    body?: string;
+    stops?: (args: string[]) => boolean;
+    before?: (args: string[]) => GhRun;
+    landed: (args: string[]) => GhRun;
+    missing: (args: string[]) => GhRun;
+  }>([
+    {
+      name: "add-label",
+      op: { op: "add-label", opId: "a1", issue: 100, label: "needs-info" },
+      landed: () => ok("spec\nNeeds-Info\n"),
+      missing: () => ok("spec\n"),
+    },
+    {
+      name: "remove-label",
+      op: { op: "remove-label", opId: "a1", issue: 100, label: "spec" },
+      labels: ["spec"],
+      landed: () => ok(),
+      missing: () => ok("spec\n"),
+    },
+    {
+      name: "unblock",
+      op: { op: "unblock", opId: "a1", issue: 100, label: "rafa-blocked" },
+      labels: ["rafa-blocked"],
+      landed: () => ok("ready-for-agent\n"),
+      missing: () => ok("ready-for-agent\nrafa-blocked\n"),
+    },
+    {
+      name: "set-section",
+      op: { op: "set-section", opId: "s1", issue: 100, heading: "Staffing group", mode: "replace", body: "cli" },
+      body: "",
+      landed: () => ok("## Staffing group\r\n\r\ncli\r\n\n"),
+      missing: () => ok("\n"),
+    },
+    {
+      name: "add-blocker",
+      op: { op: "add-blocker", opId: "b1", issue: 100, blockedBy: 77 },
+      before: edgesThen("[]"),
+      landed: edgesThen(edge),
+      missing: edgesThen("[]"),
+    },
+    {
+      name: "unlink-blocker",
+      op: { op: "set-section", opId: "s1", issue: 100, heading: "Blocked by", mode: "replace", body: "None" },
+      body: "## Blocked by\n\n- #77\n",
+      stops: (args) => args.includes("DELETE"),
+      before: edgesThen(edge),
+      landed: edgesThen("[]"),
+      missing: edgesThen(edge),
+    },
+    {
+      name: "close",
+      op: { op: "close", opId: "x1", issue: 100, evidence: done },
+      before: () => ok("OPEN\n"),
+      landed: () => ok("CLOSED\n"),
+      missing: () => ok("OPEN\n"),
+    },
+    {
+      name: "a duplicate's label",
+      op: closeDuplicate,
+      stops: (args) => args.includes("--add-label"),
+      before: () => ok("OPEN\n"),
+      landed: () => ok("duplicate\n"),
+      missing: () => ok("spec\n"),
+    },
+  ])("asks for the state after a stopped $name, and never sends it again", async (row) => {
+    const { op, labels, body, stops = () => true, before = () => ok(), landed, missing } = row;
+    // The state the plan removes a blocker from must know that blocker is open.
+    const state = () => stateOf(labels, body).set(77, { body: "", labels: new Set() });
+
+    const there = stopping([op], state(), stops, before, landed);
+    expect(await applySteps(there.context)).toMatchObject({ outcome: "applied", problem: null });
+    expect(there.sent()).toHaveLength(1);
+
+    const gone = stopping([op], state(), stops, before, missing);
+    const report = await applySteps(gone.context);
+    expect(report).toMatchObject({ outcome: "failed", rateLimit: null });
+    expect(report.problem).toContain("looked again and did not find it");
+    expect(gone.sent()).toHaveLength(1);
+  });
+
+  it.each([
+    ["without --comment when an earlier run left the comment", "why <!-- ralph:triage-op id=x1 -->", []],
+    ["with its comment when it is not there", "", ["--comment", "why\n\n<!-- ralph:triage-op id=x1 -->"]],
+  ])("closes %s", async (_, comments, expected) => {
+    const { context, calls } = harness(
+      plan([{ op: "close", opId: "x1", issue: 100, evidence: done, comment: "why" }]),
+      stateOf(),
+      (args) => (args[4] === "comments" ? ok(comments) : args[4] === "state" ? ok("OPEN\n") : ok()),
+    );
+    expect((await applySteps(context)).outcome).toBe("applied");
+    expect(calls.at(-1)).toEqual(["issue", "close", "100", ...expected]);
+  });
+});
+
 describe("restoreBodies", () => {
   it("puts every changed body back, paced, and reports what would not restore", async () => {
     const calls: string[][] = [];
@@ -464,7 +650,7 @@ describe("restoreBodies", () => {
       io: {
         gh: async (args) => {
           calls.push(args);
-          return args[2] === "101" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok();
+          return args[2] === "101" ? ghFailed("HTTP 500") : ok();
         },
         sleep: async (ms) => {
           sleeps.push(ms);
@@ -475,6 +661,15 @@ describe("restoreBodies", () => {
     expect(result).toEqual({ restored: [100], failed: [101] });
     expect(calls[0]).toEqual(["issue", "edit", "100", "--body", "old one"]);
     expect(sleeps).toEqual([1500]);
+  });
+
+  it.each([
+    ["restored when the body is back", "old one\r\n", { restored: [100], failed: [] }],
+    ["failed when it is not", "new one", { restored: [], failed: [100] }],
+  ])("counts a stopped edit as %s, sent once (#1253)", async (_, live, expected) => {
+    const { context, calls } = harness(plan([]), stateOf(), (args) => (args[1] === "edit" ? ghUnknown("timed out") : ok(live)));
+    expect(await restoreBodies(new Map([[100, "old one"]]), context)).toEqual(expected);
+    expect(calls.map((args) => args[1])).toEqual(["edit", "view"]);
   });
 });
 
@@ -541,7 +736,7 @@ class FakeGitHub {
   readonly edges = new Map<number, { number: number; id: number }[]>();
   readonly calls: string[][] = [];
   /** Answers a call in GitHub's place; undefined lets it through. */
-  intercept: (args: string[]) => GhResult | undefined = () => undefined;
+  intercept: (args: string[]) => GhRun | undefined = () => undefined;
   private next = 412;
 
   static readonly idOf = (number: number): number => 9_000_000 + number;
@@ -571,17 +766,19 @@ class FakeGitHub {
     return (this.edges.get(issue) ?? []).map((edge) => edge.number);
   }
 
-  private answer(args: string[]): GhResult {
+  private answer(args: string[]): GhRun {
     this.calls.push(args);
     return this.intercept(args) ?? (args[0] === "api" ? this.api(args) : this.issue(args));
   }
 
-  private issue(args: string[]): GhResult {
+  private issue(args: string[]): GhRun {
     const value = (flag: string): string | undefined => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
     switch (args[1]) {
       case "list": {
-        const id = /id=(\S+)"/.exec(value("--search")!)![1];
-        const rows = [...this.issues].map(([number, { body }]) => ({ number, body }));
+        const rows = [...this.issues].map(([number, { body }]) => ({ number, body, createdAt: "2026-09-30T00:00:00Z" }));
+        const search = value("--search");
+        if (search === undefined) return ok(JSON.stringify(rows));
+        const id = /id=(\S+)"/.exec(search)![1];
         return ok(JSON.stringify(rows.filter((row) => row.body.includes(`ralph:triage-op id=${id} `))));
       }
       case "create": {
@@ -601,7 +798,7 @@ class FakeGitHub {
     }
   }
 
-  private api(args: string[]): GhResult {
+  private api(args: string[]): GhRun {
     const path = args.find((arg) => arg.startsWith("repos/"))!;
     const [, number, dependencies, id] = /issues\/(\d+)(\/dependencies\/blocked_by)?(?:\/(\d+))?(?:\?.*)?$/.exec(path)!;
     const issue = Number(number);
@@ -622,7 +819,7 @@ class FakeGitHub {
   }
 }
 
-const refused = (status: number): GhResult => ({ ok: false, stdout: "", stderr: `gh: refused (HTTP ${status})` });
+const refused = (status: number): GhRun => ghFailed(`gh: refused (HTTP ${status})`);
 
 const isPost = (args: string[]): boolean => args.includes("POST");
 const isDelete = (args: string[]): boolean => args.includes("DELETE");
@@ -872,7 +1069,7 @@ describe("applySteps — dependency failures", () => {
     expect(calls.filter(isPost)).toEqual([]);
   });
 
-  it.each<[string, (args: string[]) => boolean, GhResult]>([
+  it.each<[string, (args: string[]) => boolean, GhRun]>([
     ["a 500 from the dependency list", isListRead, refused(500)],
     ["a dependency list that is not JSON", isListRead, ok("<html>")],
     ["an empty dependency answer", isListRead, ok()],
@@ -902,7 +1099,7 @@ describe("applySteps — dependency failures", () => {
     const github = swap();
     github.intercept = (args) =>
       isListRead(args)
-        ? { ok: false, stdout: "", stderr: "HTTP 403: You have exceeded a secondary rate limit" }
+        ? ghFailed("HTTP 403: You have exceeded a secondary rate limit")
         : undefined;
     const { report, calls } = await github.run([sectionOp("None")]);
     expect(report.outcome).toBe("rate-limited");

@@ -75,7 +75,7 @@ import { access, constants, stat, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { loadConfig, resolveLineup, type Runner } from "../models/models";
-import { loopRoster, type LoopName } from "../frontier/next-tasks";
+import { loopRoster, type LoopName } from "../claims/loop-name";
 import { RALPH_HOME, projectRoot } from "./paths";
 import { clerkConfigWarnings, clerkJira, clerkRules, issuesElsewhere, loadProjectConfig, verifierActsOnBuildkite, verifierRules, triageRules, type ProjectConfig } from "./project-config";
 import { javPath, readJav, type JavRoster } from "../models/jav";
@@ -1699,8 +1699,15 @@ export const HARNESS_FILES = [
   "frontier/pr-cap.ts",
   "frontier/pull-requests.ts",
   "loop/push-fence.ts",
+  // The rule leaves `project-config.ts` judges the gates, the worktree setup
+  // and the verifier, sentinel and reviewer blocks by.
+  "loop/gate-rules.ts",
+  "loop/verifier-rules.ts",
+  "loop/sentinel-rules.ts",
+  "loop/reviewer-rules.ts",
   "models/jav.ts",
   "claims/block-reason.ts",
+  "claims/loop-name.ts",
   "claims/loop-turn.ts",
 ];
 

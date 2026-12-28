@@ -20,7 +20,7 @@
 import { readFileSync } from "node:fs";
 
 import { changeLocked, hostStatePath } from "../loop/locked-file";
-import { runProbe } from "../loop/probe-run";
+import { gh } from "../tracker/command";
 import { parseIncluded } from "./github-rate-limit";
 
 export interface GithubQuota {
@@ -59,7 +59,7 @@ const QUOTA_ARGS = ["api", "graphql", "--include", "-f", "query={ rateLimit { re
 const NOT_LOW: GithubQuota = { low: false, resetAt: null };
 
 const askGh = async (args: string[]): Promise<string> =>
-  (await runProbe("gh", args, { timeoutMs: GH_TIMEOUT_MS, graceMs: GH_GRACE_MS })).stdout;
+  (await gh(args, { timeoutMs: GH_TIMEOUT_MS, graceMs: GH_GRACE_MS })).stdout;
 
 export function quotaRecordPath(env: NodeJS.ProcessEnv): string {
   return hostStatePath(env, "github-quota.json");
@@ -109,7 +109,7 @@ function windowOf(stdout: string): { reset: string; remaining: number } | null {
 }
 
 /** Never rejects. */
-export async function githubQuota({ env = process.env, now = Date.now, gh = askGh }: QuotaDeps = {}): Promise<GithubQuota> {
+export async function githubQuota({ env = process.env, now = Date.now, gh: ask = askGh }: QuotaDeps = {}): Promise<GithubQuota> {
   try {
     const path = quotaRecordPath(env);
     // The usual call: another loop has just asked, so there is nothing to write.
@@ -128,7 +128,7 @@ export async function githubQuota({ env = process.env, now = Date.now, gh = askG
     if (!claimed) return judge(readRecord(path, now()));
 
     // Outside the lock: a slow GitHub must not hold up the other loops.
-    const answer = windowOf(await gh(QUOTA_ARGS));
+    const answer = windowOf(await ask(QUOTA_ARGS));
     if (answer === null) return judge(readRecord(path, now()));
     return await changeLocked(path, () => {
       const at = now();

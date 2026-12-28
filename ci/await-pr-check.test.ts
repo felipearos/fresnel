@@ -112,7 +112,7 @@ describe("the CLI", () => {
   };
 
   const cli = (args: string[], env: Record<string, string>) =>
-    spawnSync(process.execPath, [join(dirname(import.meta.dirname), "ci/await-pr-check.ts"), ...args], {
+    spawnSync("bun", [join(dirname(import.meta.dirname), "ci/await-pr-check.ts"), ...args], {
       encoding: "utf8",
       env: { ...process.env, ...env },
     });

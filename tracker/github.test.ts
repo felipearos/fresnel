@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { classifyRateLimit } from "../frontier/github-rate-limit";
+import { emptyStore, recordCandidate } from "../sentinel/store";
+import { fileTicket, SENTINEL_LABEL } from "../sentinel/file";
 import type { ClosedCensusStore } from "./closed-census";
-import { CommandError } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, ghFailure, type GhCall } from "./command";
 import { trackerContract, type Seed } from "./contract";
 import { createGithubTracker, missingIssueNumber, OPEN_ISSUE_CENSUS_LIMIT, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
 import { foreignRefKey } from "./types";
@@ -46,11 +49,11 @@ function emulatedGh(seed: Seed, failing: { add?: string[]; remove?: string[] } =
     const at = args.indexOf(name);
     return at === -1 ? undefined : args[at + 1];
   };
-  // Shaped as `run` reports it: the argv, then gh's own stderr line.
+  // Shaped as `ghText` reports it: the call, then gh's own stderr line.
   const get = (args: string[]) =>
     issues.get(Number(args[2])) ??
     (() => {
-      throw new CommandError(`gh ${args.join(" ")} failed: GraphQL: Could not resolve to an issue with the number of ${args[2]}`, "");
+      throw new CommandError(ghFailure(args, `GraphQL: Could not resolve to an issue with the number of ${args[2]}`), "");
     })();
   const shape = (issue: NonNullable<ReturnType<typeof issues.get>>, fields: string) => {
     const full: Record<string, unknown> = {
@@ -299,6 +302,31 @@ trackerContract("github (emulated gh, warm closed-census cache)", {
 
 describe("github tracker", () => {
   const seed: Seed = { self: "felipe", labels: ["ralph-wip"], issues: [{ number: 9, title: "Nine" }] };
+
+  it("gives the read of the whole closed backlog longer than one call gets (#1250)", async () => {
+    const limits: Parameters<GhCall>[1][] = [];
+    const gh: GhCall = async (_args, limit) => {
+      limits.push(limit);
+      return "[]";
+    };
+    const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh });
+    await tracker.closedIssues();
+    await tracker.comments(9).catch(() => {});
+    expect(limits).toEqual([{ timeoutMs: BACKLOG_READ_TIMEOUT_MS }, undefined]);
+    expect(BACKLOG_READ_TIMEOUT_MS).toBeGreaterThan(COMMAND_TIMEOUT_MS);
+  });
+
+  it("asks for sub-issues once when the call had to be ended, neither in halves nor for the next chunk (#1250)", async () => {
+    let calls = 0;
+    const read: GhCall = async () => {
+      calls += 1;
+      throw new CommandStoppedError("gh api graphql failed: timed out after 120s; if it was a write, it may have landed", "");
+    };
+    const numbers = Array.from({ length: 250 }, (_, at) => at + 1);
+    const answer = await createGithubTracker({ repo: REPO, owner: "felipe", gh: read, read }).subIssues!(numbers);
+    expect(calls).toBe(1);
+    expect([...answer.values()]).toEqual(numbers.map(() => null));
+  });
 
   it("reads an issue's label edits from its events, oldest first, and nothing else", async () => {
     const calls: string[][] = [];
@@ -716,5 +744,269 @@ describe("missingIssueNumber", () => {
     expect(missingIssueNumber("")).toBeNull();
     // A label-not-found error echoing a label named after the phrase.
     expect(missingIssueNumber("'Could not resolve to an issue with the number of 1' not found")).toBeNull();
+  });
+});
+
+/**
+ * A GitHub that keeps what is written, for a write whose answer never comes
+ * (#1251). `write` says how the next write ends: with its answer, stopped after
+ * it landed, stopped before, or refused. `look` is thrown by the next read of
+ * comments or of the plain issue list, or of the labels once a removal
+ * was sent. `indexed` false is the search index not
+ * having caught up.
+ */
+function flakyGithub() {
+  interface Stored {
+    number: number;
+    title: string;
+    body: string;
+    createdAt: string;
+    state: "OPEN" | "CLOSED";
+  }
+  const issues: Stored[] = [];
+  const comments: { body: string; createdAt: string }[] = [];
+  /** The labels of the one ticket `issue edit` is asked about. */
+  const labels = new Set<string>();
+  const calls: string[][] = [];
+  const next = { write: "answers" as "answers" | "lands" | "lost" | "refused", look: null as Error | null, indexed: true };
+  const value = (args: string[], name: string): string => args[args.indexOf(name) + 1]!;
+
+  const written = (args: string[], land: () => string): string => {
+    const how = next.write;
+    next.write = "answers";
+    if (how === "refused") throw new CommandError("gh failed: HTTP 502", "");
+    const answer = how === "lost" ? "" : land();
+    if (how === "answers") return answer;
+    throw new CommandStoppedError(`gh ${args.slice(0, 2).join(" ")} failed: timed out after 120s; if it was a write, it may have landed`, "");
+  };
+
+  const count = (verb: string): number => calls.filter((args) => args.slice(0, 2).join(" ") === verb).length;
+  const labelsView = (): string => JSON.stringify({ labels: [...labels].map((name) => ({ name })) });
+
+  const gh: GhCall = async (args) => {
+    calls.push(args);
+    const verb = args.slice(0, 2).join(" ");
+    if (verb === "label list") return JSON.stringify([{ name: SENTINEL_LABEL }]);
+    if (verb === "issue create") {
+      return written(args, () => {
+        const number = issues.length + 1;
+        issues.push({ number, title: value(args, "--title"), body: value(args, "--body"), createdAt: new Date().toISOString(), state: "OPEN" });
+        return `https://github.com/${REPO}/issues/${number}\n`;
+      });
+    }
+    if (verb === "issue comment") {
+      return written(args, () => {
+        comments.push({ body: value(args, "--body"), createdAt: new Date().toISOString() });
+        return "";
+      });
+    }
+    if (verb === "issue edit") {
+      return written(args, () => {
+        for (const label of value(args, "--remove-label").split(",")) labels.delete(label);
+        return "";
+      });
+    }
+    // The read before a removal is not the look, so it leaves `look` for the one after.
+    if (verb === "issue view" && value(args, "--json") === "labels" && count("issue edit") === 0) return labelsView();
+    if (verb === "issue list" && args.includes("--search")) {
+      const marker = value(args, "--search").replace(" in:body", "");
+      return JSON.stringify(next.indexed ? issues.filter((issue) => issue.body.includes(marker)) : []);
+    }
+    if (verb === "issue list" || verb === "issue view") {
+      const failure = next.look;
+      next.look = null;
+      if (failure !== null) throw failure;
+      if (verb === "issue view" && value(args, "--json") === "labels") return labelsView();
+      return JSON.stringify(verb === "issue view" ? { comments } : [...issues].reverse().slice(0, Number(value(args, "--limit"))));
+    }
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  return { tracker: createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }), issues, comments, labels, calls, next, count };
+}
+
+const rejection = (promise: Promise<unknown>): Promise<unknown> => promise.then(() => expect.fail("it resolved"), (error: unknown) => error);
+
+/** The caller is told of the doubt, in words no caller reads as a throttle and retries. */
+const expectDoubt = (error: unknown, words: string): void => {
+  expect(error).toBeInstanceOf(CommandStoppedError);
+  const { message, cause } = error as CommandStoppedError;
+  expect(message).toContain(words);
+  expect(classifyRateLimit(message)).toBeNull();
+  expect(cause).toBeInstanceOf(CommandStoppedError);
+};
+
+const LONG_AGO = "2026-01-01T00:00:00Z";
+const UNREADABLE = [
+  ["fails", new CommandError("gh failed: HTTP 502", "")],
+  ["is throttled", new CommandError("gh failed: API rate limit exceeded (HTTP 429)", "")],
+  ["is stopped too", new CommandStoppedError("gh issue failed: timed out after 120s", "")],
+] as const;
+
+describe("a create that timed out (#1251)", () => {
+  const ticket = { title: "T", body: "text\n\n<!-- acmemarker1end -->", marker: "acmemarker1end" };
+
+  it("returns the issue that landed, though the search index has not caught up", async () => {
+    const github = flakyGithub();
+    Object.assign(github.next, { write: "lands", indexed: false });
+    expect(await github.tracker.create(ticket)).toEqual({
+      number: 1,
+      url: `https://github.com/${REPO}/issues/1`,
+      movedTo: null,
+      warning: null,
+    });
+    expect(github.count("issue create")).toBe(1);
+    expect(github.calls[1]).toEqual(["issue", "list", "--repo", REPO, "--state", "all", "--limit", "30", "--json", "number,body,createdAt"]);
+  });
+
+  it("rejects with the doubt when the issue is not there", async () => {
+    const github = flakyGithub();
+    github.next.write = "lost";
+    expectDoubt(await rejection(github.tracker.create(ticket)), "did not find it");
+    expect(github.count("issue create")).toBe(1);
+  });
+
+  it.each(UNREADABLE)("rejects with the doubt when the look %s", async (_how, failure) => {
+    const github = flakyGithub();
+    Object.assign(github.next, { write: "lands", look: failure });
+    expectDoubt(await rejection(github.tracker.create(ticket)), "could not be read back");
+    expect(github.count("issue create")).toBe(1);
+    expect(github.count("issue list")).toBe(1);
+  });
+
+  it("does not adopt an old closed issue with the same marker", async () => {
+    const github = flakyGithub();
+    github.issues.push({ number: 1, title: "old", body: ticket.body, createdAt: LONG_AGO, state: "CLOSED" });
+    github.next.write = "lost";
+    expectDoubt(await rejection(github.tracker.create(ticket)), "did not find it");
+  });
+
+  it("does not look without a marker", async () => {
+    const github = flakyGithub();
+    github.next.write = "lands";
+    const error = await rejection(github.tracker.create({ title: "T", body: "text" }));
+    expect(error).toBeInstanceOf(CommandStoppedError);
+    expect((error as Error).cause).toBeUndefined();
+    expect(github.calls).toHaveLength(1);
+  });
+
+  it("does not look after an ordinary failure", async () => {
+    const github = flakyGithub();
+    github.next.write = "refused";
+    expect(await rejection(github.tracker.create(ticket))).not.toBeInstanceOf(CommandStoppedError);
+    expect(github.calls).toHaveLength(1);
+  });
+});
+
+describe("a comment that timed out (#1251)", () => {
+  const body = "loop starting on this";
+
+  it("counts as posted when it landed", async () => {
+    const github = flakyGithub();
+    github.next.write = "lands";
+    await github.tracker.comment(9, body);
+    expect(github.comments).toHaveLength(1);
+    expect(github.count("issue comment")).toBe(1);
+    expect(github.count("issue view")).toBe(1);
+  });
+
+  it("rejects with the doubt when only an older identical comment is there", async () => {
+    const github = flakyGithub();
+    github.comments.push({ body, createdAt: LONG_AGO });
+    github.next.write = "lost";
+    expectDoubt(await rejection(github.tracker.comment(9, body)), "did not find it");
+    expect(github.count("issue comment")).toBe(1);
+  });
+
+  it.each(UNREADABLE)("rejects with the doubt when the look %s", async (_how, failure) => {
+    const github = flakyGithub();
+    Object.assign(github.next, { write: "lands", look: failure });
+    expectDoubt(await rejection(github.tracker.comment(9, body)), "could not be read back");
+    expect(github.count("issue comment")).toBe(1);
+  });
+
+  it("does not look after an ordinary failure", async () => {
+    const github = flakyGithub();
+    github.next.write = "refused";
+    expect(await rejection(github.tracker.comment(9, body))).not.toBeInstanceOf(CommandStoppedError);
+    expect(github.calls).toHaveLength(1);
+  });
+});
+
+describe("a label removal that timed out (#1261)", () => {
+  /** One ticket that carries a claim and a label no removal here asks for. */
+  const claimed = () => {
+    const github = flakyGithub();
+    for (const label of ["spec", "tessa-wip"]) github.labels.add(label);
+    return github;
+  };
+
+  it("counts as made when the label is gone", async () => {
+    const github = claimed();
+    github.next.write = "lands";
+    await github.tracker.removeLabels(9, ["tessa-wip"]);
+    expect([...github.labels]).toEqual(["spec"]);
+    expect(github.count("issue edit")).toBe(1);
+    expect(github.count("issue view")).toBe(2);
+  });
+
+  it("rejects with the doubt when the label is still there", async () => {
+    const github = claimed();
+    github.next.write = "lost";
+    expectDoubt(await rejection(github.tracker.removeLabels(9, ["tessa-wip"])), "did not find it");
+    expect(github.count("issue edit")).toBe(1);
+  });
+
+  it.each(UNREADABLE)("rejects with the doubt when the look %s", async (_how, failure) => {
+    const github = claimed();
+    Object.assign(github.next, { write: "lands", look: failure });
+    expectDoubt(await rejection(github.tracker.removeLabels(9, ["tessa-wip"])), "could not be read back");
+    expect(github.count("issue edit")).toBe(1);
+  });
+
+  it("does not look after an ordinary failure", async () => {
+    const github = claimed();
+    github.next.write = "refused";
+    expect(await rejection(github.tracker.removeLabels(9, ["tessa-wip"]))).not.toBeInstanceOf(CommandStoppedError);
+    expect(github.count("issue edit")).toBe(1);
+    expect(github.count("issue view")).toBe(1);
+  });
+});
+
+describe("a sentinel ticket whose create timed out, over two polls (#1251)", () => {
+  const draft = { title: "Fix the page", body: "It breaks.", at: "2026-11-04T10:00:00.000Z" };
+  const record = recordCandidate(
+    emptyStore(),
+    "sentry",
+    {
+      id: "12",
+      title: "TypeError",
+      culprit: "app/page.tsx",
+      level: "error",
+      status: "unresolved",
+      regressed: false,
+      firstSeen: draft.at,
+      lastSeen: draft.at,
+      events: 3,
+      users: 1,
+      permalink: "https://sentry.example/issues/12",
+    },
+    "file",
+    new Date(draft.at),
+  );
+
+  it("adopts on the second poll the ticket the first could not read back", async () => {
+    const github = flakyGithub();
+    Object.assign(github.next, { write: "lands", look: new CommandError("gh failed: HTTP 502", "") });
+    expectDoubt(await rejection(fileTicket(github.tracker, record, draft)), "could not be read back");
+    expect(await fileTicket(github.tracker, record, draft)).toEqual({ kind: "adopted", number: 1 });
+    expect(github.count("issue create")).toBe(1);
+  });
+
+  it("files on the second poll the ticket that never landed", async () => {
+    const github = flakyGithub();
+    github.next.write = "lost";
+    expectDoubt(await rejection(fileTicket(github.tracker, record, draft)), "did not find it");
+    expect(await fileTicket(github.tracker, record, draft)).toEqual({ kind: "created", number: 1 });
+    expect(github.issues).toHaveLength(1);
   });
 });

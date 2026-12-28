@@ -17,15 +17,13 @@
  *   - the label is added only when absent, and the validator lets an issue
  *     that already carries the brief AND the label through, so a crash after
  *     the label (which makes the report look triaged) still reaches release;
- *   - the `-wip` label is removed only when carried;
- *   - the marker comment carries `opMarker("release-<attempt>")`, looked up
- *     before posting, so a re-run never posts a second one. For `to-person`,
- *     which writes no label, that comment IS the record.
+ *   - the release (the `-wip` labels, the leases, the marker comment) is
+ *     `releaseUnit` in `release.ts`, which skips what is already done. For
+ *     `to-person`, which writes no label, its marker comment IS the record.
  */
-import type { IssueComment } from "../claims/block-reason";
 import { TrackerUnavailableError, type Tracker, type TrackerIssueDetail, type TrackerKind } from "../tracker/types";
-import { formatTriageMarker, hasCurrentTriage, triageBodyHash } from "./triage-marker";
-import { carriesOpMarker, opMarker } from "./body";
+import { hasCurrentTriage } from "./triage-marker";
+import { carriesRelease, messageOf, releaseUnit } from "./release";
 import { sectionIfPresent, sectionRange } from "../prompts/sections";
 import {
   AGENT_PROPOSED_LABEL,
@@ -54,8 +52,8 @@ export interface KeyedApplyDeps {
   tracker: Tracker;
   rules: { scopeLabel: string | null; apps: AppLabels | null; loop: string | null; autoReady: boolean };
   dryRun: boolean;
-  /** The claim lease's release. Best effort: the lease has a TTL. */
-  releaseLease: (unit: number) => void;
+  /** Releases every lease of the unit's claim. Never fatal: a failure is reported as the result's `problem`. */
+  releaseLease: (unit: number) => { ok: boolean; stderr: string };
   /**
    * The other tickets this run's unit claimed (#282), read from the lease
    * store. Their `-wip` comes off here too, so the release does not hang on
@@ -90,11 +88,6 @@ const normalised = (body: string): string => body.replace(/\r\n/g, "\n").trim();
 
 /** The label a propose lands with. */
 export const proposeLabel = (autoReady: boolean): string => (autoReady ? READY_FOR_AGENT_LABEL : AGENT_PROPOSED_LABEL);
-
-const releaseOpId = (plan: TriagePlan): string => `release-${plan.attempt}`;
-
-const carriesRelease = (comments: readonly IssueComment[], plan: TriagePlan): boolean =>
-  comments.some((comment) => carriesOpMarker(comment.body, releaseOpId(plan)));
 
 /**
  * Whether the issue already shows this plan's result, so a re-run after a
@@ -163,13 +156,14 @@ export function validateKeyedPlan(plan: TriagePlan, issue: TrackerIssueDetail, r
   return problems;
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 /** A tracker throw, classified. Not-connected propagates: the caller exits on it, not this module. */
 function classifyOrRethrow(
   tracker: Tracker,
   error: unknown,
   counts: { writes: number; skipped: number },
+  // What went wrong before the throw and did not stop the apply. Kept behind
+  // the tracker's error, or a lease left behind would go unsaid (#1260).
+  earlier: readonly string[] = [],
 ): KeyedApplyResult {
   if (error instanceof TrackerUnavailableError) throw error;
   const limited = tracker.classifyFailure(error) !== null;
@@ -178,7 +172,7 @@ function classifyOrRethrow(
     writes: counts.writes,
     skipped: counts.skipped,
     refusals: [],
-    problem: limited ? `the tracker is rate limited: ${messageOf(error)}` : messageOf(error),
+    problem: [limited ? `the tracker is rate limited: ${messageOf(error)}` : messageOf(error), ...earlier].join("; "),
   };
 }
 
@@ -200,13 +194,12 @@ export async function applyKeyedPlan(plan: TriagePlan, deps: KeyedApplyDeps): Pr
   // Narrowed by validation: exactly one op, and it is the plan's outcome.
   const op = plan.ops[0] as Extract<TriageOp, { op: "propose" | "to-person" }>;
   const label = proposeLabel(rules.autoReady);
-  const wip = `${plan.loop}-wip`;
   const editsBody = op.op === "propose" && normalised(issue.body) !== normalised(op.body);
   const addsLabel = op.op === "propose" && !issue.labels.includes(label);
-  const removesWip = issue.labels.includes(wip);
-  const postsMarker = !carriesRelease(issue.comments, plan);
 
   if (deps.dryRun) {
+    const removesWip = issue.labels.includes(`${plan.loop}-wip`);
+    const postsMarker = !carriesRelease(issue.comments, plan);
     const writes = [editsBody, addsLabel, removesWip, postsMarker].filter(Boolean).length;
     return { outcome: "dry-run", writes, skipped: 0, refusals: [], problem: null };
   }
@@ -227,67 +220,32 @@ export async function applyKeyedPlan(plan: TriagePlan, deps: KeyedApplyDeps): Pr
       else counts.skipped += 1;
     }
 
-    if (removesWip) {
-      try {
-        await write(() => tracker.removeLabels(plan.unit, [wip]));
-      } catch (error) {
-        if (error instanceof TrackerUnavailableError) throw error;
-        // Reported rather than swallowed: a `-wip` still on the issue is a claim
-        // nobody holds, and the frontier hides the ticket from every loop.
-        problems.push(`could not remove ${wip} from ${tracker.ref(plan.unit)}: ${messageOf(error)}`);
-      }
-    }
-    // Each mate is read before its removal: a label that is not there is not
-    // a write to make, and a failure is reported like the unit's own.
-    for (const mate of deps.batchMates ?? []) {
-      if (mate === plan.unit) continue;
-      try {
-        const held = await tracker.issue(mate);
-        if (held.labels.includes(wip)) await write(() => tracker.removeLabels(mate, [wip]));
-      } catch (error) {
-        if (error instanceof TrackerUnavailableError) throw error;
-        problems.push(`could not remove ${wip} from ${tracker.ref(mate)}: ${messageOf(error)}`);
-      }
-    }
-    // Best effort, and deliberately not fatal: the lease has a TTL, where an
-    // aborted release would leave the marker unwritten.
-    try {
-      deps.releaseLease(plan.unit);
-    } catch {
-      // The TTL releases it.
-    }
+    const released = await releaseUnit(tracker, plan, {
+      mates: deps.batchMates ?? [],
+      lead:
+        op.op === "propose" ? `Triage: brief para un agente, etiquetado ${label}.` : `${TO_PERSON_LEAD}${op.reason}`,
+      releaseLeases: deps.releaseLease,
+      spacing: { ms: deps.spacingMs, sleep: deps.sleep, owed: counts.writes > 0 },
+    });
+    counts.writes += released.writes;
+    counts.skipped += released.skipped;
+    problems.push(...released.problems);
+    const { marker } = released;
+    if (marker.state === "failed") return classifyOrRethrow(tracker, marker.error, counts, problems);
 
-    // The marker hashes the body AS THIS APPLY LEFT IT: hashing the report the
-    // triager read would mark a decision current against text that is gone.
-    const after = await tracker.issue(plan.unit);
-    if (carriesRelease(after.comments, plan)) {
-      counts.skipped += 1;
-    } else {
-      const opId = releaseOpId(plan);
-      const marker = formatTriageMarker(
-        { attempt: plan.attempt, outcome: plan.outcome, body: triageBodyHash(after.body) },
-        { loop: plan.loop, unit: plan.unit, op: opId, labels: after.labels },
-      );
-      const human =
-        op.op === "propose"
-          ? `Triage: brief para un agente, etiquetado ${label}.`
-          : `${TO_PERSON_LEAD}${op.reason}`;
-      await write(() => tracker.comment(plan.unit, `${human}\n\n${marker}\n${opMarker(opId)}`));
-
-      // A to-person report carries no outcome label, so the marker alone keeps
-      // it out of the intake. A renderer that strips HTML comments (Linear's
-      // markdown can) would offer it again every poll; say so, loudly.
-      if (op.op === "to-person") {
-        const comments = await tracker.comments(plan.unit);
-        if (!hasCurrentTriage(after.body, comments)) {
-          problems.push(
-            `the tracker did not keep the triage marker on ${tracker.ref(plan.unit)}; the report will be offered for triage again every poll`,
-          );
-        }
+    // A to-person report carries no outcome label, so the marker alone keeps
+    // it out of the intake. A renderer that strips HTML comments (Linear's
+    // markdown can) would offer it again every poll; say so, loudly.
+    if (op.op === "to-person" && marker.state === "posted") {
+      const comments = await tracker.comments(plan.unit);
+      if (!hasCurrentTriage(marker.body, comments)) {
+        problems.push(
+          `the tracker did not keep the triage marker on ${tracker.ref(plan.unit)}; the report will be offered for triage again every poll`,
+        );
       }
     }
   } catch (error) {
-    return classifyOrRethrow(tracker, error, counts);
+    return classifyOrRethrow(tracker, error, counts, problems);
   }
 
   return {

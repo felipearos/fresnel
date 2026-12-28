@@ -6,13 +6,13 @@
  * the harness, one for the project, and a clone of each.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { journalLocation } from "./journal-home";
-import { main as journalRead } from "./journal-read";
+import { FRESH_MS, main as journalRead } from "./journal-read";
 import { readLearnings } from "./learnings-read";
 import { harnessJournalReader } from "../loop/observe";
 import { parseProjectConfig, ProjectConfigError } from "../loop/project-config";
@@ -297,6 +297,37 @@ describe("readers follow the branch", () => {
       spy.mockRestore();
     }
     expect(out.join("")).toBe("\n=== 20261117T100002Z-13-sess2.md\n# thirteen\n\nLoop: **remo**\n");
+  });
+
+  it("fetches again only once the last fetch is old, and at once after one that failed", () => {
+    const w = world();
+    publish(w, w.draft("12", "# twelve\n"));
+    const reader = join(w.project, "..", "reader");
+    execFileSync("git", ["clone", "--quiet", "--branch", "dev", w.projectOrigin, reader], { env: GIT_ENV, stdio: "ignore" });
+    const newest = (): string => {
+      const out: string[] = [];
+      const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => (out.push(String(chunk)), true));
+      try {
+        journalRead(["recent", "--count", "1"], { RALPH_PROJECT: reader });
+      } finally {
+        spy.mockRestore();
+      }
+      return /# \w+/.exec(out.join(""))?.[0] ?? "none";
+    };
+    // A fetch that fails leaves no mark, so the next read is not kept from trying.
+    git(reader, "remote", "set-url", "origin", join(w.project, "..", "nowhere.git"));
+    expect(newest()).toBe("# twelve");
+    const mark = join(reader, ".git", "ralph-journal-fetched-ralph-journal");
+    expect(existsSync(mark)).toBe(false);
+    git(reader, "remote", "set-url", "origin", w.projectOrigin);
+    expect(newest()).toBe("# twelve");
+    expect(existsSync(mark)).toBe(true);
+    // Published from another clone, as from another host.
+    publish(w, w.draft("13", "# thirteen\n"), "13");
+    expect(newest()).toBe("# twelve");
+    const old = new Date(Date.now() - FRESH_MS - 1000);
+    utimesSync(mark, old, old);
+    expect(newest()).toBe("# thirteen");
   });
 
   it("reads a branch nobody has published to yet as nothing learned, not unreadable", () => {

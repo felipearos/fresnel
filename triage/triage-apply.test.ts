@@ -4,13 +4,14 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { leasePathFromGit, readLeaseStore, writeLeaseStore, type ClaimLease } from "../claims/claim-lease";
 import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { EXIT, allowedLabelsFor, frontierVerdict, parseFlags, release, writeSpacingMs } from "./triage-apply";
-import type { ApplyIo, GhResult } from "./apply";
+import { seedLocalTracker, type LocalTrackerFile } from "../tracker/local";
+import { EXIT, allowedLabelsFor, commentReader, frontierVerdict, parseFlags, writeSpacingMs } from "./triage-apply";
 import {
   UNBLOCK_MARKER_OP,
   formatTriageMarker,
@@ -41,12 +42,15 @@ writeFileSync(
     'case "$1 $2" in',
     // A census and a label list the case may supply, so one script serves both
     // the refusal tests (an empty backlog) and the rescue walk-through.
-    '  "api graphql") if [ -f "$FAKE_DIR/census.json" ]; then cat "$FAKE_DIR/census.json"; else echo \'{"data":{"repository":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\'; fi ;;',
+    // `census.error` fails the reads after the first write: the frontier check's.
+    '  "api graphql") if [ -f "$FAKE_DIR/census.error" ] && grep -q "^issue edit" "$FAKE_DIR/argv"; then cat "$FAKE_DIR/census.error" >&2; exit 1; elif [ -f "$FAKE_DIR/census.json" ]; then cat "$FAKE_DIR/census.json"; else echo \'{"data":{"repository":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\'; fi ;;',
     '  "label list") if [ -f "$FAKE_DIR/labels.error" ]; then cat "$FAKE_DIR/labels.error" >&2; exit 1; elif [ -f "$FAKE_DIR/labels.json" ]; then cat "$FAKE_DIR/labels.json"; else echo \'[]\'; fi ;;',
-    '  "issue comment") echo "https://github.com/o/r/issues/12#issuecomment-1" ;;',
+    '  "issue comment") if [ -f "$FAKE_DIR/comment.error" ]; then cat "$FAKE_DIR/comment.error" >&2; exit 1; fi; echo "https://github.com/o/r/issues/12#issuecomment-1" ;;',
     // The rescue rules read a ticket's comments in FULL, past the census tail.
     '  "issue view") case "$*" in',
     '      *"--json comments"*) if [ -f "$FAKE_DIR/comments.json" ]; then cat "$FAKE_DIR/comments.json"; else echo \'{"comments":[]}\'; fi ;;',
+    // The release's reads, through the tracker: the whole ticket, then its labels.
+    '      *"--json number,title,body,"*|*"--json labels"*) if [ -f "$FAKE_DIR/issue.error" ]; then cat "$FAKE_DIR/issue.error" >&2; exit 1; else cat "$FAKE_DIR/issue.json"; fi ;;',
     "      *) echo '[]' ;;",
     '    esac ;;',
     "  *) echo '[]' ;;",
@@ -87,6 +91,14 @@ function runCli(
     labelsError?: string;
     /** What `gh issue view --json comments` answers; the rescue cap reads it. */
     comments?: { body: string; createdAt: string }[];
+    /** The unit's labels when the release reads them; none when absent. */
+    releaseLabels?: string[];
+    /** What the release's reads of the unit fail with. */
+    releaseReadError?: string;
+    /** What every `gh issue comment` fails with. */
+    commentError?: string;
+    /** What the census fails with once a write was made, which only the frontier check reads. */
+    recheckError?: string;
     env?: Record<string, string>;
     /** Arranges the scratch project's checkout before the run. */
     arrange?: (root: string) => void;
@@ -118,11 +130,32 @@ function runCli(
   if (world.comments !== undefined) {
     writeFileSync(join(dir, "comments.json"), JSON.stringify({ comments: world.comments }));
   }
+  writeFileSync(
+    join(dir, "issue.json"),
+    JSON.stringify({
+      number: 12,
+      title: "The unit",
+      body: "Work.\n",
+      state: "OPEN",
+      labels: (world.releaseLabels ?? []).map((name) => ({ name })),
+      assignees: [],
+      author: { login: "your-github-login" },
+      url: "https://github.com/your-org/your-repo/issues/12",
+      closedAt: null,
+      stateReason: null,
+      comments: world.comments ?? [],
+    }),
+  );
+  if (world.releaseReadError !== undefined) writeFileSync(join(dir, "issue.error"), world.releaseReadError);
+  if (world.commentError !== undefined) writeFileSync(join(dir, "comment.error"), world.commentError);
+  if (world.recheckError !== undefined) writeFileSync(join(dir, "census.error"), world.recheckError);
   const result = spawnSync(BUN, [SCRIPT, "--plan", planPath, ...args], {
     cwd: root,
     encoding: "utf8",
     env: {
-      ...process.env,
+      // Without a hook's `GIT_DIR`, which would point the child, and the lease
+      // release it starts, at this checkout's own lease store.
+      ...fixtureGitEnv(),
       PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
       FAKE_DIR: dir,
       RALPH_PROJECT: root,
@@ -180,7 +213,8 @@ describe("allowedLabelsFor", () => {
 });
 
 describe("frontierVerdict", () => {
-  const result = (over: Partial<GhResult> = {}): GhResult => ({ ok: false, stdout: "", stderr: "", ...over });
+  type Result = Parameters<typeof frontierVerdict>[0];
+  const result = (over: Partial<Result> = {}): Result => ({ ok: false, stdout: "", stderr: "", ...over });
 
   it("reads a clean run as the backlog being readable", () => {
     expect(frontierVerdict(result({ ok: true }))).toBe("reads");
@@ -201,118 +235,26 @@ describe("frontierVerdict", () => {
   });
 });
 
-describe("release", () => {
-  const plan = { unit: 12, loop: "tessa", attempt: 2, outcome: "routed" as const, ops: [] };
-  const harness = (answers: (args: string[]) => GhResult) => {
-    const calls: string[][] = [];
-    const sleeps: number[] = [];
-    const deps: ApplyIo = {
-      gh: async (args) => {
-        calls.push(args);
-        return answers(args);
-      },
-      sleep: async (ms) => {
-        sleeps.push(ms);
-      },
-      now: () => "2026-09-30T00:00:00Z",
-    };
-    return { calls, sleeps, deps };
-  };
-  const ok = (stdout = ""): GhResult => ({ ok: true, stdout, stderr: "" });
-  // Never the real CLI: it would release this checkout's own leases under the
-  // RALPH_RUN_ID the suite inherits.
-  const released: number[] = [];
-  const leasesReleased = (unit: number) => {
-    released.push(unit);
-    return { ok: true, stderr: "" };
-  };
+describe("commentReader", () => {
+  afterEach(() => void vi.unstubAllEnvs());
 
-  it("takes the claim off, paces the writes, and leaves one marker carrying the op id", async () => {
-    const { calls, sleeps, deps } = harness((args) =>
-      args[4] === "comments" ? ok("") : args[4] === "body" ? ok("the body") : args[4] === "labels" ? ok("spec\n") : ok(),
+  it("reads a ticket with more than 1 MB of comments (#1253)", () => {
+    const bin = mkdtempSync(join(fakeBinDir, "long-thread-"));
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!/bin/sh",
+        `printf '{"comments":[{"createdAt":"2026-09-30T00:00:00Z","body":"'`,
+        "head -c 1500000 /dev/zero | tr '\\0' x",
+        `printf '"},{"createdAt":"2026-10-01T00:00:00Z","body":"the last one"}]}'`,
+        "",
+      ].join("\n"),
     );
-    const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 1500, [], leasesReleased);
-    expect(problems).toEqual([]);
-    expect(calls[0]).toEqual(["issue", "edit", "12", "--remove-label", "tessa-wip"]);
-    const comment = calls.find((call) => call[1] === "comment")!;
-    expect(comment[4]).toContain("attempt=2");
-    expect(comment[4]).toContain("op=release-2");
-    expect(comment[4]).toContain("<!-- ralph:triage-op id=release-2 -->");
-    expect(sleeps).toEqual([1500, 1500]);
-  });
+    chmodSync(join(bin, "gh"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
 
-  it("writes the plan's cross-repo blockers into the marker, which parses back (#579)", async () => {
-    const { calls, deps } = harness((args) =>
-      args[4] === "comments" ? ok("") : args[4] === "body" ? ok("the body") : args[4] === "labels" ? ok("tessa-blocked\n") : ok(),
-    );
-    const blocked = { ...plan, outcome: "gave-up" as const, blockers: ["example-org/acme-api#15"] };
-    expect(await release(blocked, null, deps, 0, [], leasesReleased)).toEqual([]);
-    const comment = calls.find((call) => call[1] === "comment")!;
-    expect(triageMarkerOf({ body: comment[4]! })).toMatchObject({ outcome: "gave-up", blockers: ["example-org/acme-api#15"] });
-  });
-
-  it("posts NOTHING on a rerun that already left its marker", async () => {
-    const { calls, deps } = harness((args) =>
-      args[4] === "comments" ? ok("older text <!-- ralph:triage-op id=release-2 -->") : ok(),
-    );
-    const problems = await release(plan, null, deps, 0, [], leasesReleased);
-    expect(problems).toEqual([]);
-    expect(calls.some((call) => call[1] === "comment")).toBe(false);
-  });
-
-  it("reports a failed claim removal rather than swallowing it", async () => {
-    const { deps } = harness((args) =>
-      args[1] === "edit" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok(""),
-    );
-    const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 0, [], leasesReleased);
-    expect(problems[0]).toContain("could not remove tessa-wip");
-  });
-
-  it("leaves a claim it does not carry alone", async () => {
-    const { calls, deps } = harness(() => ok(""));
-    await release(plan, { labels: new Set() }, deps, 0, [], leasesReleased);
-    expect(calls.some((call) => call.includes("--remove-label"))).toBe(false);
-  });
-
-  it("takes the claim off every batch-mate still carrying it, once, and reports a failure", async () => {
-    const batchPlan = {
-      ...plan,
-      ops: [{ op: "remove-label" as const, opId: "r1", issue: 14, label: "tessa-wip" }],
-    };
-    const { calls, sleeps, deps } = harness((args) =>
-      args[1] === "edit" && args[2] === "15" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok(""),
-    );
-    const problems = await release(batchPlan, { labels: new Set(["tessa-wip"]) }, deps, 7, [
-      { number: 13, labels: new Set(["tessa-wip"]) },
-      // Already removed by the plan's own op: a second removal would 404.
-      { number: 14, labels: new Set(["tessa-wip"]) },
-      { number: 15, labels: new Set(["tessa-wip", "spec"]) },
-      // Never carried this loop's claim.
-      { number: 16, labels: new Set(["rafa-wip"]) },
-    ], leasesReleased);
-    const removals = calls.filter((call) => call.includes("--remove-label"));
-    expect(removals).toEqual([
-      ["issue", "edit", "12", "--remove-label", "tessa-wip"],
-      ["issue", "edit", "13", "--remove-label", "tessa-wip"],
-      ["issue", "edit", "15", "--remove-label", "tessa-wip"],
-    ]);
-    expect(sleeps.slice(0, 3)).toEqual([7, 7, 7]);
-    expect(problems).toEqual(["could not remove tessa-wip from #15: HTTP 500"]);
-    expect(released.at(-1)).toBe(12);
-  });
-
-  it("leaves the unit's own claim alone when the plan already took it off", async () => {
-    const own = { ...plan, ops: [{ op: "remove-label" as const, opId: "r1", issue: 12, label: "tessa-wip" }] };
-    const { calls, deps } = harness(() => ok(""));
-    const problems = await release(own, { labels: new Set(["tessa-wip"]) }, deps, 0, [], leasesReleased);
-    expect(calls.some((call) => call.includes("--remove-label"))).toBe(false);
-    expect(problems).toEqual([]);
-  });
-
-  it("reports a unit whose leases could not be released", async () => {
-    const { deps } = harness(() => ok(""));
-    const problems = await release(plan, null, deps, 0, [], () => ({ ok: false, stderr: "claim-lease: the lease store was locked; try again\n" }));
-    expect(problems).toEqual(["could not release the leases of #12's unit: claim-lease: the lease store was locked; try again"]);
+    const comments = commentReader(12);
+    expect(comments?.map((comment) => comment.body.length)).toEqual([1_500_000, "the last one".length]);
   });
 });
 
@@ -431,6 +373,47 @@ describe("the CLI refuses before it writes", () => {
   });
 });
 
+describe("the CLI applies a keyed plan", () => {
+  it("reports a lease release that failed, still applied and marked (#1260)", async () => {
+    const file = join(mkdtempSync(join(fakeBinDir, "tickets-")), "tickets.json");
+    await seedLocalTracker(file, {
+      key: "SBX",
+      issue: { number: 12, title: "Exportar", body: "No exporta.", labels: ["slack-intake", "ralph-wip"] },
+    });
+
+    const result = runCli(
+      {
+        unit: 12,
+        loop: "ralph",
+        attempt: 1,
+        outcome: "to-person",
+        ops: [{ op: "to-person", opId: "p1", issue: 12, reason: "Falta una decisión." }],
+      },
+      ["--json"],
+      {
+        tracker: { kind: "local", key: "SBX", file },
+        // No run id: the real `claim-lease.ts` refuses the release at once,
+        // before it opens a lease store.
+        env: { RALPH_RUN_ID: "", RALPH_LOOP_NAME: "ralph", RALPH_TRIAGE_WRITE_SPACING_MS: "0" },
+      },
+    );
+
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(EXIT.ok);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      unit: 12,
+      outcome: "applied",
+      problem:
+        "could not release the leases of SBX-12's unit: claim-lease: release needs RALPH_RUN_ID and RALPH_LOOP_NAME",
+    });
+    const [ticket] = (JSON.parse(readFileSync(file, "utf8")) as LocalTrackerFile).issues;
+    expect(ticket!.labels).toEqual(["slack-intake"]);
+    expect(ticket!.comments).toHaveLength(1);
+    expect(triageMarkerOf(ticket!.comments[0]!)).toMatchObject({ outcome: "to-person", op: "release-1" });
+    expect(result.gh).toEqual([]);
+  });
+});
+
 /**
  * felipearos/ralph#150 AC 1 and AC 2, through the real CLI against a real
  * census: the whole pipeline — parse, validate, simulate, order, apply — and
@@ -485,6 +468,7 @@ describe("the CLI applies a rescue, in order", () => {
     census: census(comments, labels),
     comments,
     labels: LABELS,
+    releaseLabels: ["ready-for-agent", "ralph-wip"],
     env: ENV,
   });
 
@@ -734,5 +718,94 @@ describe("the CLI derives the native blocker edges (#567)", () => {
     expect(capped.status).toBe(EXIT.refused);
     expect(capped.stderr).toContain("2 mutations exceeds RALPH_TRIAGE_MAX_WRITES (1)");
     expect(writesOf(capped)).toEqual([]);
+  });
+});
+
+describe("the CLI releases a GitHub unit through the tracker (#1261)", () => {
+  const CLAIM_REMOVAL = "issue edit 12 --repo your-org/your-repo --remove-label ralph-wip";
+  const world = {
+    census: {
+      data: {
+        repository: {
+          issues: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              {
+                number: 12,
+                title: "The unit",
+                body: "Work.\n",
+                author: { login: "your-github-login" },
+                // The claim is there when the apply starts, whatever the release finds.
+                labels: { nodes: [{ name: "ralph-wip" }] },
+                assignees: { nodes: [] },
+                comments: { nodes: [] },
+                blockedBy: { totalCount: 0, nodes: [] },
+              },
+            ],
+          },
+        },
+      },
+    },
+    labels: ["ready-for-agent", "ralph-wip"],
+    releaseLabels: ["ready-for-agent", "ralph-wip"],
+    // A run with no lease of its own, never the one the suite inherits.
+    env: { RALPH_RUN_ID: "run-1", RALPH_LOOP_NAME: "ralph", RALPH_TRIAGE_WRITE_SPACING_MS: "0" },
+  };
+  const apply = (over: Partial<typeof world> & { releaseReadError?: string; commentError?: string; recheckError?: string; arrange?: (root: string) => void }) => {
+    const result = runCli(validShape, ["--json"], { ...world, ...over });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(EXIT.ok);
+    const report = JSON.parse(result.stdout) as { outcome: string; writes: number; skipped: number; problem: string | null };
+    // The release's own writes are never in the count.
+    expect(report).toMatchObject({ outcome: "applied", writes: 1, skipped: 0 });
+    return { problem: report.problem, writes: result.gh.filter((call) => WRITE.test(call)) };
+  };
+
+  it("is still applied when the marker comment is throttled, and says so", () => {
+    const { problem, writes } = apply({ commentError: "HTTP 403: You have exceeded a secondary rate limit" });
+    expect(problem).toMatch(/^could not leave the triage marker on #12: .*secondary rate limit/);
+    expect(writes).toHaveLength(3);
+    expect(writes[1]).toBe(CLAIM_REMOVAL);
+  });
+
+  it("leaves a claim that is already gone alone", () => {
+    const { problem, writes } = apply({ releaseLabels: ["ready-for-agent"] });
+    expect(problem).toBeNull();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toContain("issue comment 12 --repo your-org/your-repo --body <!-- ralph:triage ");
+  });
+
+  it("says the problem without --json too", () => {
+    const result = runCli(validShape, [], { ...world, commentError: "HTTP 502: Bad Gateway" });
+    expect(result.status).toBe(EXIT.ok);
+    expect(result.stdout).toMatch(/^triage-apply: #12 applied — 1 writes, 0 already done\n  - could not leave the triage marker on #12: .*HTTP 502/);
+  });
+
+  it("releases the tickets its leases name, and then the leases", () => {
+    const lease = (issue: number, run: string): ClaimLease => ({
+      version: 1, issue, run, owner: "tests", loop: "ralph", pid: null, host: "acme-host", worktree: "/tmp/acme", branch: null,
+      claim: "", logs: "", usageLedger: "", claimedAt: "2026-01-01T00:00:00Z", heartbeatAt: "2026-01-01T00:00:00Z",
+      expiresAt: "2026-01-01T01:00:00Z", attempt: 1, history: [], unit: 12,
+    });
+    let store = "";
+    const { problem, writes } = apply({
+      arrange: (root) => {
+        store = leasePathFromGit(root);
+        // The last one is another run's: neither its claim nor its lease is this release's to take.
+        writeLeaseStore(store, { version: 1, leases: { "12": lease(12, "run-1"), "13": lease(13, "run-1"), "14": lease(14, "run-2") } });
+      },
+    });
+    expect(problem).toBeNull();
+    expect(writes.slice(1, 3)).toEqual([CLAIM_REMOVAL, CLAIM_REMOVAL.replace("12", "13")]);
+    expect(writes).toHaveLength(4);
+    expect(Object.keys(readLeaseStore(store).leases)).toEqual(["14"]);
+  });
+
+  it("leaves no marker when the unit cannot be read, and reports it after the unverified frontier", () => {
+    const { problem, writes } = apply({ releaseReadError: "HTTP 502: Bad Gateway", recheckError: "could not reach the API" });
+    expect(problem).toMatch(
+      /^the frontier check could not run; the result is unverified; could not remove ralph-wip from #12: .*HTTP 502.*; could not leave the triage marker on #12: .*HTTP 502/s,
+    );
+    expect(writes).toHaveLength(1);
   });
 });

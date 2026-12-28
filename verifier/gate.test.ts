@@ -18,8 +18,10 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { outcomeFileText, outcomeLine, runnerWaitingLine } from "../loop/gate-runner";
-import { parseProjectConfig, verifierRules, type VerifierMode, type VerifierRules } from "../loop/project-config";
+import { parseProjectConfig, verifierRules, type VerifierRules } from "../loop/project-config";
+import type { VerifierMode } from "../loop/verifier-rules";
 import type { PushInput } from "../loop/push-notification";
+import { ghFailed, ghOk } from "../test-support/gh-run";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { createFakeTracker, type FakeIssue } from "../tracker/fake";
 import { run as runCheckin } from "./checkin";
@@ -214,40 +216,40 @@ function hub() {
     state.calls.push(args);
     const json = args.includes("--json") ? args[args.indexOf("--json") + 1] : undefined;
     if (args[0] === "pr" && args[1] === "list" && args.includes("--head")) {
-      return { ok: true, stdout: JSON.stringify(state.revertPrs), stderr: "" };
+      return ghOk(JSON.stringify(state.revertPrs));
     }
     if (args[0] === "pr" && args[1] === "view" && json === "title,body") {
       const row = state.prs.find((pr) => pr.number === Number(args[2]));
-      return { ok: true, stdout: JSON.stringify({ title: row?.title ?? "", body: row?.body ?? "" }), stderr: "" };
+      return ghOk(JSON.stringify({ title: row?.title ?? "", body: row?.body ?? "" }));
     }
     if (args[0] === "pr" && args[1] === "view" && json?.includes("mergeStateStatus")) {
       const { state: prState, rollup, mergeable, mergeStateStatus } = state.status;
       const answer = { state: prState, mergedAt: null, labels: [], headRefOid: "r1", statusCheckRollup: rollup, mergeable, mergeStateStatus };
-      return { ok: true, stdout: JSON.stringify(answer), stderr: "" };
+      return ghOk(JSON.stringify(answer));
     }
     if (args[0] === "pr" && args[1] === "create") {
       state.createdBodies.push(readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"));
       const number = state.nextPr++;
       const url = `https://github.com/felipearos/loggd/pull/${number}`;
       state.revertPrs.unshift({ number, state: "OPEN", url });
-      return { ok: true, stdout: `${url}\n`, stderr: "" };
+      return ghOk(`${url}\n`);
     }
-    if (args[0] === "pr" && args[1] === "merge") return { ok: true, stdout: "", stderr: "" };
+    if (args[0] === "pr" && args[1] === "merge") return ghOk("");
     if (args[0] === "pr" && args[1] === "list") {
-      if (state.listFails) return { ok: false, stdout: "", stderr: "HTTP 502: Bad Gateway" };
-      return { ok: true, stdout: JSON.stringify(state.prs), stderr: "" };
+      if (state.listFails) return ghFailed("HTTP 502: Bad Gateway");
+      return ghOk(JSON.stringify(state.prs));
     }
     if (args[0] === "pr" && args[1] === "view" && args.includes("files")) {
-      if (state.viewFails || state.viewFailsFor.has(Number(args[2]))) return { ok: false, stdout: "", stderr: "HTTP 404: Not Found\nmore detail" };
+      if (state.viewFails || state.viewFailsFor.has(Number(args[2]))) return ghFailed("HTTP 404: Not Found\nmore detail");
       const files = state.files.get(Number(args[2])) ?? [];
-      return { ok: true, stdout: files.map((f) => `${f}\n`).join(""), stderr: "" };
+      return ghOk(files.map((f) => `${f}\n`).join(""));
     }
     const compare = args[0] === "api" ? /compare\/(.+)\.\.\.(.+)$/.exec(args[1] ?? "") : null;
     if (compare !== null) {
       const status = state.contains.get(`${compare[1]}...${compare[2]}`) ?? "diverged";
-      return { ok: true, stdout: `${status}\n`, stderr: "" };
+      return ghOk(`${status}\n`);
     }
-    return { ok: false, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+    return ghFailed(`unexpected gh ${args.join(" ")}`);
   };
   return { state, gh };
 }

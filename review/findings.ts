@@ -13,6 +13,8 @@ import { journalLocation } from "../records/journal-home";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { redact } from "../runners/runner-failure";
+import { CommandStoppedError, ghSync } from "../tracker/command";
+import { inDoubt } from "../tracker/look-back";
 
 export const FINDING_LABEL = "learning-fix";
 /** `sourceBranch`: where `file` lives on `sourceRepo` (default `main`; a `journal.branch` otherwise). */
@@ -141,9 +143,10 @@ export function findingBody(entry: LearningEntry, target: FindingTarget): { body
 }
 
 const defaultGh: FindingGh = (args) => {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
-  if (result.error || result.status !== 0) throw new Error(result.error?.message ?? (result.stderr || "gh failed").trim());
-  return result.stdout;
+  const { outcome, stdout, reason } = ghSync(args, { timeoutMs: 60_000 });
+  if (outcome === "unknown") throw new CommandStoppedError(reason ?? "", "");
+  if (outcome === "failed") throw new Error(reason ?? "");
+  return stdout;
 };
 
 /** `gh` refuses `--slurp` together with `--jq` or `--template`, so the read
@@ -185,6 +188,26 @@ export function readFindingsRecord(path: string): Record<string, string> {
   return value as Record<string, string>;
 }
 
+const carries = (body: string, marker: string): boolean => body.split(/\r?\n/).includes(marker);
+
+/**
+ * The ticket a cut-off create left behind, or the doubt thrown on. The marker
+ * alone is enough to know it by: the registry was read just before the create
+ * and held none. A later run reads the registry again, which settles a doubt once
+ * the list shows the ticket.
+ */
+function filedAfterAll(stopped: CommandStoppedError, repo: string, marker: string, gh: FindingGh): string {
+  let rows: { body: string; url: string }[];
+  try {
+    rows = registryRows(gh(registryArgs(repo)));
+  } catch {
+    throw new Error(inDoubt(stopped.message, "unread"));
+  }
+  const filed = rows.find((row) => carries(row.body, marker));
+  if (filed === undefined) throw new Error(inDoubt(stopped.message, "missing"));
+  return filed.url;
+}
+
 /** Read the entire labelled registry without the eventual search index, and the
  * host record with it: even that REST list can miss a ticket created seconds
  * ago (#481/#482), so the registry alone cannot prove a finding is unfiled. */
@@ -197,7 +220,7 @@ export function promoteFinding(entry: LearningEntry, target: FindingTarget, gh: 
   if (rows.some((row) => !Number.isInteger(row.number) || typeof row.body !== "string" || typeof row.url !== "string")) {
     throw new Error("invalid findings registry; no issue created");
   }
-  const matches = rows.filter((row) => row.body.split(/\r?\n/).includes(marker));
+  const matches = rows.filter((row) => carries(row.body, marker));
   const known = recorded[marker];
   if (matches.length > 1 || (matches[0] !== undefined && known !== undefined && known !== matches[0].url)) {
     throw new Error(`multiple tickets for finding ${entry.slug}; needs triage`);
@@ -216,6 +239,9 @@ export function promoteFinding(entry: LearningEntry, target: FindingTarget, gh: 
       url = gh(["issue", "create", "--repo", target.repo, "--title", redact(`Fix recurring finding: ${entry.title.replace(/\s*\(\d{4}-\d{2}-\d{2}\)$/, "")}`),
         "--label", FINDING_LABEL, "--label", issue.ready ? "ready-for-agent" : "needs-triage",
         ...(target.labels ?? []).flatMap((label) => ["--label", label]), "--body-file", body]).trim();
+    } catch (error) {
+      if (!(error instanceof CommandStoppedError)) throw error;
+      url = filedAfterAll(error, target.repo, marker, gh);
     } finally { rmSync(dir, { recursive: true, force: true }); }
     if (!valid(url)) throw new Error("GitHub returned an unexpected finding URL");
     // Recorded on create, not on push: publishLearning re-runs promote after a

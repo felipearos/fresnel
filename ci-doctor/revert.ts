@@ -66,7 +66,7 @@ import {
 
 import { ticketMark } from "../frontier/relations";
 import type { IssueHome } from "../tracker/github";
-import { ticketHome, tried, write, type Ran } from "./gh";
+import { createPull, ticketHome, tried, write, writeComment } from "./gh";
 import { readStore, storePathFromGit, withStore, type Case, type CiHealthStore, type Revert } from "./store";
 
 const PREFIX = "revert";
@@ -226,7 +226,7 @@ export function eligibility(args: EligibilityArgs): Verdict {
  * The reads.
  * ----------------------------------------------------------------------- */
 
-export type Git = (args: string[]) => Ran;
+export type Git = (args: string[]) => { ok: boolean; stdout: string; stderr: string };
 
 /** `case-issue.ts`'s, re-exported so a caller of this module needs one import rather than two. */
 export type { StoreIo };
@@ -679,18 +679,21 @@ export const revertBranch = (loop: string, issue: number, sha: string): string =
  * a crash between `gh pr create` and the store write wedges every later run:
  * `gh` refuses the second create, `write` turns that into a throw, and the
  * revert can never be finished or abandoned.
+ *
+ * Throws when the list cannot be read. "None" would open one, and the run
+ * before may have opened it without hearing so (#1253).
  */
 export async function openPrFor(io: Pick<RevertIo, "gh">, branch: string): Promise<number | null> {
-  const ran = await tried(io, ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number"]);
-  if (ran === null) return null;
+  const ran = await write(io, ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number"]);
+  let rows: unknown;
   try {
-    const rows: unknown = JSON.parse(ran.stdout || "[]");
-    if (!Array.isArray(rows)) return null;
-    const numbers = rows.map((row) => (row as { number?: unknown }).number).filter((n): n is number => typeof n === "number");
-    return numbers.length === 0 ? null : Math.min(...numbers);
+    rows = JSON.parse(ran.stdout || "[]");
   } catch {
-    return null;
+    rows = null;
   }
+  if (!Array.isArray(rows)) throw new Error(`could not read the pull requests of ${branch}`);
+  const numbers = rows.map((row) => (row as { number?: unknown }).number).filter((n): n is number => typeof n === "number");
+  return numbers.length === 0 ? null : Math.min(...numbers);
 }
 
 /**
@@ -769,20 +772,11 @@ export async function openRevert(
   let pr = held?.pr ?? (await openPrFor(io, named));
   let opened = false;
   if (pr === null) {
-    const created = await write(io, [
-      "pr",
-      "create",
-      "--base",
-      request.baseBranch,
-      "--head",
+    pr = await createPull(
+      io,
+      ["pr", "create", "--base", request.baseBranch, "--head", named, "--title", revertIssueTitle(request), "--body", revertPrBody(request, issue)],
       named,
-      "--title",
-      revertIssueTitle(request),
-      "--body",
-      revertPrBody(request, issue),
-    ]);
-    pr = prNumberOf(created.stdout);
-    if (pr === null) throw new Error(`could not read the new pull request number from ${created.stdout.trim()}`);
+    );
     steps.push(`PR #${pr}`);
     opened = true;
     await recordRevert(request.sha, { case: request.key, issue, pr, forwardIssue: held?.forwardIssue ?? null, state: "open" }, store);
@@ -822,12 +816,6 @@ export async function openRevert(
     forwardIssue: forward.issue,
     steps,
   };
-}
-
-/** `https://github.com/o/r/pull/41` → 41. Anchored on `/pull/` rather than reusing `issueNumberOf`, so an issue URL can never be read as a pull request. */
-export function prNumberOf(stdout: string): number | null {
-  const match = /\/pull\/(\d+)/.exec(stdout.trim());
-  return match === null ? null : Number(match[1]);
 }
 
 /** The forward fix, found by its own marker so a crash after the revert PR files it once. */
@@ -890,7 +878,7 @@ async function notify(
       continue;
     }
     if (already) continue;
-    await write(io, [target, "comment", String(number), "--body", body]);
+    await writeComment(io, target, number, body);
     wrote = true;
   }
   return { wrote, unreadable };
@@ -938,17 +926,16 @@ export async function failedRound(
       steps: [`round ${rounds}`],
     };
   }
-  await write(io, [
+  await writeComment(
+    io,
     "pr",
-    "comment",
-    String(held.pr),
-    "--body",
+    held.pr,
     [
       `This revert of ${culpritName(request)} has failed its checks ${MAX_REVERT_ROUNDS} times (${why}), so the ci-doctor is closing it rather than trying a third time.`,
       "",
       `The regression is filed for the coders as \`${URGENT_LABEL}\`. Reverting this culprit automatically is not attempted again.`,
     ].join("\n"),
-  ]);
+  );
   await write(io, ["pr", "close", String(held.pr)]);
   // `rounds`, not `held.rounds`: `held` was read before the lock that
   // incremented it, and the spread in `recordRevert` puts `value` last — so

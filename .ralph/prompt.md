@@ -12,7 +12,13 @@ Your local gate, in this order:
 1. `bun x vitest run <paths>` for the suites that own what you touched
 2. `bun run typecheck`
 3. `bun run lint`
-4. `bun run test` — the whole suite; it has to pass on a loaded host
+4. `bun run test:changed` — every test the change can reach, committed or not,
+   as CI selects them for a branch. When that is the whole suite and the host is
+   busy, it runs nothing, prints `NOT TESTED` and exits 3: that is no failure
+   and no pass. Leave the suite to CI and say so in the pull request
+
+Do not run the whole suite (`bun run test`) as well: the loops share this host,
+and CI runs it on other machines before anything merges.
 
 Never create an env file to get a gate past validation; a gate that fails on
 environment is a finding to report.
@@ -79,7 +85,7 @@ says the coder runs `claude-executor-rails-probe.sh` after it.
 CI is GitHub Actions, on GitHub-hosted runners (`.github/workflows/ci.yml`);
 the Buildkite pipeline is a fallback and is not a case. The required check
 `test` is the last job and only repeats the verdict of the others: the failure
-is in the log of `plan`, `typecheck and lint` or `suite <n>/4`. The merge queue
+is in the log of `plan`, `typecheck and lint` or `suite <n>/16`. The merge queue
 is Mergify, and its commands (`@mergifyio queue`, `@mergifyio requeue`) are
 exactly what guardrail 1 forbids you to post.
 
@@ -105,7 +111,7 @@ The failing job maps to one local command, and only this map:
 
 | Actions job | locally, on the failing file only |
 | ----------- | --------------------------------- |
-| `suite <n>/4` | `RALPH_TEST_MAX_WORKERS=3 bun x vitest run <file>` |
+| `suite <n>/16` | `RALPH_TEST_MAX_WORKERS=3 bun x vitest run <file>` |
 | `typecheck and lint` | `bun run typecheck` or `bun run lint`, whichever its log shows failing |
 | `plan`, `test` | nothing: read the job they report on |
 
@@ -120,8 +126,8 @@ The gate, in this order:
 1. `bun x vitest run <paths>` for the suites that own what the fix touched
 2. `bun run typecheck`
 3. `bun run lint`
-4. `bun run test`, the whole suite; if the host is busy by the fence above,
-   leave it to CI and say so in the pull request
+4. `bun run test:changed`; when it prints `NOT TESTED` and exits 3, the whole
+   suite is left to CI: say so in the pull request
 
 A test that only fails on a busy host is fixed by the rules in `AGENTS.md`
 ("Tests survive a loaded host"), never by raising `testTimeout`.

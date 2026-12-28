@@ -42,8 +42,10 @@ export const RATE_LIMITED_EXIT = 75;
 // `GraphQL: API rate limit already exceeded for user ID ...` while
 // `gh api rate_limit` showed 3440/5000 left. Only the optional "already" is
 // added, so other text that merely mentions a rate limit stays unclassified.
+// "was submitted too quickly" is how GitHub refuses a burst of requests without
+// naming a rate limit at all (#1250).
 const RATE_LIMIT_TEXT =
-  /secondary rate limit|rate limit (?:already )?exceeded|abuse detection|\bRATE_LIMITED\b|too many requests/i;
+  /secondary rate limit|rate limit (?:already )?exceeded|abuse detection|\bRATE_LIMITED\b|too many requests|was submitted too quickly/i;
 
 /**
  * The failure the frontier raises once its own retries are spent. Typed so a
@@ -220,7 +222,8 @@ export async function withRateLimitRetry<T>(
  * A failed read of <source>, as a gate reports it to the runner (#634): the
  * one place that decides whether it was throttled, for a reader that did not
  * already know. <failure> is the error, or its text; <throttle> the wait the
- * reader was given, if any.
+ * reader was given, if any. The 429 looked for here is another service's
+ * (Buildkite, Sentry); GitHub's rule is `classifyRateLimit` alone.
  */
 export function unreadOf(source: string, failure: unknown, known?: { retryAfterSeconds: number | null }): Unread {
   const detail = failure instanceof Error ? failure.message : String(failure);

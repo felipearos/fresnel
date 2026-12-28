@@ -9,10 +9,10 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { createHarness } from "./cli-read";
 import { coderRoster, PROJECT_SLEEP_WHY_MAX, type ProjectSleepView, type RuntimeSnapshot } from "./contracts";
 import {
   createProjectSleepAdapter,
-  parseProjectSleepOutput,
   PROJECT_SLEEP_SURFACE,
   type ProjectSleepAdapter,
 } from "./project-sleep-adapter";
@@ -31,7 +31,8 @@ const ok = (body: unknown) => ({ status: 0, stdout: JSON.stringify(body), stderr
 
 function adapterOver(answer: Parameters<typeof createRecordingExecutor>[0]) {
   const recorder = createRecordingExecutor(answer);
-  const adapter = createProjectSleepAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec: recorder.exec });
+  const harness = createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", exec: recorder.exec, env: {} });
+  const adapter = createProjectSleepAdapter({ harness, root: ROOT });
   return { adapter, calls: recorder.calls };
 }
 
@@ -39,12 +40,15 @@ describe("the sleep adapter", () => {
   it("reads the status in the project's checkout, with its state root set", async () => {
     const { adapter, calls } = adapterOver({ fallback: ok(AWAKE) });
     expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, until: null, problem: null });
-    expect(calls).toHaveLength(1);
-    const { invocation } = calls[0]!;
-    expect(invocation.command).toBe("/bin/bun");
-    expect(invocation.args).toEqual([join(HARNESS, "loop/project-sleep.ts"), "status", "--json"]);
-    expect(invocation.cwd).toBe(ROOT);
-    expect(invocation.env.RALPH_STATE_ROOT).toBe(ROOT);
+    expect(calls.map(({ invocation }) => invocation)).toEqual([
+      {
+        command: "/bin/bun",
+        args: [join(HARNESS, "loop/project-sleep.ts"), "status", "--json"],
+        cwd: ROOT,
+        env: { RALPH_STATE_ROOT: ROOT },
+        timeoutMs: 20_000,
+      },
+    ]);
   });
 
   it("sleeps with the reason and the page as its author", async () => {
@@ -87,9 +91,10 @@ describe("the sleep adapter", () => {
     expect(calls[0]!.invocation.args.slice(1)).toEqual(["wake", "--json"]);
   });
 
-  it("reads an executor that rejects as a problem, never a throw", async () => {
-    const { adapter } = adapterOver({ fallback: { throw: new Error("spawn /bin/bun ENOENT") } });
-    expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, until: null, problem: "spawn /bin/bun ENOENT" });
+  it("shows only the CLI's own reason of a failure, on an awake-shaped view", async () => {
+    const stderr = "reading the marker\nproject-sleep: not a git checkout\nusage: project-sleep.ts status\n";
+    const { adapter } = adapterOver({ fallback: { status: 1, stdout: "", stderr } });
+    expect(await adapter.status()).toEqual({ asleep: false, since: null, why: null, by: null, until: null, problem: "not a git checkout" });
   });
 
   it("declares exactly the three verbs of one script", () => {
@@ -99,10 +104,10 @@ describe("the sleep adapter", () => {
 });
 
 describe("narrowing the CLI's answer", () => {
-  const run = (stdout: string, status: number | null = 0, stderr = "") => parseProjectSleepOutput("status", { status, stdout, stderr });
+  const run = (stdout: string) => adapterOver({ fallback: { status: 0, stdout, stderr: "" } }).adapter.status();
 
-  it("keeps a well-formed view and drops what it does not know", () => {
-    expect(run(JSON.stringify({ ...ASLEEP, extra: 1 }))).toEqual({
+  it("keeps a well-formed view and drops what it does not know", async () => {
+    expect(await run(JSON.stringify({ ...ASLEEP, extra: 1 }))).toEqual({
       asleep: true,
       since: SINCE,
       why: "deploy freeze",
@@ -111,40 +116,39 @@ describe("narrowing the CLI's answer", () => {
       problem: null,
     });
     // An awake view's stray fields are not carried: awake has no since.
-    expect(run(JSON.stringify({ ...AWAKE, since: SINCE }))).toMatchObject({ asleep: false, since: null, problem: null });
+    expect(await run(JSON.stringify({ ...AWAKE, since: SINCE }))).toMatchObject({ asleep: false, since: null, problem: null });
   });
 
-  it("carries a wake time, and drops one it cannot read without calling it a problem", () => {
+  it("carries a wake time, and drops one it cannot read without calling it a problem", async () => {
     const until = "2026-12-07T11:00:00.000Z";
-    expect(run(JSON.stringify({ ...ASLEEP, until }))).toMatchObject({ asleep: true, until, problem: null });
-    expect(run(JSON.stringify({ ...ASLEEP, until: "soon-ish" }))).toMatchObject({ asleep: true, until: null, problem: null });
-    expect(run(JSON.stringify({ ...ASLEEP, until: 42 }))).toMatchObject({ asleep: true, until: null, problem: null });
+    expect(await run(JSON.stringify({ ...ASLEEP, until }))).toMatchObject({ asleep: true, until, problem: null });
+    expect(await run(JSON.stringify({ ...ASLEEP, until: "soon-ish" }))).toMatchObject({ asleep: true, until: null, problem: null });
+    expect(await run(JSON.stringify({ ...ASLEEP, until: 42 }))).toMatchObject({ asleep: true, until: null, problem: null });
     // Awake has no wake time, whatever the CLI printed.
-    expect(run(JSON.stringify({ ...AWAKE, until }))).toMatchObject({ asleep: false, until: null, problem: null });
+    expect(await run(JSON.stringify({ ...AWAKE, until }))).toMatchObject({ asleep: false, until: null, problem: null });
   });
 
-  it("reads blank reasons and authors as none", () => {
-    expect(run(JSON.stringify({ ...ASLEEP, why: "  ", by: "" }))).toMatchObject({ why: null, by: null, until: null, problem: null });
-  });
-
-  it("names a non-zero exit by its stderr, else by its status", () => {
-    expect(run("", 1, "not a git checkout\n").problem).toBe("not a git checkout");
-    expect(run("", 2).problem).toBe("project-sleep.ts status exited 2 without saying why");
-    expect(run("", null).problem).toBe("project-sleep.ts status did not run without saying why");
+  it("reads blank reasons and authors as none", async () => {
+    expect(await run(JSON.stringify({ ...ASLEEP, why: "  ", by: "" }))).toMatchObject({ why: null, by: null, until: null, problem: null });
   });
 
   it.each([
-    ["garbage", "not json at all"],
-    ["an array", "[]"],
-    ["another version", JSON.stringify({ ...AWAKE, version: 2 })],
-    ["a missing asleep", JSON.stringify({ version: 1 })],
-    ["asleep as text", JSON.stringify({ ...AWAKE, asleep: "yes" })],
-    ["asleep with no since", JSON.stringify({ ...ASLEEP, since: null })],
-    ["asleep with an unreadable since", JSON.stringify({ ...ASLEEP, since: "yesterday-ish" })],
-  ])("reads %s as a problem on an awake-shaped view", (_name, stdout) => {
-    const view = run(stdout);
-    expect(view.problem).toEqual(expect.any(String));
-    expect(view).toMatchObject({ asleep: false, since: null, why: null, by: null });
+    ["an array", [], "printed an unexpected shape: []"],
+    ["another version", { version: 2, asleep: false }, 'printed an unexpected shape: {"version":2,"asleep":false}'],
+    ["a missing asleep", { version: 1 }, 'printed an unexpected shape: {"version":1}'],
+    ["asleep as text", { version: 1, asleep: "yes" }, 'printed an unexpected shape: {"version":1,"asleep":"yes"}'],
+    ["a long answer, cut short", "x".repeat(300), `printed an unexpected shape: "${"x".repeat(199)}`],
+    ["asleep with no since", { ...ASLEEP, since: null }, "reports the project asleep without a readable 'since'"],
+    ["asleep with an unreadable since", { ...ASLEEP, since: "yesterday-ish" }, "reports the project asleep without a readable 'since'"],
+  ])("reads %s as a problem on an awake-shaped view", async (_name, answer, ending) => {
+    expect(await run(JSON.stringify(answer))).toEqual({
+      asleep: false,
+      since: null,
+      why: null,
+      by: null,
+      until: null,
+      problem: `project-sleep.ts status ${ending}`,
+    });
   });
 });
 
@@ -267,8 +271,7 @@ describe("the sleep route", () => {
   });
 
   it("answers a failed CLI as a 200 view with its problem", async () => {
-    const { exec } = createRecordingExecutor({ fallback: { status: 1, stdout: "", stderr: "no git common dir" } });
-    const handler = serve(createProjectSleepAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec }));
+    const handler = serve(adapterOver({ fallback: { status: 1, stdout: "", stderr: "no git common dir" } }).adapter);
     const response = await handler(request("POST", { asleep: true }));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ asleep: false, problem: "no git common dir" });

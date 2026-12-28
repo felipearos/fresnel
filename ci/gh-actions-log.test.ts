@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Gh, GhResult } from "./pr-wait";
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
+import type { Gh } from "./pr-wait";
 import { branchRun, cleanActionsLog, main, parseActionsUrl, probeActionsRead } from "./gh-actions-log";
 
 const REPO = "acme-org/acme-app";
@@ -23,24 +25,21 @@ const ENV: NodeJS.ProcessEnv = {
 const HEAD = "1234567890abcdef1234567890abcdef12345678";
 const RUN_URL = `https://github.com/${REPO}/actions/runs/700`;
 
-type Route = Partial<GhResult>;
 type Fake = Gh & { calls: string[] };
 
 /** A gh whose answers are keyed by the joined args; an unknown call is a 404. */
-function fakeGh(routes: Record<string, Route>): Fake {
+function fakeGh(routes: Record<string, GhRun>): Fake {
   const calls: string[] = [];
   const gh = ((args: string[]) => {
     const key = args.join(" ");
     calls.push(key);
-    const route = routes[key];
-    if (!route) return { status: 1, stdout: "", stderr: `gh: Not Found (HTTP 404) ${key}` };
-    return { status: 0, stdout: "", stderr: "", ...route };
+    return routes[key] ?? ghFailed(`gh: Not Found (HTTP 404) ${key}`);
   }) as Fake;
   gh.calls = calls;
   return gh;
 }
 
-const ok = (body: unknown): Route => ({ status: 0, stdout: typeof body === "string" ? body : JSON.stringify(body) });
+const ok = (body: unknown): GhRun => ghOk(typeof body === "string" ? body : JSON.stringify(body));
 
 const LOG = [
   "﻿2026-11-24T10:00:00.1000000Z ##[group]Run actions/checkout@v4",
@@ -95,7 +94,7 @@ const lintJob = {
   steps: [{ name: "Lint", number: 3, status: "completed", conclusion: "success" }],
 };
 
-function routes(over: { run?: Record<string, unknown>; jobs?: unknown[] } = {}): Record<string, Route> {
+function routes(over: { run?: Record<string, unknown>; jobs?: unknown[] } = {}): Record<string, GhRun> {
   return {
     [`api repos/${REPO}/actions/runs/700`]: ok(run(over.run)),
     [`api repos/${REPO}/actions/runs/700/jobs?per_page=100&page=1`]: ok({ jobs: over.jobs ?? [testJob, lintJob] }),
@@ -164,10 +163,7 @@ describe("the digest", () => {
   it("reads a log through a gh too old to know --allow-escape-sequences", () => {
     capture();
     const old = routes();
-    old[`api --allow-escape-sequences repos/${REPO}/actions/jobs/9001/logs`] = {
-      status: 1,
-      stderr: "unknown flag: --allow-escape-sequences",
-    };
+    old[`api --allow-escape-sequences repos/${REPO}/actions/jobs/9001/logs`] = ghFailed("unknown flag: --allow-escape-sequences");
     old[`api repos/${REPO}/actions/jobs/9001/logs`] = ok(LOG);
     expect(main(["700"], ENV, fakeGh(old))).toBe(0);
     expect(out.join("\n")).toContain("   - FAIL src/claim.test.ts > claim > keeps the lease");
@@ -228,9 +224,9 @@ describe("jobs past the first page", () => {
 });
 
 describe("an unreadable log", () => {
-  const unreadable = (): Record<string, Route> => {
+  const unreadable = (): Record<string, GhRun> => {
     const broken = routes();
-    broken[`api --allow-escape-sequences repos/${REPO}/actions/jobs/9001/logs`] = { status: 1, stderr: "gh: HTTP 502 Bad Gateway" };
+    broken[`api --allow-escape-sequences repos/${REPO}/actions/jobs/9001/logs`] = ghFailed("gh: HTTP 502 Bad Gateway");
     return broken;
   };
 
@@ -405,7 +401,7 @@ describe("--pr --rerun", () => {
   const RUN_600 = `https://github.com/${REPO}/actions/runs/600`;
   const POST_600 = `api -X POST repos/${REPO}/actions/runs/600/rerun-failed-jobs`;
   const e2eJob = { ...testJob, id: 6001, name: "e2e", html_url: `${RUN_600}/job/6001` };
-  const twoRuns = (over: { run600?: Record<string, unknown> } = {}): Record<string, Route> => ({
+  const twoRuns = (over: { run600?: Record<string, unknown> } = {}): Record<string, GhRun> => ({
     ...routes(),
     [`api repos/${REPO}/actions/runs/600`]: ok(run({ id: 600, html_url: RUN_600, ...over.run600 })),
     [`api repos/${REPO}/actions/runs/600/jobs?per_page=100&page=1`]: ok({ jobs: [e2eJob] }),
@@ -476,7 +472,7 @@ describe("--pr --rerun", () => {
     capture();
     const gh = fakeGh({
       ...routes(),
-      [POST]: { status: 1, stderr: "gh: API rate limit exceeded (HTTP 403)" },
+      [POST]: ghFailed("gh: API rate limit exceeded (HTTP 403)"),
       [VIEW]: ok({ statusCheckRollup: rollup().slice(0, 1), headRefOid: HEAD }),
     });
     expect(main(["--pr", "12", "--rerun"], ENV, gh)).toBe(75);
@@ -497,14 +493,14 @@ describe("--check-token", () => {
 
   it("exits 3 with the scope hint on a 403", () => {
     capture();
-    const gh = fakeGh({ [runs]: { status: 1, stderr: "gh: Resource not accessible by personal access token (HTTP 403)" } });
+    const gh = fakeGh({ [runs]: ghFailed("gh: Resource not accessible by personal access token (HTTP 403)") });
     expect(main(["--check-token"], ENV, gh)).toBe(3);
     expect(err.join("\n")).toContain("(classic: repo; fine-grained: Actions read)");
   });
 
   it("exits 2 when GitHub is unreachable", () => {
     capture();
-    const gh = fakeGh({ [runs]: { status: 1, stderr: "dial tcp: lookup api.github.com: no such host" } });
+    const gh = fakeGh({ [runs]: ghFailed("dial tcp: lookup api.github.com: no such host") });
     expect(main(["--check-token"], ENV, gh)).toBe(2);
     expect(probeActionsRead(REPO, gh).status).toBe("unreachable");
   });
@@ -513,14 +509,14 @@ describe("--check-token", () => {
 describe("failures", () => {
   it("exits 75 when GitHub rate-limits the read", () => {
     capture();
-    const gh = fakeGh({ [`api repos/${REPO}/actions/runs/700`]: { status: 1, stderr: "gh: API rate limit exceeded for user (HTTP 403)" } });
+    const gh = fakeGh({ [`api repos/${REPO}/actions/runs/700`]: ghFailed("gh: API rate limit exceeded for user (HTTP 403)") });
     expect(main(["700"], ENV, gh)).toBe(75);
     expect(err.join("\n")).toContain("GitHub rate-limited the read");
   });
 
   it("exits 2 with the scope hint on a 404, and never echoes a token", () => {
     capture();
-    const gh = fakeGh({ [`api repos/${REPO}/actions/runs/700`]: { status: 1, stderr: `gh: Not Found (HTTP 404) token ${TOKEN}` } });
+    const gh = fakeGh({ [`api repos/${REPO}/actions/runs/700`]: ghFailed(`gh: Not Found (HTTP 404) token ${TOKEN}`) });
     expect(main(["700"], ENV, gh)).toBe(2);
     expect(err.join("\n")).toContain(`gh's token needs Actions read on ${REPO}`);
   });

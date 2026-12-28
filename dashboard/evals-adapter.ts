@@ -1,13 +1,13 @@
 /**
  * The project's eval runs (#801), from the page's side of the process
  * boundary: the harness's `evals/experiments.ts` owns the run directories, their
- * reports and how a run is launched, and this module names its four verbs
+ * reports and how a run is launched, and this module names its five verbs
  * and narrows what they print. Nothing here imports ralph TypeScript.
  *
- * It owns the executor behind `guarded()`, so a timeout, a missing `bun` or
- * an executor that rejects reads as a view with a `problem`, never a 500.
- * The CLI runs in the project's registered checkout, whose experiment logs
- * hold the runs.
+ * It asks through the harness (`cli-read.ts`), which never rejects: a timeout,
+ * a missing `bun` or a print it cannot read is a view with a `problem`, never
+ * a 500. The CLI runs in the project's registered checkout, whose experiment
+ * logs hold the runs.
  *
  * The test set (#856) is `evals/evals-set.ts`'s: its view, one case's curation for
  * the edit form, and the four writes. Those writes wait on `gh` and the
@@ -27,85 +27,141 @@
  * The improver's proposals (#874) are `evals-proposals.ts list`'s: each one's
  * goal, kind, status and verdict, never its content, overlay or a diff.
  */
-import { join, resolve } from "node:path";
-
-import { defaultBunPath, isRecord } from "./adapter";
+import { isRecord } from "./adapter";
+import type { Harness, HarnessAnswer, HarnessSurface } from "./cli-read";
 import type {
-  Env, EvalAccuracyTallyView, EvalAxis, EvalCalibrationSuggestionView, EvalCalibrationVerdictView, EvalGoalVerdictView, EvalGuardrailConditionView, EvalGuardrailVerdictView, EvalJudgeAccuracyView, EvalPatchesView, EvalRunView, EvalNoiseStatusView, EvalSetCaseDetail, EvalSetGrader, EvalSaturationView, EvalSetRowView, EvalSetView, EvalSetWriteResult, EvalsView, EvalStartResult, EvalStopResult,
+  EvalAccuracyTallyView, EvalAxis, EvalCalibrationSuggestionView, EvalCalibrationVerdictView, EvalGoalVerdictView, EvalGuardrailConditionView, EvalGuardrailVerdictView, EvalJudgeAccuracyView, EvalPatchesView, EvalRunView, EvalNoiseStatusView, EvalSetCaseDetail, EvalSetGrader, EvalSaturationView, EvalSetRowView, EvalSetView, EvalSetWriteResult, EvalsView, EvalStartResult, EvalStopResult,
   EvalSuggestionsView, EvalSuggestionView, EvalInboxRowView, EvalInboxView, EvalInboxWriteResult, EvalImproveResult, EvalOpenPrResult,
   EvalProposalRowView, EvalProposalSuggestionView, EvalProposalsView,
 } from "./contracts";
 import { EVAL_AXES } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./executor";
 
-export const EVALS_SURFACE = {
-  script: "evals/experiments.ts",
-  runs: ["runs", "--json"],
-  start: ["start", "--json"],
-  patches: ["patches", "--json"],
-  stop: (run: string) => ["stop", run, "--json"],
-  patch: (run: string, ticket: string, arm: string) => ["patch", run, ticket, arm],
-} as const;
+/**
+ * For every command without a bound of its own. Listing reads every run's
+ * report; starting validates the plan and launches. Neither waits on a trial.
+ */
+export const EVALS_TIMEOUT_MS = 60_000;
 
-export const EVALS_SET_SURFACE = {
-  script: "evals/evals-set.ts",
-  view: ["view"],
-  show: (id: string) => ["show", id],
-  add: (body: EvalSetAddBody) => [
-    "add", "--repo", body.repo, ...body.prs.flatMap((pr) => ["--pr", String(pr)]), "--reason", body.reason,
-    ...(body.tags ?? []).flatMap((tag) => ["--tag", tag]), ...(body.notes === undefined ? [] : ["--notes", body.notes]), "--by", "dashboard",
-  ],
-  edit: (body: EvalSetEditBody) => [
-    "edit", body.case,
-    ...(body.tags === undefined ? [] : body.tags.length === 0 ? ["--no-tags"] : body.tags.flatMap((tag) => ["--tag", tag])),
-    ...(body.notes === undefined ? [] : ["--notes", body.notes]),
-  ],
-  retire: (id: string) => ["retire", id],
-  keep: (id: string) => ["keep", id],
-  check: (body: EvalSetCheckBody) => [
-    "check", "--case", body.case, ...("test" in body ? ["--test", body.test] : ["--command", body.command]),
-    "--timeout", String(EVALS_SET_CHECK_RUN_SECONDS), "--by", "dashboard",
-  ],
-  calibrate: (body: EvalSetCalibrateBody) => [
-    "calibrate", "--case", body.case, "--arm", body.arms[0], "--arm", body.arms[1],
-    "--axis", body.axis, "--prefer", body.preferred, "--reason", body.reason, "--by", "dashboard",
-  ],
-  suggest: ["suggest"],
-} as const;
+/**
+ * A write samples its PRs through `gh`, then waits for the journal lock. Both
+ * must fit inside `server.ts`'s 255 s `idleTimeout`, or the page is told the
+ * write failed while it still commits: the lock wait is cut to 120 s and the
+ * whole write to 240 s, as the other long writes are.
+ */
+export const EVALS_SET_WRITE_TIMEOUT_MS = 240_000;
+export const EVALS_SET_LOCK_WAIT_SECONDS = 120;
+/**
+ * A check runs on the base and on the reference, each a setup and the check
+ * itself, each of the four bounded by `--timeout`, before it takes the lock
+ * and writes. All of it must fit the 240 s bound, or the page answers a
+ * timeout instead of the CLI's reason: 4 × 45 s, a 20 s lock wait (a check
+ * waits less than the other writes), and some 40 s for the clone and the
+ * commit. A check slower than that is refused as an error, and a SIGTERM at
+ * the bound stops it and writes nothing.
+ */
+export const EVALS_SET_CHECK_RUN_SECONDS = 45;
+export const EVALS_SET_CHECK_LOCK_WAIT_SECONDS = 20;
 
-export const EVALS_INBOX_SURFACE = {
-  script: "evals/evals-inbox.ts",
-  list: ["list"],
-  // The plan goes on stdin, as `experiments.ts start --json` takes it; the
-  // recommender is the CLI's default, the operator running the dashboard.
-  add: (reason: string) => ["add", "--reason", reason],
-  start: (id: string) => ["start", id],
-  dismiss: (id: string) => ["dismiss", id],
-} as const;
-
-export const EVALS_PROPOSALS_SURFACE = {
-  script: "evals/evals-proposals.ts",
-  // List also advances the proposals, so a promising subset run earns its
-  // full-set run on this read. The project is named, not left to git.
-  list: (project: string) => ["list", "--project", project],
-  // The proposal id is held to EVAL_PROPOSAL_ID_SHAPE by the route, so it is never flag-like.
-  openPr: (proposal: string, project: string) => ["open-pr", proposal, "--project", project],
-} as const;
+/**
+ * `suggest` lists the project's merged PRs and their reviews through `gh` and
+ * reads the tracker, so it runs past the other reads' timeout; 120 s still
+ * fits inside `server.ts`'s 255 s `idleTimeout`.
+ */
+export const EVALS_SUGGEST_TIMEOUT_MS = 120_000;
 
 /**
  * Open-pr fetches and pushes a branch and calls `gh` twice in the harness
- * repo, each bounded by the CLI at 120 s; the exec's default would cut it
+ * repo, each bounded by the CLI at 120 s; the reads' 60 s would cut it
  * mid-push. 240 s still fits inside `server.ts`'s 255 s `idleTimeout`, as the
  * set writes do.
  */
 export const EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS = 240_000;
 
+const RUNS = { script: "evals/experiments.ts", timeoutMs: EVALS_TIMEOUT_MS };
+
+export const EVALS_SURFACE = {
+  runs: { ...RUNS, args: ["runs", "--json"], narrow: narrowEvals },
+  start: { ...RUNS, args: ["start", "--json"], narrow: narrowEvalStart },
+  stop: { ...RUNS, args: ["stop"], narrow: narrowEvalStop },
+  patches: { ...RUNS, args: ["patches", "--json"], narrow: narrowEvalPatches },
+  // A diff, not JSON: it is handed on as printed.
+  patch: { ...RUNS, args: ["patch"], parse: "text", narrow: (value: unknown): string => String(value) },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
+// The reads carry the lock wait too; only a write ever waits on it.
+const SET = {
+  script: "evals/evals-set.ts",
+  timeoutMs: EVALS_TIMEOUT_MS,
+  env: { RALPH_EVALS_SET_LOCK_WAIT: String(EVALS_SET_LOCK_WAIT_SECONDS) },
+};
+const SET_WRITE = { ...SET, timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS, narrow: narrowEvalSetWrite };
+
+export const EVALS_SET_SURFACE = {
+  view: { ...SET, args: ["view"], narrow: narrowEvalSet },
+  show: { ...SET, args: ["show"], narrow: narrowEvalSetCase },
+  suggest: { ...SET, args: ["suggest"], timeoutMs: EVALS_SUGGEST_TIMEOUT_MS, narrow: narrowEvalSuggestions },
+  add: { ...SET_WRITE, args: ["add"] },
+  edit: { ...SET_WRITE, args: ["edit"] },
+  retire: { ...SET_WRITE, args: ["retire"] },
+  keep: { ...SET_WRITE, args: ["keep"] },
+  check: { ...SET_WRITE, args: ["check"], env: { RALPH_EVALS_SET_LOCK_WAIT: String(EVALS_SET_CHECK_LOCK_WAIT_SECONDS) } },
+  calibrate: { ...SET_WRITE, args: ["calibrate"] },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
+const INBOX = { script: "evals/evals-inbox.ts", timeoutMs: EVALS_TIMEOUT_MS };
+
+export const EVALS_INBOX_SURFACE = {
+  list: { ...INBOX, args: ["list"], narrow: narrowEvalInbox },
+  add: { ...INBOX, args: ["add"], narrow: narrowEvalInboxAdd },
+  start: { ...INBOX, args: ["start"], narrow: narrowEvalInboxStart },
+  dismiss: { ...INBOX, args: ["dismiss"], narrow: narrowEvalInboxDismiss },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
+const PROPOSALS = { script: "evals/evals-proposals.ts", timeoutMs: EVALS_TIMEOUT_MS };
+
+export const EVALS_PROPOSALS_SURFACE = {
+  // List also advances the proposals, so a promising subset run earns its
+  // full-set run on this read.
+  list: { ...PROPOSALS, args: ["list"], narrow: narrowEvalProposals },
+  openPr: { ...PROPOSALS, args: ["open-pr"], timeoutMs: EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS, narrow: narrowEvalOpenPr },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
 export const EVALS_IMPROVE_SURFACE = {
-  script: "evals/evals-improve.ts",
-  // --detach: the model session takes minutes and the exec waits 30 s, so the
-  // CLI checks the run, starts itself in the background and answers at once.
-  propose: (run: string, goal: "quality" | "cost") => ["propose", "--run", run, "--goal", goal, "--detach"],
-} as const;
+  propose: { script: "evals/evals-improve.ts", timeoutMs: EVALS_TIMEOUT_MS, args: ["propose"], narrow: narrowEvalImprove },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
+/** What one call adds after its surface's verb. */
+const ARGS = {
+  stop: (run: string) => [run, "--json"],
+  patch: (run: string, ticket: string, arm: string) => [run, ticket, arm],
+  setAdd: (body: EvalSetAddBody) => [
+    "--repo", body.repo, ...body.prs.flatMap((pr) => ["--pr", String(pr)]), "--reason", body.reason,
+    ...(body.tags ?? []).flatMap((tag) => ["--tag", tag]), ...(body.notes === undefined ? [] : ["--notes", body.notes]), "--by", "dashboard",
+  ],
+  setEdit: (body: EvalSetEditBody) => [
+    body.case,
+    ...(body.tags === undefined ? [] : body.tags.length === 0 ? ["--no-tags"] : body.tags.flatMap((tag) => ["--tag", tag])),
+    ...(body.notes === undefined ? [] : ["--notes", body.notes]),
+  ],
+  setCheck: (body: EvalSetCheckBody) => [
+    "--case", body.case, ...("test" in body ? ["--test", body.test] : ["--command", body.command]),
+    "--timeout", String(EVALS_SET_CHECK_RUN_SECONDS), "--by", "dashboard",
+  ],
+  setCalibrate: (body: EvalSetCalibrateBody) => [
+    "--case", body.case, "--arm", body.arms[0], "--arm", body.arms[1],
+    "--axis", body.axis, "--prefer", body.preferred, "--reason", body.reason, "--by", "dashboard",
+  ],
+  // The plan goes on stdin, as `experiments.ts start --json` takes it; the
+  // recommender is the CLI's default, the operator running the dashboard.
+  inboxAdd: (reason: string) => ["--reason", reason],
+  // The project is named, not left to git.
+  proposals: (project: string) => ["--project", project],
+  // The proposal id is held to EVAL_PROPOSAL_ID_SHAPE by the route, so it is never flag-like.
+  openPr: (proposal: string, project: string) => [proposal, "--project", project],
+  // --detach: the model session takes minutes and the command is given 60 s, so
+  // the CLI checks the run, starts itself in the background and answers at once.
+  propose: (run: string, goal: "quality" | "cost") => ["--run", run, "--goal", goal, "--detach"],
+};
 
 /** The reason an add from the page carries when the operator gave none. */
 export const EVAL_INBOX_DEFAULT_REASON = "Added from the Run screen";
@@ -118,33 +174,6 @@ export interface EvalSetEditBody { case: string; tags?: string[]; notes?: string
 export type EvalSetCheckBody = { case: string; test: string } | { case: string; command: string };
 /** What the calibrate route hands the adapter: `parseEvalSetCalibrate`'s result (#876). */
 export interface EvalSetCalibrateBody { case: string; arms: [string, string]; axis: EvalAxis; preferred: string; reason: string }
-
-/**
- * A write samples its PRs through `gh`, then waits for the journal lock. Both
- * must fit inside `server.ts`'s 255 s `idleTimeout`, or the page is told the
- * write failed while it still commits: the lock wait is cut to 120 s and the
- * whole write to 240 s, as the other long executors in `compose.ts` are.
- */
-export const EVALS_SET_WRITE_TIMEOUT_MS = 240_000;
-export const EVALS_SET_LOCK_WAIT_SECONDS = 120;
-/**
- * A check runs on the base and on the reference, each a setup and the check
- * itself, each of the four bounded by `--timeout`, before it takes the lock
- * and writes. All of it must fit the 240 s exec bound, or the page answers a
- * timeout instead of the CLI's reason: 4 × 45 s, a 20 s lock wait (a check
- * waits less than the other writes), and some 40 s for the clone and the
- * commit. A check slower than that is refused as an error, and a SIGTERM at
- * the bound stops it and writes nothing.
- */
-export const EVALS_SET_CHECK_RUN_SECONDS = 45;
-export const EVALS_SET_CHECK_LOCK_WAIT_SECONDS = 20;
-
-/**
- * `suggest` lists the project's merged PRs and their reviews through `gh` and
- * reads the tracker, so it runs past the default read timeout; 120 s still
- * fits inside `server.ts`'s 255 s `idleTimeout`.
- */
-export const EVALS_SUGGEST_TIMEOUT_MS = 120_000;
 
 /**
  * The route never waits on that run for long. The bridge renews its lease
@@ -197,11 +226,14 @@ export interface EvalsAdapter {
 }
 
 export interface EvalsAdapterConfig {
-  cliDir: string;
+  harness: Harness;
+  /** The project's registered checkout: the CLIs' folder, and the project they read. */
   root: string;
-  bunPath?: string;
-  env?: Env;
-  exec: Executor;
+  /**
+   * The registry id, as the loops stamp it: the suggestions filter the speed
+   * ledger by it and look up a keyed tracker's credential under it.
+   */
+  project: string;
   /** Milliseconds now; tests move it to age the suggestions. */
   now?: () => number;
 }
@@ -211,39 +243,8 @@ const OLDER_JUDGE_RUNNERS = ["claude", "codex"] as const;
 
 const EMPTY: Omit<EvalsView, "problem"> = { runs: [], lineups: [], clerks: [], clerkRepos: [], defaults: { panel: [], trialMinutes: 90, repeats: 2, noiseFloorArms: 3, judgeRunners: [...OLDER_JUDGE_RUNNERS] }, history: { trialSeconds: null, trialTokens: null, trials: 0 }, relayPatches: false };
 
-const why = (result: ExecResult, verb: string): string => {
-  const said = result.stderr.trim().split("\n").filter(Boolean).at(-1)?.replace(/^experiments: (Error: )?/, "");
-  return said || `experiments.ts ${verb} ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
-};
-
-/**
- * `evals/evals-set.ts`'s refusal, verbatim: its last `evals-set: ` line with the
- * prefix stripped. A usage error prints the usage after that line, so the
- * last line alone would be the usage, not the reason.
- */
-const setWhy = (result: ExecResult, verb: string): string => {
-  const lines = result.stderr.trim().split("\n").filter(Boolean);
-  const said = ([...lines].reverse().find((line) => line.startsWith("evals-set: ")) ?? lines.at(-1))?.replace(/^evals-set: (Error: )?/, "");
-  return said || `evals-set.ts ${verb} ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
-};
-
-/** `evals/evals-inbox.ts`'s refusal: its last `evals-inbox: ` line with the prefix stripped, as `setWhy` reads the set's. */
-const inboxWhy = (result: ExecResult, verb: string): string => {
-  const lines = result.stderr.trim().split("\n").filter(Boolean);
-  const said = ([...lines].reverse().find((line) => line.startsWith("evals-inbox: ")) ?? lines.at(-1))?.replace(/^evals-inbox: (Error: )?/, "");
-  return said || `evals-inbox.ts ${verb} ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
-};
-
-/** `evals/evals-improve.ts`'s refusal: its last `evals-improve: ` line with the prefix stripped; a usage error prints the usage after it. */
-const improveWhy = (result: ExecResult): string => {
-  const lines = result.stderr.trim().split("\n").filter(Boolean);
-  const said = ([...lines].reverse().find((line) => line.startsWith("evals-improve: ")) ?? lines.at(-1))?.replace(/^evals-improve: (Error: )?/, "");
-  return said || `evals-improve.ts propose ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
-};
-
-const parse = (result: ExecResult): unknown => {
-  try { return JSON.parse(result.stdout); } catch { return null; }
-};
+/** Ends the sentence `ask` starts with the command. It never quotes the print, which may hold a diff or a held-out answer. */
+const unexpected = (): Error => new Error("printed an unexpected shape");
 
 const GUARDRAIL_GOALS: readonly EvalGoalVerdictView["goal"][] = ["quality", "cost"];
 
@@ -302,13 +303,9 @@ function judgeAccuracy(value: unknown): EvalJudgeAccuracyView | null {
   return { overall, axes, contested: value.contested };
 }
 
-/** The runs view, narrowed to what the page draws: a print it cannot read is a `problem`, never a throw. */
-export function parseEvalsOutput(result: ExecResult): EvalsView {
-  if (result.status !== 0) return { ...EMPTY, problem: why(result, "runs") };
-  const value = parse(result);
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.runs)) {
-    return { ...EMPTY, problem: `experiments.ts runs printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
-  }
+/** The runs view, narrowed to what the page draws. */
+export function narrowEvals(value: unknown): EvalsView {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.runs)) throw unexpected();
   const defaults = isRecord(value.defaults) ? value.defaults : {};
   const history = isRecord(value.history) ? value.history : {};
   const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -339,18 +336,25 @@ export function parseEvalsOutput(result: ExecResult): EvalsView {
   };
 }
 
+/** The run `start` launched: its id. */
+function narrowEvalStart(value: unknown): EvalStartResult {
+  const started = isRecord(value) && isRecord(value.run) ? value.run.id : null;
+  if (typeof started !== "string") throw new Error("printed no run");
+  return { ok: true, id: started };
+}
+
+function narrowEvalStop(value: unknown): EvalStopResult {
+  if (!isRecord(value) || typeof value.stopped !== "boolean") throw unexpected();
+  return { stopped: value.stopped, why: typeof value.why === "string" ? value.why : null };
+}
+
 /**
- * The relayable patches, narrowed. It fails closed: any doubt about the print
- * (a non-zero exit, an unexpected shape) reads as disabled with no patch text,
- * since this is what leaves the host for the remote store.
+ * The relayable patches, narrowed. Any doubt about the print throws, and the
+ * adapter reads that as disabled with no patch text, since this is what leaves
+ * the host for the remote store.
  */
-export function parseEvalPatchesOutput(result: ExecResult): EvalPatchesView {
-  const closed = (problem: string): EvalPatchesView => ({ enabled: false, patches: [], omitted: 0, problem });
-  if (result.status !== 0) return closed(why(result, "patches"));
-  const value = parse(result);
-  if (!isRecord(value) || value.version !== 1 || typeof value.enabled !== "boolean" || !Array.isArray(value.patches)) {
-    return closed(`experiments.ts patches printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}`);
-  }
+export function narrowEvalPatches(value: unknown): EvalPatchesView {
+  if (!isRecord(value) || value.version !== 1 || typeof value.enabled !== "boolean" || !Array.isArray(value.patches)) throw unexpected();
   if (!value.enabled) return { enabled: false, patches: [], omitted: 0, problem: null };
   const patches: EvalPatchesView["patches"] = [];
   for (const entry of value.patches as unknown[]) {
@@ -482,20 +486,23 @@ function noiseStatus(value: unknown): EvalNoiseStatusView {
   };
 }
 
-/** The test-set view: a print it cannot read is a `problem`, never a throw. */
-export function parseEvalSetOutput(result: ExecResult): EvalSetView {
-  const empty = (problem: string): EvalSetView => ({ version: null, details: false, cases: [], noiseFloor: NO_FLOOR, calibrationSuggestions: [], problem });
-  if (result.status !== 0) return empty(setWhy(result, "view"));
-  const value = parse(result);
-  if (!isRecord(value) || (value.version !== null && typeof value.version !== "string") || typeof value.details !== "boolean" || !Array.isArray(value.cases)) {
-    return empty(`evals-set.ts view printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}`);
-  }
+/** The test-set view. */
+export function narrowEvalSet(value: unknown): EvalSetView {
+  if (!isRecord(value) || (value.version !== null && typeof value.version !== "string") || typeof value.details !== "boolean" || !Array.isArray(value.cases)) throw unexpected();
   const details = value.details === true;
   const cases = (value.cases as unknown[]).map((row) => setRow(row, details)).filter((row): row is EvalSetRowView => row !== null);
   return {
     version: value.version as string | null, details, cases, noiseFloor: noiseStatus(value.noiseFloor),
     calibrationSuggestions: calibrationSuggestions(value.calibrationSuggestions), problem: null,
   };
+}
+
+/** One case's curation, for the edit form; the rest of the case the CLI printed is left behind. */
+function narrowEvalSetCase(value: unknown): EvalSetCaseDetail {
+  const found = isRecord(value) && isRecord(value.case) ? value.case : null;
+  const tags = strings(found?.tags);
+  if (found === null || typeof found.id !== "string" || tags === null || typeof found.reason !== "string" || typeof found.notes !== "string") throw unexpected();
+  return { id: found.id, tags, reason: found.reason, notes: found.notes };
 }
 
 /** One suggestion, copied field by field so nothing undeclared reaches the remote store; null when a required field is off. */
@@ -518,14 +525,9 @@ function suggestionRow(value: unknown): EvalSuggestionView | null {
   };
 }
 
-/** The suggestions: a print it cannot read is a `problem`, never a throw. */
-export function parseEvalSuggestionsOutput(result: ExecResult): EvalSuggestionsView {
-  const empty = (problem: string): EvalSuggestionsView => ({ version: null, suggestions: [], missing: [], problem });
-  if (result.status !== 0) return empty(setWhy(result, "suggest"));
-  const value = parse(result);
-  if (!isRecord(value) || (value.version !== null && typeof value.version !== "string") || !Array.isArray(value.suggestions)) {
-    return empty(`evals-set.ts suggest printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}`);
-  }
+/** The suggestions. */
+export function narrowEvalSuggestions(value: unknown): EvalSuggestionsView {
+  if (!isRecord(value) || (value.version !== null && typeof value.version !== "string") || !Array.isArray(value.suggestions)) throw unexpected();
   const suggestions = (value.suggestions as unknown[]).map(suggestionRow).filter((row): row is EvalSuggestionView => row !== null);
   const missing = Array.isArray(value.missing)
     ? (value.missing as unknown[]).filter((entry) => isRecord(entry) && typeof entry.source === "string" && typeof entry.why === "string")
@@ -555,22 +557,11 @@ function inboxRow(value: unknown): EvalInboxRowView | null {
   };
 }
 
-/** The inbox: a print it cannot read is a `problem`, never a throw. */
-export function parseEvalInboxOutput(result: ExecResult): EvalInboxView {
-  if (result.status !== 0) return { entries: [], problem: inboxWhy(result, "list") };
-  const value = parse(result);
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.entries)) {
-    return { entries: [], problem: `evals-inbox.ts list printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
-  }
+/** The inbox. */
+export function narrowEvalInbox(value: unknown): EvalInboxView {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.entries)) throw unexpected();
   return { entries: (value.entries as unknown[]).map(inboxRow).filter((row): row is EvalInboxRowView => row !== null), problem: null };
 }
-
-/** `evals/evals-proposals.ts`'s refusal: its last `evals-proposals: ` line with the prefix stripped, as `inboxWhy` reads the inbox's. */
-const proposalsWhy = (result: ExecResult, verb = "list"): string => {
-  const lines = result.stderr.trim().split("\n").filter(Boolean);
-  const said = ([...lines].reverse().find((line) => line.startsWith("evals-proposals: ")) ?? lines.at(-1))?.replace(/^evals-proposals: (Error: )?/, "");
-  return said || `evals-proposals.ts ${verb} ${result.status === null ? "did not run" : `exited ${result.status}`} without saying why`;
-};
 
 const PROPOSAL_KINDS: readonly EvalProposalRowView["kind"][] = [
   "prompt-overlay", "lineup", "judge-prompt", "analyst-prompt", "case", "check", "retire-suggestion",
@@ -657,14 +648,9 @@ function proposalRow(value: unknown, details: boolean): EvalProposalRowView | nu
   return row;
 }
 
-/** The proposals: a print it cannot read is a `problem`, never a throw. */
-export function parseEvalProposalsOutput(result: ExecResult): EvalProposalsView {
-  const failed = (problem: string): EvalProposalsView => ({ details: false, proposals: [], problems: [], problem });
-  if (result.status !== 0) return failed(proposalsWhy(result));
-  const value = parse(result);
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.proposals)) {
-    return failed(`evals-proposals.ts list printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}`);
-  }
+/** The proposals. */
+export function narrowEvalProposals(value: unknown): EvalProposalsView {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.proposals)) throw unexpected();
   // Only an explicit true says the rows may carry details, as relayPatches is read.
   const details = value.details === true;
   return {
@@ -677,70 +663,58 @@ export function parseEvalProposalsOutput(result: ExecResult): EvalProposalsView 
 
 /**
  * An open-pr's print as the page's result, copied field by field so nothing
- * else the CLI printed is relayed; a non-zero exit is its refusal, already
- * redacted by the CLI as every `evals-proposals` error is.
+ * else the CLI printed is relayed. Its refusal is already redacted by the CLI,
+ * as every `evals-proposals` error is.
  */
-export function parseEvalOpenPrOutput(result: ExecResult): EvalOpenPrResult {
-  if (result.status !== 0) return { ok: false, why: proposalsWhy(result, "open-pr") };
-  const value = parse(result);
+export function narrowEvalOpenPr(value: unknown): EvalOpenPrResult {
   if (
     !isRecord(value) || value.version !== 1 || (value.kind !== "opened" && value.kind !== "exists") ||
     typeof value.number !== "number" || !Number.isInteger(value.number) || value.number <= 0 ||
     typeof value.url !== "string" || typeof value.proposal !== "string" || typeof value.autoMerge !== "boolean"
-  ) {
-    return { ok: false, why: `evals-proposals.ts open-pr printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
-  }
+  ) throw unexpected();
   return { ok: true, kind: value.kind, number: value.number, url: value.url, proposal: value.proposal, autoMerge: value.autoMerge };
 }
 
-/**
- * An inbox write's print as the page's result; a non-zero exit is the CLI's
- * refusal. Add prints the entry, start the run and the entry it removed,
- * dismiss the entry it removed.
- */
-export function parseEvalInboxWrite(result: ExecResult, verb: "add" | "start" | "dismiss"): EvalInboxWriteResult {
-  if (result.status !== 0) return { ok: false, why: inboxWhy(result, verb) };
-  const value = parse(result);
-  const unexpected: EvalInboxWriteResult = { ok: false, why: `evals-inbox.ts ${verb} printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
-  if (!isRecord(value) || value.version !== 1) return unexpected;
-  if (verb === "add") {
-    const entry = inboxRow(value.entry);
-    return entry === null ? unexpected : { ok: true, entry };
-  }
-  if (typeof value.removed !== "string") return unexpected;
-  if (verb === "dismiss") return { ok: true, removed: value.removed };
-  const run = isRecord(value.run) ? value.run.id : null;
-  return typeof run === "string" ? { ok: true, run, removed: value.removed } : unexpected;
+/** The entry an inbox add wrote. */
+export function narrowEvalInboxAdd(value: unknown): EvalInboxWriteResult {
+  const entry = isRecord(value) && value.version === 1 ? inboxRow(value.entry) : null;
+  if (entry === null) throw unexpected();
+  return { ok: true, entry };
+}
+
+/** The run an inbox start launched, and the entry it removed. */
+export function narrowEvalInboxStart(value: unknown): EvalInboxWriteResult {
+  if (!isRecord(value) || value.version !== 1 || typeof value.removed !== "string" || !isRecord(value.run) || typeof value.run.id !== "string") throw unexpected();
+  return { ok: true, run: value.run.id, removed: value.removed };
+}
+
+/** The entry an inbox dismiss removed. */
+export function narrowEvalInboxDismiss(value: unknown): EvalInboxWriteResult {
+  if (!isRecord(value) || value.version !== 1 || typeof value.removed !== "string") throw unexpected();
+  return { ok: true, removed: value.removed };
 }
 
 /**
  * A detached propose's print as the page's result, copied field by field so
- * nothing else the CLI printed is relayed; a non-zero exit is its refusal.
+ * nothing else the CLI printed is relayed.
  */
-export function parseEvalImproveOutput(result: ExecResult): EvalImproveResult {
-  if (result.status !== 0) return { ok: false, why: improveWhy(result) };
-  const value = parse(result);
+export function narrowEvalImprove(value: unknown): EvalImproveResult {
   if (
     !isRecord(value) || value.ok !== true || value.started !== true || typeof value.run !== "string" ||
     (value.goal !== "quality" && value.goal !== "cost")
-  ) {
-    return { ok: false, why: `evals-improve.ts propose printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
-  }
+  ) throw unexpected();
   return { ok: true, started: true, run: value.run, goal: value.goal };
 }
 
 /**
- * `{sha, case}` from a write, as the page's result; a non-zero exit is the
- * CLI's refusal. Add, edit, retire and keep print the case itself; check prints
- * only its id, beside the two outcomes the page does not need.
+ * `{sha, case}` from a write, as the page's result. Add, edit, retire, keep and
+ * calibrate print the case itself; check prints only its id, beside the two
+ * outcomes the page does not need.
  */
-function parseEvalSetWrite(result: ExecResult, verb: string): EvalSetWriteResult {
-  if (result.status !== 0) return { ok: false, why: setWhy(result, verb) };
-  const value = parse(result);
+function narrowEvalSetWrite(value: unknown): EvalSetWriteResult {
   const id = !isRecord(value) ? null : isRecord(value.case) ? value.case.id : value.case;
-  return isRecord(value) && typeof value.sha === "string" && typeof id === "string"
-    ? { ok: true, id, sha: value.sha }
-    : { ok: false, why: `evals-set.ts ${verb} printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
+  if (!isRecord(value) || typeof value.sha !== "string" || typeof id !== "string") throw unexpected();
+  return { ok: true, id, sha: value.sha };
 }
 
 /**
@@ -757,30 +731,14 @@ function flagLike(body: { tags?: string[]; notes?: string; reason?: string; test
   return null;
 }
 
+/** A write's result as its narrow read it, or its refusal. */
+const orRefused = <T>(answer: HarnessAnswer<T>): T | { ok: false; why: string } => (answer.ok ? answer.value : { ok: false, why: answer.why });
+
 export function createEvalsAdapter(config: EvalsAdapterConfig): EvalsAdapter {
-  const root = resolve(config.root);
-  const bunPath = config.bunPath ?? defaultBunPath();
-  const env: Env = { ...process.env, ...config.env, RALPH_PROJECT: root };
-  const exec = guarded(config.exec);
-  const script = join(resolve(config.cliDir), EVALS_SURFACE.script);
-  const run = (args: readonly string[], input?: string) =>
-    exec({ command: bunPath, args: [script, ...args], cwd: root, env, ...(input === undefined ? {} : { input }) });
-  // evals-set.ts finds the project from RALPH_PROJECT (paths.ts projectRoot), the same env the runs use.
-  const setScript = join(resolve(config.cliDir), EVALS_SET_SURFACE.script);
-  const setEnv: Env = { ...env, RALPH_EVALS_SET_LOCK_WAIT: String(EVALS_SET_LOCK_WAIT_SECONDS) };
-  const runSet = (args: readonly string[], timeoutMs?: number) =>
-    exec({ command: bunPath, args: [setScript, ...args], cwd: root, env: setEnv, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
-  const write = (args: readonly string[]) => runSet(args, EVALS_SET_WRITE_TIMEOUT_MS);
-  const checkEnv: Env = { ...env, RALPH_EVALS_SET_LOCK_WAIT: String(EVALS_SET_CHECK_LOCK_WAIT_SECONDS) };
-  const runCheck = (args: readonly string[]) =>
-    exec({ command: bunPath, args: [setScript, ...args], cwd: root, env: checkEnv, timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS });
-  const inboxScript = join(resolve(config.cliDir), EVALS_INBOX_SURFACE.script);
-  // evals-inbox.ts finds the project from RALPH_PROJECT, as evals-set.ts does.
-  const runInbox = (args: readonly string[], input?: string) =>
-    exec({ command: bunPath, args: [inboxScript, ...args], cwd: root, env, ...(input === undefined ? {} : { input }) });
-  const proposalsScript = join(resolve(config.cliDir), EVALS_PROPOSALS_SURFACE.script);
-  // evals-improve.ts finds the project from RALPH_PROJECT, as evals-inbox.ts does.
-  const improveScript = join(resolve(config.cliDir), EVALS_IMPROVE_SURFACE.script);
+  const { root } = config;
+  // The CLIs find the project from RALPH_PROJECT (paths.ts projectRoot), and
+  // are not told of a state root: the place names a folder, not a `root`.
+  const at = config.harness.at({ folder: root, config: root, id: config.project });
   const now = config.now ?? Date.now;
   // One suggest run at a time per project, its last answer served while the
   // next one runs: see EVALS_SUGGEST_WAIT_MS.
@@ -791,9 +749,9 @@ export function createEvalsAdapter(config: EvalsAdapterConfig): EvalsAdapter {
   let generation = 0;
   const refreshSuggestions = (): Promise<EvalSuggestionsView> => {
     const started = generation;
-    suggesting ??= runSet(EVALS_SET_SURFACE.suggest, EVALS_SUGGEST_TIMEOUT_MS)
-      .then(parseEvalSuggestionsOutput, (error: unknown) => parseEvalSuggestionsOutput({ status: null, stdout: "", stderr: String(error) }))
-      .then((view) => {
+    suggesting ??= at.ask(EVALS_SET_SURFACE.suggest)
+      .then((answer) => {
+        const view: EvalSuggestionsView = answer.ok ? answer.value : { version: null, suggestions: [], missing: [], problem: answer.why };
         const last = suggested;
         if (started !== generation) {
           // Serve what we had (the add already dropped its PR from it), and
@@ -813,43 +771,36 @@ export function createEvalsAdapter(config: EvalsAdapterConfig): EvalsAdapter {
     return suggesting;
   };
   return {
-    runs: async () => parseEvalsOutput(await run(EVALS_SURFACE.runs)),
-    patches: async () => parseEvalPatchesOutput(await run(EVALS_SURFACE.patches)),
-    async start(plan) {
-      const result = await run(EVALS_SURFACE.start, JSON.stringify(plan));
-      if (result.status !== 0) return { ok: false, why: why(result, "start") };
-      const value = parse(result);
-      const started = isRecord(value) && isRecord(value.run) ? value.run.id : null;
-      return typeof started === "string" ? { ok: true, id: started } : { ok: false, why: `experiments.ts start printed no run: ${result.stdout.trim().slice(0, 200)}` };
+    async runs() {
+      const answer = await at.ask(EVALS_SURFACE.runs);
+      return answer.ok ? answer.value : { ...EMPTY, problem: answer.why };
     },
+    async patches() {
+      const answer = await at.ask(EVALS_SURFACE.patches);
+      // Fails closed: these leave the host for the remote store.
+      return answer.ok ? answer.value : { enabled: false, patches: [], omitted: 0, problem: answer.why };
+    },
+    start: async (plan) => orRefused(await at.ask(EVALS_SURFACE.start, { input: JSON.stringify(plan) })),
     async stop(id) {
-      const result = await run(EVALS_SURFACE.stop(id));
-      if (result.status !== 0) return { stopped: false, why: why(result, "stop") };
-      const value = parse(result);
-      return isRecord(value) && typeof value.stopped === "boolean"
-        ? { stopped: value.stopped, why: typeof value.why === "string" ? value.why : null }
-        : { stopped: false, why: `experiments.ts stop printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
+      const answer = await at.ask(EVALS_SURFACE.stop, { args: ARGS.stop(id) });
+      return answer.ok ? answer.value : { stopped: false, why: answer.why };
     },
     async patch(id, ticket, arm) {
-      const result = await run(EVALS_SURFACE.patch(id, ticket, arm));
-      return result.status === 0 ? { ok: true, text: result.stdout } : { ok: false, why: why(result, "patch") };
+      const answer = await at.ask(EVALS_SURFACE.patch, { args: ARGS.patch(id, ticket, arm) });
+      return answer.ok ? { ok: true, text: answer.value } : { ok: false, why: answer.why };
     },
-    set: async () => parseEvalSetOutput(await runSet(EVALS_SET_SURFACE.view)),
+    async set() {
+      const answer = await at.ask(EVALS_SET_SURFACE.view);
+      return answer.ok ? answer.value : { version: null, details: false, cases: [], noiseFloor: NO_FLOOR, calibrationSuggestions: [], problem: answer.why };
+    },
     async setCase(id) {
-      const result = await runSet(EVALS_SET_SURFACE.show(id));
-      if (result.status !== 0) return { ok: false, why: setWhy(result, "show") };
-      const value = parse(result);
-      const found = isRecord(value) && isRecord(value.case) ? value.case : null;
-      const tags = strings(found?.tags);
-      if (found === null || typeof found.id !== "string" || tags === null || typeof found.reason !== "string" || typeof found.notes !== "string") {
-        return { ok: false, why: `evals-set.ts show printed an unexpected shape: ${result.stdout.trim().slice(0, 200)}` };
-      }
-      return { ok: true, case: { id: found.id, tags, reason: found.reason, notes: found.notes } };
+      const answer = await at.ask(EVALS_SET_SURFACE.show, { args: [id] });
+      return answer.ok ? { ok: true, case: answer.value } : { ok: false, why: answer.why };
     },
     async setAdd(body) {
       const refused = flagLike(body);
       if (refused !== null) return { ok: false, why: refused };
-      const added = parseEvalSetWrite(await write(EVALS_SET_SURFACE.add(body)), "add");
+      const added = orRefused(await at.ask(EVALS_SET_SURFACE.add, { args: ARGS.setAdd(body) }));
       // The added PRs are held now: drop them from the served suggestions at
       // once, and age the rest so the next read starts a fresh run.
       if (added.ok) generation += 1;
@@ -866,41 +817,38 @@ export function createEvalsAdapter(config: EvalsAdapterConfig): EvalsAdapter {
     async setEdit(body) {
       const refused = flagLike(body);
       if (refused !== null) return { ok: false, why: refused };
-      return parseEvalSetWrite(await write(EVALS_SET_SURFACE.edit(body)), "edit");
+      return orRefused(await at.ask(EVALS_SET_SURFACE.edit, { args: ARGS.setEdit(body) }));
     },
-    setRetire: async (id) => parseEvalSetWrite(await write(EVALS_SET_SURFACE.retire(id)), "retire"),
-    setKeep: async (id) => parseEvalSetWrite(await write(EVALS_SET_SURFACE.keep(id)), "keep"),
+    setRetire: async (id) => orRefused(await at.ask(EVALS_SET_SURFACE.retire, { args: [id] })),
+    setKeep: async (id) => orRefused(await at.ask(EVALS_SET_SURFACE.keep, { args: [id] })),
     async setCheck(body) {
       const refused = flagLike(body);
       if (refused !== null) return { ok: false, why: refused };
-      return parseEvalSetWrite(await runCheck(EVALS_SET_SURFACE.check(body)), "check");
+      return orRefused(await at.ask(EVALS_SET_SURFACE.check, { args: ARGS.setCheck(body) }));
     },
     async setCalibrate(body) {
       const refused = flagLike(body);
       if (refused !== null) return { ok: false, why: refused };
-      return parseEvalSetWrite(await write(EVALS_SET_SURFACE.calibrate(body)), "calibrate");
+      return orRefused(await at.ask(EVALS_SET_SURFACE.calibrate, { args: ARGS.setCalibrate(body) }));
     },
-    inbox: async () => parseEvalInboxOutput(await runInbox(EVALS_INBOX_SURFACE.list)),
+    async inbox() {
+      const answer = await at.ask(EVALS_INBOX_SURFACE.list);
+      return answer.ok ? answer.value : { entries: [], problem: answer.why };
+    },
     async inboxAdd(body) {
       const reason = body.reason ?? EVAL_INBOX_DEFAULT_REASON;
       const refused = flagLike({ reason });
       if (refused !== null) return { ok: false, why: refused };
-      return parseEvalInboxWrite(await runInbox(EVALS_INBOX_SURFACE.add(reason), JSON.stringify(body.plan)), "add");
+      return orRefused(await at.ask(EVALS_INBOX_SURFACE.add, { args: ARGS.inboxAdd(reason), input: JSON.stringify(body.plan) }));
     },
-    inboxStart: async (id) => parseEvalInboxWrite(await runInbox(EVALS_INBOX_SURFACE.start(id)), "start"),
-    inboxDismiss: async (id) => parseEvalInboxWrite(await runInbox(EVALS_INBOX_SURFACE.dismiss(id)), "dismiss"),
-    proposals: async () => parseEvalProposalsOutput(
-      await exec({ command: bunPath, args: [proposalsScript, ...EVALS_PROPOSALS_SURFACE.list(root)], cwd: root, env }),
-    ),
-    openProposalPr: async (body) => parseEvalOpenPrOutput(
-      await exec({
-        command: bunPath, args: [proposalsScript, ...EVALS_PROPOSALS_SURFACE.openPr(body.proposal, root)], cwd: root, env,
-        timeoutMs: EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS,
-      }),
-    ),
-    improvePropose: async (body) => parseEvalImproveOutput(
-      await exec({ command: bunPath, args: [improveScript, ...EVALS_IMPROVE_SURFACE.propose(body.run, body.goal)], cwd: root, env }),
-    ),
+    inboxStart: async (id) => orRefused(await at.ask(EVALS_INBOX_SURFACE.start, { args: [id] })),
+    inboxDismiss: async (id) => orRefused(await at.ask(EVALS_INBOX_SURFACE.dismiss, { args: [id] })),
+    async proposals() {
+      const answer = await at.ask(EVALS_PROPOSALS_SURFACE.list, { args: ARGS.proposals(root) });
+      return answer.ok ? answer.value : { details: false, proposals: [], problems: [], problem: answer.why };
+    },
+    openProposalPr: async (body) => orRefused(await at.ask(EVALS_PROPOSALS_SURFACE.openPr, { args: ARGS.openPr(body.proposal, root) })),
+    improvePropose: async (body) => orRefused(await at.ask(EVALS_IMPROVE_SURFACE.propose, { args: ARGS.propose(body.run, body.goal) })),
     async suggestions() {
       const last = suggested;
       if (last !== null && now() - last.at < EVALS_SUGGEST_FRESH_MS) return last.view;

@@ -9,9 +9,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { coderRoster, type ClaudeAccountsRequest, type RuntimeSnapshot } from "./contracts";
-import { claudeAccountsArgs, createClaudeAccountsAdapter, parseClaudeAccountsView } from "./claude-accounts-adapter";
+import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { parseClaudeAccountsRequest } from "./claude-accounts-group";
-import { createRecordingExecutor } from "./recording-executor";
+import { createHarness } from "./cli-read";
+import type { Executor } from "./executor";
+import { createRecordingExecutor, type Answer } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
 
 const HARNESS = "/opt/ralph";
@@ -56,13 +58,23 @@ const VIEW = {
 
 const ok = (body: unknown) => ({ status: 0, stdout: typeof body === "string" ? body : JSON.stringify(body), stderr: "" });
 
+/** The checkout holding the project's config: not always the registered one. */
+const CONFIG = "/home/dev/acme-loop";
+const adapterOver = (exec: Executor) =>
+  createClaudeAccountsAdapter({
+    harness: createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", exec, env: {} }),
+    root: ROOT,
+    configCheckout: () => CONFIG,
+  });
+
 describe("the accounts adapter", () => {
   it("reads the view in the project's checkout and narrows it", async () => {
     const recorder = createRecordingExecutor({ fallback: ok(VIEW) });
-    const adapter = createClaudeAccountsAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec: recorder.exec });
+    const adapter = adapterOver(recorder.exec);
     const view = await adapter.view();
-    expect(recorder.calls[0]!.invocation).toMatchObject({ command: "/bin/bun", args: [SCRIPT, "view", "--json"], cwd: ROOT });
-    expect(recorder.calls[0]!.invocation.env.RALPH_STATE_ROOT).toBe(ROOT);
+    expect(recorder.calls.map(({ invocation }) => invocation)).toEqual([
+      { command: "/bin/bun", args: [SCRIPT, "view", "--json"], cwd: ROOT, env: { RALPH_STATE_ROOT: ROOT, RALPH_PROJECT: CONFIG }, timeoutMs: 20_000 },
+    ]);
     expect(view.problem).toBeNull();
     expect(view.accounts.map((account) => [account.name, account.loggedIn, account.limitedUntil])).toEqual([
       ["acme-work", true, "2026-11-25T15:00:00.000Z"],
@@ -79,11 +91,19 @@ describe("the accounts adapter", () => {
     expect(view.detected[0]).toMatchObject({ configDir: "/home/dev/.claude-new", registeredAs: null });
   });
 
-  it("reads a failed or off-shape CLI as a view with a problem", () => {
-    expect(parseClaudeAccountsView({ status: 1, stdout: "", stderr: "boom" }).problem).toBe("boom");
-    expect(parseClaudeAccountsView(ok("nope")).problem).toContain("did not print JSON");
-    expect(parseClaudeAccountsView(ok({ version: 2 })).problem).toContain("unexpected shape");
-    expect(parseClaudeAccountsView(ok({ ...VIEW, configProblem: "cannot read config" })).problems).toEqual(["the project's config: cannot read config"]);
+  it.each<[string, Answer, string]>([
+    ["the last line of what it said", { status: 1, stdout: "", stderr: "reading the registry\nregistry unreadable\n" }, "registry unreadable"],
+    ["no answer in time", { status: null, stdout: "", stderr: "" }, "claude-account.ts view did not finish"],
+    ["something other than JSON", ok("nope"), "claude-account.ts view answered something other than JSON"],
+    ["another version", ok({ version: 2 }), 'claude-account.ts view printed an unexpected shape: {"version":2}'],
+  ])("reads %s as an empty view with its problem", async (_name, answer, problem) => {
+    const view = await adapterOver(createRecordingExecutor({ fallback: answer }).exec).view();
+    expect(view).toEqual({ accounts: [], detected: [], project: null, loops: [], problems: [], problem });
+  });
+
+  it("names what the CLI could not read, and still shows the rest", async () => {
+    const recorder = createRecordingExecutor({ fallback: ok({ ...VIEW, configProblem: "cannot read config" }) });
+    expect(await adapterOver(recorder.exec).view()).toMatchObject({ problems: ["the project's config: cannot read config"], problem: null });
   });
 
   it.each<[ClaudeAccountsRequest, string[]]>([
@@ -97,8 +117,21 @@ describe("the accounts adapter", () => {
     ],
     [{ action: "assign-env", target: "ralph" }, ["assign", "--target", "ralph", "--env"]],
     [{ action: "unassign", target: "ralph" }, ["unassign", "--target", "ralph"]],
-  ])("runs %j as the CLI's verbs", (request, args) => {
-    expect(claudeAccountsArgs(request)).toEqual(args);
+  ])("runs %j as the CLI's verbs", async (request, args) => {
+    const recorder = createRecordingExecutor({ fallback: ok(VIEW) });
+    await adapterOver(recorder.exec).act(request);
+    expect(recorder.calls[0]!.invocation).toMatchObject({ args: [SCRIPT, ...args], cwd: ROOT, timeoutMs: 20_000 });
+  });
+
+  it.each<[string, Answer, { ok: boolean; message: string }]>([
+    ["all it said when it is done", ok("registered work\nnot logged in yet\n"), { ok: true, message: "registered work\nnot logged in yet" }],
+    ["done when it says nothing", ok("\n"), { ok: true, message: "done" }],
+    ["only the line that says why it failed", { status: 1, stdout: "", stderr: "reading\nno account 'work'\n" }, { ok: false, message: "no account 'work'" }],
+    ["how it ended, never its output, when it fails without a reason", { status: 1, stdout: "half done", stderr: "" }, { ok: false, message: "claude-account.ts clear exited 1 without saying why" }],
+    ["no answer in time", { status: null, stdout: "", stderr: "" }, { ok: false, message: "claude-account.ts clear did not finish" }],
+  ])("answers a change with %s", async (_name, answer, expected) => {
+    const recorder = createRecordingExecutor({ fallback: ok(VIEW) }).on({ args: [SCRIPT, "clear"] }, answer);
+    expect(await adapterOver(recorder.exec).act({ action: "clear-limit", name: "work" })).toMatchObject(expected);
   });
 
   it("answers a refusal with the CLI's reason and the view read again", async () => {
@@ -106,7 +139,7 @@ describe("the accounts adapter", () => {
       { args: [SCRIPT, "assign"] },
       { status: 1, stdout: "", stderr: "not registered on this host: acme-x" },
     );
-    const adapter = createClaudeAccountsAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec: recorder.exec });
+    const adapter = adapterOver(recorder.exec);
     const answer = await adapter.act({ action: "assign", target: "*", use: ["acme-x"], onLimit: "wait" });
     expect(answer).toMatchObject({ ok: false, message: "not registered on this host: acme-x" });
     expect(answer.view.accounts).toHaveLength(2);
@@ -151,7 +184,7 @@ describe("the accounts route", () => {
     const scope: ProjectScope = {
       project: { id: PROJECT, path: ROOT, addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
       adapter: { read: vi.fn(async () => runtime) },
-      claudeAccounts: createClaudeAccountsAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec }),
+      claudeAccounts: adapterOver(exec),
     };
     return createHandler({ projects: () => [scope], shell: "", clock: () => ({ nowMs: 0 }) });
   };

@@ -49,7 +49,9 @@ import {
   type Decision,
   type StoreIo,
 } from "./unpark";
-import type { Gh, Ran } from "./gh";
+import type { Gh } from "./gh";
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 const TICKET = 1557;
 const PR = 1681;
@@ -75,8 +77,8 @@ function scratchStore(): StoreIo {
 const unparkCount = (value: Case | undefined): number =>
   value === undefined ? 0 : Object.values(value.unparks).reduce((total, times) => total + times.length, 0);
 
-const ok = (stdout = ""): Ran => ({ ok: true, stdout, stderr: "" });
-const json = (value: unknown): Ran => ok(JSON.stringify(value));
+const ok = (stdout = ""): GhRun => ghOk(stdout);
+const json = (value: unknown): GhRun => ok(JSON.stringify(value));
 
 interface World {
   comments?: string[];
@@ -88,7 +90,7 @@ interface World {
 /** A `gh` that records every call and answers the two reads from one world. */
 function fakeGh(world: World = {}): Gh & { calls: string[] } {
   const calls: string[] = [];
-  const gh = (async (args: string[]): Promise<Ran> => {
+  const gh = (async (args: string[]): Promise<GhRun> => {
     calls.push(args.join(" "));
     if (args[0] === "issue" && args[1] === "view") {
       return json({
@@ -251,10 +253,10 @@ describe("AC 1 — a second run on the same (ticket, diagnosis) writes nothing",
     // holds. Recorded before `pr ready`, that would strand a draft nobody
     // shepherds with the gate convinced the work was finished.
     const store = scratchStore();
-    const gh = (async (args: string[]): Promise<Ran> => {
+    const gh = (async (args: string[]): Promise<GhRun> => {
       if (args[0] === "issue" && args[1] === "view") return json({ comments: [], labels: [{ name: "ralph-blocked" }] });
       if (args[0] === "pr" && args[1] === "view") return json({ isDraft: true, body: BODY });
-      if (args[0] === "pr" && args[1] === "ready") return { ok: false, stdout: "", stderr: "pr ready exploded" };
+      if (args[0] === "pr" && args[1] === "ready") return ghFailed("pr ready exploded");
       return ok();
     }) as Gh;
     await expect(runUnpark(argv(), deps(store, gh))).rejects.toThrow(/pr ready exploded/);
@@ -607,9 +609,9 @@ describe("the CLI surface", () => {
     // waits out; a plain Error stops the loop for a human.
     const store = scratchStore();
     const limited = (which: string) =>
-      (async (args: string[]): Promise<Ran> =>
+      (async (args: string[]): Promise<GhRun> =>
         args[0] === which
-          ? { ok: false, stdout: "", stderr: "API rate limit exceeded for user ID 1." }
+          ? ghFailed("API rate limit exceeded for user ID 1.")
           : json({ comments: [], labels: [], isDraft: true, body: BODY })) as Gh;
     await expect(runUnpark(argv(), deps(store, limited("issue")))).rejects.toSatisfy(isRateLimited);
     await expect(runUnpark(argv(), deps(store, limited("pr")))).rejects.toSatisfy(isRateLimited);
@@ -630,8 +632,8 @@ describe("the CLI surface", () => {
 
   it("reports a read it could not make rather than deciding from half a ticket", async () => {
     const store = scratchStore();
-    const gh = (async (args: string[]): Promise<Ran> =>
-      args[0] === "issue" ? { ok: false, stdout: "", stderr: "gh: not found" } : ok()) as Gh;
+    const gh = (async (args: string[]): Promise<GhRun> =>
+      args[0] === "issue" ? ghFailed("gh: not found") : ok()) as Gh;
     await expect(runUnpark(argv(), deps(store, gh))).rejects.toThrow(/could not read #1557/);
   });
 });

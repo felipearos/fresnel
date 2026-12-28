@@ -63,7 +63,7 @@ import { createPostHogReporter } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import { roleDescriptor } from "../roles/roles";
 import type { Candidate, Reporter } from "../reporter/types";
-import { boundedGh } from "../tracker/command";
+import { CommandStoppedError, GATE_CALL_TIMEOUT_MS, ghText } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV } from "./credentials";
 import { fileTicket, recurrenceComment, searchToken, templatedDraft } from "./file";
@@ -557,7 +557,9 @@ async function checkRecurrences(
   /**
    * One comment a UTC day on an open ticket whose issue at least doubled. The
    * day is reserved under the lock before the post, so two gates never post
-   * twice; a failed post gives the reservation back for the next poll.
+   * twice; a failed post gives the reservation back for the next poll, unless
+   * the post timed out: it may be on the ticket, so it counts as made and the
+   * next one waits for the events to double again (#1251).
    */
   const onOpen = async (key: string, candidate: Candidate, number: number | null): Promise<void> => {
     const reserved = await withStore(deps.storePath, (store) => {
@@ -586,8 +588,13 @@ async function checkRecurrences(
         await writeTracker.comment(number, body);
       } catch (error) {
         fail(error);
+        const mayBePosted = error instanceof CommandStoppedError;
         await withStore(deps.storePath, (store) => {
-          if (store.issues[key] !== undefined) releaseComment(store, key, day, reserved.previous);
+          const recurrence = store.issues[key]?.recurrence;
+          if (recurrence === undefined) return;
+          // The day alone would let the same counts be posted again tomorrow.
+          if (mayBePosted) recurrence.baseline = candidate.events;
+          else releaseComment(store, key, day, reserved.previous);
         });
         return;
       }
@@ -766,7 +773,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
     // file mode files nothing, every poll. GitHub's adapter gets a bounded
     // `gh`, so a hung call fails rather than hangs. Observe mode builds one
     // too, to read a filed ticket's state for recurrences; it never writes.
-    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedGh(root) } });
+    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: ghText({ cwd: root, timeoutMs: GATE_CALL_TIMEOUT_MS }) } });
     filing = { tracker, push: (input) => push(root, input) };
   } catch (error) {
     filing = { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };

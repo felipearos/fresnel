@@ -10,6 +10,7 @@ import { promptHash, type ProposalState, type StoredPromptVerdict, type StoredPr
 import type { EvalRunSummary } from "./eval-runs";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { scratchDir } from "../test-support/test-scratch";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import type { Gh } from "../verifier/deploys";
 import type { Git } from "../verifier/revert";
 
@@ -53,7 +54,7 @@ interface Harness {
 /** What the seed commit holds: an overlay's recorded bases are these files' hashes. */
 const SEED: Record<string, string> = { "prompts/prompt.md": "the prompt\n", "prompts/coder.md": "the coder\n", "prompts/x.md": "x\n", "ralph.sh": "#!/bin/sh\n" };
 
-function harness(listed: unknown[] = [], options: { createFails?: boolean; afterCreateFail?: unknown[] } = {}): Harness {
+function harness(listed: unknown[] = [], options: { createFails?: boolean | "unknown"; afterCreateFail?: unknown[] } = {}): Harness {
   let created = false;
   const root = scratchDir("eval-open-pr-");
   const origin = join(root, "origin.git");
@@ -88,17 +89,18 @@ function harness(listed: unknown[] = [], options: { createFails?: boolean; after
   const gh: Gh = async (args) => {
     ghCalls.push(args);
     allGhCalls.push(args);
-    if (args[0] === "pr" && args[1] === "list") return { ok: true, stdout: JSON.stringify(created ? options.afterCreateFail ?? [] : listed), stderr: "" };
-    if (args[0] === "pr" && args[1] === "create" && options.createFails === true) {
+    if (args[0] === "pr" && args[1] === "list") return ghOk(JSON.stringify(created ? options.afterCreateFail ?? [] : listed));
+    if (args[0] === "pr" && args[1] === "create" && options.createFails !== undefined && options.createFails !== false) {
       created = true;
-      return { ok: false, stdout: "", stderr: "a pull request for branch \"evals/proposal-p1\" already exists" };
+      if (options.createFails === "unknown") return ghUnknown("gh pr create failed: timed out after 120s; if it was a write, it may have landed");
+      return ghFailed("a pull request for branch \"evals/proposal-p1\" already exists");
     }
     if (args[0] === "pr" && args[1] === "create") {
       // Read now: the body file is removed once gh returns.
       bodies.push(readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"));
-      return { ok: true, stdout: "https://github.com/o/ralph/pull/42\n", stderr: "" };
+      return ghOk("https://github.com/o/ralph/pull/42\n");
     }
-    return { ok: false, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+    return ghFailed(`unexpected gh ${args.join(" ")}`);
   };
   return { root, clone, gitCalls, ghCalls, bodies, git, gh };
 }
@@ -301,6 +303,15 @@ describe("openProposalPr", () => {
     const files = { "prompts/coder.md": "the coder, tighter\n" };
     const stored = proposal(h.root, "prompt-overlay", { files }, files);
     expect(await openProposalPr(deps(h), { proposal: stored, state: passed, run: fixtureRun() })).toEqual({ kind: "exists", number: 9, url: "https://github.com/o/ralph/pull/9" });
+  });
+
+  it("answers the pull request a create that was cut off opened, without a second create", async () => {
+    const landed = { number: 42, state: "OPEN", url: "https://github.com/o/ralph/pull/42", createdAt: new Date().toISOString() };
+    const h = harness([], { createFails: "unknown", afterCreateFail: [landed] });
+    const files = { "prompts/coder.md": "the coder, tighter\n" };
+    const stored = proposal(h.root, "prompt-overlay", { files }, files);
+    expect(await openProposalPr(deps(h), { proposal: stored, state: passed, run: fixtureRun() })).toMatchObject({ kind: "opened", number: 42, url: landed.url });
+    expect(h.ghCalls.filter((argv) => argv[1] === "create")).toHaveLength(1);
   });
 
   it("opens a passed judge-prompt proposal as a PR that changes only eval-prompts/judge.md", async () => {

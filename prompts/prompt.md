@@ -1023,7 +1023,10 @@ Once the gates are green, `verify` is done: write
      run the `reply:` command the tool printed, as two calls (§5.3). A fix
      reads `Fixed in <sha>.` and what changed; a refusal says why the finding
      does not hold, with the line or test that shows it. Never resolve a
-     thread without a reply.
+     thread without a reply. Exit 6, or a call cut off with no exit at all,
+     means the reply may be posted already: do not send it again. List the
+     threads once more; if that one is still listed, journal it and end with
+     `<ralph>RETRY_LATER</ralph>`.
    - **A fix is a push**, so hand the wait back with
      `<ralph>AWAIT_PR <pr> ci</ralph>` (§5 step 4) and run the tool again
      once CI is green: a reviewer may have answered, or reviewed the new head.

@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import type { SentinelMode, SentinelRules } from "../loop/project-config";
+import type { SentinelRules } from "../loop/project-config";
+import type { SentinelMode } from "../loop/sentinel-rules";
 import type { Candidate, Evidence } from "../reporter/types";
 import { scratchDir } from "../test-support/test-scratch";
 import { caseText } from "./gate";

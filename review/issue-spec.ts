@@ -35,11 +35,11 @@
  *   5   fetch: gh could not read the issue, or answered about another one
  *  64   usage
  */
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { projectRoot } from '../loop/paths';
+import { ghSync } from '../tracker/command';
 import { ticketTracker } from '../tracker/project';
 import type { Tracker } from '../tracker/types';
 
@@ -158,11 +158,8 @@ export type Fetched = { ok: true; issue: Issue } | { ok: false; error: string };
 export function fetchIssue(number: string, repo: string | null): Fetched {
   const args = ['issue', 'view', number, '--json', FIELDS];
   if (repo !== null) args.push('--repo', repo);
-  const result = spawnSync('gh', args, { encoding: 'utf8', timeout: 60_000 });
-  if (result.error) return { ok: false, error: result.error.message };
-  if (result.status !== 0) {
-    return { ok: false, error: (result.stderr || result.stdout || `gh exited ${result.status}`).trim() };
-  }
+  const result = ghSync(args, { timeoutMs: 60_000 });
+  if (result.outcome !== 'ok') return { ok: false, error: result.reason ?? '' };
   const issue = parseIssue(result.stdout);
   if (issue === null) return { ok: false, error: `unparseable gh output: ${result.stdout.trim().slice(0, 200)}` };
   if (String(issue.number) !== number) {

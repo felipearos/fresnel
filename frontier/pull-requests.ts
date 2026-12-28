@@ -8,7 +8,7 @@
  */
 
 import { mergeHandoffMax } from "../loop/project-config";
-import { doneLabelFor, loopRoster, type LoopName } from "./next-tasks";
+import { doneLabelFor, loopRoster, type LoopName } from "../claims/loop-name";
 
 /**
  * On a pull request its coder handed to the merge queue

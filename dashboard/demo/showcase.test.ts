@@ -26,12 +26,12 @@ import {
   PULL_STATES,
   REVIEW_DECISIONS,
   SENTINEL_ISSUE_STATES,
-  SENTINEL_MODES,
   STOP_KINDS,
   TREE_STATES,
   type FrontierTreeNode,
   type ProjectsHealthView,
 } from "../contracts";
+import { SENTINEL_MODES } from "../../loop/sentinel-rules";
 import { STOP_CONFIRMATIONS } from "../control-adapter";
 import { historyView, mergeFeeds, notificationFeed } from "../records";
 import { ACTOR_KINDS, ticketActors, yours } from "../ui/blocked-model";

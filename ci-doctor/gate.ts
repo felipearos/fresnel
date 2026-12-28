@@ -52,7 +52,7 @@ import {
   type CheckReading,
 } from "./classify";
 import { heldElsewhere, takeCaseLease, type Holder } from "./case-lease";
-import { ghRunner, type Gh, type Ran } from "./gh";
+import { ticketsGh, type Gh } from "./gh";
 import {
   PARKED,
   REGISTRY,
@@ -71,11 +71,12 @@ import {
   resolveOrg,
   tokenFrom,
 } from "../ci/bk-log";
-import { classifyRateLimit, unreadOf } from "../frontier/github-rate-limit";
+import { unreadOf } from "../frontier/github-rate-limit";
 import { UNNAMED_SOURCE, type Unread } from "../loop/gate-blind";
 import { runGhForLogs } from "../ci/gh-actions-log";
 import type { Gh as SyncGh } from "../ci/pr-wait";
 import { roleDescriptor } from "../roles/roles";
+import type { GhRun } from "../tracker/command";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { push } from "../loop/push-notification";
@@ -589,8 +590,8 @@ export interface Reads extends Cached {
   released: string[];
 }
 
-const jsonOf = <T>(ran: Ran): T | null => {
-  if (!ran.ok) return null;
+const jsonOf = <T>(ran: GhRun): T | null => {
+  if (ran.outcome !== "ok") return null;
   try {
     return JSON.parse(ran.stdout) as T;
   } catch {
@@ -646,9 +647,9 @@ export async function readGithub(
   const failed = { ...cached.failed };
   const out: Reads = { ...cached, ledger, calls, rateLimited, retryAfterSeconds, read: [], released: [] };
   /** Remember how a standing read that was made went. */
-  const note = (which: "prs" | "registry", ran: Ran, answer: unknown): void => {
+  const note = (which: "prs" | "registry", ran: GhRun, answer: unknown): void => {
     if (answer !== null) delete failed[which];
-    else failed[which] = unreadOf("GitHub", ran.ok ? "the answer was not JSON" : ran.stderr || ran.stdout);
+    else failed[which] = unreadOf("GitHub", ran.outcome === "ok" ? "the answer was not JSON" : ran.reason || ran.stdout, ran.throttle ?? undefined);
   };
 
   /**
@@ -665,21 +666,20 @@ export async function readGithub(
    * one throttled registry read blinded priority 3 for a full fifteen minutes
    * while the gate went on polling every five.
    */
-  const ask = async (args: string[], cadence?: Cadence, cold = false): Promise<Ran | null> => {
+  const ask = async (args: string[], cadence?: Cadence, cold = false): Promise<GhRun | null> => {
     if (!affordable(ledger, 1, options.now)) return null;
     if (cadence !== undefined && !cold && !due(ledger, cadence, options.now)) return null;
     ledger = spend(ledger, 1, options.now);
     calls += 1;
     const ran = await gh(args);
-    if (!ran.ok) {
-      const signal = classifyRateLimit(ran.stderr || ran.stdout);
-      if (signal !== null) {
+    if (ran.outcome !== "ok") {
+      if (ran.throttle !== null) {
         rateLimited = true;
-        // Only ever null in practice: `classifyRateLimit` reads `retry-after`
+        // Only ever null in practice: the runner reads `retry-after`
         // off response HEADERS, and neither `gh pr list` nor `gh issue list`
         // can be asked for them (`--include` is `gh api`'s). So the wait falls
         // back to five minutes, which is what `throttleWaitSeconds` defaults to.
-        retryAfterSeconds = signal.retryAfterSeconds ?? retryAfterSeconds;
+        retryAfterSeconds = ran.throttle.retryAfterSeconds ?? retryAfterSeconds;
       }
       return ran;
     }
@@ -1151,7 +1151,7 @@ export function retryDep(
 export function deps(root: string, loop: string): PollDeps {
   const wiring = retryWiring(root, process.env);
   return {
-    gh: ghRunner,
+    gh: ticketsGh,
     scan: () => scanOnce(storePathFromGit(root), root, process.env),
     // A getter, asked once per poll: whether there is a retry at all can change
     // with the base's required checks. Never spread this object.

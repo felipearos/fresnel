@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Build } from "../ci/bk-log";
 import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 import { adoptionMarker } from "./adoption";
 import {
   caseProject,
@@ -32,7 +34,6 @@ import {
   type CaseDeps,
   type CaseProject,
   type CaseView,
-  type Ran,
 } from "./case";
 import { assess, settledChecks, type Rules } from "./gate";
 import { waitMarker } from "./waiting";
@@ -67,10 +68,10 @@ const unused: Pick<CaseDeps, "withLock" | "nowMs" | "remember"> = {
   remember: () => Promise.reject(new Error("only wait remembers")),
 };
 
-const ok = (stdout = ""): Ran => ({ status: 0, stdout, stderr: "" });
+const ok = (stdout = ""): GhRun => ghOk(stdout);
 
 /** A fake gh answering `pr view` with `pr`, and recording every other call. */
-function fake(pr: CaseView, answers: Partial<Record<"comment" | "edit", Ran>> = {}) {
+function fake(pr: CaseView, answers: Partial<Record<"comment" | "edit", GhRun>> = {}) {
   const calls: string[][] = [];
   const released: number[] = [];
   const deps: CaseDeps = {
@@ -79,7 +80,7 @@ function fake(pr: CaseView, answers: Partial<Record<"comment" | "edit", Ran>> = 
       if (args[1] === "view") return ok(JSON.stringify(pr));
       if (args[1] === "comment") return answers.comment ?? ok();
       if (args[1] === "edit") return answers.edit ?? ok();
-      return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+      return ghFailed(`unexpected gh ${args.join(" ")}`);
     },
     read: () => "",
     releaseLease: (issue) => {
@@ -435,7 +436,7 @@ describe("an adopted pull request — every ending releases the ticket's lease",
   });
 
   it("does not release when the label write fails", async () => {
-    const gh = fake(view({ headRefName: ADOPTED }), { edit: { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded" } });
+    const gh = fake(view({ headRefName: ADOPTED }), { edit: ghFailed("HTTP 403: API rate limit exceeded") });
     expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" })).exit).toBe(RATE_LIMITED_EXIT);
     expect(gh.released).toEqual([]);
   });
@@ -487,7 +488,7 @@ describe("wait — another open pull request has to close first", () => {
   const NOW = 1_000;
   const COMMENT = "waits for #12, which adds the column this one reads";
   const MARK = waitMarker(LOOP, HEAD, ON, NOW);
-  const THROTTLED: Ran = { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded for user" };
+  const THROTTLED: GhRun = ghFailed("HTTP 403: API rate limit exceeded for user");
   const names = (...labels: string[]) => labels.map((name) => ({ name }));
 
   /** A pull request put down to wait on `on`, at its own current head. */
@@ -501,7 +502,7 @@ describe("wait — another open pull request has to close first", () => {
    * first one left. `fail` breaks one step once. Every touch is logged in
    * order, between the lock's two ends.
    */
-  function world(prs: CaseView[], options: { fail?: Step; answers?: Record<number, Ran> } = {}) {
+  function world(prs: CaseView[], options: { fail?: Step; answers?: Record<number, GhRun> } = {}) {
     const github = new Map(prs.map((pr) => [pr.number, structuredClone(pr)]));
     const calls: string[][] = [];
     const log: string[] = [];
@@ -517,16 +518,16 @@ describe("wait — another open pull request has to close first", () => {
     const deps: CaseDeps = {
       gh: (args) => {
         calls.push(args);
-        if (args[0] === "label") return breaks("label") ? { status: 1, stdout: "", stderr: "already exists" } : ok();
+        if (args[0] === "label") return breaks("label") ? ghFailed("already exists") : ok();
         const number = Number(args[2]);
         const pr = github.get(number);
         if (args[1] === "view") {
           log.push(`view ${number}`);
           if (options.answers?.[number] !== undefined) return options.answers[number];
-          if (pr === undefined) return { status: 1, stdout: "", stderr: `GraphQL: Could not resolve to a PullRequest with the number of ${number}.` };
+          if (pr === undefined) return ghFailed(`GraphQL: Could not resolve to a PullRequest with the number of ${number}.`);
           return ok(JSON.stringify(pr));
         }
-        if (breaks(args[1] as Step)) return { status: 1, stdout: "", stderr: "HTTP 502" };
+        if (breaks(args[1] as Step)) return ghFailed("HTTP 502");
         if (args[1] === "comment") pr!.comments!.push({ body: args[args.indexOf("--body") + 1] });
         if (args[1] === "edit") {
           const named = (flag: string) => args.filter((_, index) => args[index - 1] === flag);
@@ -662,7 +663,7 @@ describe("wait — another open pull request has to close first", () => {
     return numbers.map((number, index) => (index < waits ? waiting(number, numbers[index + 1]!) : view({ number, labels: [] })));
   };
 
-  const REFUSALS: [name: string, prs: CaseView[], on: number, why: string, answers?: Record<number, Ran>][] = [
+  const REFUSALS: [name: string, prs: CaseView[], on: number, why: string, answers?: Record<number, GhRun>][] = [
     ["a closed pull request", [held({ state: "CLOSED" }), blocker()], ON, "it is closed"],
     ["a draft", [held({ isDraft: true }), blocker()], ON, "draft"],
     ["no claim of this loop's", [held({ labels: names("mede-wip") }), blocker()], ON, `no ${LOOP}-wip`],
@@ -671,7 +672,7 @@ describe("wait — another open pull request has to close first", () => {
     ["a merged pull request", [held(), blocker({ state: "MERGED" })], ON, "#12 is merged"],
     ["a direct circle", [held(), waiting(ON, PR)], ON, "#12 already waits on #2197"],
     ["a circle through others", [held(), waiting(ON, 21), waiting(21, 22), waiting(22, PR)], ON, "#22 already waits on #2197"],
-    ["a chain with an unreadable link", [held(), waiting(ON, 21)], ON, "#21, which could not be read", { 21: { status: 1, stdout: "", stderr: "HTTP 502" } }],
+    ["a chain with an unreadable link", [held(), waiting(ON, 21)], ON, "#21, which could not be read", { 21: ghFailed("HTTP 502") }],
     ["a chain whose link answers nonsense", [held(), waiting(ON, 21)], ON, "#21, which could not be read", { 21: ok("<html>") }],
     ["a chain of six waits", [held(), ...chain(6)], ON, "more than 5 waits"],
     ["a circle among the others", [held(), waiting(ON, 21), waiting(21, ON)], ON, "more than 5 waits"],
@@ -705,7 +706,7 @@ describe("wait — another open pull request has to close first", () => {
       expect((await gh.wait()).exit).toBe(RATE_LIMITED_EXIT);
       expect(gh.writes()).toEqual([]);
     }
-    const gh = world([held()], { answers: { [ON]: { status: 1, stdout: "", stderr: "HTTP 502" } } });
+    const gh = world([held()], { answers: { [ON]: ghFailed("HTTP 502") } });
     await expect(gh.wait()).rejects.toThrow(/reading #12 failed/);
     expect(gh.writes()).toEqual([]);
     expect(gh.log.at(-1)).toBe("unlock");
@@ -753,16 +754,71 @@ describe("the edges", () => {
   });
 
   it("reports a throttled GitHub as 75, and a write it throttled too", async () => {
-    const throttled: Ran = { status: 1, stdout: "", stderr: "HTTP 403: API rate limit exceeded for user" };
+    const throttled: GhRun = ghFailed("HTTP 403: API rate limit exceeded for user");
     const readOnly: CaseDeps = { gh: () => throttled, read: () => "", releaseLease: () => false, ...unused };
     expect((await run(readOnly, PROJECT, { verb: "status", pr: 2197, loop: LOOP })).exit).toBe(RATE_LIMITED_EXIT);
     const gh = fake(view(), { edit: throttled });
     expect((await run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" })).exit).toBe(RATE_LIMITED_EXIT);
   });
 
+  /** A `gh` whose first comment is ended by this side; `landed` says whether GitHub took it, and `look` answers the read after it. */
+  function ended(landed: boolean, look?: GhRun) {
+    const comments: { body: string; createdAt: string }[] = [];
+    // Its own ticket's branch and no comment yet, so every verb below is allowed.
+    const gh = fake(view({ headRefName: "rafa/12-x" }));
+    const deps: CaseDeps = {
+      ...gh.deps,
+      withLock: (critical) => critical(),
+      remember: () => Promise.resolve(),
+      gh: (args) => {
+        if (args.at(-1) === "comments") {
+          gh.calls.push(args);
+          return look ?? ok(JSON.stringify({ comments }));
+        }
+        const answer = gh.deps.gh(args);
+        if (args[2] === "12") return ok(JSON.stringify(view({ number: 12 })));
+        if (args[1] !== "comment") return args[0] === "label" ? ok() : answer;
+        // GitHub hands a body back without its last line end.
+        if (landed) comments.push({ body: args[args.indexOf("--body") + 1]!.trim(), createdAt: new Date(0).toISOString() });
+        return ghUnknown("gh pr comment failed: timed out");
+      },
+    };
+    const wrote = (what: string) => gh.calls.filter((call) => call[0] === "pr" && call[1] === what).length;
+    return { deps, wrote, released: gh.released };
+  }
+  const SAYING = ["done", "blocked", "handoff", "handback", "wait"] as const;
+
+  it.each(SAYING)("%s goes on when the comment that timed out is there, and says it once", async (verb) => {
+    const gh = ended(true);
+    expect((await run(gh.deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment: "blocked: x", on: 12 })).exit).toBe(0);
+    expect([gh.wrote("comment"), gh.wrote("edit")]).toEqual([1, 1]);
+    expect(gh.released).toEqual([12]);
+  });
+
+  it.each(SAYING)("%s fails with the doubt when it is not there, never as a throttle, and keeps the claim", async (verb) => {
+    const looks: [GhRun | undefined, RegExp][] = [
+      [undefined, /timed out; looked again and did not find it/],
+      [ghFailed("HTTP 403: API rate limit exceeded for user"), /timed out; it could not be read back/],
+      [ok("{}"), /timed out; it could not be read back/],
+    ];
+    for (const [look, why] of looks) {
+      const gh = ended(false, look);
+      await expect(run(gh.deps, PROJECT, { verb, pr: 2197, loop: LOOP, comment: "blocked: x", on: 12 })).rejects.toThrow(why);
+      expect([gh.wrote("comment"), gh.wrote("edit")]).toEqual([1, 0]);
+      expect(gh.released).toEqual([]);
+    }
+  });
+
+  it("fails on a label write that timed out, once, and holds the lease", async () => {
+    const gh = fake(view({ headRefName: "rafa/12-x" }), { edit: ghUnknown("gh pr edit failed: timed out") });
+    await expect(run(gh.deps, PROJECT, { verb: "done", pr: 2197, loop: LOOP, comment: "green" })).rejects.toThrow(/labelling #2197 medi-done failed: gh pr edit failed: timed out/);
+    expect(gh.writes().filter((call) => call[1] === "edit")).toHaveLength(1);
+    expect(gh.released).toEqual([]);
+  });
+
   it("throws on a gh it could not ask at all", async () => {
     const broken: CaseDeps = {
-      gh: () => ({ status: 1, stdout: "", stderr: "no such pull request" }),
+      gh: () => ghFailed("no such pull request"),
       read: () => "",
       releaseLease: () => false,
       ...unused,

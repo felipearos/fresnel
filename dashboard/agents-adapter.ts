@@ -37,7 +37,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ADAPTER_ENV, COMMAND_SURFACE, configCheckout, defaultBunPath, isRecord, narrowRoster, narrowSnapshot, PROJECT_CONFIG_PATH } from "./adapter";
 import { readStanding } from "./check-reading";
-import { REVIEWER_MODES, REVIEWER_PULL_STATES, SENTINEL_ISSUE_STATES, SENTINEL_MODES, VERIFIER_MODES } from "./contracts";
+import { REVIEWER_PULL_STATES, SENTINEL_ISSUE_STATES } from "./contracts";
 import type {
   ConfigChanges,
   ConnectorConfigEdit,
@@ -53,10 +53,8 @@ import type {
   SentinelIssueRow,
   SentinelIssuesView,
   SentinelIssueState,
-  SentinelMode,
   SentinelRules,
   SentinelRulesView,
-  ReviewerMode,
   ReviewerPostedView,
   ReviewerPullRow,
   ReviewerPullsView,
@@ -64,7 +62,6 @@ import type {
   ReviewerRules,
   ReviewerRunView,
   ReviewerRulesView,
-  VerifierMode,
   VerifierRules,
   VerifierRulesView,
   WorktreeSetupRecord,
@@ -73,6 +70,10 @@ import type {
   WorktreeSetupStepState,
   WorktreeSetupStepView,
 } from "./contracts";
+import { REVIEWER_MODES, type ReviewerMode } from "../loop/reviewer-rules";
+import { SENTINEL_MODES, type SentinelMode } from "../loop/sentinel-rules";
+import { VERIFIER_MODES, type VerifierMode } from "../loop/verifier-rules";
+import { WORKTREE_SETUP_DEFAULT_SECONDS } from "../loop/gate-rules";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 import { createGateRunner, type GateRunView } from "./gate-run";
 
@@ -787,9 +788,6 @@ const narrowGates = (field: unknown): { name: string; command: string }[] =>
     ? Object.entries(field).flatMap(([name, command]) => (typeof command === "string" ? [{ name, command }] : []))
     : [];
 
-/** `project-config`'s defaults for a step that spells no limit or install flag (`resolveWorktreeSetup`). */
-export const SETUP_DEFAULT_TIMEOUT_SECONDS = 120;
-
 /**
  * `worktreeSetup` as an ordered list, dropping any entry without a string name
  * and command and filling a missing or mistyped limit or flag with its default.
@@ -803,7 +801,7 @@ const narrowWorktreeSetup = (field: unknown): WorktreeSetupStepConfig[] =>
                 name: step.name,
                 command: step.command,
                 timeoutSeconds:
-                  isCount(step.timeoutSeconds) && step.timeoutSeconds > 0 ? step.timeoutSeconds : SETUP_DEFAULT_TIMEOUT_SECONDS,
+                  isCount(step.timeoutSeconds) && step.timeoutSeconds > 0 ? step.timeoutSeconds : WORKTREE_SETUP_DEFAULT_SECONDS,
                 installsDependencies: typeof step.installsDependencies === "boolean" ? step.installsDependencies : false,
               },
             ]

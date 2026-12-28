@@ -18,6 +18,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { createEvalsAdapter } from "../evals-adapter";
 import { createAgentsAdapter } from "../agents-adapter";
+import { createHarness } from "../cli-read";
 import { coderRoster, GLOBAL_SNAPSHOT_PROJECT, SNAPSHOT_SCHEMA } from "../contracts";
 import type { ProjectHealthView, RuntimeSnapshot } from "../contracts";
 import { createRalphControlAdapter, type Executor } from "../control-adapter";
@@ -133,7 +134,7 @@ function machine(over: { evalsExec?: Executor } = {}) {
     lineup: async (request) => Response.json({ loop: new URL(request.url).searchParams.get("loop") }),
     jav,
     intake,
-    evals: createEvalsAdapter({ cliDir: HARNESS, root: f.root, bunPath: "bun", exec: over.evalsExec ?? failing }),
+    evals: createEvalsAdapter({ harness: createHarness({ cliDir: HARNESS, bunPath: "bun", exec: over.evalsExec ?? failing }), root: f.root, project: "fixture" }),
     health: async () => ({
       project: "fixture",
       readAt: "2026-10-09T00:00:00.000Z",

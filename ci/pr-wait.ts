@@ -136,7 +136,6 @@ export {
   type Check,
   type CheckState,
   type Gh,
-  type GhResult,
 } from "./check-reading";
 
 export type Mode = "ci" | "merge";

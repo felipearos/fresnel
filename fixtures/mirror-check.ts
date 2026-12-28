@@ -118,7 +118,7 @@ export async function reportComparison(compared: MirrorComparison, tracker: Trac
     const open = await openTicket(tracker);
     if (open === null) {
       const labels = await usableLabels(tracker, LABEL);
-      const created = await tracker.create({ title: TITLE, body: report, labels });
+      const created = await tracker.create({ title: TITLE, body: report, labels, marker: MARKER });
       console.log(`${found}; opened ${tracker.ref(created.number)}`);
       return 0;
     }

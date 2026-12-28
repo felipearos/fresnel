@@ -15,8 +15,10 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { FAKE_GH_BIN } from "../fake-gh/fake-gh";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import type { GhRun } from "../tracker/command";
 import { waitMarker } from "../pr-medic/waiting";
 import {
   ENQUEUE_GRACE_MS,
@@ -95,32 +97,31 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
     closed: [] as string[],
   };
   const good = (stdout = ""): Ran => ({ status: 0, stdout, stderr: "" });
-  const bad = (stderr: string, status = 1): Ran => ({ status, stdout: "", stderr });
-  const failing = (line: string): Ran | null => (state.fail !== null && line.includes(state.fail.on) ? bad(state.fail.stderr) : null);
+  const failing = (line: string): string | null => (state.fail !== null && line.includes(state.fail.on) ? state.fail.stderr : null);
   const json = (pr: Pull) => ({ ...pr, url: `https://github.com/acme/app/pull/${pr.number}`, labels: pr.labels.map((name) => ({ name })) });
   const deps: HandoffDeps = {
     gh: (args) => {
       const line = args.join(" ");
       const failed = failing(line);
-      if (failed !== null) return failed;
+      if (failed !== null) return ghFailed(failed);
       const [noun, verb, n] = args;
-      if (noun === "label") return bad("already exists");
-      if (noun !== "pr") return bad(`unexpected gh ${line}`);
+      if (noun === "label") return ghFailed("already exists");
+      if (noun !== "pr") return ghFailed(`unexpected gh ${line}`);
       if (verb === "list") {
         const open = args[args.indexOf("--state") + 1] === "open";
         const label = args[args.indexOf("--label") + 1]!;
-        return good(JSON.stringify(pulls.filter((pr) => pr.labels.includes(label) && (!open || pr.state === "OPEN")).map(json)));
+        return ghOk(JSON.stringify(pulls.filter((pr) => pr.labels.includes(label) && (!open || pr.state === "OPEN")).map(json)));
       }
       const pr = pulls.find((one) => String(one.number) === n);
-      if (pr === undefined) return bad(`no pull request ${n}`);
-      if (verb === "view") return good(JSON.stringify(json(pr)));
+      if (pr === undefined) return ghFailed(`no pull request ${n}`);
+      if (verb === "view") return ghOk(JSON.stringify(json(pr)));
       if (verb === "comment") {
         const body = args[args.indexOf("--body") + 1]!;
         pr.comments.push(said(body, state.now));
         state.did.push(body.startsWith("@") ? `${body.split(" ")[1]} #${n}` : `comment #${n}`);
-        return good();
+        return ghOk("");
       }
-      if (verb === "merge") return void state.did.push(`gh pr merge #${n}`), good();
+      if (verb === "merge") return void state.did.push(`gh pr merge #${n}`), ghOk("");
       if (verb === "edit") {
         args.forEach((arg, index) => {
           const label = args[index + 1]!;
@@ -128,13 +129,13 @@ function world(pulls: Pull[], over: Partial<HandoffDeps> = {}) {
           if (arg === "--remove-label") pr.labels = pr.labels.filter((one) => one !== label);
         });
         state.did.push(`label #${n}`);
-        return good();
+        return ghOk("");
       }
-      return bad(`unexpected gh ${line}`);
+      return ghFailed(`unexpected gh ${line}`);
     },
     harness: (script, args, loop) => {
       const failed = failing(`${script} ${args.join(" ")}`);
-      if (failed !== null) return failed;
+      if (failed !== null) return { status: 1, stdout: "", stderr: failed };
       if (script === "review/review-threads.ts") return { status: state.threads, stdout: "", stderr: "" };
       if (script === "records/publish-journal.ts") return void state.did.push(`retire ${args[1]} ${args.at(-1)}`), good();
       const [verb, ...rest] = args;
@@ -211,7 +212,7 @@ describe("handoff", () => {
   });
 
   /** A label write GitHub answers with a 502; `landed` says whether it took it, and the later calls answer from `then`. */
-  const ambiguous = (landed: boolean, then: (args: string[]) => Ran | null) => {
+  const ambiguous = (landed: boolean, then: (args: string[]) => GhRun | null) => {
     const pr = pull();
     const w = world([pr]);
     let written = false;
@@ -220,11 +221,29 @@ describe("handoff", () => {
       if (args[1] !== "edit") return w.deps.gh(args);
       written = true;
       if (landed) w.deps.gh(args);
-      return { status: 1, stdout: "", stderr: "HTTP 502" };
+      return ghFailed("HTTP 502");
     };
     return { pr, w, exit: handOff({ ...w.deps, gh }, request) };
   };
-  const down: Ran = { status: 1, stdout: "", stderr: "HTTP 502" };
+  const down: GhRun = ghFailed("HTTP 502");
+
+  it("hands over once after a comment that timed out: at once when it is there, else on the next run", () => {
+    for (const landed of [true, false]) {
+      const pr = pull();
+      const w = world([pr]);
+      let sent = 0;
+      const gh: HandoffDeps["gh"] = (args) => {
+        if (args[1] !== "comment") return w.deps.gh(args);
+        sent += 1;
+        if (landed) w.deps.gh(args);
+        return ghUnknown("gh pr comment failed: timed out");
+      };
+      expect(handOff({ ...w.deps, gh }, request)).toBe(landed ? 0 : 1);
+      expect(sent).toBe(1);
+      expect(pr.labels).toEqual(landed ? ["merge-handoff"] : []);
+      if (!landed) expect(w.state.log.join()).toContain("looked again and did not find it");
+    }
+  });
 
   it("counts as handed over when GitHub took the label it answered with an error, so its loop does not wait beside the sweep", () => {
     const took = ambiguous(true, () => null);
@@ -235,7 +254,7 @@ describe("handoff", () => {
     expect(refused.pr.labels).toEqual([]);
   });
 
-  it.each([["fails", down], ["says nothing usable", { status: 0, stdout: "{}", stderr: "" }]])("takes the label off again when the re-read %s, and keeps the pull request", (_how, answer) => {
+  it.each([["fails", down], ["says nothing usable", ghOk("{}")]])("takes the label off again when the re-read %s, and keeps the pull request", (_how, answer) => {
     const { pr, exit } = ambiguous(true, (args) => (args[1] === "view" ? answer : null));
     expect(exit).toBe(1);
     expect(pr.labels).toEqual([]);
@@ -321,7 +340,7 @@ describe("handoff", () => {
     expect(handOff(w.deps, request)).toBe(RATE_LIMITED_EXIT);
     for (const stdout of ["", "null", "[]", '{"number":70}']) {
       const odd = world([]);
-      expect(handOff({ ...odd.deps, gh: () => ({ status: 0, stdout, stderr: "" }) }, request)).not.toBe(0);
+      expect(handOff({ ...odd.deps, gh: () => ghOk(stdout) }, request)).not.toBe(0);
     }
   });
 });
@@ -704,7 +723,7 @@ describe("sweep: never two loops on one branch", () => {
     const w = world([pr]);
     const gh: HandoffDeps["gh"] = (args) =>
       args[1] === "list"
-        ? { status: 0, stdout: JSON.stringify([{ ...pr, url: "u", labels: [{ name: "merge-handoff" }] }]), stderr: "" }
+        ? ghOk(JSON.stringify([{ ...pr, url: "u", labels: [{ name: "merge-handoff" }] }]))
         : w.deps.gh(args);
     w.state.now = LATER;
     await sweep({ ...w.deps, gh });
@@ -848,7 +867,7 @@ describe("sweep: the waits", () => {
   });
 
   it.each<[string, Partial<Pull>, (w: ReturnType<typeof world>) => Partial<HandoffDeps>, string]>([
-    ["whether it is queued", {}, (w) => ({ method: "github-queue", gh: (args) => (args[0] === "api" ? { status: 1, stdout: "", stderr: "HTTP 502" } : w.deps.gh(args)) }), "whether it is queued could not be read"],
+    ["whether it is queued", {}, (w) => ({ method: "github-queue", gh: (args) => (args[0] === "api" ? ghFailed("HTTP 502") : w.deps.gh(args)) }), "whether it is queued could not be read"],
     ["its review threads", { headRefOid: NEXT }, (w) => (void (w.state.threads = 5), {}), "review threads could not be read"],
   ])("writes nothing while %s cannot be read", async (_name, over, broken, why) => {
     const w = world([handed({ labels: ["merge-handoff"], ...over })]);
@@ -875,7 +894,7 @@ describe("sweep: the waits", () => {
     const inQueue = { value: false };
     const gh: HandoffDeps["gh"] = (args) =>
       args[0] === "api"
-        ? { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: inQueue.value, autoMergeRequest: null } } } }), stderr: "" }
+        ? ghOk(JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: inQueue.value, autoMergeRequest: null } } } }))
         : w.deps.gh(args);
     await sweep({ ...w.deps, gh });
     expect(w.state.did).toEqual(["comment #70", "gh pr merge #70"]);
@@ -884,6 +903,79 @@ describe("sweep: the waits", () => {
     await sweep({ ...w.deps, gh });
     expect(w.state.did).toHaveLength(2);
     expect(pr.labels).toEqual(["merge-handoff"]);
+  });
+
+  /**
+   * The sweep's GitHub with one write ended by this side; `landed` says whether
+   * GitHub took it, and `look` answers what is read after it.
+   */
+  const ended = (w: ReturnType<typeof world>, on: (args: string[]) => boolean, landed: boolean, look?: (args: string[]) => GhRun | null) => {
+    const sent: string[] = [];
+    const gh: HandoffDeps["gh"] = (args) => {
+      if (sent.length > 0) {
+        const answer = look?.(args);
+        if (answer) return answer;
+      }
+      if (!on(args)) return w.deps.gh(args);
+      sent.push(args.join(" "));
+      if (landed) w.deps.gh(args);
+      return ghUnknown(`gh ${args[0]} ${args[1]} failed: timed out`);
+    };
+    return { gh, sent };
+  };
+  const throttledLook = (args: string[]): GhRun | null => (args[1] === "view" ? ghFailed("API rate limit exceeded") : null);
+  const saying = (start: string) => (args: string[]): boolean => args[1] === "comment" && args[args.indexOf("--body") + 1]!.startsWith(start);
+
+  it.each([["marker comment", "Back in"], ["queue command", "@mergifyio"]])("goes on when the %s that timed out is there, sent once", async (_name, start) => {
+    const pr = handed({ labels: ["merge-handoff"], headRefOid: NEXT });
+    const w = world([pr]);
+    const { gh, sent } = ended(w, saying(start), true);
+    await sweep({ ...w.deps, gh });
+    expect(sent).toHaveLength(1);
+    expect(w.state.did).toEqual(["comment #70", "queue #70"]);
+    expect(w.state.log.join()).toContain("green again; enqueued");
+  });
+
+  /** A second hand-off behind the first: a throttle would have ended the sweep before it. */
+  const behind = (w: ReturnType<typeof world>) => w.state.tickets.set(8, { closed: false, labels: new Set(["ralph-done"]) });
+  const merged = () => handed({ number: 71, headRefName: "ralph/8-other", state: "MERGED" });
+
+  it.each<[string, string, ((args: string[]) => GhRun | null) | undefined, string]>([
+    ["marker comment is not there", "Back in", undefined, "commenting on #70: gh pr comment failed: timed out; looked again and did not find it"],
+    ["marker comment cannot be read back", "Back in", throttledLook, "commenting on #70: gh pr comment failed: timed out; it could not be read back"],
+    ["queue command is not there", "@mergifyio", undefined, "enqueueing #70: gh pr comment failed: timed out; looked again and did not find it"],
+  ])("leaves it for the next sweep when the %s, which is no throttle", async (_name, start, look, why) => {
+    const w = world([handed({ labels: ["merge-handoff"], headRefOid: NEXT }), merged()]);
+    behind(w);
+    // Only the first pull request's look fails, so the second shows the sweep went on.
+    const { gh, sent } = ended(w, saying(start), false, (args) => (args[2] === "70" ? (look?.(args) ?? null) : null));
+    await sweep({ ...w.deps, gh });
+    expect(sent).toHaveLength(1);
+    expect(w.state.log.join()).toContain(why);
+    expect(w.state.tickets.get(8)!.closed).toBe(true);
+  });
+
+  it.each<[string, { queued?: boolean; merged?: boolean; unread?: boolean }, string]>([
+    ["is in the queue", { queued: true }, "green again; enqueued"],
+    ["merged already", { merged: true }, "green again; enqueued"],
+    ["is not in the queue", {}, "enqueueing #70: gh pr merge failed: timed out; looked again and did not find it"],
+    ["cannot be read back", { unread: true }, "enqueueing #70: gh pr merge failed: timed out; it could not be read back"],
+  ])("asks GitHub's queue once after an enqueue that timed out: it %s", async (_name, after, says) => {
+    const pr = handed({ labels: ["merge-handoff"], headRefOid: NEXT });
+    const w = world([pr, merged()], { method: "github-queue" });
+    behind(w);
+    const { gh, sent } = ended(w, (args) => args[1] === "merge", false, (args) => {
+      if (after.merged) pr.state = "MERGED";
+      return after.unread && args[2] === "70" ? throttledLook(args) : null;
+    });
+    const isInMergeQueue = () => sent.length > 0 && after.queued === true;
+    await sweep({
+      ...w.deps,
+      gh: (args) => (args[0] === "api" ? ghOk(JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: isInMergeQueue(), autoMergeRequest: null } } } })) : gh(args)),
+    });
+    expect(sent).toEqual(["pr merge 70"]);
+    expect(w.state.log.join()).toContain(`#70: ${says.startsWith("green") ? "" : "left for the next sweep: "}${says}`);
+    expect(w.state.tickets.get(8)!.closed).toBe(true);
   });
 
   it("sends open review threads back to the loop that wrote the change", async () => {

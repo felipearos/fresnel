@@ -71,7 +71,8 @@
  *
  * Each write is safe to run twice. A comment carries a marker naming the loop,
  * the verb and the head, and is not posted again for that head; a label
- * already swapped is left as it is.
+ * already swapped is left as it is. A comment that timed out is looked for
+ * once; one that is not found exits 1 with the claim held, never 75.
  *
  * Exit: 0 done (or nothing to do), 1 git or gh could not be asked, 3 refused —
  * the reading does not support the write, or this loop is not a medic — 64 bad
@@ -79,21 +80,22 @@
  *
  * felipearos/ralph#248
  */
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { CancelProbe } from "../ci/ci-cancelled";
 import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { DEFAULT_QUEUED_LABEL } from "../ci/merge-wait";
-import { enqueuedAt, markersOf } from "../claims/merge-handoff";
+import { enqueuedAt, markersOf, postComment } from "../claims/merge-handoff";
+import { failureText } from "../ci-doctor/gh";
 import { storePathFromGit, withStore, type MedicWait } from "../ci-doctor/store";
-import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
+import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { withClaimLock } from "../frontier/next-tasks";
 import { MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { leasePathFromGit } from "../claims/claim-lease";
+import { ghSync, type GhRun } from "../tracker/command";
 import { handbackComment, medicClaimLockPath, releaseAdoptedLease, said as saidOn, ticketOf } from "./adoption";
 import { agentOwner, checksOf, conflicting, labelsOf, medicPushes, pushCap, settledChecks, type ChecksRead, type OperatorPr } from "./gate";
 import { newestWait, waitMarker, waitOn, type Wait } from "./waiting";
@@ -107,14 +109,8 @@ export const USAGE_EXIT = 64;
 export const marker = (verb: "done" | "blocked" | "handoff" | "adopt" | "handback", loop: string, head: string): string =>
   `<!-- pr-medic:${verb} ${loop} ${head} -->`;
 
-export interface Ran {
-  status: number;
-  stdout: string;
-  stderr: string;
-}
-
 export interface CaseDeps {
-  gh(args: string[]): Ran;
+  gh(args: string[]): GhRun;
   read(path: string): string;
   /** Release this run's claim lease on an adopted ticket. False when nothing was held. */
   releaseLease(issue: number): boolean;
@@ -291,10 +287,10 @@ export function refusals(
   return problems;
 }
 
-function throttledOrThrow(ran: Ran, what: string): Verdict {
-  const message = `${ran.stderr}\n${ran.stdout}`.trim();
-  if (classifyRateLimit(message) !== null) return { exit: RATE_LIMITED_EXIT, lines: [`${PREFIX}: GitHub throttled ${what}: ${message}`] };
-  throw new Error(`${what} failed: ${message || `exit ${ran.status}`}`);
+function throttledOrThrow(ran: GhRun, what: string): Verdict {
+  const message = failureText(ran);
+  if (ran.throttle !== null) return { exit: RATE_LIMITED_EXIT, lines: [`${PREFIX}: GitHub throttled ${what}: ${message}`] };
+  throw new Error(`${what} failed: ${message}`);
 }
 
 /** What `wait` reads of the other pull requests: enough to tell where each one's own wait leads. */
@@ -311,10 +307,10 @@ type Hop = Pick<CaseView, "number" | "state" | "isDraft" | "headRefName" | "head
  * nothing about it.
  */
 function unwaitable(deps: CaseDeps, repo: string, pr: number, on: number): string | Verdict | null {
-  const ask = (number: number): Ran => deps.gh(["pr", "view", String(number), "--repo", repo, "--json", HOP_FIELDS]);
+  const ask = (number: number): GhRun => deps.gh(["pr", "view", String(number), "--repo", repo, "--json", HOP_FIELDS]);
   const first = ask(on);
-  if (first.status !== 0) {
-    if (/Could not resolve to a PullRequest/i.test(`${first.stderr}\n${first.stdout}`)) return `#${on} is not a pull request`;
+  if (first.outcome !== "ok") {
+    if (/Could not resolve to a PullRequest/i.test(failureText(first))) return `#${on} is not a pull request`;
     return throttledOrThrow(first, `reading #${on}`);
   }
   let hop = JSON.parse(first.stdout) as Hop;
@@ -326,7 +322,7 @@ function unwaitable(deps: CaseDeps, repo: string, pr: number, on: number): strin
     const ran = ask(next);
     let read: Hop;
     try {
-      if (ran.status !== 0) return throttledOrThrow(ran, `reading #${next}`);
+      if (ran.outcome !== "ok") return throttledOrThrow(ran, `reading #${next}`);
       read = JSON.parse(ran.stdout) as Hop;
     } catch (error) {
       // Refused rather than let through: a circle nobody saw is a wait nobody ends.
@@ -363,7 +359,7 @@ export const halfBlocked = (view: Pick<CaseView, "comments" | "headRefOid" | "la
 async function putDown(deps: CaseDeps, project: CaseProject, request: CaseRequest, on: number): Promise<Verdict> {
   const { loop, pr } = request;
   const view = deps.gh(["pr", "view", String(pr), "--repo", project.repo, "--json", VIEW_FIELDS]);
-  if (view.status !== 0) return throttledOrThrow(view, `reading #${pr}`);
+  if (view.outcome !== "ok") return throttledOrThrow(view, `reading #${pr}`);
   const pulled = JSON.parse(view.stdout) as CaseView;
   const r = reading(pulled, project, loop);
   const newest = newestWait(pulled.comments);
@@ -407,14 +403,14 @@ async function putDown(deps: CaseDeps, project: CaseProject, request: CaseReques
     const nowMs = deps.nowMs();
     wait = { mark: waitMarker(loop, r.head, on, nowMs), loop, head: r.head, on, atMs: nowMs };
     const body = `${(request.comment ?? "").trimEnd()}\n\n${wait.mark}\n`;
-    const commented = deps.gh(["pr", "comment", String(pr), "--repo", project.repo, "--body", body]);
-    if (commented.status !== 0) return throttledOrThrow(commented, `commenting on #${pr}`);
+    const commented = postComment(deps, pr, body, project.repo);
+    if (commented.outcome !== "ok") return throttledOrThrow(commented, `commenting on #${pr}`);
   }
   // One edit, so a run that dies does not leave the pull request free for a
   // medic to claim, nor with a claim nobody works.
   const drop = r.claim.includes(wip) ? ["--remove-label", wip] : [];
   const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--add-label", WAITS_ON_PR_LABEL, ...drop]);
-  if (edited.status !== 0) return throttledOrThrow(edited, `labelling #${pr} ${WAITS_ON_PR_LABEL}`);
+  if (edited.outcome !== "ok") return throttledOrThrow(edited, `labelling #${pr} ${WAITS_ON_PR_LABEL}`);
   try {
     await deps.remember(pr, { head: r.head, wait });
   } catch {
@@ -443,7 +439,7 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
     return deps.withLock(() => putDown(deps, project, request, on));
   }
   const view = deps.gh(["pr", "view", String(pr), "--repo", project.repo, "--json", VIEW_FIELDS]);
-  if (view.status !== 0) return throttledOrThrow(view, `reading #${pr}`);
+  if (view.outcome !== "ok") return throttledOrThrow(view, `reading #${pr}`);
   const pulled = JSON.parse(view.stdout) as CaseView;
   // Only these two read what CI says; the other verbs must not wait on Buildkite.
   const readsChecks = request.verb === "status" || request.verb === "done";
@@ -479,7 +475,7 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
   if (verb === "drop") {
     if (!r.claim.includes(wip)) return { exit: 0, lines: [`${PREFIX}: nothing to drop — #${pr} carries no ${wip}${release()}.`] };
     const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--remove-label", wip, ...unrescue, ...unwait]);
-    if (edited.status !== 0) return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
+    if (edited.outcome !== "ok") return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
     return { exit: 0, lines: [`${PREFIX}: dropped ${wip} from #${pr}${release()}.`] };
   }
 
@@ -488,12 +484,12 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
     const back = owner ?? "its owner";
     if (!handedBack) {
       const body = `${handbackComment({ medic: loop, owner: back, head: r.head })}\n`;
-      const commented = deps.gh(["pr", "comment", String(pr), "--repo", project.repo, "--body", body]);
-      if (commented.status !== 0) return throttledOrThrow(commented, `commenting on #${pr}`);
+      const commented = postComment(deps, pr, body, project.repo);
+      if (commented.outcome !== "ok") return throttledOrThrow(commented, `commenting on #${pr}`);
     }
     if (r.claim.includes(wip)) {
       const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--remove-label", wip, ...unwait]);
-      if (edited.status !== 0) return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
+      if (edited.outcome !== "ok") return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
     }
     return {
       exit: 0,
@@ -510,13 +506,13 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
   const said = (pulled.comments ?? []).some((comment) => (comment.body ?? "").includes(mark));
   if (!said) {
     const body = `${(request.comment ?? "").trimEnd()}\n\n${mark}\n`;
-    const commented = deps.gh(["pr", "comment", String(pr), "--repo", project.repo, "--body", body]);
-    if (commented.status !== 0) return throttledOrThrow(commented, `commenting on #${pr}`);
+    const commented = postComment(deps, pr, body, project.repo);
+    if (commented.outcome !== "ok") return throttledOrThrow(commented, `commenting on #${pr}`);
   }
   if (verb === "handoff") {
     if (r.claim.includes(wip)) {
       const edited = deps.gh(["pr", "edit", String(pr), "--repo", project.repo, "--remove-label", wip, ...unwait]);
-      if (edited.status !== 0) return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
+      if (edited.outcome !== "ok") return throttledOrThrow(edited, `removing ${wip} from #${pr}`);
     }
     return {
       exit: 0,
@@ -529,7 +525,7 @@ export async function run(deps: CaseDeps, project: CaseProject, request: CaseReq
     if (r.claim.includes(wip)) args.push("--remove-label", wip);
     args.push(...unrescue, ...unwait);
     const edited = deps.gh(args);
-    if (edited.status !== 0) return throttledOrThrow(edited, `labelling #${pr} ${target}`);
+    if (edited.outcome !== "ok") return throttledOrThrow(edited, `labelling #${pr} ${target}`);
   }
   return {
     exit: 0,
@@ -591,10 +587,7 @@ export function parseArgs(argv: readonly string[]): { verb: Verb; pr: number; co
 
 export function liveDeps(cwd: string, env: NodeJS.ProcessEnv = process.env): CaseDeps {
   return {
-    gh: (args) => {
-      const out = spawnSync("gh", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
-      return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr ?? (out.error?.message ?? "") };
-    },
+    gh: (args) => ghSync(args, { cwd }),
     read: (path) => readFileSync(path, "utf8"),
     cancelled: buildkiteCancelProbe(env),
     withLock: (critical) => {

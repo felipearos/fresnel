@@ -50,7 +50,7 @@ import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
 import { CHECK_CASE_PREFIX } from "./classify";
-import { ghRunner, write, type Gh } from "./gh";
+import { createIssue, ticketsGh, write, writeComment, type Gh } from "./gh";
 import { failureSignature, readStore, storePathFromGit, subjectOf, withStore, type Case, type CiHealthStore } from "./store";
 
 /** The registry label every case issue carries — the list the gate reads. */
@@ -220,7 +220,7 @@ async function searchCaseIssue(key: string, keys: readonly string[], io: Pick<Ca
     "--json",
     "number,state,labels,body",
   ]);
-  if (!ran.ok) return "unreadable";
+  if (ran.outcome !== "ok") return "unreadable";
   let rows: SearchRow[];
   try {
     const parsed = JSON.parse(ran.stdout || "[]") as unknown;
@@ -250,7 +250,7 @@ export async function readCaseIssue(
   // "could not tell" would wedge the case for good — every `ensure` refusing
   // until a human edited the cache. The search below is the authority, and it
   // has its own unreadable answer.
-  if (!ran.ok) return null;
+  if (ran.outcome !== "ok") return null;
   let row: SearchRow | null;
   try {
     row = JSON.parse(ran.stdout || "null") as SearchRow | null;
@@ -260,12 +260,6 @@ export async function readCaseIssue(
   if (row === null || typeof row.body !== "string") return "unreadable";
   const markerKey = markerKeyOf(row.body, also && also !== key ? [key, also] : [key]);
   return markerKey === null ? null : foundFrom(row, markerKey);
-}
-
-/** `gh issue create` prints the new issue's URL; the number is its last segment. `triage/apply.ts:366` is the other copy of this parse. */
-export function issueNumberOf(stdout: string): number | null {
-  const match = /\/(\d+)\s*$/.exec(stdout.trim());
-  return match === null ? null : Number(match[1]);
 }
 
 export interface FileRequest {
@@ -396,9 +390,7 @@ export async function ensureCaseIssue(request: EnsureRequest, io: CaseIssueIo): 
   }
   const args = ["issue", "create", "--title", request.title, "--body", issueBodyWithCaseMarker(request.body, request.key)];
   for (const label of [...DOCTOR_CASE_LABELS, ...(io.repoLabels ?? [])]) args.push("--label", label);
-  const ran = await write(io, args);
-  const number = issueNumberOf(ran.stdout);
-  if (number === null) throw new Error(`could not read the new issue number from ${ran.stdout.trim()}`);
+  const number = await createIssue(io, args, caseToken(request.key));
   const claim = await io.claim(number, wip);
   return {
     kind: claim.claimed ? "claimed" : "refused",
@@ -442,9 +434,7 @@ export async function fileForCoders(
   }
   const args = ["issue", "create", "--title", request.title, "--body", issueBodyWithCaseMarker(request.body, request.key)];
   for (const label of [...CODER_FILING_LABELS, ...(io.repoLabels ?? [])]) args.push("--label", label);
-  const ran = await write(io, args);
-  const number = issueNumberOf(ran.stdout);
-  if (number === null) throw new Error(`could not read the new issue number from ${ran.stdout.trim()}`);
+  const number = await createIssue(io, args, caseToken(request.key));
   return { issue: number, created: true, opened: true };
 }
 
@@ -494,7 +484,7 @@ export async function handOffToCoders(
   args: { issue: number; loop: string; findings: string; labels: readonly string[] },
   io: Pick<CaseIssueIo, "gh" | "release">,
 ): Promise<{ handedOff: boolean }> {
-  await write(io, ["issue", "comment", String(args.issue), "--body", args.findings]);
+  await writeComment(io, "issue", args.issue, args.findings);
   const handedOff = await openToCoders({ issue: args.issue, labels: args.labels, loop: args.loop }, io);
   return { handedOff };
 }
@@ -502,7 +492,7 @@ export async function handOffToCoders(
 /** The labels an issue carries right now, for a caller about to edit them. Empty when it cannot be read. */
 export async function labelsOn(issue: number, io: Pick<CaseIssueIo, "gh">): Promise<string[]> {
   const ran = await io.gh(["issue", "view", String(issue), "--json", "labels"]);
-  if (!ran.ok) throw new Error(`could not read the labels of #${issue}: ${ran.stderr.trim()}`);
+  if (ran.outcome !== "ok") throw new Error(`could not read the labels of #${issue}: ${(ran.reason ?? "").trim()}`);
   try {
     return labelsOf((JSON.parse(ran.stdout || "{}") as { labels?: unknown }).labels);
   } catch {
@@ -941,7 +931,7 @@ const realRelease: CaseIssueIo["release"] = async (issue) => {
  * resolves for itself.
  */
 export function liveCaseIssueIo(storePath: string): CaseIssueIo {
-  return { gh: ghRunner, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
+  return { gh: ticketsGh, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
 }
 
 async function main(): Promise<number> {

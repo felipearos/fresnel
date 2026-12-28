@@ -13,6 +13,9 @@
 #   FRESNEL_CI_SHARD  `<n>/<count>`: which part of the tests
 #                     (test-support/test-shards.ts). The scope is worked out
 #                     in every shard, from the same two commits.
+#   FRESNEL_CI_BASE   the commit to compare a branch with, when HEAD is GitHub's
+#                     merge of a pull request into main (`HEAD^1`). It needs no
+#                     history; without it, the merge base with main is looked up.
 set -euo pipefail
 
 part="${FRESNEL_CI_PART:-all}"
@@ -69,8 +72,14 @@ case "${BUILDKITE_BRANCH:-}" in
     ;;
 esac
 
-git fetch -q origin main 9>&-
-base=$(git merge-base HEAD FETCH_HEAD)
+if [ -n "${FRESNEL_CI_BASE:-}" ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+  base=$(git rev-parse --verify "$FRESNEL_CI_BASE^{commit}")
+else
+  # A shallow checkout of anything but such a merge has no merge base to find.
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch -q --unshallow origin 9>&-; fi
+  git fetch -q origin main 9>&-
+  base=$(git merge-base HEAD FETCH_HEAD)
+fi
 # Captured first, so a failing selector fails the step instead of an empty scope.
 out=$(bun ci/test-scope.ts "$base" 9>&-)
 mapfile -t scope <<<"$out"
@@ -78,6 +87,10 @@ mapfile -t scope <<<"$out"
 if [ "${scope[0]}" = "full" ]; then
   echo "--- full suite: ${scope[1]}"
   full_suite
+elif [ "${scope[0]}" = "most" ] && [ "${#scope[@]}" -gt 2 ]; then
+  echo "--- every suite but the demo's browser ones ($(( ${#scope[@]} - 2 ))): ${scope[1]}"
+  # Never marked as a green tree: it is not the full suite.
+  bun run test ${shard[@]+"${shard[@]}"} "${scope[@]:2}" 9>&-
 elif [ "${scope[0]}" = "affected" ] && [ "${#scope[@]}" -gt 1 ]; then
   echo "--- affected tests since ${base:0:8}: $(( ${#scope[@]} - 1 )) paths, then what imports them"
   printf '  %s\n' "${scope[@]:1}"

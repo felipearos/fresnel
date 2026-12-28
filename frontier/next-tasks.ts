@@ -75,7 +75,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 
 import {
   claimLease,
@@ -92,8 +92,10 @@ import {
 import { UNKNOWN_BLOCK, blockReasonOf, latestBlockReason, rescuableBlock, type BlockReason, type IssueComment } from "../claims/block-reason";
 import { DEFAULT_UNBLOCK_DAYS, hasCurrentTriage, rescueBar, triageGaveUp, triageMarkerOf } from "../triage/triage-marker";
 import { isUntriagedReport } from "../triage/intake";
+import { currentLoop, loopRoster, loopRosterEntries, stuckLabelFor, stuckLabelOf, stuckLabels, wipLabelFor, wipLabelOf, wipLabels, type LoopName } from "../claims/loop-name";
 import { configuredParkStorePath, listStore, type ListedPark } from "../claims/park-store";
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
+import { boundedRun, isStopped, stoppedReason } from "../loop/bounded-run";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, ownIssues, projectProblem } from "../loop/project-config";
 import { membershipOf, sharedStateDir } from "../projects/project-file";
@@ -101,7 +103,7 @@ import { sectionIfPresent } from "../prompts/sections";
 import { originProblem } from "../loop/push-fence";
 import { recordSpeedEvent } from "../loop/speed";
 import { claimedRouteOf, frontierRouteOf, parentsHere, repoRouteOf, repoScopeOf, routeObstruction, type RepoRoute, type RepoScope } from "./repo-route";
-import { currentProjectId, loopsWithRole, projectRosterEntries, type RosterEntry } from "../models/roster";
+import { currentProjectId, loopsWithRole } from "../models/roster";
 import { DEFAULT_ROLE, isRole, ROLES, roleDescriptor, shepherds, type Role } from "../roles/roles";
 import {
   RATE_LIMITED_EXIT,
@@ -118,7 +120,7 @@ import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReferen
 import { planIdentity } from "./plan";
 import { capText, claimedTickets, countOpen, isFull, readCapPulls, type CapCount, type CapPull } from "./pr-cap";
 import { provenance } from "./pull-requests";
-import { CommandError, run } from "../tracker/command";
+import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, ghText, type GhCall } from "../tracker/command";
 import {
   classifyDependencyFailure,
   classifyGhFailure,
@@ -180,159 +182,6 @@ function owner(): string {
     cachedOwner = process.env.RALPH_PROJECT_OWNER?.trim() || loadProjectConfig(projectRoot()).owner;
   }
   return cachedOwner;
-}
-/**
- * The loops that work this backlog, and how a reader tells them apart.
- *
- * Several supervisors run against one tracker, each from a worktree of its
- * own, and the labels carry that identity: `<loop>-wip` is a claim,
- * `<loop>-blocked` is that loop wedged. The name is in the label rather than
- * beside it in a second `loop:*` tag so that one chip in the issue list
- * answers both "what state is this in" and "who has it".
- *
- * The roster is the project's: `loops` in its `.ralph/config.json`, so
- * another project's loops may share these names without sharing a fence.
- *
- * Every READ over these labels asks about the whole set, because the fence
- * they raise is "somebody is already on this ticket" and which loop that is
- * cannot change the answer. Only the WRITE names one loop: the one this
- * process belongs to.
- */
-export type LoopName = string;
-
-let cachedRoster: readonly RosterEntry[] | null = null;
-/**
- * This project's loops with their roles. Resolved lazily and once, like
- * `owner()`: the pure paths of this module must not need a project. A checkout
- * without a config throws on first use: there is no roster to fence claims with.
- *
- * Jav reads this one rather than the names: routing is written for the loops
- * that pick from the frontier, and a roster passed as bare names would let a
- * triager hold a route the frontier would never read.
- */
-export function loopRosterEntries(): readonly RosterEntry[] {
-  cachedRoster ??= projectRosterEntries(projectRoot());
-  return cachedRoster;
-}
-
-/**
- * This project's loops by name, whatever their role — what the claim fences
- * compare and list. Derived from `loopRosterEntries()` rather than read again,
- * so a roster edit landing between two first uses cannot leave the fences on one
- * roster and Jav's route targets on another.
- */
-export function loopRoster(): readonly string[] {
-  return loopRosterEntries().map((entry) => entry.name);
-}
-
-export const wipLabelFor = (loop: LoopName): string => `${loop}-wip`;
-export const stuckLabelFor = (loop: LoopName): string => `${loop}-blocked`;
-/**
- * Applied at merge to both the issue and the pull request. Nothing in this
- * file reads it — attribution is its whole job — but it is derived here with
- * the other two so the family has one home: another loop then needs its name
- * added in one place rather than in prose scattered across `prompt.md`.
- */
-export const doneLabelFor = (loop: LoopName): string => `${loop}-done`;
-
-const wipLabels = (): readonly string[] => loopRoster().map(wipLabelFor);
-const stuckLabels = (): readonly string[] => loopRoster().map(stuckLabelFor);
-
-const firstPresent = (candidates: readonly string[], labels: Iterable<string>): string | null => {
-  const present = labels instanceof Set ? labels : new Set(labels);
-  return candidates.find((name) => present.has(name)) ?? null;
-};
-
-/**
- * The claim label a ticket carries, or null. It is also the answer to "which
- * loop holds this", which is why every caller renders the label it returns
- * rather than a fixed string.
- */
-export const wipLabelOf = (labels: Iterable<string>): string | null =>
-  firstPresent(wipLabels(), labels);
-
-/** The stuck label a ticket carries, or null. Same reasoning as `wipLabelOf`. */
-export const stuckLabelOf = (labels: Iterable<string>): string | null =>
-  firstPresent(stuckLabels(), labels);
-
-/**
- * Where a worktree records which loop it is. Untracked, one lowercase word.
- *
- * Found by walking UP from the working directory, never from this file's own
- * location: `frontier/next.ts` runs the pinned `origin/main` copy of this
- * payload out of a temporary directory, so `import.meta.dirname` is
- * `/tmp/ralph-next-*` on the ordinary path and would look for the identity
- * beside a file that is not in any worktree. The cwd is the operator's, and
- * that is whose identity the claim should carry.
- *
- * Walking up rather than reading `./.ralph/loop-name` is what makes a call
- * from `src/` or `mobile/` resolve the same as one from the root.
- */
-export function findLoopNameFile(from: string = process.cwd()): string | null {
-  let dir = resolve(from);
-  // Bounded by reaching the filesystem root, where `dirname` stops changing.
-  for (;;) {
-    const candidate = join(dir, ".ralph", "loop-name");
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-}
-
-/**
- * Which loop this process claims for, resolved exactly as `ralph/ralph.sh`
- * resolves it: `RALPH_LOOP_NAME` when set, otherwise `.ralph/loop-name` in
- * this worktree, otherwise the roster's first loop (`ralph`).
- *
- * Reading the file matters because this is also the HAND path. Under the loop
- * the supervisor has already exported the name, but a maintainer running
- * `bun run next -- --take-one` from the second worktree has not — and before
- * the file was consulted here that claim went out as `ralph-wip` from a
- * checkout whose every other mark said `rafa`, which is the single-label
- * collision `.loop-name` exists to prevent.
- *
- * An unrecognised name is refused rather than passed through: claiming under
- * `rafa2-wip` would raise a fence no reader in this file consults, so the
- * other loop would walk straight over the claim. A file that EXISTS but
- * yields nothing — unreadable, a directory, whitespace — is refused for the
- * same reason it is in `ralph.sh`: the fallback is not neutral, it is
- * `ralph`, so defaulting silently would hand the second loop the first one's
- * label at precisely the moment its identity broke.
- */
-export function currentLoop(
-  env: Record<string, string | undefined> = process.env,
-  loopNameFile: string | null = findLoopNameFile(),
-  roster: readonly string[] = loopRoster(),
-): LoopName {
-  const fromEnv = (env.RALPH_LOOP_NAME ?? "").trim();
-  let raw = fromEnv;
-  let source = "RALPH_LOOP_NAME";
-  if (raw === "" && loopNameFile !== null && existsSync(loopNameFile)) {
-    source = loopNameFile;
-    let contents: string;
-    try {
-      contents = readFileSync(loopNameFile, "utf8");
-    } catch (error) {
-      throw new Error(
-        `${loopNameFile} exists but could not be read (${(error as Error).message}); ` +
-          "fix it or unset it — defaulting would claim under the other loop's label",
-      );
-    }
-    raw = contents.trim();
-    if (raw === "") {
-      throw new Error(
-        `${loopNameFile} is empty; write one of ${roster.join(", ")} or delete the file`,
-      );
-    }
-  }
-  // The roster's first loop, never a name this project's fence does not know.
-  if (raw === "") return roster[0]!;
-  const match = roster.find((name) => name === raw);
-  if (match === undefined) {
-    throw new Error(`${source} must be one of ${roster.join(", ")}; got '${raw}'`);
-  }
-  return match;
 }
 /**
  * Explicit override for a container ticket. Spec parents are normally inferred
@@ -520,7 +369,7 @@ const green = (s: string): string => `\x1b[32m${s}\x1b[0m`;
 const yellow = (s: string): string => `\x1b[33m${s}\x1b[0m`;
 
 /** Writes go through here; a write is never retried behind the caller's back. */
-const gh = (args: string[]): Promise<string> => run("gh", args);
+const gh: GhCall = ghText();
 
 /** One run's patience with GitHub, shared by every read it makes. */
 const retryBudget: RetryBudget = { waitedSeconds: 0 };
@@ -534,8 +383,8 @@ const retryDeps = {
  * run's budget, then fails as `RateLimitedError`, so a caller can say "rate
  * limited, retry later" instead of reporting a broken frontier.
  */
-const readGh = (args: string[]): Promise<string> =>
-  withRateLimitRetry(() => gh(args), classifyGhFailure, retryDeps, retryPolicy(), retryBudget);
+const readGh: GhCall = (args, limits) =>
+  withRateLimitRetry(() => gh(args, limits), classifyGhFailure, retryDeps, retryPolicy(), retryBudget);
 
 /**
  * The project's tracker, as the frontier reads and claims through it
@@ -601,8 +450,13 @@ export function useFrontierTracker(
 /** `gh api` with `--include`, so a throttled answer carries its headers. Returns the body. */
 const readGhApi = async (args: string[]): Promise<string> =>
   parseIncluded(await readGh(["api", "--include", ...args])).body;
-/** Only ever asked for paths, never for anything that writes. */
-const git = (args: string[]): Promise<string> => run("git", args);
+/** Bounded like a `gh` call, so a hung git cannot hold a gate. Only ever asked to read, never for anything that writes. */
+const git = async (args: string[]): Promise<string> => {
+  const { stdout, stderr, end } = await boundedRun("git", args, { timeoutMs: COMMAND_TIMEOUT_MS, maxBytes: 64 * 1024 * 1024 });
+  if (end.how === "exited" && end.code === 0) return stdout;
+  const how = isStopped(end) ? stoppedReason(end) : end.how === "not-started" ? end.message : `exited with ${end.code ?? end.signal}`;
+  throw new Error(`git ${args.join(" ")} failed: ${(isStopped(end) ? "" : stderr.trim()) || how}`);
+};
 
 /** Run `fn` over `items` with bounded concurrency, preserving input order. */
 async function pooled<T, R>(
@@ -1586,7 +1440,7 @@ export async function readProjectPlanFences(root: string = projectRoot()): Promi
     // what refuses it.
   }
   try {
-    const shown = await run("git", ["-C", root, "show", `origin/${baseBranch}:${plan}`]);
+    const shown = await git(["-C", root, "show", `origin/${baseBranch}:${plan}`]);
     if (shown.trim() !== "") return parsePlanFences(shown, identity);
   } catch {
     // No ref or no repo: fall through to the checkout.
@@ -4032,6 +3886,7 @@ export async function takeOne(
     const probe = dryRun ? unit.tickets.slice(0, 1) : unit.tickets;
     const taken: ClaimedTicket[] = [];
     for (const candidate of probe) {
+      let claiming = false;
       try {
         const live = await io.readLive(candidate.number);
         const obstruction = await loopClaimObstruction(live, io.isOpenPr, {
@@ -4070,6 +3925,7 @@ export async function takeOne(
         // The unit is named by the first ticket actually taken — the one the
         // caller sees as `ticket` — so an obstructed first candidate does not
         // name a unit nobody holds. A unit of one is its own unit.
+        claiming = true;
         if (!dryRun) await io.claim(candidate.number, taken[0]?.number ?? candidate.number);
         taken.push(named(candidate));
       } catch (error) {
@@ -4077,6 +3933,10 @@ export async function takeOne(
         // the same limit, and recording it as an obstruction would report a busy
         // backlog ("every candidate is held") for what is a GitHub wait.
         if (isRateLimited(error)) throw error;
+        // A claim that ran out of time may have landed (#1250). Going on would
+        // leave this loop holding two tickets; the next look finds its own
+        // label on this one, if it is there, and resumes it.
+        if (claiming && error instanceof CommandStoppedError) throw error;
         const message = error instanceof Error ? error.message : String(error);
         obstructed.push({ number: candidate.number, reason: message });
       }
@@ -4851,7 +4711,10 @@ async function readRepoCapPulls(slug: string): Promise<CapPull[]> {
   const github = tracker.kind === "github";
   const fields = `number,isDraft,headRefName,body${github ? ",closingIssuesReferences" : ""}`;
   // Above the census bound: a pull request the cut hid would open a place that is taken.
-  const prs = JSON.parse(await readGh(["pr", "list", "--repo", slug, "--state", "open", "--limit", "1000", "--json", fields])) as
+  const listed = await readGh(["pr", "list", "--repo", slug, "--state", "open", "--limit", "1000", "--json", fields], {
+    timeoutMs: BACKLOG_READ_TIMEOUT_MS,
+  });
+  const prs = JSON.parse(listed) as
     (OpenPullRequestHead & { isDraft: boolean })[];
   const linked = github
     ? linkIssuePullRequests(prs, { issues: tracker.issueRepo ?? slug, pulls: slug }, loopRoster())
@@ -4907,7 +4770,7 @@ const hostClaims: HostClaims = {
 export async function readGithubCensus(
   identity: ProjectIdentity,
   io: {
-    gh(args: string[]): Promise<string>;
+    gh: GhCall;
     nativeBlockers(number: number): Promise<BlockerRef[]>;
     /** Where the closed census is cached; absent, every read is the full one. */
     closedCensus?: ClosedCensusStore;
@@ -5150,7 +5013,7 @@ async function readProjectBranchClaims(openTickets: ReadonlySet<number>): Promis
   try {
     const root = projectRoot();
     return await readBranchClaims({
-      git: (args) => run("git", ["-C", root, ...args]),
+      git: (args) => git(["-C", root, ...args]),
       base: `origin/${resolveBaseBranch(root)}`,
       roster: loopRoster(),
       nowMs: Date.now(),

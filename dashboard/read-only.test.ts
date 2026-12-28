@@ -2,8 +2,11 @@
 /**
  * The read-only guarantee, pinned two ways.
  *
- * First statically: each module's imports are a closed allow-list, the
- * runtime, Jav, intake, project-sleep and learnings-file adapters run only the
+ * First statically: every module under `dashboard/` and `api/` is read against
+ * the same few rules (what it takes from the harness, and whether it may start
+ * a process, signal one, write a file or ship), each a closed list with
+ * reasons, so ordinary work between the dashboard's own modules edits nothing
+ * here. The runtime, Jav, intake, project-sleep and learnings-file adapters run only the
  * closed list of declared surfaces (every argv written out, Jav's save, the
  * project's sleep and wake, and filing one learning the only writes), and no
  * mutating ralph verb appears in the adapter's source. Second
@@ -73,6 +76,7 @@ import { RELAY_ROUTES } from "./remote/relay";
 import { LOCAL_ONLY_ROUTES, ROUTE_TABLE, SNAPSHOT_ROUTES } from "./route-table";
 import { COMMAND_ROUTES } from "./ui/command-model";
 import { createHandler } from "./server";
+import { findModules, readModule, type Module } from "../test-support/module-scan";
 
 const HERE = __dirname;
 const source = (name: string): string => readFileSync(join(HERE, name), "utf8");
@@ -85,496 +89,724 @@ const IMPORTS = /(?:from\s+|\bimport\s*\(?|\brequire\s*\()\s*["']([^"']+)["']/g;
 const importsOf = (text: string): string[] =>
   [...text.matchAll(IMPORTS)].map((match) => match[1]!);
 
-/** The one import set each file is allowed, and nothing outside it. */
-const ALLOWED: Record<string, string[]> = {
-  "contracts.ts": [],
-  // The command body parsers: the remote function imports them too, so they reach nothing but the contracts.
-  "command-requests.ts": ["./contracts"],
-  // The route index: the remote function imports it and the UI's browser bundle will, so it reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, a leaf it imports for its types only (pinned below).
-  "route-table.ts": ["../lineup/contracts", "./command-requests", "./contracts", "./overview"],
-  // The local route world (#350) and its feature groups: decisions over the
-  // route table only; a group that answers its rows (#351, #354, #306) holds the
-  // one adapter, read or sequence it calls, and the world names each adapter's type to hand it on.
-  "local-world.ts": ["./agents-roster-group", "./automations-group", "./chat-group", "./claude-accounts-adapter", "./claude-accounts-group", "./connectors-adapter", "./connectors-group", "./contracts", "./control-group", "./control-view-group", "./dashboard-group", "./doctor-group", "./evals-adapter", "./evals-group", "./harness-version", "./harness-version-group", "./host-settings-group", "./intake-adapter", "./intake-group", "./jav-adapter", "./jav-group", "./learnings-file-adapter", "./learnings-file-group", "./lifecycle-group", "./lineup-group", "./onboarding-group", "./output-group", "./project-repos-group", "./project-sleep-adapter", "./project-sleep-group", "./projects-group", "./pull-detail-adapter", "./pull-detail-group", "./push-adapter", "./push-group", "./records-group", "./remote-only-group", "./settings-group", "./stream-group", "./ticket-detail-adapter", "./ticket-detail-group", "./ticket-open-adapter", "./ticket-open-group", "./usage-group", "./route-table"],
-  // The Agents roster rows and project removal (#359): decisions over the
-  // agents adapter's dispatch, like `settings-group.ts`, answered through the route table.
-  "agents-roster-group.ts": ["./contracts", "./command-requests", "./agents", "./crew", "./lifecycle-group", "./route-table"],
-  // The automations rows (#306): body validation over the adapter's read and
-  // four writes; `./command-requests` for the body reader and its refusal.
-  "automations-group.ts": ["./automations-adapter", "./command-requests", "./contracts", "./local-world", "./route-table"],
-  "chat-group.ts": ["./chat", "./chat-connector-seed", "./chat-fix", "./chat-handback", "./chat-handback-adapter", "./chat-seed", "./command-requests", "./contracts", "./control-group", "./route-table"],
-  "claude-accounts-group.ts": ["./claude-accounts-adapter", "./command-requests", "./contracts", "./local-world", "./route-table"],
-  "connectors-group.ts": ["./command-requests", "./connectors-adapter", "./contracts", "./local-world", "./route-table"],
-  // The control command's registry handler (#356): request validation over
-  // dispatch, nothing more; `./local-world` for its context type alone.
-  "control-group.ts": ["./command-requests", "./contracts", "./control-adapter", "./crew-view", "./dispatch", "./local-world", "./route-table"],
-  "doctor-group.ts": ["./command-requests", "./contracts", "./control-group", "./doctor-adapter", "./local-world", "./route-table"],
-  // The project's reads (#354): each group reaches the
-  // one module whose function it calls, and `./local-world` for its context type.
-  "control-view-group.ts": ["./contracts", "./control-adapter", "./control-view", "./local-world", "./route-table"],
-  "dashboard-group.ts": ["./contracts", "./local-world", "./route-table"],
-  "output-group.ts": ["./contracts", "./iteration-output", "./local-world", "./route-table"],
-  "stream-group.ts": ["./local-world", "./route-table"],
-  "usage-group.ts": ["./contracts", "./local-world", "./route-table", "./usage-tasks"],
-  "evals-group.ts": ["./command-requests", "./evals-adapter", "./local-world", "./route-table"],
-  "host-settings-group.ts": ["./command-requests", "./contracts", "./host-settings", "./local-world", "./route-table"],
-  // The harness reading (#941): the keeper's last view, and nothing else.
-  "harness-version-group.ts": ["./harness-version", "./local-world", "./route-table"],
-  "push-group.ts": ["./command-requests", "./local-world", "./push-adapter", "./route-table"],
-  "intake-group.ts": ["./contracts", "./intake-adapter", "./local-world", "./route-table"],
-  "jav-group.ts": ["./jav-adapter", "./local-world", "./route-table"],
-  "learnings-file-group.ts": ["./command-requests", "./learnings-file-adapter", "./local-world", "./route-table"],
-  // The lifecycle rows (#357): a registry handler over lifecycle dispatch and
-  // Stop now, nothing more; `./local-world` for its context type alone.
-  "lifecycle-group.ts": ["./command-requests", "./contracts", "./control-group", "./interrupt", "./lifecycle", "./local-world", "./route-table"],
-  "lineup-group.ts": ["./local-world", "./route-table"],
-  // Onboarding's rows (#306): the setup and add-project sequences in
-  // `./onboarding`, nothing more; `./command-requests` for the readiness gate's `json`.
-  "onboarding-group.ts": ["./command-requests", "./contracts", "./local-world", "./onboarding", "./route-table", "./project-repos-group"],
-  "project-sleep-group.ts": ["./command-requests", "./contracts", "./local-world", "./project-sleep-adapter", "./route-table", "./ui/wake-time"],
-  "records-group.ts": ["./alert-filter", "./command-requests", "./contracts", "./control-group", "./local-world", "./records-adapter", "./records", "./route-table"],
-  "remote-only-group.ts": ["./route-table"],
-  "projects-group.ts": ["./contracts", "./health", "./local-world", "./route-table"],
-  "ticket-open-group.ts": ["./command-requests", "./local-world", "./route-table", "./ticket-detail-adapter", "./ticket-open-adapter"],
-  "ticket-detail-group.ts": ["./local-world", "./route-table", "./ticket-detail-adapter"],
-  "pull-detail-group.ts": ["./contracts", "./pull-detail-adapter", "./route-table"],
-  // The overview projection behind `/api/loops` (#67): the route table calls it, so it reaches only the contracts.
-  "overview.ts": ["./contracts"],
-  "aggregate.ts": ["./contracts", "./crew-view"],
-  // An agent's supervisors in a project of several repositories (#927): pure, over the contracts alone.
-  "crew-view.ts": ["./contracts"],
-  // `./ci-health` is the ci-doctor's store, read off the checkout's own `.git`
-  // with `node:fs` alone — no subprocess, no ralph module. Its own entry below
-  // pins that. `./issue-list-cache` is pure: its own entry pins it imports nothing.
-  // `./ticket-trails` reads the speed ledger and the same wait results, with
-  // `node:fs` alone; its own entry pins it. `./records` is pure: the loops' own
-  // records narrowed, the harness a run names among them.
-  "adapter.ts": [
-    "node:fs",
-    "node:path",
-    "./check-reading",
-    "./ci-health",
-    "./cli-read",
-    "./contracts",
-    "./executor",
-    "./issue-list-cache",
-    "./learnings",
-    "./records",
-    "./repositories",
-    "./ticket-trails",
-  ],
-  // A project's repositories (#925): the host's project file and the clone's
-  // marker, read with `node:fs` alone, and one backlog out of several.
-  "repositories.ts": ["node:fs", "node:os", "node:path", "./contracts"],
-  // The one reading of a pull request check (#609), copied from the harness and never imported from it.
-  "check-reading.ts": [],
-  // The open-issue list cache: a clock and promises, no process, no module.
-  "issue-list-cache.ts": [],
-  // The CLI read module: it spawns nothing itself, only through the executor
-  // port it is handed (and `guarded` from it).
-  "cli-read.ts": ["node:path", "./contracts", "./executor"],
-  // The executor port: the one module that spawns for the adapters.
-  "executor.ts": ["node:child_process", "./contracts"],
-  // `../records/learnings` is the learnings file format, parsed by the same leaf the
-  // loop's reader and the journal publisher use — so the dashboard can never
-  // disagree with them about what an open entry is. That module imports
-  // NOTHING, so there is no loop code behind it and no state; the git reads
-  // stay in the adapter, where the command surface is pinned.
-  "learnings.ts": ["../records/learnings", "./contracts"],
-  // Usage tails logs in a dedicated read-only worker, never a subprocess.
-  "usage.ts": ["node:fs", "node:path", "node:worker_threads", "./contracts"],
-  "usage-worker.ts": ["node:worker_threads", "./usage"],
-  // UsageBar's reading: one read-only argv (`USAGEBAR_SURFACE`) over the executor port.
-  "usagebar-adapter.ts": ["./contracts", "./executor"],
-  // Its last good reading, kept in the operator's cache directory so a restart
-  // during a Claude rate-limit cooldown still shows the bars. It writes that
-  // one file and reaches no ralph module.
-  "usagebar-memory.ts": ["node:fs", "node:os", "node:path", "./contracts"],
-  "config.ts": ["node:path", "./contracts"],
-  // The write-side sibling: it owns the control inbox and the durable records
-  // dispatch reads, and can still reach no ralph TypeScript module.
-  "control-adapter.ts": ["node:fs", "node:path", "./adapter", "./command-requests", "./contracts", "./executor"],
-  "dispatch.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter"],
-  // `../loop/paths` only resolves the harness and project directories; it runs no
-  // loop code and holds no state, so it does not cross the process boundary.
-  // `./build` bundles the React shell in memory; it runs no loop code either.
-  // The two `../lineup/*` imports build the lineup editor's adapter, whose own
-  // boundary test pins that it reaches `models/models.ts` by CLI and never a loop.
-  "server.ts": [
-    "../lineup/adapter",
-    "../lineup/config",
-    "../loop/paths",
-    "./adapter",
-    "./agents",
-    "./aggregate",
-    "./automations-adapter",
-    "./build",
-    "./chat",
-    "./chat-group",
-    "./compose",
-    "./compression",
-    "./config",
-    "./contracts",
-    "./control-adapter",
-    "./control-group",
-    "./doctor-group",
-    "./evals-adapter",
-    "./gate-run",
-    "./harness-version",
-    "./health",
-    "./intake-adapter",
-    "./iteration-output",
-    "./jav-adapter",
-    "./learnings-file-adapter",
-    "./lifecycle-group",
-    "./local-world",
-    "./onboarding",
-    "./onboarding-group",
-    "./project-sleep-adapter",
-    "./claude-accounts-adapter",
-    "./connectors-adapter",
-    "./push-adapter",
-    "./projects",
-    "./pull-detail-adapter",
-    "./pull-detail-group",
-    "./ticket-detail-adapter",
-    "./ticket-open-adapter",
-    "./records-group",
-    "./reconcile",
-    "./repositories",
-    "./route-table",
-    "./routes",
-    "./settings-group",
-    "./snapshot-stream",
-    "./usage",
-    "./usage-group",
-    "./project-repos-adapter",
-  ],
-  // The server's composition (#624): the wiring `main()` hands its real
-  // dependencies to. It imports the adapter factories `server.ts` did, and
-  // the executor port for its type alone: executors arrive as a dependency.
-  "compose.ts": [
-    "../lineup/server",
-    "./adapter",
-    "./automations-adapter",
-    "./contracts",
-    "./agents",
-    "./agents-adapter",
-    "./build",
-    "./chat",
-    "./chat-group",
-    "./chat-handback-adapter",
-    "./config",
-    "./connector-chat-adapter",
-    "./control-adapter",
-    "./control-group",
-    "./control-view",
-    "./doctor-adapter",
-    "./doctor-group",
-    "./evals-adapter",
-    "./gate-run",
-    "./executor",
-    "./harness-version",
-    "./harness-version-adapter",
-    "./health",
-    "./intake-adapter",
-    "./interrupt-adapter",
-    "./iteration-output",
-    "./jav-adapter",
-    "./learnings-file-adapter",
-    "./lifecycle-adapter",
-    "./lifecycle-group",
-    "./onboarding",
-    "./onboarding-adapter",
-    "./project-sleep-adapter",
-    "./claude-accounts-adapter",
-    "./connectors-adapter",
-    "./push-adapter",
-    "./projects",
-    "./pull-detail-adapter",
-    "./ticket-detail-adapter",
-    "./ticket-open-adapter",
-    "./records-adapter",
-    "./reconcile",
-    "./repositories",
-    "./server",
-    "./usage",
-    "./usagebar-adapter",
-    "./usagebar-memory",
-    "./project-repos-adapter",
-  ],
-  // The preview's and the demo's copy of the alert kinds (#873): types only.
-  "push-kinds.ts": ["./contracts"],
-  // The route shapes the remote Vercel function shares with the server. It
-  // must import nothing, or the function bundle would reach this graph.
-  "routes.ts": [],
-  // The project registry: the one module that writes `projects.json`. It reads
-  // a checkout's `.git` for the project's id and runs no subprocess. The id
-  // rule is the harness's `../project-id` (fs/path only, no loop code), so a
-  // loop and the registry agree on what a project is called.
-  "projects.ts": ["node:fs", "node:path", "../loop/project-id", "./contracts"],
-  // The host's settings: the one module that writes `ralph/host-settings.json`
-  // under the config home, and nothing else; no subprocess, no loop state.
-  "host-settings.ts": ["node:fs", "node:path", "./contracts", "./loop-memory"],
-  // The rule for the loops' memory limit, for the store and the page: types only, so a browser can load it.
-  "loop-memory.ts": ["./contracts"],
-  // The shell build. `writeShell` writes the bundle into the directory it is
-  // given, the remote dashboard's static output; the server only ever calls
-  // the in-memory `buildShell`. Vite builds it with the config next door.
-  "build.ts": ["node:fs/promises", "node:path", "vite", "./app-install", "./vite-config"],
-  // The installed app's manifest, icons and head tags (#857), and its service
-  // worker (#858): it reads the committed icons and the worker's source, hashes
-  // the build for its id, and loads Vite only inside a build.
-  "app-install.ts": ["node:crypto", "node:fs/promises", "node:url", "vite"],
-  // Response compression (#69): node's zlib and nothing else, no loop state.
-  "compression.ts": ["node:util", "node:zlib"],
-  // That Vite config: the UI root, its plugins and the `@/` alias, nothing of ralph's.
-  "vite-config.ts": ["node:url", "@tailwindcss/vite", "@vitejs/plugin-react", "vite", "./app-install"],
-  // The ci-doctor's CI health: one JSON cache read off the checkout's own
-  // `.git`, and the project config for the retry cap it is read against. It
-  // resolves the git common directory by reading `.git` rather than by
-  // spawning `git rev-parse`, which is the whole reason it is not
-  // `ci-doctor/store.ts`'s own reader.
-  "ci-health.ts": ["node:fs", "node:path", "./contracts", "./ci-health-fold"],
-  // The pure fold of that store, shared with the browser demo (#101): it
-  // imports nothing but the contracts, so a bundle for the visitor's browser
-  // can build the same picture without a filesystem.
-  "ci-health-fold.ts": ["./contracts"],
-  // Each in-flight ticket's iterations and PR waits for the pipeline's chips:
-  // the speed ledger in the git common directory (`loop/speed.ts` writes it)
-  // and the wait results under each worktree's `.ralph/logs`, read with
-  // `node:fs` alone. The common directory comes from `./ci-health`, which
-  // resolves it without a process.
-  "ticket-trails.ts": ["node:fs", "node:path", "./ci-health", "./ci-health-fold", "./contracts"],
-  // Project health: a pure fold over reads it is handed (the adapter's local
-  // read and `controls status`). No subprocess, no filesystem, no `gh`.
-  "health.ts": ["./contracts", "./control-adapter", "./crew-view"],
-  // The live pane: it reads iteration logs and runs the harness's redactor as
-  // a filter, and reaches no ralph module by import.
-  "iteration-output.ts": ["node:child_process", "node:fs", "node:path", "./contracts"],
-  // The snapshot change stream (#724): it watches loop directories, reads the
-  // git common dir through the adapter's file reader, and hashes as the bridge does.
-  "snapshot-stream.ts": ["node:fs", "node:path", "./adapter", "./remote/collect", "./usage"],
-  // The unblocker chat (#251): it resolves a session out of a loop's own logs
-  // and runs two processes, `claude` in the loop's checkout and the live
-  // pane's own redactor — which is why `./iteration-output` is here rather
-  // than a second copy of the filter's argv. It reaches no ralph module.
-  "chat.ts": ["node:child_process", "node:crypto", "node:fs", "node:path", "./chat-connector-seed", "./chat-seed", "./iteration-output"],
-  // Create with agent (#167): the seed is pure text and imports nothing; the
-  // adapter makes the chat's harness clone and reads the lineup, through
-  // the executor like every adapter (`CONNECTOR_CHAT_SURFACE`).
-  "chat-connector-seed.ts": [],
-  "connector-chat-adapter.ts": ["node:os", "node:path", "./contracts", "./executor"],
-  // Unblock & resume (#255): the sequence over the lifecycle module the Start
-  // and Resume work buttons use, and the one module naming its `gh` writes,
-  // the journal publisher and the draft it hands that publisher.
-  "chat-handback.ts": ["./contracts", "./chat", "./chat-handback-adapter", "./lifecycle", "./lifecycle-adapter"],
-  "chat-handback-adapter.ts": ["node:fs", "node:path", "./adapter", "./contracts", "./control-adapter"],
-  // Fix's gate and Stop & fix (#254): the lifecycle routes' liveness read and
-  // dispatch's ordinary stop, and nothing of its own — no subprocess, no
-  // file, no signal.
-  "chat-fix.ts": ["./contracts", "./control-adapter", "./dispatch", "./lifecycle"],
-  // The first turn's evidence (#253): text in, text out. It reads nothing —
-  // the log tail comes through `iteration-output.ts` and the rest off the
-  // dashboard's own snapshot — and redacts nothing; `chat.ts` does that.
-  "chat-seed.ts": ["./contracts"],
-  // The control view reads the record through the control adapter and builds
-  // nothing itself: no subprocess, no filesystem, no ralph module.
-  "control-view.ts": ["./aggregate", "./contracts", "./control-adapter"],
-  // The plugin doctor: one harness script run for a loop's checkout; its
-  // group (`doctor-group.ts`) reaches a plugin only through that script.
-  "doctor-adapter.ts": ["node:path", "./adapter", "./contracts", "./control-adapter"],
-  // Jav: reaches `models/jav.ts` by CLI only, and its group is a thin shell over that.
-  "jav-adapter.ts": ["node:path", "./cli-read", "./contracts", "./executor"],
-  // The intake page (#459): reaches `clerk/clerk-intake.ts` by CLI only, two
-  // read-only argv shapes, and its route is GET over that and nothing else.
-  "intake-adapter.ts": ["./cli-read", "./contracts", "./executor"],
-  // The side panel's PR tab: four read-only `gh` argv shapes through the
-  // executor; its GET-only handlers live in `pull-detail-group.ts`.
-  "pull-detail-adapter.ts": ["./adapter", "./check-reading", "./contracts", "./executor"],
-  // The ticket tab: one read-only `tracker/tracker.ts view --json` through the executor.
-  "ticket-open-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "ticket-detail-adapter.ts": ["node:path", "./contracts", "./executor", "./pull-detail-adapter"],
-  // The project's sleep: reaches `loop/project-sleep.ts` by CLI only, three verbs,
-  // and its group validates a body and calls one of them. The group reads a
-  // wake time with the page's own pure grammar (`ui/wake-time.ts`), so the two
-  // cannot disagree on what a wake time is.
-  "project-sleep-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  // The host's Claude accounts: reaches `runners/claude-account.ts` by CLI only, one
-  // read and five writes, and its group validates a body and calls one.
-  "claude-accounts-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  // The push devices' CLI (#871): one script, whose verbs `PUSH_SURFACE` lists.
-  "push-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  // The harness reading (#941): reaches `loop/harness-version.ts` by CLI only,
-  // one read and one write; `./lifecycle-adapter` names the starter it asks
-  // about. The keeper holds the last answer in memory, with no process or file.
-  "harness-version-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor", "./lifecycle-adapter"],
-  "harness-version.ts": ["node:path", "./contracts", "./harness-version-adapter"],
-  // Which repositories a project has (#926): reaches `projects/projects.ts` by
-  // CLI only, four verbs that each take its own `--dry-run`. The group validates
-  // a body, resolves the folder through `./onboarding` and calls one of them.
-  "project-repos-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "project-repos-group.ts": ["./adapter", "./command-requests", "./contracts", "./local-world", "./onboarding", "./project-repos-adapter", "./repositories", "./route-table"],
-  // The machine's automations: reaches `automations.ts` by CLI only, one read
-  // and five writes, and its route validates a body and calls one. The CLI
-  // owns the store and the timer; the page never writes either itself.
-  "automations-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  // The project's Connectors (#159): reaches `connectors/connectors.ts` by CLI
-  // only, one read, and the host connector store (#160) through
-  // `connectors/store.ts`'s test, save and remove, the token on stdin; its
-  // group validates a body and calls one.
-  "connectors-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  // Filing one learning as a ticket: reaches `findings.ts file` by CLI only,
-  // which publishes through the journal lock; its group validates a slug.
-  "learnings-file-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  "evals-adapter.ts": ["node:path", "./adapter", "./contracts", "./executor"],
-  // Stop now: the sequence over an injected adapter, and the one module that
-  // may signal a process. Neither reaches a ralph module by import.
-  "interrupt.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter", "./interrupt-adapter"],
-  "interrupt-adapter.ts": ["node:fs", "node:path", "./contracts"],
-  // The notification feed and audit history: a pure projection, the one
-  // module that names their files (reads, and the feed's read mark), and the
-  // routes over them. No subprocess and no ralph module. `./alert-filter` is
-  // the pure filter and pager the page shares, over the contracts alone.
-  "alert-filter.ts": ["./contracts"],
-  // The usage report's cut, shared with the page and the hosted function: pure.
-  "usage-tasks.ts": ["./alert-filter", "./contracts"],
-  "records.ts": ["./alert-filter", "./contracts"],
-  "records-adapter.ts": ["node:fs", "node:path", "./records"],
-  // The loop reconciler (#346): it restarts a loop whose supervisor died
-  // without an ending, through the very modules the Start button uses —
-  // `./agents`'s gate into `./lifecycle`'s start — and reads the bound back
-  // out of `./records-adapter`'s feed. `./adapter` is there for
-  // `defaultBunPath` alone. It names `push-notification.ts push` and, for the
-  // migration watchdog (#434), two read-only `gh` reads, all through an
-  // injected executor, so it needs no
-  // `node:child_process` and touches no file itself.
-  "reconcile.ts": [
-    "./adapter",
-    "./agents",
-    "./contracts",
-    "./control-adapter",
-    "./harness-version",
-    "./lifecycle",
-    "./lifecycle-adapter",
-    "./records",
-    "./records-adapter",
-  ],
-  // Onboarding: the one module naming the git and gh commands that add and set
-  // up a project, the sequences over it, and their routes. None reaches a ralph
-  // module by import; `project-config` is run as a CLI.
-  "onboarding-adapter.ts": ["node:path", "./adapter", "./check-reading", "./contracts", "./control-adapter"],
-  "onboarding.ts": ["node:fs", "node:os", "node:path", "./adapter", "./checkout-scan", "./contracts", "./onboarding-adapter", "./projects", "./repositories"],
-  // The add dialog's "Found on this machine" scan: directory reads only, no process.
-  "checkout-scan.ts": ["node:fs", "node:fs/promises", "node:path"],
-  // Agents: the one module that names worktree add/remove, the roster commit
-  // and `gh pr`, the sequence over it, and the routes. None imports a ralph
-  // module; the roster rules are reached through `project-config` by CLI.
-  // `./gate-run` runs a new worktree's setup steps (#694) under the same
-  // group-kill time limit the Settings page's gate runs use.
-  "agents-adapter.ts": ["node:fs", "node:os", "node:path", "./adapter", "./check-reading", "./contracts", "./control-adapter", "./gate-run", "./lifecycle-adapter"],
-  "agents.ts": ["node:crypto", "./contracts", "./control-adapter", "./agents-adapter", "./crew", "./lifecycle"],
-  // The same for a project whose roster is its own (#927): each repository's adapter, and `agents.ts`'s steps.
-  "crew.ts": ["./agents", "./agents-adapter", "./contracts", "./crew-view"],
-  // The Settings overview: built over the agents adapter alone, like `agents.ts`.
-  "settings.ts": ["./agents", "./agents-adapter", "./contracts"],
-  // The Settings Prompts section (#695): its fragment reads and renders go through the adapter too.
-  "settings-prompts.ts": ["./agents", "./contracts"],
-  // The Settings suggestions: the main checkout's lockfile, `package.json` and
-  // env files read with `node:fs` alone, and the repository's check names
-  // through the agents adapter's own gh read. No subprocess of its own.
-  "settings-suggestions.ts": ["node:fs", "node:path", "./agents", "./contracts"],
-  // Clean up worktrees (#696): built over the agents adapter alone, like `settings.ts`.
-  "worktree-cleanup.ts": ["./agents", "./agents-adapter", "./contracts"],
-  // The Settings rows (#360): decisions over the agents adapter's dispatch,
-  // answered through the route table, like `agents-roster-group.ts`.
-  "settings-group.ts": [
-    "./command-requests",
-    "./contracts",
-    "./crew",
-    "./agents",
-    "./settings",
-    "./settings-prompts",
-    "./settings-suggestions",
-    "./gate-run",
-    "./worktree-cleanup",
-    "./route-table",
-  ],
-  // The Settings page's Run (#690): it spawns the project's own gate command,
-  // read from its config, and signals only the process group it spawned.
-  "gate-run.ts": ["node:child_process", "./contracts"],
-  // The remote bridge (#171) and the modules it is built from. It is a client
-  // of the running dashboard over loopback, so it imports no dashboard adapter
-  // and no ralph module: `../contracts` (constants and types, importing
-  // nothing) and `../route-table` (its snapshot and relay lists, reaching only
-  // `./contracts` and the parser leaf, pinned above) are its reach outside
-  // `remote/`. `bun:ffi` is `flock(2)`, so
-  // the single-instance lock spawns nothing; its block below pins the rest.
-  // The command relay (#173) takes the bridge's store type and nothing else.
-  "remote/collect.ts": ["node:crypto", "node:zlib", "../route-table", "./scrub"],
-  "remote/relay.ts": ["../contracts", "../route-table", "./bridge", "./wake"],
-  // The bridge's client of the local change stream (#730): the table's stream
-  // row and collect.ts's scoping, and nothing else.
-  "remote/local-stream.ts": ["../route-table", "./collect"],
-  "remote/scrub.ts": ["node:child_process", "node:os", "node:path", "node:url"],
-  "remote/wake.ts": ["@supabase/supabase-js"],
-  "remote/bridge.ts": [
-    "node:crypto",
-    "node:fs",
-    "node:os",
-    "node:path",
-    "node:zlib",
-    "postgres",
-    "bun:ffi",
-    "../contracts",
-    "./collect",
-    "./local-stream",
-    "./relay",
-    "./scrub",
-    "./wake",
-  ],
-};
+/**
+ * Every module of the dashboard that is not a test, and the hosted function's
+ * entry, read off the folders: a new one is under the rules below on the day
+ * it lands. The facts come from the syntax tree (`test-support/module-scan.ts`),
+ * so a comment or a string that only talks about a spawn is not one.
+ */
+const REPO = join(HERE, "..");
+const MODULES = findModules(REPO, ["dashboard", "api"]);
+const DASHBOARD = "dashboard/";
 
-describe("the GUI imports no ralph TypeScript", () => {
-  it.each(Object.entries(ALLOWED))("keeps %s inside its allow-list", (file, allowed) => {
-    for (const specifier of importsOf(source(file))) {
-      expect(allowed).toContain(specifier);
+/** One entry of a closed list: these modules may do exactly this. */
+interface Limit {
+  files: string[];
+  may: string[];
+  why: string;
+}
+
+/**
+ * Where the modules and a closed list disagree, one line each. An entry nobody
+ * uses any more counts too: left in, it would quietly allow the thing back.
+ */
+function breaches(modules: Module[], uses: (module: Module) => string[], limits: Limit[]): string[] {
+  const pairs = (file: string, may: string[]): string[] => may.map((use) => `${file}: ${use}`);
+  const allowed = new Set(limits.flatMap(({ files, may }) => files.flatMap((file) => pairs(file, may))));
+  const found = new Set(modules.flatMap((module) => pairs(module.file, uses(module))));
+  return [
+    ...[...found].filter((pair) => !allowed.has(pair)),
+    ...[...allowed].filter((pair) => !found.has(pair)).map((pair) => `${pair} (listed, not used)`),
+  ].sort();
+}
+
+const isHarness = (target: string | null): target is string =>
+  target !== null && !target.startsWith(DASHBOARD) && !target.startsWith("api/");
+
+/** What a module takes from outside the dashboard; `(types)` when the compiler erases the import. */
+const harnessUses = (module: Module): string[] =>
+  module.imports.flatMap(({ target, typeOnly }) => (isHarness(target) ? [`${target}${typeOnly ? " (types)" : ""}`] : []));
+
+/**
+ * The only ways across the process boundary by import. Everything else the
+ * dashboard knows of the harness it asks a CLI for.
+ */
+const HARNESS: Limit[] = [
+  {
+    files: ["dashboard/learnings.ts", "dashboard/preview.ts"],
+    may: ["records/learnings.ts"],
+    why: "The learnings file format, parsed by the same leaf the loop's reader and the journal publisher use, so the dashboard cannot disagree with them about what an open entry is. It imports nothing (pinned below), so no loop code or state sits behind it.",
+  },
+  {
+    files: ["dashboard/agents-adapter.ts", "dashboard/agents.ts", "dashboard/ui/settings-form-model.ts"],
+    may: ["loop/gate-rules.ts"],
+    why: "A rule leaf: what a project's gates and worktree setup may be, so the Settings form, the server and the harness's config check refuse the same values in the same words (#1267). It imports nothing (pinned below), so no loop state sits behind it.",
+  },
+  {
+    files: ["dashboard/agents-adapter.ts", "dashboard/agents.ts"],
+    may: ["loop/reviewer-rules.ts", "loop/sentinel-rules.ts", "loop/verifier-rules.ts"],
+    why: "Rule leaves: a role's modes, rule keys, defaults and checks, so its form, the server and the harness's config check agree on them (#1268). Each imports nothing (pinned below).",
+  },
+  {
+    files: ["dashboard/ui/verifier.tsx", "dashboard/ui/verifier-model.ts"],
+    may: ["loop/verifier-rules.ts"],
+    why: "The verifier's rule leaf, for its sheet and form: the same defaults and checks as the server's (#1268).",
+  },
+  {
+    files: ["dashboard/ui/sentinel.tsx", "dashboard/ui/sentinel-form-model.ts"],
+    may: ["loop/sentinel-rules.ts"],
+    why: "The sentinel's rule leaf, for its sheet and form: the same defaults and checks as the server's (#1268).",
+  },
+  {
+    files: ["dashboard/ui/reviewer.tsx", "dashboard/ui/reviewer-form-model.ts"],
+    may: ["loop/reviewer-rules.ts"],
+    why: "The reviewer's rule leaf, for its sheet and form: the same defaults and checks as the server's (#1268).",
+  },
+  {
+    files: ["dashboard/demo/crew.ts", "dashboard/demo/settings-pages.ts"],
+    may: ["loop/sentinel-rules.ts"],
+    why: "The demo's sentinel starts from the harness's defaults (#1268).",
+  },
+  {
+    files: ["dashboard/contracts.ts"],
+    may: ["loop/reviewer-rules.ts (types)", "loop/sentinel-rules.ts (types)", "loop/verifier-rules.ts (types)"],
+    why: "The names of each role's modes, for the shapes of the answers that carry one. Types only: this module ships with the hosted function, which takes no harness code.",
+  },
+  {
+    files: ["dashboard/projects.ts"],
+    may: ["loop/project-id.ts"],
+    why: "The rule for a project's id, read from its checkout's `.git` with no subprocess, so a loop and the registry agree on what a project is called.",
+  },
+  {
+    files: ["dashboard/server.ts", "dashboard/preview.ts"],
+    may: ["loop/paths.ts"],
+    why: "It only resolves the harness and project directories: it runs no loop code and holds no state.",
+  },
+  {
+    files: ["dashboard/server.ts", "dashboard/preview.ts"],
+    may: ["lineup/adapter.ts"],
+    why: "The lineup editor's adapter, whose own boundary test pins that it reaches `models/models.ts` by CLI and never a loop.",
+  },
+  { files: ["dashboard/server.ts"], may: ["lineup/config.ts"], why: "That editor's configuration." },
+  { files: ["dashboard/compose.ts", "dashboard/preview.ts"], may: ["lineup/server.ts"], why: "That editor's routes, mounted under `/api/lineup`." },
+  {
+    files: [
+      "dashboard/demo/lineup-routes.ts",
+      "dashboard/demo/lineup-rules.ts",
+      "dashboard/demo/lineup.ts",
+      "dashboard/demo/models-pages.ts",
+      "dashboard/route-table.ts",
+      "dashboard/ui/lineup-drafts.ts",
+      "dashboard/ui/lineup-form-model.ts",
+      "dashboard/ui/lineup-reviewers-model.ts",
+      "dashboard/ui/lineup-reviewers.tsx",
+      "dashboard/ui/model-groups.ts",
+      "dashboard/ui/model-updates-model.ts",
+      "dashboard/ui/model-updates.tsx",
+      "dashboard/ui/use-reads.ts",
+    ],
+    may: ["lineup/contracts.ts (types)"],
+    why: "The shapes of the lineup editor's answers. Types only: the module has runtime exports (`isRecord`, `lineupIssues`, …) that must not ride into the hosted function or the browser bundle (#299).",
+  },
+  {
+    files: ["dashboard/ui/lineup.tsx"],
+    may: ["lineup/contracts.ts"],
+    why: "The one page that takes code from it: `unplacedIssue`, a pure test on an issue. The module imports nothing (pinned below), so nothing rides along.",
+  },
+  {
+    files: ["dashboard/site/src/numbers.tsx"],
+    may: ["docs/images/data.json"],
+    why: "The landing page's figures are the README cards' snapshot: data, not code.",
+  },
+  { files: ["dashboard/fixtures.ts"], may: ["test-support/test-tmp.ts"], why: "Test infrastructure: how a suite removes its scratch directory." },
+  {
+    files: ["dashboard/demo/click-session.ts", "dashboard/demo/phone/suite.ts"],
+    may: ["test-support/test-timeouts.ts"],
+    why: "Test infrastructure: the browser suites' time limits.",
+  },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["test-support/test-tmp.ts"],
+    why: "Test infrastructure: how it knows the temp root of a test run, where the suites share one build of the demo.",
+  },
+];
+
+/**
+ * The only modules that may start a process. An adapter is not one of them: it
+ * runs its commands through the executor it is handed.
+ */
+const PROCESSES: Limit[] = [
+  { files: ["dashboard/executor.ts"], may: ["node:child_process"], why: "The executor port: the one module that spawns for the adapters." },
+  {
+    files: ["dashboard/iteration-output.ts"],
+    may: ["node:child_process"],
+    why: "The live pane runs the harness's redactor as a filter, and nothing else (its own block pins that).",
+  },
+  {
+    files: ["dashboard/chat.ts"],
+    may: ["node:child_process"],
+    why: "The unblocker chat runs `claude` in the loop's checkout and the live pane's own redactor, and nothing else (its own block pins that).",
+  },
+  {
+    files: ["dashboard/gate-run.ts"],
+    may: ["node:child_process"],
+    why: "The Settings page's Run (#690) and a new worktree's setup steps (#694): the project's own commands, read from its config.",
+  },
+  {
+    files: ["dashboard/remote/scrub.ts"],
+    may: ["node:child_process"],
+    why: "The bridge's redactor, the one process on its side (its own block pins that).",
+  },
+  {
+    files: ["dashboard/remote/bridge.ts"],
+    may: ["bun:ffi"],
+    why: "`flock(2)`, so the bridge's single-instance lock starts nothing. Listed because `bun:ffi` can call anything in libc.",
+  },
+  {
+    files: ["dashboard/usage.ts"],
+    may: ["new Worker", "node:worker_threads"],
+    why: "Usage tails logs in a dedicated read-only worker, never a subprocess.",
+  },
+  { files: ["dashboard/usage-worker.ts"], may: ["node:worker_threads"], why: "That worker's own end of the channel." },
+  { files: ["dashboard/dev.ts"], may: ["Bun.spawn"], why: "Developer tool: `dashboard:dev` starts the preview behind Vite." },
+  { files: ["dashboard/remote/preview.ts"], may: ["node:child_process"], why: "Developer tool: the remote preview starts the design preview it reads from." },
+  { files: ["dashboard/app-icons/render.ts"], may: ["playwright-core"], why: "Developer tool: draws the app's icons in a browser." },
+  { files: ["dashboard/site/scripts/og-image.ts"], may: ["playwright-core"], why: "Developer tool: draws the landing page's share image in a browser." },
+  {
+    files: ["dashboard/site/scripts/shots.ts"],
+    may: ["node:child_process", "playwright-core"],
+    why: "Developer tool: photographs the landing page's screens, and converts them with ImageMagick.",
+  },
+  { files: ["dashboard/e2e-chromium.ts"], may: ["playwright-core"], why: "Test infrastructure: the browser the e2e suites drive." },
+  {
+    files: ["dashboard/demo/click-session.ts", "dashboard/demo/phone/suite.ts"],
+    may: ["playwright-core"],
+    why: "Test infrastructure: open the built demo in a browser.",
+  },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["node:child_process"],
+    why: "Test infrastructure: builds the demo with `bun`, once per test run.",
+  },
+  { files: ["dashboard/fixtures.ts"], may: ["node:child_process"], why: "Test infrastructure: finds `bun` and `git`, and makes scratch repositories." },
+  {
+    files: ["dashboard/app-worker/worker.ts"],
+    may: ["globalThis"],
+    why: "The service worker gives its own scope, `self`, a typed name. It runs in the browser, where that scope holds no `Bun`.",
+  },
+  {
+    files: ["dashboard/remote/e2e-supabase.ts"],
+    may: ["Bun.plugin"],
+    why: "Test infrastructure: puts a stand-in in the place of Supabase's client, in the process that loads it.",
+  },
+];
+
+/** The only modules that may signal one. `.kill` is a child's own method; `process.kill` takes any pid. */
+const SIGNALS: Limit[] = [
+  {
+    files: ["dashboard/interrupt-adapter.ts"],
+    may: ["process.kill"],
+    why: "Stop now: the one module that may signal a loop, by the pid file in its checkout (its own block pins that).",
+  },
+  {
+    files: ["dashboard/gate-run.ts"],
+    may: ["process.kill"],
+    why: "Ends the process group of the gate it started itself, never a loop (its own block pins that).",
+  },
+  { files: ["dashboard/iteration-output.ts"], may: [".kill"], why: "Ends the redactor it started." },
+  { files: ["dashboard/chat.ts"], may: [".kill"], why: "Ends the turn, the filter or the seeding it started." },
+  { files: ["dashboard/remote/scrub.ts"], may: [".kill"], why: "Ends a redactor that ran past its time." },
+  { files: ["dashboard/dev.ts", "dashboard/remote/preview.ts"], may: [".kill"], why: "Developer tools: end the preview they started." },
+  { files: ["dashboard/fixtures.ts"], may: ["process.kill"], why: "Test infrastructure: ends what a test left running." },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["process.kill"],
+    why: "Test infrastructure: signal 0, which ends nothing, to ask whether the test file that is building the demo is still there.",
+  },
+];
+
+/**
+ * The only modules that may write a file. A name of `node:fs` counts as a
+ * write unless it is known to only read, so a new writing API cannot out-grow
+ * this list the way it would a list of forbidden names; `openSync` is on it
+ * because its flag decides, and `fs` stands for the whole module.
+ */
+const WRITES: Limit[] = [
+  {
+    files: ["dashboard/usage.ts"],
+    may: ["openSync"],
+    why: "Opens the loops' logs to read them; the flag is pinned below.",
+  },
+  {
+    files: ["dashboard/iteration-output.ts"],
+    may: ["fs"],
+    why: "Takes the module whole so a test can hand it another; what it calls is pinned below, and it only reads.",
+  },
+  {
+    files: ["dashboard/chat.ts"],
+    may: ["fs"],
+    why: "Taken whole for the same reason; it writes the chat's transcript, and only by appending (pinned below).",
+  },
+  {
+    files: ["dashboard/control-adapter.ts"],
+    may: ["mkdirSync", "renameSync", "writeFileSync"],
+    why: "One command file in the loop's own inbox, by temp file and rename.",
+  },
+  {
+    files: ["dashboard/interrupt-adapter.ts"],
+    may: ["appendFileSync", "mkdirSync", "writeFileSync"],
+    why: "The audit line of every signal, before it is sent.",
+  },
+  {
+    files: ["dashboard/records-adapter.ts"],
+    may: ["mkdirSync", "openSync", "renameSync", "writeFileSync"],
+    why: "The feed's read mark. It opens the loop's records only to read them (pinned below).",
+  },
+  {
+    files: ["dashboard/chat-handback-adapter.ts"],
+    may: ["mkdirSync", "writeFileSync"],
+    why: "The draft it hands the journal publisher (#255).",
+  },
+  {
+    files: ["dashboard/projects.ts"],
+    may: ["fsyncSync", "mkdirSync", "openSync", "renameSync", "unlinkSync", "writeSync"],
+    why: "The project registry: the one module that writes `projects.json`, and the lock beside it.",
+  },
+  {
+    files: ["dashboard/host-settings.ts"],
+    may: ["mkdirSync", "renameSync", "unlinkSync", "writeFileSync"],
+    why: "The host's settings: the one module that writes `host-settings.json`.",
+  },
+  {
+    files: ["dashboard/usagebar-memory.ts"],
+    may: ["chmodSync", "mkdirSync", "renameSync", "rmSync", "writeFileSync"],
+    why: "UsageBar's last good reading, one file in the operator's cache directory, so a restart during a rate-limit cooldown still shows the bars.",
+  },
+  {
+    files: ["dashboard/agents-adapter.ts"],
+    may: ["mkdirSync", "mkdtempSync", "renameSync", "rmSync", "writeFileSync"],
+    why: "The scratch directory of a roster commit and a worktree's setup record (what it deletes is pinned below).",
+  },
+  {
+    files: ["dashboard/onboarding.ts"],
+    may: ["mkdirSync", "mkdtempSync", "rmSync", "rmdirSync", "unlinkSync", "writeFileSync"],
+    why: "A new project's config on its setup branch, put back when the setup fails, and the scratch directory it is checked in.",
+  },
+  {
+    files: ["dashboard/remote/bridge.ts"],
+    may: ["mkdirSync", "openSync"],
+    why: "The single-instance lock file.",
+  },
+  {
+    files: ["dashboard/build.ts"],
+    may: ["mkdir", "writeFile"],
+    why: "`writeShell` writes the bundle into the directory it is given, the remote dashboard's static output; the server only calls the in-memory `buildShell`.",
+  },
+  { files: ["dashboard/demo/build.ts"], may: ["copyFile"], why: "Developer tool: the built demo's `404.html`; Vite writes the rest of its folder." },
+  {
+    files: ["dashboard/site/scripts/shots.ts"],
+    may: ["mkdirSync", "mkdtempSync", "rmSync"],
+    why: "Developer tool: the pictures it takes, and a scratch directory for them.",
+  },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["mkdirSync", "mkdtempSync", "writeFileSync"],
+    why: "Test infrastructure: the demo's build in the test run's temp root, and the marks that say who builds it and how it went.",
+  },
+  { files: ["dashboard/adapter-script.ts"], may: ["mkdirSync", "writeFileSync"], why: "Test infrastructure: the scripted world's worktrees." },
+  {
+    files: ["dashboard/fixtures.ts"],
+    may: ["appendFileSync", "chmodSync", "mkdirSync", "mkdtempSync", "renameSync", "writeFileSync"],
+    why: "Test infrastructure: scratch harnesses and repositories.",
+  },
+  {
+    files: ["dashboard/app-worker/worker.ts"],
+    may: ["globalThis"],
+    why: "The service worker gives its own scope, `self`, a typed name. It runs in the browser, where that scope holds no `Bun`.",
+  },
+  {
+    files: ["dashboard/remote/e2e-supabase.ts"],
+    may: ["Bun.plugin"],
+    why: "Test infrastructure: puts a stand-in in the place of Supabase's client, in the process that loads it.",
+  },
+];
+
+/**
+ * The packages and builtins a module may take code from, by the part of the
+ * dashboard they serve. The rules above cannot see into a package, and one that
+ * runs commands (`execa`, `tinyexec`) needs no `child_process` in sight, so a
+ * new package is a decision. What a listed builtin is used for is still under
+ * the rules above.
+ */
+interface Shelf {
+  /** Files, and folders ending in "/". */
+  under: string[];
+  may: string[];
+  why: string;
+}
+const NODE_READS = ["node:crypto", "node:net", "node:os", "node:path", "node:timers/promises", "node:url", "node:util", "node:zlib"];
+const PACKAGES: Shelf[] = [
+  { under: ["dashboard/", "api/"], may: NODE_READS, why: "Node's own, and none starts a process or writes a file." },
+  {
+    under: ["dashboard/"],
+    may: ["bun:ffi", "node:child_process", "node:fs", "node:fs/promises", "node:worker_threads", "playwright-core"],
+    why: "`PROCESSES` and `WRITES` say which module may, and to do what.",
+  },
+  { under: ["dashboard/demo/built-demo.ts"], may: ["node:http"], why: "Test infrastructure: serves the built demo to a browser." },
+  { under: ["dashboard/remote/bridge.ts", "api/index.ts"], may: ["postgres"], why: "The hosted store, from the bridge's side and from the function's." },
+  { under: ["dashboard/remote/wake.ts"], may: ["@supabase/supabase-js"], why: "The store's wake channel." },
+  { under: ["dashboard/remote/test-store.ts"], may: ["@electric-sql/pglite"], why: "Test infrastructure: the hosted store in memory." },
+  { under: ["dashboard/remote/e2e-supabase.ts"], may: ["bun"], why: "Test infrastructure: puts a stand-in in the place of Supabase's client." },
+  {
+    under: ["dashboard/app-install.ts", "dashboard/build.ts", "dashboard/demo/", "dashboard/dev.ts", "dashboard/site/", "dashboard/vite-config.ts"],
+    may: ["vite"],
+    why: "The builds. Vite writes the folder it is told to and can start a process, so only they may load it.",
+  },
+  { under: ["dashboard/site/vite.config.ts", "dashboard/vite-config.ts"], may: ["@tailwindcss/vite", "@vitejs/plugin-react"], why: "Those builds' plugins." },
+  { under: ["dashboard/demo/"], may: ["vitest"], why: "Test infrastructure: what the demo's browser suites share." },
+  {
+    under: ["dashboard/ui/", "dashboard/site/src/", "dashboard/demo/"],
+    may: ["class-variance-authority", "clsx", "lucide-react", "radix-ui", "react", "react-dom", "react-dom/client", "tailwind-merge"],
+    why: "What the pages are drawn with, in a browser.",
+  },
+  {
+    under: ["dashboard/ui/"],
+    may: [
+      "@blobatar/react",
+      "@blobatar/react/gaze",
+      "@tanstack/query-core",
+      "@tanstack/react-router",
+      "@tanstack/react-table",
+      "blobatar/expression",
+      "react-resizable-panels",
+      "streamdown",
+      "use-stick-to-bottom",
+    ],
+    why: "The shell's own, in a browser.",
+  },
+];
+
+/** The packages and builtins a module takes code from. */
+const packageUses = (module: Module): string[] =>
+  module.imports.flatMap(({ specifier, target, typeOnly }) => (target === null && !typeOnly ? [specifier] : []));
+
+/** What is taken from a package nobody shelved there, and what is shelved and taken by nobody. */
+function packageBreaches(modules: Module[], shelves: Shelf[]): string[] {
+  const holds = ({ under }: Shelf, file: string): boolean => under.some((part) => (part.endsWith("/") ? file.startsWith(part) : file === part));
+  return [
+    ...modules.flatMap((module) =>
+      packageUses(module)
+        .filter((name) => !shelves.some((shelf) => shelf.may.includes(name) && holds(shelf, module.file)))
+        .map((name) => `${module.file}: ${name}`),
+    ),
+    ...shelves.flatMap((shelf) => {
+      const users = modules.filter(({ file }) => holds(shelf, file));
+      return shelf.may
+        .filter((name) => !users.some((module) => packageUses(module).includes(name)))
+        .map((name) => `${shelf.under.join(", ")}: ${name} (listed, not used)`);
+    }),
+  ].sort();
+}
+
+/** An import no rule can follow, because its specifier is worked out at run time. */
+const UNREADABLE: Limit[] = [
+  {
+    files: ["dashboard/demo/phone/screens.ts"],
+    may: ["import(join(import.meta.dirname, file))"],
+    why: "Test infrastructure: loads every `<screen>.screen.ts` of its own folder, each read by these rules itself.",
+  },
+];
+
+/**
+ * The modules of `dashboard/` that may hold and call an Executor, by their name
+ * there. Each command path's adapter owns its exec (#633–#639) or asks through `cli-read.ts`'s harness (#1270); widening this
+ * set is a visible decision.
+ */
+const isAdapter = (name: string): boolean =>
+  name === "adapter.ts" ||
+  name.endsWith("-adapter.ts") ||
+  name === "cli-read.ts" ||
+  name === "executor.ts" ||
+  // Test infrastructure: the executor the suites record invocations with.
+  name === "recording-executor.ts" ||
+  // Test infrastructure too: the adapter suites' scripted world, which
+  // answers invocations on top of the recording executor (#613).
+  name === "adapter-script.ts" ||
+  // `createReconcileAdapter` lives in the reconciler's own module (#637).
+  name === "reconcile.ts";
+
+/**
+ * The modules reached from `entry`, itself included, by the imports `follows`
+ * takes. `brings` leaves out what is imported for its types alone.
+ */
+function reachedFrom(modules: Module[], entry: string, follows: (target: string) => boolean, brings = false): Module[] {
+  const byFile = new Map(modules.map((module) => [module.file, module]));
+  const reached = new Map<string, Module>();
+  const visit = (file: string): void => {
+    const module = byFile.get(file);
+    if (module === undefined || reached.has(file)) return;
+    reached.set(file, module);
+    for (const { target, typeOnly } of module.imports) {
+      if (target !== null && follows(target) && !(brings && typeOnly)) visit(target);
     }
-  });
+  };
+  visit(entry);
+  return [...reached.values()];
+}
 
-  it("pins that the leaf the learnings panel reaches across for really imports nothing", () => {
-    // `learnings.ts` is allow-listed above on the stated ground that it imports
-    // NOTHING, so no loop code and no state sits behind it. The allow-list
-    // cannot check that — `../records/learnings` is outside `dashboard/` and does not
-    // match the `ralph/` grep below — so one `import … from "./paths"` added to
-    // it later would hand the dashboard the whole harness module graph with
-    // this file still green. Every other reach-across here is pinned by a
-    // positive assertion; this is that assertion.
-    expect(importsOf(readFileSync(join(HERE, "..", "records/learnings.ts"), "utf8"))).toEqual([]);
-  });
+/** What leaves this machine: the Vercel function and its handler, and the route table the browser bundle imports too. */
+const SHIPS = ["api/index.ts", "dashboard/remote/handler.ts", "dashboard/route-table.ts"];
 
-  it("pins that the route table takes the lineup's contracts for their types only", () => {
-    // `../lineup/contracts` is allow-listed for `route-table.ts` because the
-    // import is erased: the module has runtime exports (`isRecord`,
-    // `lineupIssues`, …) that must not ride into the Vercel function or the
-    // browser bundle. The allow-list checks specifiers, not `import type`, so
-    // this does; and the leaf itself must keep importing nothing (#299).
-    const imports = [...source("route-table.ts").matchAll(/^import\s+(type\s+)?[^;]*?from\s+["']\.\.\/lineup\/contracts["']/gm)];
-    expect(imports).toHaveLength(1);
-    expect(imports[0]![1]).toBe("type ");
-    expect(importsOf(readFileSync(join(HERE, "..", "lineup/contracts.ts"), "utf8"))).toEqual([]);
-  });
-
-  it("does not cross the process boundary by import", () => {
-    for (const file of Object.keys(ALLOWED)) {
-      expect(source(file)).not.toMatch(/from\s+["'][^"']*ralph\//);
+/**
+ * Follows the imports from what ships and names, as the chain that reached it,
+ * each module that may not. An import for types alone is followed as well: it
+ * brings no code today, and the next edit that drops the word `type` would.
+ * Only the harness may be named for its types, and `HARNESS` says by whom.
+ */
+function shipped(modules: Module[], entries: string[]): { files: Set<string>; offences: string[] } {
+  const byFile = new Map(modules.map((module) => [module.file, module]));
+  const files = new Set<string>();
+  const offences: string[] = [];
+  const visit = (file: string, chain: string[]): void => {
+    if (files.has(file)) return;
+    files.add(file);
+    const here = [...chain, file];
+    const module = byFile.get(file);
+    if (module === undefined) {
+      offences.push(`${here.join(" -> ")} (not found)`);
+      return;
     }
+    if (isAdapter(file.slice(file.startsWith(DASHBOARD) ? DASHBOARD.length : 0))) offences.push(`${here.join(" -> ")} (adapter)`);
+    for (const use of [...module.starts, ...module.signals, ...module.writes, ...module.unreadable]) {
+      offences.push(`${here.join(" -> ")} (${use})`);
+    }
+    for (const { target, typeOnly } of module.imports) {
+      if (target === null) continue;
+      if (!isHarness(target)) visit(target, here);
+      else if (!typeOnly) offences.push(`${here.join(" -> ")} -> ${target} (harness)`);
+    }
+  };
+  for (const entry of entries) visit(entry, []);
+  return { files, offences };
+}
+
+describe("the rules every module is under", () => {
+  /** A made-up module that no list names. */
+  const made = (text: string, name = "made-up.ts"): Module => readModule(`${DASHBOARD}${name}`, text, REPO);
+
+  it("reads every part of the dashboard, from the folders", () => {
+    const files = MODULES.map(({ file }) => file);
+    for (const file of [
+      "api/index.ts",
+      "dashboard/app-worker/worker.ts",
+      "dashboard/demo/router.ts",
+      "dashboard/dev.ts",
+      "dashboard/preview.ts",
+      "dashboard/remote/bridge.ts",
+      "dashboard/server.ts",
+      "dashboard/site/src/numbers.tsx",
+      "dashboard/ui/app.tsx",
+    ]) {
+      expect(files).toContain(file);
+    }
+    expect(files.filter((file) => file.includes(".test."))).toEqual([]);
+  });
+
+  const RULES: { rule: string; uses: (module: Module) => string[]; limits: Limit[]; broken: [text: string, use: string][] }[] = [
+    {
+      rule: "imports the harness only by the listed pairs",
+      uses: harnessUses,
+      limits: HARNESS,
+      broken: [
+        ['import { readControls } from "../loop/controls";', "loop/controls.ts"],
+        ['import type { Lineup } from "../lineup/contracts";', "lineup/contracts.ts (types)"],
+        ['const ids = await import("../loop/project-id");', "loop/project-id.ts"],
+        ['export * from "../no/such-module";', "no/such-module"],
+      ],
+    },
+    {
+      rule: "starts a process only from the listed modules",
+      uses: (module) => module.starts,
+      limits: PROCESSES,
+      broken: [
+        ['import { execFile as run } from "node:child_process";', "node:child_process"],
+        ['createRequire(import.meta.url)("child_process");', "node:child_process"],
+        ['Bun.spawn(["ralph.sh"]);', "Bun.spawn"],
+      ],
+    },
+    {
+      rule: "signals only from the listed modules",
+      uses: (module) => module.signals,
+      limits: SIGNALS,
+      broken: [
+        ['process.kill(pid, "SIGTERM");', "process.kill"],
+        ["child?.kill();", ".kill"],
+      ],
+    },
+    {
+      rule: "writes files only from the listed modules",
+      uses: (module) => module.writes,
+      limits: WRITES,
+      broken: [
+        ['import { writeFileSync as save } from "node:fs";', "writeFileSync"],
+        ['import { cp } from "node:fs/promises";', "cp"],
+        ['import * as fs from "node:fs";', "fs"],
+        ['await Bun.write("state.json", "{}");', "Bun.write"],
+      ],
+    },
+    {
+      rule: "names every import in plain text but the listed ones",
+      uses: (module) => module.unreadable,
+      limits: UNREADABLE,
+      broken: [["await import(name);", "import(name)"]],
+    },
+  ];
+
+  describe.each(RULES)("$rule", ({ uses, limits, broken }) => {
+    // A breach is a finding about the module, not a reason to widen the list.
+    it("holds for every module", () => {
+      expect(breaches(MODULES, uses, limits)).toEqual([]);
+    });
+
+    it.each(broken)("catches a new module that says %s", (text, use) => {
+      expect(breaches([...MODULES, made(text)], uses, limits)).toEqual([`dashboard/made-up.ts: ${use}`]);
+    });
+
+    it("catches an entry nobody uses any more", () => {
+      const gone: Limit = { files: ["dashboard/gone.ts"], may: ["anything"], why: "a made-up entry" };
+      expect(breaches(MODULES, uses, [...limits, gone])).toEqual(["dashboard/gone.ts: anything (listed, not used)"]);
+    });
+
+    it("gives every entry a reason, and no pair twice", () => {
+      expect(limits.filter(({ why }) => why.trim() === "")).toEqual([]);
+      const pairs = limits.flatMap(({ files, may }) => files.flatMap((file) => may.map((use) => `${file}: ${use}`)));
+      expect(pairs).toHaveLength(new Set(pairs).size);
+    });
+  });
+
+  it("asks nothing of an import between two of the dashboard's own modules", () => {
+    const module = made('import { foldHealth } from "./health";\nimport { readFileSync } from "node:fs";');
+    expect(module.imports.map(({ target }) => target)).toContain("dashboard/health.ts");
+    for (const { uses, limits } of RULES) expect(breaches([...MODULES, module], uses, limits)).toEqual([]);
+  });
+
+  describe("takes code only from the packages listed for its part of the dashboard", () => {
+    it("holds for every module", () => {
+      expect(packageBreaches(MODULES, PACKAGES)).toEqual([]);
+    });
+
+    it.each([
+      ['import { x } from "tinyexec";', "made-up.ts", "tinyexec"],
+      ['const { execa } = await import("execa");', "made-up.ts", "execa"],
+      ['import { chromium } from "playwright";', "made-up.ts", "playwright"],
+      ['import.meta.require("node:vm");', "made-up.ts", "node:vm"],
+      // Listed, but for another part.
+      ['import { build } from "vite";', "made-up.ts", "vite"],
+      ['import postgres from "postgres";', "remote/made-up.ts", "postgres"],
+    ])("catches a new module that says %s", (text, name, use) => {
+      expect(packageBreaches([...MODULES, made(text, name)], PACKAGES)).toEqual([`dashboard/${name}: ${use}`]);
+    });
+
+    it("asks nothing of an import for its types, and catches an entry nobody uses any more", () => {
+      expect(packageBreaches([...MODULES, made('import type { Plugin } from "vite";')], PACKAGES)).toEqual([]);
+      const gone: Shelf = { under: ["dashboard/"], may: ["left-pad"], why: "a made-up entry" };
+      expect(packageBreaches(MODULES, [...PACKAGES, gone])).toEqual(["dashboard/: left-pad (listed, not used)"]);
+    });
+  });
+
+  // `check-reading.ts` and `loop-memory.ts` are server modules the page takes
+  // too: one import of `node:fs` in either and the shell no longer loads.
+  describe("brings nothing of Node's or Bun's into the page", () => {
+    const ENTRY = "dashboard/ui/main.tsx";
+    const offences = (modules: Module[]): string[] =>
+      reachedFrom(modules, ENTRY, () => true, true).flatMap((module) =>
+        packageUses(module)
+          .filter((name) => /^(?:node:|bun(?::|$))/.test(name))
+          .map((name) => `${module.file}: ${name}`),
+      );
+
+    it("holds for every module the page reaches", () => {
+      const files = reachedFrom(MODULES, ENTRY, () => true, true).map(({ file }) => file);
+      expect(files).toEqual(expect.arrayContaining(["dashboard/check-reading.ts", "dashboard/loop-memory.ts", "dashboard/ui/app.tsx"]));
+      expect(offences(MODULES)).toEqual([]);
+    });
+
+    it("catches one that reads a file", () => {
+      const broken = made('import { readFileSync } from "node:fs";', "loop-memory.ts");
+      const world = MODULES.map((module) => (module.file === broken.file ? broken : module));
+      expect(offences(world)).toEqual(["dashboard/loop-memory.ts: node:fs"]);
+    });
+  });
+
+  it("ships no adapter, no executor and no harness code", () => {
+    const { files, offences } = shipped(MODULES, SHIPS);
+    expect(offences).toEqual([]);
+    // Proof the walk followed the imports rather than stopping at the entries.
+    expect(files).toContain("dashboard/overview.ts");
+  });
+
+  it.each([
+    ['import { createHandler } from "./made-up-adapter";', "dashboard/made-up.ts -> dashboard/made-up-adapter.ts (adapter)"],
+    ['import type { Executor } from "./executor";', "dashboard/made-up.ts -> dashboard/executor.ts (adapter)"],
+    ['import { paths } from "../loop/paths";', "dashboard/made-up.ts -> loop/paths.ts (harness)"],
+    // Two steps away, through a module that is itself allowed to signal and spawn.
+    ['import { deeper } from "./made-up-between";', "dashboard/made-up.ts -> dashboard/made-up-between.ts -> dashboard/gate-run.ts (process.kill)"],
+    ['import { gone } from "./made-up-gone";', "dashboard/made-up.ts -> dashboard/made-up-gone (not found)"],
+  ])("catches a shipped module that says %s", (text, offence) => {
+    const world = [...MODULES, made(text), made("", "made-up-adapter.ts"), made('export * from "./gate-run";', "made-up-between.ts")];
+    // The two helpers are on no disk, so their specifiers come back without an extension.
+    for (const { imports } of world.slice(-3)) {
+      for (const entry of imports) if (/made-up-(adapter|between)$/.test(entry.target ?? "")) entry.target += ".ts";
+    }
+    expect(shipped(world, ["dashboard/made-up.ts"]).offences).toContain(offence);
+  });
+});
+
+describe("the leaves the dashboard shares with the harness", () => {
+  /** What a module of the harness imports, types included. */
+  const leafImports = (file: string): string[] =>
+    readModule(file, readFileSync(join(REPO, file), "utf8"), REPO).imports.map(({ specifier }) => specifier);
+
+  it("pins that the learnings format really imports nothing", () => {
+    // `HARNESS` lets it in on the stated ground that it imports NOTHING, so no
+    // loop code and no state sits behind it. The rule stops at the pair and
+    // does not read the harness's own files, so one `import … from "./paths"`
+    // added to this one later would hand the dashboard the whole harness
+    // module graph with the rule still green. This is that assertion.
+    expect(leafImports("records/learnings.ts")).toEqual([]);
+  });
+
+  it("pins that the gate and worktree setup rules import nothing", () => {
+    // A rule leaf (house rule 3), and the page takes it into the browser: an
+    // import added to it would open the harness to the dashboard unseen.
+    expect(leafImports("loop/gate-rules.ts")).toEqual([]);
+  });
+
+  it.each(["loop/verifier-rules.ts", "loop/sentinel-rules.ts", "loop/reviewer-rules.ts"])("pins that %s imports nothing", (leaf) => {
+    // For the same reason as the gates'.
+    expect(leafImports(leaf)).toEqual([]);
+  });
+
+  it("pins that the lineup's contracts import nothing", () => {
+    // Who may take it for its types only is `HARNESS`'s; one page takes code
+    // from it, so the leaf itself must keep importing nothing (#299).
+    expect(leafImports("lineup/contracts.ts")).toEqual([]);
+  });
+
+  it("pins that the route shapes import nothing", () => {
+    // Not the harness's, but shared as widely: the Vercel function takes it, so
+    // whatever it pulled in would go into that bundle (its own header says so).
+    expect(leafImports("dashboard/routes.ts")).toEqual([]);
   });
 });
 
 describe("the remote bridge's surface", () => {
   /** A file's code with its comments dropped: prose may name a route, code may not. */
   const code = (file: string): string => source(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  // The bridge (#171) and the modules it is built from are a client of the
+  // running dashboard over loopback, so they import no dashboard adapter and
+  // no ralph module: the contracts and the route table (its snapshot and relay
+  // lists) are their reach outside `remote/`.
   const REMOTE = ["remote/bridge.ts", "remote/collect.ts", "remote/local-stream.ts", "remote/scrub.ts", "remote/wake.ts"];
   /**
    * Spec #165 §3's local-only routes, which no remote path may reach: one
@@ -684,15 +916,37 @@ describe("the remote bridge's surface", () => {
     expect(scrub).toMatch(/const REDACT_ARGS = \["redact"\] as const;/);
   });
 
+  /** What the bridge's own modules take from outside `remote/`. Followed from the bridge, so a new module of it is read too. */
+  const bridgeReach = (modules: Module[]): { files: string[]; outside: string[] } => {
+    const inRemote = (target: string): boolean => target.startsWith("dashboard/remote/");
+    const own = reachedFrom(modules, "dashboard/remote/bridge.ts", inRemote);
+    const outside = own.flatMap((module) =>
+      module.imports.flatMap(({ target }) => (target === null || inRemote(target) ? [] : [`${module.file}: ${target}`])),
+    );
+    return { files: own.map(({ file }) => file).sort(), outside };
+  };
+  const breaksBridge = (modules: Module[]): string[] =>
+    bridgeReach(modules).outside.filter((use) => !/: dashboard\/(?:contracts|route-table)\.ts$/.test(use));
+
   it("imports no ralph module and no dashboard adapter", () => {
-    for (const file of REMOTE) {
-      for (const specifier of importsOf(source(file))) {
-        if (!specifier.startsWith(".")) continue;
-        // Its own siblings, and the dependency-free contracts module; nothing else on disk.
-        expect(["./collect", "./local-stream", "./relay", "./scrub", "./wake", "../contracts", "../route-table"], `${file} imports ${specifier}`).toContain(specifier);
-      }
-    }
-    expect(importsOf(source("contracts.ts"))).toEqual([]);
+    expect(breaksBridge(MODULES)).toEqual([]);
+    // A module the bridge gains is one the checks of this block must name.
+    expect(bridgeReach(MODULES).files).toEqual([...REMOTE, "remote/relay.ts"].map((file) => `${DASHBOARD}${file}`).sort());
+    // The names of three roles' modes, which the compiler erases (#1268): any
+    // other import here, or one of these for its code, would run in the bridge.
+    const contracts = MODULES.filter(({ file }) => file === "dashboard/contracts.ts");
+    expect(contracts.flatMap(harnessUses)).toEqual(["loop/reviewer-rules.ts (types)", "loop/sentinel-rules.ts (types)", "loop/verifier-rules.ts (types)"]);
+    expect(contracts.flatMap(({ imports }) => imports)).toHaveLength(3);
+  });
+
+  it.each([
+    ['import { createProcessExecutor } from "../executor";', "dashboard/executor.ts"],
+    ['import { controls } from "../control-adapter";', "dashboard/control-adapter.ts"],
+    ['import type { Lifecycle } from "../lifecycle";', "dashboard/lifecycle.ts"],
+  ])("catches a relay that says %s", (text, target) => {
+    const relay = readModule("dashboard/remote/relay.ts", text, REPO);
+    const world = MODULES.map((module) => (module.file === relay.file ? relay : module));
+    expect(breaksBridge(world)).toEqual([`dashboard/remote/relay.ts: ${target}`]);
   });
 
   // The page follows a relay only on the routes its command table marks as
@@ -1135,13 +1389,13 @@ describe("the adapter's command surface is read-only", () => {
   });
 
   it("reads the ci-health store and never writes it", () => {
-    // `node:fs` is allow-listed wholesale for this module, so the import map
-    // alone would pass a later edit that added a write. The store is the
+    // The write rule already refuses a write here; this says it for the one
+    // store where a write does harm. The store is the
     // doctor's, written under `withStore`'s lock by `ci-doctor/store.ts`; a
     // dashboard write would corrupt a 72-hour window nothing else can rebuild
     // without a full Buildkite scan. Same pin as `usage.ts` above.
     // Pinned as the import line rather than as a list of forbidden symbols:
-    // `node:fs` is allow-listed wholesale for this module, and a deny-list
+    // a deny-list
     // cannot be complete — `promises.writeFile`, `createWriteStream`,
     // `copyFileSync` and `truncateSync` are all writes a named-symbol regex
     // would miss. Three read symbols is the whole of what this file may reach,
@@ -1447,7 +1701,7 @@ describe("the loop reconciler's command surface", () => {
     expect(code).not.toMatch(/child_process|spawn|execFile|(?<![.\w])exec\(|process\.kill/);
     expect(code).not.toMatch(/node:fs|readFileSync|writeFileSync|appendFileSync|mkdirSync|rmSync|unlinkSync/);
     // And it names no start of its own: `start.sh` is the lifecycle adapter's,
-    // and `gatedStart` is the ONE way in. `./lifecycle` is allow-listed for
+    // and `gatedStart` is the ONE way in. `./lifecycle` is imported for
     // `readRecord`, so without these a later edit could call `start`,
     // `resumeWork`, `restartToApply` or the lifecycle adapter's own `start()`
     // directly and step around the new-agent gate with this file still green
@@ -2075,16 +2329,10 @@ describe("the one module that may signal", () => {
   });
 
   it("is reached only through Stop now", () => {
-    for (const file of Object.keys(ALLOWED)) {
-      if (file === "interrupt-adapter.ts") continue;
-      // The gate runner signals only the process group it spawned itself for
-      // a gate run, never a loop; the test below pins exactly that.
-      if (file === "gate-run.ts") continue;
-      expect(source(file), file).not.toMatch(/process\.kill\(/);
-    }
-    const importers = Object.entries(ALLOWED)
-      .filter(([, list]) => list.includes("./interrupt-adapter"))
-      .map(([file]) => file);
+    // Who else signals at all, and whom, is the `SIGNALS` list's.
+    const importers = MODULES.filter(({ imports }) => imports.some(({ target }) => target === "dashboard/interrupt-adapter.ts")).map(({ file }) =>
+      file.slice(DASHBOARD.length),
+    );
     expect(importers.sort()).toEqual(["compose.ts", "interrupt.ts"]);
   });
 });
@@ -2363,6 +2611,67 @@ describe("handlers never invoke a write path", () => {
   });
 });
 
+describe("a harness command is asked through the harness (#1244)", () => {
+  // The adapters that still handle the bun path or read the error output
+  // themselves. A new one asks through `createHarness` (`cli-read.ts`), which
+  // does both once; an entry is only for work that is not one command with one
+  // answer, or whose raw output the page must not show.
+  const BY_ITSELF: Record<string, string> = {
+    "adapter-script.ts": "test support: the answers a fake executor gives, error output included",
+    "adapter.ts": "the runtime read: many commands behind caches, degraded one by one through the CLI reader",
+    "agents-adapter.ts": "runs git and gh in sequences around the harness's commands",
+    "chat-handback-adapter.ts": "a sequence: the ticket's comment and labels, then the journal",
+    "cli-read.ts": "the module that does these steps for the others",
+    "connector-chat-adapter.ts": "makes a git worktree, then reads the lineup",
+    "control-adapter.ts": "controls a running loop, under the supervisor's lock",
+    "harness-version-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
+    "intake-adapter.ts": "two cached reads through the CLI reader, which takes the bun path",
+    "jav-adapter.ts": "reads through the CLI reader, whose errors its save shares",
+    "lifecycle-adapter.ts": "starts a loop",
+    "onboarding-adapter.ts": "sets a project up with git and gh in sequences",
+    "push-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
+    "reconcile.ts": "restarts loops and lists pull requests with gh",
+  };
+  // Strings are matched first and kept, so a glob or a URL in one cannot open a "comment".
+  const codeOf = (text: string): string =>
+    text.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/.*$/gm, (_match, string?: string) => string ?? "");
+  // Bun is only ever wanted to run a harness script.
+  const TAKES_BUN = /\b(?:bunPath|defaultBunPath|process\.execPath|Bun\.which)\b|command:\s*["'`]bun["'`]/;
+  const NAMES_SCRIPT = /["'`][\w-]+\/[\w-]+\.(?:ts|py|sh)["'`]|\bcliDir\b/;
+  const repeats = (text: string): boolean => {
+    const code = codeOf(text);
+    return TAKES_BUN.test(code) || (NAMES_SCRIPT.test(code) && /\bstderr\b/.test(code));
+  };
+
+  it("lets only these adapters handle the bun path or read the error output", () => {
+    const adapters = readdirSync(HERE).filter((name) => name.endsWith(".ts") && !/\.(test|d)\.ts$/.test(name) && isAdapter(name));
+    // Exact both ways: an entry for an adapter that has moved must go.
+    expect(adapters.filter((name) => repeats(source(name))).sort()).toEqual(Object.keys(BY_ITSELF).sort());
+    for (const [name, reason] of Object.entries(BY_ITSELF)) expect(reason.trim(), name).not.toBe("");
+  });
+
+  it.each([
+    ["defaults the bun path", 'const bun = config.bunPath ?? defaultBunPath();\nexec({ command: bun, args: ["loop/new.ts"] });'],
+    ["defaults it to a name", 'const bun = config.bunPath ?? "bun";\nexec({ command: bun, args: [join(config.cliDir, "loop/new.ts")] });'],
+    ["is handed the bun path and reads only stdout", 'const { status, stdout } = await config.exec({ command: config.bunPath, args: [join(config.cliDir, "loop/new.ts")] });'],
+    ["names bun itself", 'const { stdout } = await exec({ command: "bun", args: [script] });'],
+    ["hides behind a glob in a string", 'const GLOB = "src/**";\nexec({ command: config.bunPath });\n/* a comment */'],
+    ["takes this process's bun", 'exec({ command: process.execPath, args: [join(home, "loop/new.ts")] });'],
+    ["reads the error output", 'const why = result.stderr.trim(); // of "loop/new.ts"\nconst SCRIPT = "loop/new.ts";'],
+    ["takes the error output apart", 'const { status, stderr } = await exec(invocationOf("usage/new.py"));'],
+  ])("catches a new adapter that %s", (_name, text) => {
+    expect(repeats(text)).toBe(true);
+  });
+
+  it.each([
+    ["asks through the harness", 'const SURFACE = { script: "loop/new.ts", args: ["list"] };\nawait harness.at({ root }).ask(SURFACE);'],
+    ["runs no harness command", 'const { stderr } = await exec({ command: "gh", args: ["pr", "view"] });'],
+    ["only says so in a comment", '/* bunPath, stderr */\nconst SURFACE = { script: "loop/new.ts" }; // never stderr'],
+  ])("passes an adapter that %s", (_name, text) => {
+    expect(repeats(text)).toBe(false);
+  });
+});
+
 describe("only adapters call an Executor (#640)", () => {
   // Every non-test module of the dashboard, read off the directory so a new
   // one is classified the moment it lands instead of when someone lists it.
@@ -2370,20 +2679,6 @@ describe("only adapters call an Executor (#640)", () => {
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts"))
     .sort();
 
-  // The modules that may hold and call an Executor. Each command path's
-  // adapter owns its exec (#633–#639); widening this set is a visible decision.
-  const isAdapter = (name: string): boolean =>
-    name === "adapter.ts" ||
-    name.endsWith("-adapter.ts") ||
-    name === "cli-read.ts" ||
-    name === "executor.ts" ||
-    // Test infrastructure: the executor the suites record invocations with.
-    name === "recording-executor.ts" ||
-    // Test infrastructure too: the adapter suites' scripted world, which
-    // answers invocations on top of the recording executor (#613).
-    name === "adapter-script.ts" ||
-    // `createReconcileAdapter` lives in the reconciler's own module (#637).
-    name === "reconcile.ts";
   // The composition root: it constructs executors and hands them to the
   // composition, which hands each to an adapter factory (#624).
   const ROOT = "server.ts";
@@ -2475,7 +2770,7 @@ describe("only adapters call an Executor (#640)", () => {
     // check above is what keeps the port's out.
     expect(code, COMPOSITION).not.toMatch(/\bcreateProcessExecutor\b/);
     // Every executor comes from `deps.executor(...)`, bound once, and is named
-    // after that only as an adapter factory's `exec:`.
+    // after that only as an `exec:`, an adapter factory's or `createHarness`'s.
     const built = [...code.matchAll(/\bconst\s+(\w+)\s*=\s*deps\.executor\s*\(/g)].map((match) => match[1]!);
     expect(built.length, COMPOSITION).toBeGreaterThan(0);
     expect(code.match(/deps\.executor\s*\(/g)!.length, COMPOSITION).toBe(built.length);

@@ -54,7 +54,7 @@ import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { roleDescriptor } from "../roles/roles";
-import { boundedGh } from "../tracker/command";
+import { GATE_CALL_TIMEOUT_MS, ghText } from "../tracker/command";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
 import {
@@ -397,7 +397,7 @@ async function fileFollowUp(tracker: Tracker, ticket: { title: string; body: str
   if (missing.includes(FOLLOW_UP_LABEL)) {
     throw new Error(`the tracker has no '${FOLLOW_UP_LABEL}' label and could not create it; refusing to file a P1 follow-up`);
   }
-  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL, ...repoLabels] });
+  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL, ...repoLabels], marker: ticket.token });
   return { number: created.number, created: true };
 }
 
@@ -524,7 +524,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
     storePath: storePathFromGit(root),
     now: () => new Date(),
     holder: { run: env.RALPH_RUN_ID || "manual", loop: env.RALPH_LOOP_NAME || "reviewer" },
-    gh: boundedGh(root),
+    gh: (args, input) => ghText({ cwd: root, timeoutMs: GATE_CALL_TIMEOUT_MS, input })(args),
     filing: filingOf(root, env, config),
   };
 }
@@ -537,7 +537,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
  */
 function filingOf(root: string, env: NodeJS.ProcessEnv, config: ProjectConfig): NonNullable<PollDeps["filing"]> {
   try {
-    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedGh(root) } }), repoLabels: ownRepoLabels(root, env) };
+    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: ghText({ cwd: root, timeoutMs: GATE_CALL_TIMEOUT_MS }) } }), repoLabels: ownRepoLabels(root, env) };
   } catch (error) {
     return { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };
   }
