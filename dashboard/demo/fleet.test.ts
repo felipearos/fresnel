@@ -184,7 +184,11 @@ describe("the demo fleet at scale", () => {
     }
     expect(sawFixing).toBe(true);
     expect(sawFixed).toBe(true);
-    // Minute by minute over the first hours too, where two merges a few seconds apart can straddle a red.
+  });
+
+  // Apart from the test above for its budget: together they replayed the crew 470 times, up to 5 s on a slow runner.
+  it("keeps main red minute by minute over the first hours, where two merges a few seconds apart can straddle a red", () => {
+    type Store = { main: { state: string }; cases: Record<string, { kind: string; state: string }> };
     for (let elapsed = MINUTE; elapsed <= 6 * HOUR; elapsed += MINUTE) {
       const store = crewFacts(STOREFRONT, DEMO_SEED, elapsed, T0).ciStore as Store;
       const fixing = Object.values(store.cases).some((kase) => kase.kind === "regression" && kase.state === "fixing");

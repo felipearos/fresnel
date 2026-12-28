@@ -3537,7 +3537,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
-  `click-through.e2e.test.ts` (#106) builds that folder, serves it and walks
+  `click-through.e2e.test.ts` (#106), with `click-through-walk.e2e.test.ts` for
+  every other project, builds that folder, serves it and walks
   headless Chromium over every page of every project, every loop page, the
   intake, `/factory` and `/settings`: it fails on any `/api` call the demo
   left unanswered (recorded inside the page, since the boot answers `/api`
@@ -4656,13 +4657,15 @@ measures the full-screen ticket and pull request, and drives their addresses,
 Close and Back. More tests cover what an address cannot reach: folds, sheets,
 filters, swipes, and a read that is slow, empty or failed.
 
-Each screen has two files of its own (#1155), so that two tickets for two
+Each screen has files of its own (#1155), so that two tickets for two
 screens do not edit the same one:
 
 | File | Holds |
 | --- | --- |
 | `<screen>.screen.ts` | what is opened and measured: its pages, tabs, length budgets, sheets and known faults |
 | `<screen>.e2e.test.ts` | its tests, inside `phoneSuite(SCREEN, ...)`, which also opens each of its sheets |
+| `<screen>-<part>.e2e.test.ts` | the tests of a part of a screen that would take too long in one file, inside `phoneSuite(null, ...)`, so that its sheets are opened once |
+| `evals-runs.ts`, `insets.ts` | what the files of one screen share: the eval runs, and a phone with a notch |
 | `pages.e2e.test.ts` | what holds for every page: the walk, the tabs, the routes, the budgets, and the rules on planted faults |
 | `screens.ts` | the screens put together; it finds the `.screen.ts` files by name, so there is no list to add to |
 | `screen.ts`, `suite.ts` | the shape of a screen with the openers of sheets; the browser and the helpers that several screens use |
@@ -4671,7 +4674,8 @@ screens do not edit the same one:
 A new screen is a new `<screen>.screen.ts`, with its `<screen>.e2e.test.ts` once
 it has a sheet or a test. A helper that one screen uses stays in its file. A test
 file that takes minutes on CI gets its seconds in `test-support/test-shards.ts`; a
-short one needs no line.
+short one needs no line. One file runs on one worker, so CI is never faster than
+its longest: split a file that passes two minutes there.
 
 The walk sees a page as it opens. Evals and Usage keep more behind their tabs,
 so the suite also goes through each of them, with every fold open and on every
