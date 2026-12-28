@@ -84,7 +84,7 @@ import { hostname } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { currentLoop } from "../frontier/next-tasks";
+import { currentLoop } from "../claims/loop-name";
 import type { ClaimLease, LeaseStore } from "../claims/claim-lease";
 import { projectRoot } from "../loop/paths";
 import { sharedStateDir } from "../projects/project-file";

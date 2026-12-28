@@ -3,8 +3,8 @@
  * may need Node or Bun. This walks the router's import graph as a bundler
  * would see it — type-only imports erased by the transformer Vite bundles the
  * demo with — and names the chain of files that reaches any Node or Bun module,
- * or any file outside `dashboard/` (house rule 3: the dashboard imports no
- * ralph code).
+ * or any file outside `dashboard/` but the rule leaf listed below (house rule
+ * 3: the demo router imports no other ralph code).
  *
  * The walks overlap, and transpiling is most of their cost, so each file is
  * transpiled once for the whole suite (#1141): on a loaded host, a walk that
@@ -55,6 +55,13 @@ function valueImports(file: string): Promise<string[]> {
 const isServerOnly = (specifier: string): boolean =>
   specifier.startsWith("node:") || specifier === "bun" || specifier.startsWith("bun:") || BUILTINS.has(specifier);
 
+/**
+ * What the demo router may take from outside the dashboard: the one rule leaf
+ * whose defaults its made-up sentinel starts from (#1268). It is walked too,
+ * so an import added to it is seen here.
+ */
+const LEAVES = new Set(["loop/sentinel-rules.ts"]);
+
 interface Walk {
   /** Every file reached, relative to the repository root. */
   files: Set<string>;
@@ -74,8 +81,7 @@ async function walk(entry: string): Promise<Walk> {
       if (specifier.startsWith(".")) {
         const target = resolveRelative(file, specifier);
         if (target === null) offences.push(`${here.join(" -> ")} -> ${specifier} (unresolved)`);
-        // House rule 3: the dashboard never imports ralph TypeScript from outside it.
-        else if (!relative(ROOT, target).startsWith(`dashboard/`)) offences.push(`${here.join(" -> ")} -> ${relative(ROOT, target)} (outside dashboard/)`);
+        else if (!relative(ROOT, target).startsWith(`dashboard/`) && !LEAVES.has(relative(ROOT, target))) offences.push(`${here.join(" -> ")} -> ${relative(ROOT, target)} (outside dashboard/)`);
         else await visit(target, here);
       } else if (isServerOnly(specifier)) {
         offences.push(`${here.join(" -> ")} -> ${specifier}`);
@@ -93,6 +99,8 @@ describe("the demo router is browser-safe", () => {
     // Proof the walk followed the imports rather than stopping at the entry.
     expect(files).toContain("dashboard/aggregate.ts");
     expect(files).toContain("dashboard/demo/world.ts");
+    // An entry nobody needs any more would quietly let the leaf back in.
+    for (const leaf of LEAVES) expect(files).toContain(leaf);
   });
 
   it("flags a file outside the dashboard", async () => {

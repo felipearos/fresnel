@@ -15,7 +15,7 @@
 import { useEffect } from "react";
 import { CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
-import { REVIEWER_RULE_DEFAULTS, type ReviewerMode } from "../contracts";
+import { REVIEWER_RULE_DEFAULTS, type ReviewerMode } from "../../loop/reviewer-rules";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

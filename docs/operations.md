@@ -3308,7 +3308,11 @@ the first 8 hex digits of the SHA-256 of the worktree's real path. It takes that
 name too when a dead supervisor's children cannot be stopped in time. Every start
 looks under both names for a live supervisor of its worktree first. Without
 `systemd-run --user`, when it refuses, or when other worktrees hold both names,
-it falls back to `nohup setsid`; `loop.stdout` says which path it took.
+it falls back to `nohup setsid`; `loop.stdout` says which path it took. After a
+`systemd-run` that refused or stalled, a background step then moves the running
+loop into the `<hash>` scope, waiting up to a minute for a slow user manager
+(#1301); until it has, or if it fails, the loop shares the cgroup it was
+launched from, such as the dashboard's, and that cgroup's memory limit.
 `RALPH_LOOP_SCOPE=off` forces the fallback (the test suite sets it). A reboot is covered by the dashboard's
 reconciler, which restarts every loop that died without choosing to stop and,
 since #6, every loop the shutdown itself stopped: a supervisor's trap records
@@ -3371,12 +3375,14 @@ loop's environment change it. A loop outside the slice never waits.
 
 These do not count towards the limit: Docker containers (they belong to the
 Docker daemon), Buildkite builds, eval runs (`evals/eval-runs.ts` gives each a
-scope of its own), a loop on the `nohup setsid` fallback, and a `ralph.sh` run
+scope of its own), a loop that stayed on the `nohup setsid` fallback, and a `ralph.sh` run
 by hand. Everything else a loop starts does.
 
 A loop always starts, whatever fails here, and `loop.stdout` says what it got:
 `memory limit not confirmed` when the slice could not be set (the loop still
-runs in it), `no memory limit` on the fallback. When `loop/loop-memory.ts` itself
+runs in it), `moved the loop into` a scope after a fallback, `the loop runs in
+cgroup` with its name when that move failed, and `no memory limit` when no user
+manager could be asked. When `loop/loop-memory.ts` itself
 fails or takes too long, an active slice keeps its limits and an inactive one
 gets the defaults. All of
 this adds at most 6 seconds to a start.
@@ -6388,7 +6394,9 @@ harness repo. `loop/observe.ts` keeps what it read in a cache keyed on the
 resolved commit (`records/journal-cache.ts`, under the repo's git common directory in
 `ralph-journal-cache/`), so the dashboard's one observer per worktree reads
 the journal from git once per commit between them. Deleting that directory
-is always safe. The old `journal/loggd/progress.md` is an archive, not the
+is always safe. `journal-read.ts` fetches the ref first, at most once in five
+minutes for all the loops of a clone (`ralph-journal-fetched-<branch>` in the
+same git directory marks the last fetch; deleting it is safe too). The old `journal/loggd/progress.md` is an archive, not the
 active journal.
 
 ### A journal in the project's repository (`journal.branch`)

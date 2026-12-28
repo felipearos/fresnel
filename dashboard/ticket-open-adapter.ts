@@ -4,19 +4,31 @@
  * plugin whether it can. This module names that script's two verbs and narrows
  * what they print; it knows no app by name.
  *
- * It owns the executor behind `guarded()`, so a timeout or a missing `bun`
- * reads as a `problem`, never a 500.
+ * It asks through the harness (`cli-read.ts`), which never rejects, so a
+ * timeout or a missing `bun` reads as a `problem`, never a 500.
  */
-import { join, resolve } from "node:path";
+import { isRecord } from "./adapter";
+import type { Harness, HarnessSurface } from "./cli-read";
+import type { TicketOpenersView, TicketOpenResult } from "./contracts";
 
-import { defaultBunPath, isRecord } from "./adapter";
-import type { Env, TicketOpenersView, TicketOpenResult } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./executor";
+const narrowAnswer = (value: unknown): Record<string, unknown> => {
+  if (!isRecord(value) || value.version !== 1) throw new Error("printed an unexpected shape");
+  return value;
+};
+
+const SURFACE = {
+  script: "plugins/ticket-openers.ts",
+  // Opening may fetch and check out a workspace: past the CLI's own 150s.
+  timeoutMs: 160_000,
+  // Its JSON says why it refused, whatever status it exits with.
+  answersOnFailure: true,
+  narrow: narrowAnswer,
+};
 
 export const TICKET_OPEN_SURFACE = {
-  list: { script: "plugins/ticket-openers.ts", args: ["list"] },
-  open: { script: "plugins/ticket-openers.ts", args: ["open", "--plugin"] },
-} as const;
+  list: { ...SURFACE, args: ["list"] },
+  open: { ...SURFACE, args: ["open", "--plugin"] },
+} satisfies Record<string, HarnessSurface<Record<string, unknown>>>;
 
 export interface TicketOpenAdapter {
   list(): Promise<TicketOpenersView>;
@@ -25,35 +37,17 @@ export interface TicketOpenAdapter {
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
-function answerOf(result: ExecResult): Record<string, unknown> | { problem: string } {
-  try {
-    const value: unknown = JSON.parse(result.stdout);
-    if (isRecord(value) && value.version === 1) return value;
-  } catch {
-    // Said below.
-  }
-  return { problem: result.stderr.trim().split("\n").at(-1) || `ticket-openers.ts ${result.status === null ? "did not finish" : `exited ${result.status} without an answer`}` };
-}
-
-export function createTicketOpenAdapter(config: { cliDir: string; root: string; bunPath?: string; env?: Env; exec: Executor }): TicketOpenAdapter {
-  const cliDir = resolve(config.cliDir);
-  const root = resolve(config.root);
-  const env: Env = { ...process.env, ...config.env, RALPH_STATE_ROOT: root };
-  const exec = guarded(config.exec);
-  const run = async (surface: { script: string; args: readonly string[] }, extra: string[] = [], input?: string) =>
-    answerOf(
-      await exec({
-        command: config.bunPath ?? defaultBunPath(),
-        args: [join(cliDir, surface.script), ...surface.args, ...extra],
-        cwd: root,
-        env,
-        ...(input === undefined ? {} : { input }),
-      }),
-    );
+export function createTicketOpenAdapter(config: {
+  harness: Harness;
+  /** The project's registered checkout: the CLI's folder and its state root. */
+  root: string;
+}): TicketOpenAdapter {
+  const at = config.harness.at({ root: config.root });
   return {
     list: async () => {
-      const answer = await run(TICKET_OPEN_SURFACE.list);
-      const openers = "openers" in answer && Array.isArray(answer.openers) ? answer.openers : [];
+      const answer = await at.ask(TICKET_OPEN_SURFACE.list);
+      if (!answer.ok) return { openers: [], problem: answer.why };
+      const openers = Array.isArray(answer.value.openers) ? answer.value.openers : [];
       return {
         openers: openers.filter(isRecord).flatMap((row) => {
           const id = text(row.id);
@@ -61,10 +55,13 @@ export function createTicketOpenAdapter(config: { cliDir: string; root: string; 
           const path = isRecord(row.mark) ? text(row.mark.path) : null;
           return id === null ? [] : [{ id, title: text(row.title) ?? id, mark: viewBox === null || path === null ? null : { viewBox, path } }];
         }),
-        problem: text(answer.problem),
+        problem: text(answer.value.problem),
       };
     },
     // The ticket goes on stdin: its title is free text, and argv is no place for it.
-    open: async (id, ticket) => ({ problem: text((await run(TICKET_OPEN_SURFACE.open, [id], JSON.stringify(ticket))).problem) }),
+    open: async (id, ticket) => {
+      const answer = await at.ask(TICKET_OPEN_SURFACE.open, { args: [id], input: JSON.stringify(ticket) });
+      return { problem: answer.ok ? text(answer.value.problem) : answer.why };
+    },
   };
 }

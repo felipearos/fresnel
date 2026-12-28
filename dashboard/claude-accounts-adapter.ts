@@ -8,12 +8,12 @@
  * disagree about where they live or what they mean. Every change re-reads the
  * whole view afterwards, so the page draws what the loops will see.
  *
- * It owns the executor behind `guarded()`, so a timeout, a missing `bun` or an
- * executor that rejects all read as a view with a `problem`, never a 500.
+ * It asks through the harness (`cli-read.ts`), which never rejects, so a
+ * timeout, a missing `bun` or a crash all read as a view with a `problem`,
+ * never a 500.
  */
-import { join, resolve } from "node:path";
-
-import { ADAPTER_ENV, configCheckout, defaultBunPath, isRecord } from "./adapter";
+import { configCheckout, isRecord } from "./adapter";
+import type { Harness, HarnessSurface } from "./cli-read";
 import {
   CLAUDE_ON_LIMITS,
   type ClaudeAccountChoiceView,
@@ -27,71 +27,11 @@ import {
   type ClaudeAccountsView,
   type ClaudeAccountView,
   type ClaudeOnLimitView,
-  type Env,
 } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./executor";
-
-export const CLAUDE_ACCOUNTS_SCRIPT = "runners/claude-account.ts";
-
-/**
- * Every verb the page runs, one script: the view it reads, the five writes,
- * each of which edits only the host's account registry, an account's limit
- * mark or the project's override, and `login`, which writes nothing and opens
- * a terminal on this host for the operator to log an account in. The
- * read-only suite pins this list.
- */
-export const CLAUDE_ACCOUNTS_SURFACE = {
-  view: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["view", "--json"] },
-  add: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["add"] },
-  remove: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["remove"] },
-  clear: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["clear"] },
-  login: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["login"] },
-  assign: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["assign"] },
-  unassign: { script: CLAUDE_ACCOUNTS_SCRIPT, args: ["unassign"] },
-} as const;
-
-/** The CLI arguments one request runs; the view is read again afterwards. */
-export function claudeAccountsArgs(request: ClaudeAccountsRequest): string[] {
-  const S = CLAUDE_ACCOUNTS_SURFACE;
-  switch (request.action) {
-    case "add":
-      return [...S.add.args, "--name", request.name, "--dir", request.dir];
-    case "remove":
-      return [...S.remove.args, "--name", request.name];
-    case "clear-limit":
-      return [...S.clear.args, "--account", request.name];
-    case "login":
-      return [...S.login.args, "--account", request.name];
-    case "assign":
-      return [...S.assign.args, "--target", request.target, "--use", request.use.join(","), "--on-limit", request.onLimit];
-    case "assign-env":
-      return [...S.assign.args, "--target", request.target, "--env"];
-    case "unassign":
-      return [...S.unassign.args, "--target", request.target];
-  }
-}
-
-export interface ClaudeAccountsAdapter {
-  view(): Promise<ClaudeAccountsView>;
-  act(request: ClaudeAccountsRequest): Promise<ClaudeAccountsAnswer>;
-}
-
-export interface ClaudeAccountsAdapterConfig {
-  /** The harness checkout `runners/claude-account.ts` is run from. */
-  cliDir: string;
-  /** The project's registered checkout: the CLI's cwd, whose config and git common dir it reads. */
-  root: string;
-  bunPath?: string;
-  env?: Env;
-  exec: Executor;
-  /** Which checkout holds the project's config; the page's own lookup unless a test pins it. */
-  configCheckout?: (root: string) => string;
-}
 
 const EMPTY: Omit<ClaudeAccountsView, "problem"> = { accounts: [], detected: [], project: null, loops: [], problems: [] };
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
-const problemView = (problem: string): ClaudeAccountsView => ({ ...EMPTY, problem });
 
 const SOURCES: readonly ClaudeAccountsSource[] = ["override", "override-project", "config-loop", "config", "none"];
 const VERDICTS: readonly ClaudeAccountChoiceView["verdict"][] = ["default", "run", "wait", "stop"];
@@ -149,20 +89,10 @@ function detected(value: unknown): ClaudeAccountDetectedView | null {
 
 const defined = <T,>(value: T | null): value is T => value !== null;
 
-/** Narrow `claude-account.ts view --json`; anything off-shape is a `problem`, never a throw. */
-export function parseClaudeAccountsView(result: ExecResult): ClaudeAccountsView {
-  if (result.status !== 0) {
-    const status = result.status === null ? "did not run" : `exited ${result.status}`;
-    return problemView(text(result.stderr) ?? `claude-account.ts view ${status} without saying why`);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(result.stdout);
-  } catch {
-    return problemView(`claude-account.ts view did not print JSON: ${result.stdout.trim().slice(0, 200)}`);
-  }
+/** Narrow `claude-account.ts view --json`. */
+function narrowView(value: unknown): ClaudeAccountsView {
   if (!isRecord(value) || value.version !== 1) {
-    return problemView(`claude-account.ts view printed an unexpected shape: ${JSON.stringify(value)?.slice(0, 200)}`);
+    throw new Error(`printed an unexpected shape: ${JSON.stringify(value).slice(0, 200)}`);
   }
   const list = (raw: unknown): unknown[] => (Array.isArray(raw) ? raw : []);
   const loops = list(value.loops)
@@ -189,30 +119,80 @@ export function parseClaudeAccountsView(result: ExecResult): ClaudeAccountsView 
   };
 }
 
+// The CLI reads and writes small files on this host.
+const SURFACE = { script: "runners/claude-account.ts", timeoutMs: 20_000 };
+/** A change says in words what it did; one that says nothing is still done. */
+const CHANGE = { ...SURFACE, parse: "text" as const, narrow: (said: unknown): string => text(said) ?? "done" };
+
+/**
+ * Every verb the page runs, one script: the view it reads, the five writes,
+ * each of which edits only the host's account registry, an account's limit
+ * mark or the project's override, and `login`, which writes nothing and opens
+ * a terminal on this host for the operator to log an account in. The
+ * read-only suite pins this list.
+ */
+export const CLAUDE_ACCOUNTS_SURFACE = {
+  view: { ...SURFACE, args: ["view", "--json"], narrow: narrowView },
+  add: { ...CHANGE, args: ["add"] },
+  remove: { ...CHANGE, args: ["remove"] },
+  clear: { ...CHANGE, args: ["clear"] },
+  login: { ...CHANGE, args: ["login"] },
+  assign: { ...CHANGE, args: ["assign"] },
+  unassign: { ...CHANGE, args: ["unassign"] },
+} satisfies Record<string, HarnessSurface<ClaudeAccountsView> | HarnessSurface<string>>;
+
+/** The verb one request runs, and what follows it; the view is read again afterwards. */
+function claudeAccountsCall(request: ClaudeAccountsRequest): { surface: HarnessSurface<string>; args: string[] } {
+  const S = CLAUDE_ACCOUNTS_SURFACE;
+  switch (request.action) {
+    case "add":
+      return { surface: S.add, args: ["--name", request.name, "--dir", request.dir] };
+    case "remove":
+      return { surface: S.remove, args: ["--name", request.name] };
+    case "clear-limit":
+      return { surface: S.clear, args: ["--account", request.name] };
+    case "login":
+      return { surface: S.login, args: ["--account", request.name] };
+    case "assign":
+      return { surface: S.assign, args: ["--target", request.target, "--use", request.use.join(","), "--on-limit", request.onLimit] };
+    case "assign-env":
+      return { surface: S.assign, args: ["--target", request.target, "--env"] };
+    case "unassign":
+      return { surface: S.unassign, args: ["--target", request.target] };
+  }
+}
+
+export interface ClaudeAccountsAdapter {
+  view(): Promise<ClaudeAccountsView>;
+  act(request: ClaudeAccountsRequest): Promise<ClaudeAccountsAnswer>;
+}
+
+export interface ClaudeAccountsAdapterConfig {
+  harness: Harness;
+  /** The project's registered checkout: the CLI's cwd, whose config and git common dir it reads. */
+  root: string;
+  /** Which checkout holds the project's config; the page's own lookup unless a test pins it. */
+  configCheckout?: (root: string) => string;
+}
+
 export function createClaudeAccountsAdapter(config: ClaudeAccountsAdapterConfig): ClaudeAccountsAdapter {
-  const root = resolve(config.root);
-  const bunPath = config.bunPath ?? defaultBunPath();
-  const exec = guarded(config.exec);
-  const script = join(resolve(config.cliDir), CLAUDE_ACCOUNTS_SCRIPT);
+  const { harness, root } = config;
   // The checkout holding the project's config, found per run: a main checkout
   // on a branch without `.ralph/` leaves it to the loops' worktrees, as every
   // other config read of the page does. Any worktree of the repo shares the
   // git common dir the override lives in.
-  const run = (args: string[]): Promise<ExecResult> => {
-    const checkout = (config.configCheckout ?? configCheckout)(root);
-    const env: Env = { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root, [ADAPTER_ENV.project]: checkout };
-    return exec({ command: bunPath, args: [script, ...args], cwd: root, env });
+  const at = () => harness.at({ root, config: (config.configCheckout ?? configCheckout)(root) });
+  const view = async (): Promise<ClaudeAccountsView> => {
+    const answer = await at().ask(CLAUDE_ACCOUNTS_SURFACE.view);
+    return answer.ok ? answer.value : { ...EMPTY, problem: answer.why };
   };
-  const view = async (): Promise<ClaudeAccountsView> => parseClaudeAccountsView(await run([...CLAUDE_ACCOUNTS_SURFACE.view.args]));
   return {
     view,
     act: async (request) => {
-      const result = await run(claudeAccountsArgs(request));
-      const ok = result.status === 0;
-      const said = ok ? text(result.stdout) : (text(result.stderr) ?? text(result.stdout));
-      const message = said ?? (ok ? "done" : `claude-account.ts ${request.action} failed without saying why`);
+      const { surface, args } = claudeAccountsCall(request);
+      const answer = await at().ask(surface, { args });
       // Read again whatever the answer: a refused change may still have written part of it.
-      return { ok, message, view: await view() };
+      return { ok: answer.ok, message: answer.ok ? answer.value : answer.why, view: await view() };
     },
   };
 }

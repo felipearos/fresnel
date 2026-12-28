@@ -3,18 +3,14 @@
  * the browser, the recorder of what went wrong on a page, and the walk over a
  * project's pages. `click-through.e2e.test.ts` says why it is done.
  */
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 import { findChromium } from "../e2e-chromium";
-import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 import { RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
 import { SHOWCASE_ID } from "./page-context";
+import { sharedDemoBuild } from "./shared-build";
 import { DEMO_PROJECT_IDS } from "./world";
 
 subprocessSuite("builds the demo with bun, serves it and drives a headless chromium", 240_000);
@@ -139,8 +135,6 @@ function recordUnanswered(): void {
   });
 }
 
-const scratch = mkdtempSync(join(tmpdir(), "ralph-demo-click-"));
-const dist = join(scratch, "dist");
 let demo: BuiltDemo | null = null;
 export let origin = "";
 export let browser: Browser | null = null;
@@ -218,8 +212,7 @@ const HALVES = 2;
 export function builtDemoInBrowser(tests: () => void): void {
   describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     beforeAll(async () => {
-      execFileSync(bunPath(), [join(import.meta.dirname, "build.ts"), dist], { stdio: "pipe" });
-      demo = await serve(dist);
+      demo = await serve(await sharedDemoBuild());
       origin = demo.origin;
       browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
     });
@@ -227,7 +220,6 @@ export function builtDemoInBrowser(tests: () => void): void {
     afterAll(async () => {
       await browser?.close();
       await demo?.close();
-      rmSync(scratch, { recursive: true, force: true });
     });
 
     tests();

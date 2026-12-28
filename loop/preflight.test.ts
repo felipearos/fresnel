@@ -70,7 +70,7 @@ import { parseProjectConfig, type ProjectConfig } from "./project-config";
 import { INTAKE_WORKFLOW, fakeJira } from "../clerk/fakes";
 import { jiraClient } from "../clerk/jira";
 import { CREATED_LABELS, PREFLIGHT_CHECKS, ROLE_DESCRIPTORS, TRIAGE_LABELS, without, type PreflightCheck } from "../roles/roles";
-import type { LoopName } from "../frontier/next-tasks";
+import type { LoopName } from "../claims/loop-name";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
 import { keyedTriagerLabels } from "../triage/intake";
