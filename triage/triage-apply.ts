@@ -445,7 +445,7 @@ async function applyKeyed(
       tracker,
       rules: { scopeLabel, apps: config.appLabels ?? null, loop: process.env.RALPH_LOOP_NAME?.trim() || null, autoReady: triageRules(config).autoReady },
       dryRun: flags.dryRun,
-      releaseLease: (unit) => void run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]),
+      releaseLease: releaseUnitLeases,
       batchMates: batchMatesOf(plan.unit, null).map((mate) => mate.number),
       sleep: io.sleep,
       spacingMs: writeSpacingMs(),
@@ -477,7 +477,7 @@ async function applyKeyed(
   return report(body, flags, result.problem === null ? summary : `${summary}\n  - ${result.problem}`);
 }
 
-/** Release every lease of `unit` this run holds, through the CLI. Not a GitHub write. */
+/** Release every lease of `unit` this run holds, through the CLI. Not a tracker write. */
 const releaseUnitLeases = (unit: number): { ok: boolean; stderr: string } =>
   run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]);
 

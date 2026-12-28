@@ -54,8 +54,8 @@ export interface KeyedApplyDeps {
   tracker: Tracker;
   rules: { scopeLabel: string | null; apps: AppLabels | null; loop: string | null; autoReady: boolean };
   dryRun: boolean;
-  /** The claim lease's release. Best effort: the lease has a TTL. */
-  releaseLease: (unit: number) => void;
+  /** Releases every lease of the unit's claim. Never fatal: a failure is reported as the result's `problem`. */
+  releaseLease: (unit: number) => { ok: boolean; stderr: string };
   /**
    * The other tickets this run's unit claimed (#282), read from the lease
    * store. Their `-wip` comes off here too, so the release does not hang on
@@ -170,6 +170,9 @@ function classifyOrRethrow(
   tracker: Tracker,
   error: unknown,
   counts: { writes: number; skipped: number },
+  // What went wrong before the throw and did not stop the apply. Kept behind
+  // the tracker's error, or a lease left behind would go unsaid (#1260).
+  earlier: readonly string[] = [],
 ): KeyedApplyResult {
   if (error instanceof TrackerUnavailableError) throw error;
   const limited = tracker.classifyFailure(error) !== null;
@@ -178,8 +181,17 @@ function classifyOrRethrow(
     writes: counts.writes,
     skipped: counts.skipped,
     refusals: [],
-    problem: limited ? `the tracker is rate limited: ${messageOf(error)}` : messageOf(error),
+    problem: [limited ? `the tracker is rate limited: ${messageOf(error)}` : messageOf(error), ...earlier].join("; "),
   };
+}
+
+/** The lease release's result, with a throw read as a failure that says why. */
+function releaseOutcome(deps: KeyedApplyDeps, unit: number): { ok: boolean; stderr: string } {
+  try {
+    return deps.releaseLease(unit);
+  } catch (error) {
+    return { ok: false, stderr: messageOf(error) };
+  }
 }
 
 /** Validate, then apply a keyed plan's one op and release the claim. */
@@ -249,12 +261,15 @@ export async function applyKeyedPlan(plan: TriagePlan, deps: KeyedApplyDeps): Pr
         problems.push(`could not remove ${wip} from ${tracker.ref(mate)}: ${messageOf(error)}`);
       }
     }
-    // Best effort, and deliberately not fatal: the lease has a TTL, where an
-    // aborted release would leave the marker unwritten.
-    try {
-      deps.releaseLease(plan.unit);
-    } catch {
-      // The TTL releases it.
+    // Deliberately not fatal: the lease has a TTL, where an aborted apply would
+    // leave the marker unwritten. A failure is said rather than swallowed: the
+    // labels above are already off, and leases left behind them read as held to
+    // every coder for the rest of this run.
+    const leases = releaseOutcome(deps, plan.unit);
+    if (!leases.ok) {
+      problems.push(
+        `could not release the leases of ${tracker.ref(plan.unit)}'s unit: ${leases.stderr.trim() || "claim-lease.ts failed"}`,
+      );
     }
 
     // The marker hashes the body AS THIS APPLY LEFT IT: hashing the report the
@@ -287,7 +302,7 @@ export async function applyKeyedPlan(plan: TriagePlan, deps: KeyedApplyDeps): Pr
       }
     }
   } catch (error) {
-    return classifyOrRethrow(tracker, error, counts);
+    return classifyOrRethrow(tracker, error, counts, problems);
   }
 
   return {

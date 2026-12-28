@@ -11,6 +11,7 @@ import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import type { GhRun } from "../tracker/command";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { seedLocalTracker, type LocalTrackerFile } from "../tracker/local";
 import { EXIT, allowedLabelsFor, commentReader, frontierVerdict, parseFlags, release, writeSpacingMs } from "./triage-apply";
 import type { ApplyIo } from "./apply";
 import {
@@ -124,7 +125,9 @@ function runCli(
     cwd: root,
     encoding: "utf8",
     env: {
-      ...process.env,
+      // Without a hook's `GIT_DIR`, which would point the child, and the lease
+      // release it starts, at this checkout's own lease store.
+      ...fixtureGitEnv(),
       PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
       FAKE_DIR: dir,
       RALPH_PROJECT: root,
@@ -252,6 +255,31 @@ describe("release", () => {
     expect(await release(blocked, null, deps, 0, [], leasesReleased)).toEqual([]);
     const comment = calls.find((call) => call[1] === "comment")!;
     expect(triageMarkerOf({ body: comment[4]! })).toMatchObject({ outcome: "gave-up", blockers: ["example-org/acme-api#15"] });
+  });
+
+  // Written out in full, hash included: a comment built by the code under test
+  // would agree with any change to it.
+  it.each([
+    [
+      "a routed ticket",
+      plan,
+      "<!-- ralph:triage attempt=2 outcome=routed body=fa8242e99f48 loop=tessa unit=12 op=release-2 labels=spec,ready-for-agent -->\n" +
+        "<!-- ralph:triage-op id=release-2 -->",
+    ],
+    [
+      "a ticket with cross-repo blockers",
+      { ...plan, outcome: "gave-up" as const, blockers: ["example-org/acme-api#15"] },
+      "<!-- ralph:triage attempt=2 outcome=gave-up body=fa8242e99f48 loop=tessa unit=12 op=release-2 labels=spec,ready-for-agent blockers=example-org%2Facme-api%2315 -->\n" +
+        "<!-- ralph:triage-op id=release-2 -->",
+    ],
+  ])("leaves this comment, byte for byte, on %s (#1260)", async (_name, triaged, expected) => {
+    const { calls, deps } = harness((args) =>
+      args[4] === "body" ? ok("the body") : args[4] === "labels" ? ok("spec\nready-for-agent\n") : ok(""),
+    );
+    expect(await release(triaged, null, deps, 0, [], leasesReleased)).toEqual([]);
+    const comments = calls.filter((call) => call[1] === "comment");
+    expect(comments).toHaveLength(1);
+    expect(comments[0]![4]).toBe(expected);
   });
 
   it("posts NOTHING on a rerun that already left its marker", async () => {
@@ -483,6 +511,47 @@ describe("the CLI refuses before it writes", () => {
     expect(report.outcome).toBe("refused");
     expect(report.writes).toBe(0);
     expect(report.refusals.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the CLI applies a keyed plan", () => {
+  it("reports a lease release that failed, still applied and marked (#1260)", async () => {
+    const file = join(mkdtempSync(join(fakeBinDir, "tickets-")), "tickets.json");
+    await seedLocalTracker(file, {
+      key: "SBX",
+      issue: { number: 12, title: "Exportar", body: "No exporta.", labels: ["slack-intake", "ralph-wip"] },
+    });
+
+    const result = runCli(
+      {
+        unit: 12,
+        loop: "ralph",
+        attempt: 1,
+        outcome: "to-person",
+        ops: [{ op: "to-person", opId: "p1", issue: 12, reason: "Falta una decisión." }],
+      },
+      ["--json"],
+      {
+        tracker: { kind: "local", key: "SBX", file },
+        // No run id: the real `claim-lease.ts` refuses the release at once,
+        // before it opens a lease store.
+        env: { RALPH_RUN_ID: "", RALPH_LOOP_NAME: "ralph", RALPH_TRIAGE_WRITE_SPACING_MS: "0" },
+      },
+    );
+
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(EXIT.ok);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      unit: 12,
+      outcome: "applied",
+      problem:
+        "could not release the leases of SBX-12's unit: claim-lease: release needs RALPH_RUN_ID and RALPH_LOOP_NAME",
+    });
+    const [ticket] = (JSON.parse(readFileSync(file, "utf8")) as LocalTrackerFile).issues;
+    expect(ticket!.labels).toEqual(["slack-intake"]);
+    expect(ticket!.comments).toHaveLength(1);
+    expect(triageMarkerOf(ticket!.comments[0]!)).toMatchObject({ outcome: "to-person", op: "release-1" });
+    expect(result.gh).toEqual([]);
   });
 });
 
