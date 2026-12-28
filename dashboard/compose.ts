@@ -343,6 +343,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       project,
       adapter,
       usage,
+      usageMoved: usage.moved,
       health,
       healthProducer,
       plan,

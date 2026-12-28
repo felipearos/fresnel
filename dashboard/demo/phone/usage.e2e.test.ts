@@ -791,6 +791,138 @@ phoneSuite(SCREEN, () => {
       });
     });
 
+    /** Puts a server with 130 tasks (#1 the newest) behind the page's usage reads, which cuts them as the real one does, and notes every read. */
+    async function manyTasks(page: Page): Promise<void> {
+      await page.addInitScript(() => {
+        const seen = { asked: [] as string[], refuse: false, cut: false };
+        Object.assign(window, { usageSeen: seen });
+        let current = window.fetch;
+        Object.defineProperty(window, "fetch", {
+          configurable: true,
+          get: () => current,
+          set: (real: typeof window.fetch) => {
+            current = (async (input: RequestInfo | URL, init?: RequestInit) => {
+              const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+              if (!/^\/api\/.*\busage$/.test(url.pathname)) return real(input, init);
+              const ask = url.searchParams;
+              seen.asked.push(url.search);
+              if (seen.refuse && ask.has("rows")) return Response.json({ error: "the line dropped" }, { status: 500 });
+              const report = (await (await real(input, init)).json()) as ProjectUsageReport;
+              const like = report.tasks.find((task) => task.issue !== null) ?? report.tasks[0]!;
+              const tasks = Array.from({ length: 130 }, (_, n) => ({ ...like, issue: n + 1 }));
+              const query = ask.get("q") ?? "";
+              const matching = tasks.filter((task) => `#${task.issue}`.includes(query));
+              // The connection drops in the middle of the answer.
+              if (seen.cut) {
+                const half = new TextEncoder().encode(JSON.stringify(report).slice(0, 500));
+                return new Response(new ReadableStream({ start: (body) => body.enqueue(half), pull: (body) => body.error(new TypeError("network error")) }));
+              }
+              const [offset, limit, also] = [Number(ask.get("offset")), Number(ask.get("limit")), ask.getAll("also")];
+              return Response.json({
+                ...report,
+                tasks: matching.slice(offset, offset + limit),
+                taskPage: { ...report.taskPage, offset, total: matching.length, all: 130, also: tasks.filter((task) => also.includes(`${task.loop}:${task.issue}`)) },
+              });
+            }) as typeof window.fetch;
+          },
+        });
+      });
+    }
+    const askedOf = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { usageSeen: { asked: string[] } }).usageSeen.asked);
+    const refuseRows = (page: Page, refuse: boolean): Promise<void> =>
+      page.evaluate((on) => void ((window as unknown as { usageSeen: { refuse: boolean } }).usageSeen.refuse = on), refuse);
+
+    it("reads the rest of a long list as the reader reaches it, searches all of it, and keeps the sheet of a far task", async () => {
+      const context = await stillPhone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await manyTasks(page);
+        await page.goto(`${demo!.origin}${USAGE}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        expect(await wordsOf(tabOf(page, "Tasks"))).toBe("Tasks 130");
+        expect(new Set(await askedOf(page))).toEqual(new Set(["?offset=0&limit=50"]));
+
+        await buttonOf(page, "Show 50 more").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(55);
+        await buttonOf(page, "Show 50 more").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(105);
+        await buttonOf(page, "Show all 130").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(130);
+        expect(await wordsOf(rowsOf(page).nth(129))).toMatch(/^#130 /);
+        await buttonOf(page, "Show fewer").tap();
+        await expect.poll(() => rowsOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(5);
+
+        await searchOf(page).fill("#12");
+        await sectionOf(page).getByText("11 of 130 tasks", { exact: true }).waitFor();
+        await buttonOf(page, "Show all 11").tap();
+        await rowsOf(page).filter({ hasText: "#129" }).tap();
+        await sheetOf(page).waitFor();
+        // The list goes back to its first rows under the open sheet, which stays on its task.
+        await sectionOf(page).locator('input[aria-label="Search tasks"]').evaluate((field: HTMLInputElement) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await expect.poll(async () => (await askedOf(page)).at(-1), { timeout: RENDER_TIMEOUT_MS }).toMatch(/&rows=1&also=\w+%3A129$/);
+        expect(await sheetOf(page).getByRole("heading").first().innerText()).toBe("#129");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("turns a desktop's pages through a long list, and says so when a page does not come", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await manyTasks(page);
+        await page.goto(`${demo!.origin}${USAGE}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        const first = page.locator("tbody tr").first();
+        const next = page.getByRole("button", { name: /next/i });
+        const shows = (issue: number): Promise<void> => expect.poll(() => wordsOf(first), { timeout: RENDER_TIMEOUT_MS }).toMatch(new RegExp(`^#${issue} `));
+        await shows(1);
+        for (const issue of [11, 21, 31, 41]) {
+          await next.click();
+          await shows(issue);
+        }
+        expect((await askedOf(page)).every((search) => !search.includes("rows=1"))).toBe(true);
+        await refuseRows(page, true);
+        await next.click();
+        await page.getByText("This filter or page could not be loaded: the line dropped. Showing the last answer.").waitFor();
+        await shows(41);
+        await refuseRows(page, false);
+        await page.getByRole("button", { name: "Refresh", exact: true }).click();
+        await shows(51);
+        expect(await page.getByText("could not be loaded").count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("keeps its figures when the connection drops in the middle of a read, says so, and recovers by itself", async () => {
+      const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await manyTasks(page);
+        await page.goto(`${demo!.origin}${USAGE}`, { timeout: RENDER_TIMEOUT_MS });
+        expect(await rendered(page)).toBe(true);
+        const cut = (on: boolean): Promise<void> => page.evaluate((value) => void ((window as unknown as { usageSeen: { cut: boolean } }).usageSeen.cut = value), on);
+        await cut(true);
+        await page.getByRole("button", { name: "Refresh", exact: true }).click();
+        const stale = page.getByText(/^Stale since .+; the latest read failed: /);
+        await stale.first().waitFor();
+        expect(await wordsOf(page.getByRole("tab", { name: /^Tasks/ }))).toBe("Tasks 130");
+        expect(await page.locator("tbody tr").count()).toBe(10);
+        await cut(false);
+        // No tap: the page tries again on its own.
+        await expect.poll(() => stale.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
+      } finally {
+        await context.close();
+      }
+    });
+
     it.each(SCREENS)("draws an agent's tasks with the same rows, without its name, at $width px", async (screen) => {
       const context = await stillPhone();
       try {

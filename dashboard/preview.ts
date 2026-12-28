@@ -104,6 +104,7 @@ import { DEFAULT_PUSH_CHOICES, PUSH_KINDS, patchPushChoices, pushPatchProblem } 
 import { dispatchRoute, type RouteRefusal, type RouteRequest } from "./route-table";
 import { COMPOSED, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
 import { createSnapshotHub, streamResponse, type SnapshotHub } from "./snapshot-stream";
+import { parseUsageAsk, usageAnswer } from "./usage-tasks";
 
 const PORT = Number(process.env.RALPH_PREVIEW_PORT ?? 8792);
 /**
@@ -2231,7 +2232,7 @@ export function createPreviewRouter(
       if (!context.world.loops.get(params.loop ?? "")) return NO_SUCH_LOOP;
       return streamed(outputResponse(cannedOutput, context.request.signal));
     },
-    "GET /api/usage": () => ({ body: usageReport() }),
+    "GET /api/usage": ({ search }) => ({ body: usageAnswer(usageReport(), parseUsageAsk(search)) }),
     "GET /api/setup": ({ context }) => ({ body: { project: context.world.project.id, status: "ready", baseBranch: "main", pr: null } }),
     "GET /api/setup/defaults": notPreviewed("only under RALPH_PREVIEW_SETUP=1, when the project shows as not set up"),
     "POST /api/setup": notPreviewed(CONFIG_WRITE),

@@ -115,7 +115,7 @@ const ALLOWED: Record<string, string[]> = {
   "dashboard-group.ts": ["./contracts", "./local-world", "./route-table"],
   "output-group.ts": ["./contracts", "./iteration-output", "./local-world", "./route-table"],
   "stream-group.ts": ["./local-world", "./route-table"],
-  "usage-group.ts": ["./contracts", "./local-world", "./route-table"],
+  "usage-group.ts": ["./contracts", "./local-world", "./route-table", "./usage-tasks"],
   "evals-group.ts": ["./command-requests", "./evals-adapter", "./local-world", "./route-table"],
   "host-settings-group.ts": ["./command-requests", "./contracts", "./host-settings", "./local-world", "./route-table"],
   // The harness reading (#941): the keeper's last view, and nothing else.
@@ -354,7 +354,7 @@ const ALLOWED: Record<string, string[]> = {
   "iteration-output.ts": ["node:child_process", "node:fs", "node:path", "./contracts"],
   // The snapshot change stream (#724): it watches loop directories, reads the
   // git common dir through the adapter's file reader, and hashes as the bridge does.
-  "snapshot-stream.ts": ["node:fs", "node:path", "./adapter", "./remote/collect"],
+  "snapshot-stream.ts": ["node:fs", "node:path", "./adapter", "./remote/collect", "./usage"],
   // The unblocker chat (#251): it resolves a session out of a loop's own logs
   // and runs two processes, `claude` in the loop's checkout and the live
   // pane's own redactor — which is why `./iteration-output` is here rather
@@ -437,6 +437,8 @@ const ALLOWED: Record<string, string[]> = {
   // routes over them. No subprocess and no ralph module. `./alert-filter` is
   // the pure filter and pager the page shares, over the contracts alone.
   "alert-filter.ts": ["./contracts"],
+  // The usage report's cut, shared with the page and the hosted function: pure.
+  "usage-tasks.ts": ["./alert-filter", "./contracts"],
   "records.ts": ["./alert-filter", "./contracts"],
   "records-adapter.ts": ["node:fs", "node:path", "./records"],
   // The loop reconciler (#346): it restarts a loop whose supervisor died

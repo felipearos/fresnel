@@ -90,4 +90,61 @@ describe("usage source worker lifecycle", () => {
       await retry;
     } finally { source.close(); }
   });
+
+  describe("moved", () => {
+    const files = [{ loop: "rafa", path: "/wt/.ralph/logs/iter-1.events.jsonl" }];
+    const assumed = { loops: ["rafa"], plan: true };
+    async function running() {
+      const source = createUsageSource({ targets: async () => [] });
+      const first = source();
+      await tick();
+      workers[0]!.emit("message", { report });
+      await first;
+      return source;
+    }
+
+    it("takes every file as moved without starting a worker nobody needed yet", async () => {
+      const source = createUsageSource({ targets: async () => [] });
+      expect(await source.moved(files)).toEqual(assumed);
+      expect(workers).toHaveLength(0);
+      source.close();
+    });
+
+    it("gives each question its own answer beside a report on its way", async () => {
+      const source = await running();
+      try {
+        const read = source();
+        await tick();
+        const one = source.moved(files);
+        const two = source.moved(files);
+        expect(workers[0]!.postMessage).toHaveBeenLastCalledWith({ moved: files });
+        workers[0]!.emit("message", { report });
+        workers[0]!.emit("message", { moved: { loops: [], plan: false } });
+        // The worker could not say: the page reads once too often.
+        workers[0]!.emit("message", { moved: null });
+        expect(await read).toEqual(report);
+        expect(await one).toEqual({ loops: [], plan: false });
+        expect(await two).toEqual(assumed);
+      } finally { source.close(); }
+    });
+
+    it.each(["error", "exit"])("is answered when the worker ends with %s", async (event) => {
+      const source = await running();
+      try {
+        const asked = source.moved(files);
+        workers[0]!.emit(event, event === "error" ? new Error("broken") : 1);
+        expect(await asked).toEqual(assumed);
+      } finally { source.close(); }
+    });
+
+    it("is answered when the source closes, or the worker refuses the question", async () => {
+      const source = await running();
+      const asked = source.moved(files);
+      workers[0]!.postMessage.mockImplementationOnce(() => { throw new Error("terminated"); });
+      expect(await source.moved(files)).toEqual(assumed);
+      source.close();
+      expect(await asked).toEqual(assumed);
+      expect(await source.moved(files)).toEqual(assumed);
+    });
+  });
 });

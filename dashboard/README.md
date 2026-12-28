@@ -629,6 +629,17 @@ is a search box, and a Filter button for the loop. The **Cost** section of an
 agent's page draws its tasks with the same rows. What they say, and the search
 and the order both widths share, is decided in `ui/usage-tables-phone-model.ts`.
 
+The page does not download the whole history. Its first read holds the newest 50
+tasks and every total and count; an agent's page reads its own agent's alone
+(`ui/use-task-list.ts`, `ui/task-list-model.ts`). A later page, a search, a
+loop filter, or the open sheet of a task further down is a second, small read,
+and the last rows stay on screen, under a line that says so, if it fails. While
+the change stream is open the usage is read again when it moves (a new cost
+within about 5 seconds) and otherwise every 60 seconds, which is also how late
+a trailing window ("last 5 hours"), another project's spend or a UsageBar
+limit may be. A list that fits in the first read filters and pages with no read
+at all, and so does the whole report of an older server.
+
 A project's **status** is derived on every read, never stored: `ready` once
 `.ralph/config.json` is on `origin/<baseBranch>`, `setup-pending` while a PR
 from `ralph-setup` is open, `needs-setup` when that PR list reads and finds
@@ -1659,6 +1670,15 @@ them, and refuses the writes.
   ledger records from all stages, without counting checkpoints twice. Codex
   tokens have no reported dollar cost; a loop with no Codex records shows an
   explicit empty state.
+  A page asks for the part it draws (`usage-tasks.ts`): `?offset=&limit=` cuts
+  `tasks` to one block and adds `taskPage`, with the counts, loops and stages
+  of **all** the tasks; every other figure stays the whole project's. With
+  `only=<loop>` the answer is that loop's row and tasks alone, and with `rows=1` the
+  tasks alone, both without the plan, the account and the machine, which are
+  then not read. `loop=` and `q=` filter the tasks on the server, over all of
+  them, and `also=<loop>:<issue>` (repeatable) adds a task wherever it sits.
+  Without `offset` and `limit` the answer is the whole report, as before: the
+  remote bridge pushes that one, and the hosted function cuts it the same way.
 - `GET /api/lineup?loop=`, `POST /api/lineup/preview`, `POST /api/lineup/edit`,
   `POST /api/lineup/save`, `GET /api/roots` — the lineup editor's routes,
   documented in [`../lineup/README.md`](../lineup/README.md). Each project's
@@ -1771,6 +1791,14 @@ them, and refuses the writes.
   key alone, which runs only that project's local health read (at most every
   5 seconds, never its dashboard read) and refreshes its 30-second cache.
   Projects registered after a stream opened join on the page's reconnect.
+  `usage/<loop>` and `usage` say whose usage moved, and that the project's did.
+  A working loop writes its log many times a second, so the hub keeps the names
+  of the written `iter-*.events.jsonl`, `usage-ledger.tsv` and `*.usage` files,
+  and at most every 5 seconds has the usage worker read what was appended to
+  those alone: only a new run, session, cost or ledger row is announced (a plan
+  reading as `usage` only). A question that fails, or takes over 5 seconds,
+  counts as moved. A loop whose logs cannot be watched, or that also runs in
+  another repository, is announced on the 30-second tick.
   It carries invalidations only, never a body: the
   page re-reads each read through its normal route. One hub per project
   serves every open page. It is made on the first stream and stops when the
@@ -3098,6 +3126,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `usage-group.ts` — `/api/usage` in the route registry (#354): the project's
   own spend, with the account's plan and the machine's UsageBar reading
   merged beside it when configured. Without `usage` the row is not served.
+  `usage-tasks.ts` reads the request's query and cuts the report to it, for
+  this group, the hosted function, the preview and the demo alike.
 - `stream-group.ts` — `/api/stream` in the route registry (#354): hands the
   project hub's streamed response over as it is, or a 503
   `StreamUnavailable` when the hub cannot be made. Without a stream the row

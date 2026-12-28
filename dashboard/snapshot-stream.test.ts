@@ -402,7 +402,7 @@ describe("live read keys", () => {
     // A write-then-rename's temp file is not the change; the rename names the real file.
     expect(await after("/wt/.ralph/control", "notifications-read.json.4242.tmp")).toEqual([]);
     // No name: everything the dir can signal.
-    expect(await after("/wt/.ralph/logs", null)).toEqual(["history/ralph", "notifications"]);
+    expect(await after("/wt/.ralph/logs", null)).toEqual(["history/ralph", "notifications", "usage", "usage/ralph"]);
     expect(await after("/wt/.ralph/control", null)).toEqual(["control/ralph", "controls", "history/ralph", "notifications"]);
   });
 
@@ -478,6 +478,101 @@ describe("live read keys", () => {
     watcher.fire("/repo/.git", "index.lock");
     await timers.advance(250);
     expect(events).toEqual([]);
+  });
+});
+
+describe("usage events", () => {
+  const LOGS = "/wt/.ralph/logs";
+  const EVENTS_LOG = "iter-1.events.jsonl";
+
+  /** A hub on one loop, past its baseline, and the keys announced from then on. */
+  async function watching(extra: Partial<Parameters<typeof createSnapshotHub>[0]> = {}, value: unknown = rostered("a")) {
+    const world = setup(queued(value), { watchTargets: keyedDirs, relevant: () => false, ...extra });
+    const events: SnapshotEvent[] = [];
+    world.hub.subscribe((event) => events.push(event));
+    await world.timers.advance(1000);
+    return { ...world, events };
+  }
+
+  it("asks once per interval about the files written since, however many writes, and names whose usage moved", async () => {
+    const usageMoved = vi.fn(async () => ({ loops: ["ralph"], plan: false }));
+    const { timers, watcher, events } = await watching({ usageMoved });
+    for (let n = 0; n < 40; n += 1) watcher.fire(LOGS, EVENTS_LOG);
+    watcher.fire(LOGS, "usage-ledger.tsv");
+    await timers.advance(250);
+    expect(usageMoved.mock.calls).toEqual([
+      [
+        [
+          { loop: "ralph", path: `${LOGS}/${EVENTS_LOG}` },
+          { loop: "ralph", path: `${LOGS}/usage-ledger.tsv` },
+        ],
+      ],
+    ]);
+    expect(keysOf(events)).toEqual(["usage", "usage/ralph"]);
+    // The next write waits out the interval, and is not dropped.
+    watcher.fire(LOGS, EVENTS_LOG);
+    await timers.advance(4_700);
+    expect(usageMoved).toHaveBeenCalledTimes(1);
+    await timers.advance(300);
+    expect(usageMoved).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nothing for a transcript write that costs nothing, and names the page alone for a plan reading", async () => {
+    const usageMoved = vi.fn<() => Promise<{ loops: string[]; plan: boolean }>>().mockResolvedValueOnce({ loops: [], plan: false }).mockResolvedValue({ loops: [], plan: true });
+    const { timers, watcher, events } = await watching({ usageMoved });
+    watcher.fire(LOGS, EVENTS_LOG);
+    await timers.advance(5_000);
+    expect(events).toEqual([]);
+    watcher.fire(LOGS, EVENTS_LOG);
+    await timers.advance(5_000);
+    expect(keysOf(events)).toEqual(["usage"]);
+  });
+
+  it("does not ask about files usage is not read from", async () => {
+    const usageMoved = vi.fn(async () => ({ loops: ["ralph"], plan: true }));
+    const { timers, watcher } = await watching({ usageMoved });
+    for (const name of ["ralph.log", "iter-1.log", "iter-1.log.jsonl", "timeline.jsonl"]) watcher.fire(LOGS, name);
+    await timers.advance(10_000);
+    expect(usageMoved).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["nobody can be asked", undefined],
+    ["the question fails", async () => Promise.reject(new Error("worker gone"))],
+    ["the question never comes back", () => new Promise<never>(() => undefined)],
+  ])("takes every written log as moved when %s, and goes on", async (_why, usageMoved) => {
+    const { timers, watcher, events } = await watching({ usageMoved });
+    watcher.fire(LOGS, EVENTS_LOG);
+    await timers.advance(250 + 5_000);
+    expect(keysOf(events)).toEqual(["usage", "usage/ralph"]);
+    watcher.fire(LOGS, EVENTS_LOG);
+    await timers.advance(250 + 10_000);
+    expect(keysOf(events)).toEqual(["usage", "usage/ralph", "usage", "usage/ralph"]);
+  });
+
+  it("announces on the fallback tick a loop whose logs no watch covers, or that also runs in another repository", async () => {
+    const loops = [
+      { loop: "ralph", worktree: "/wt" },
+      { loop: "rafa", worktree: "/unwatched" },
+      { loop: "testo", worktree: "/wt", supervisors: [{ repo: "api" }, { repo: "web" }] },
+    ];
+    const { timers, events } = await watching({ watchTargets: () => [LOGS] }, rostered("a", loops as never));
+    await timers.advance(28_000);
+    expect(events).toEqual([]);
+    await timers.advance(1_500);
+    expect(keysOf(events).sort()).toEqual(["usage", "usage/rafa", "usage/testo"]);
+  });
+
+  it("drops what was written when the last page leaves", async () => {
+    const usageMoved = vi.fn(async () => ({ loops: ["ralph"], plan: true }));
+    const { hub, timers, watcher } = setup(queued(rostered("a")), { watchTargets: keyedDirs, relevant: () => false, usageMoved });
+    const leave = hub.subscribe(() => undefined);
+    await timers.advance(1000);
+    watcher.fire(LOGS, EVENTS_LOG);
+    leave();
+    await timers.advance(60_000);
+    expect(usageMoved).not.toHaveBeenCalled();
+    expect(timers.pending).toBe(0);
   });
 });
 

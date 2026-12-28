@@ -4,7 +4,7 @@
  * desktop's columns and tips say. The agent's own page draws its tasks with
  * the same rows. What they say is decided in `usage-tables-phone-model.ts`.
  */
-import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 
 import type { ProjectUsageReport, TaskCostView } from "../contracts";
 import { Blobatar } from "@/components/ui/blobatar";
@@ -20,6 +20,7 @@ import { Quiet } from "./label";
 import { Loading } from "./loading";
 import { SearchBox } from "./pager";
 import { PanelLink } from "./panel-link";
+import { ReadNote } from "./read-note";
 import { RecordRow } from "./record-row";
 import type { SpendDay, SpendOverview, SpendRange } from "./spend-model";
 import { DetailList, type SpendScope, textRows } from "./spend-phone";
@@ -37,7 +38,6 @@ import {
   loopRow,
   loopsByCost,
   loopSheet,
-  matchingTasks,
   modelKey,
   modelRow,
   phoneCaption,
@@ -55,6 +55,7 @@ import {
 } from "./usage-tables-phone-model";
 import type { DetailSheetControl } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
+import type { TaskList } from "./use-task-list";
 
 /** With fewer, a search box takes more room than it saves. */
 const SEARCHED_FROM = 11;
@@ -84,10 +85,20 @@ const rowOf = ({ value, facts }: PhoneRecord) => ({
   className: "px-4",
 });
 
-/** Rows out to the screen's edges, and one button for how many of them there are. */
-function Rows<T>({ items, itemKey, render }: { items: readonly T[]; itemKey: (item: T) => string; render: (item: T) => ReactNode }) {
+interface RowsProps<T> {
+  items: readonly T[];
+  itemKey: (item: T) => string;
+  render: (item: T) => ReactNode;
+}
+
+function Rows<T>(props: RowsProps<T>) {
   const [limit, setLimit] = useState(FIRST_ROWS);
-  const { shown, button } = phonePage(items.length, limit);
+  return <RowsTo {...props} total={props.items.length} limit={limit} onLimit={setLimit} />;
+}
+
+/** Rows out to the screen's edges, and one button for how many of them there are: `items` may be only the first of `total`. */
+function RowsTo<T>({ items, itemKey, render, total, limit, onLimit }: RowsProps<T> & { total: number; limit: number; onLimit: (limit: number) => void }) {
+  const { shown, button } = phonePage(total, limit);
   return (
     <div data-slot="record-list" data-page-bleed className="divide-y border-y">
       <ul className="divide-y divide-border">
@@ -96,7 +107,7 @@ function Rows<T>({ items, itemKey, render }: { items: readonly T[]; itemKey: (it
         ))}
       </ul>
       {button !== null && (
-        <Button type="button" variant="link" aria-expanded={shown > FIRST_ROWS} className="h-11 w-full" onClick={() => setLimit(button.next)}>
+        <Button type="button" variant="link" aria-expanded={shown > FIRST_ROWS} className="h-11 w-full" onClick={() => onLimit(button.next)}>
           {button.text}
         </Button>
       )}
@@ -105,28 +116,25 @@ function Rows<T>({ items, itemKey, render }: { items: readonly T[]; itemKey: (it
 }
 
 /** Tasks, with their search and filter once there are enough to look through. `showLoop` is off on a loop's own page. */
-export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly TaskCostView[]; sheet: DetailSheetControl; showLoop: boolean; nowMs: number }) {
-  const [query, setQuery] = useState("");
-  const [loop, setLoop] = useState<string | null>(null);
+export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: TaskList; sheet: DetailSheetControl; showLoop: boolean; nowMs: number }) {
+  const { slice, drawn, waiting, reset } = tasks;
+  const { query, loop } = tasks.chosen;
+  const { all, total, loops } = slice.page;
   const search = useRef<HTMLDivElement>(null);
-  if (tasks.length === 0) return <Quiet>No task has reported a cost yet.</Quiet>;
-  const matching = matchingTasks(tasks, query, loop);
+  // The list opens with its first rows each time it is come back to.
+  useEffect(() => reset, [reset]);
   const filtered = query !== "" || loop !== null;
-  const loops = [...new Set(tasks.map((task) => task.loop))].sort();
-  const clear = () => {
-    setQuery("");
-    setLoop(null);
-  };
+  if (all === 0 && !filtered) return <Quiet>No task has reported a cost yet.</Quiet>;
   return (
     <div className="space-y-2">
       {/* Kept while a filter is on, so a refresh that shrinks the list never hides the way to clear it. */}
-      {(tasks.length >= SEARCHED_FROM || filtered) && (
+      {(all >= SEARCHED_FROM || filtered) && (
         <div ref={search} className="flex items-center gap-2">
-          <SearchBox value={query} onChange={setQuery} placeholder="Issue, stage or model" label="Search tasks" className="min-w-0 flex-1 [&_input]:h-11" />
+          <SearchBox value={query} onChange={(next) => tasks.filter({ query: next })} placeholder="Issue, stage or model" label="Search tasks" className="min-w-0 flex-1 [&_input]:h-11" />
           {showLoop && (loops.length > 1 || loop !== null) && (
             <FilterSheet
               id="usage-task-filters"
-              count={matching.length}
+              count={total}
               groups={[
                 {
                   id: "loop",
@@ -135,10 +143,10 @@ export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly 
                   rest: EVERY_LOOP,
                   value: loop ?? EVERY_LOOP,
                   choices: [{ value: EVERY_LOOP, label: "All loops" }, ...loops.map((name) => ({ value: name, label: name }))],
-                  onChange: (next) => setLoop(next === EVERY_LOOP ? null : next),
+                  onChange: (next) => tasks.filter({ loop: next === EVERY_LOOP ? null : next }),
                 },
               ]}
-              onClear={clear}
+              onClear={reset}
               className="shrink-0"
             />
           )}
@@ -146,9 +154,10 @@ export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly 
       )}
       {/* Always there: a screen reader speaks what changes in it, not what arrives with it. */}
       <p role="status" className="text-xs text-muted-foreground tabular-nums empty:hidden">
-        {filtered && taskCountText(matching.length, tasks.length)}
+        {filtered && !waiting && taskCountText(total, all)}
       </p>
-      {matching.length === 0 ? (
+      {tasks.rows !== null && <ReadNote {...tasks.rows} />}
+      {total === 0 ? (
         <div className="flex items-center justify-between gap-3">
           <Quiet>No task matches.</Quiet>
           <Button
@@ -156,7 +165,7 @@ export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly 
             variant="outline"
             className="h-11"
             onClick={() => {
-              clear();
+              reset();
               // This button goes with the last filter, and the focus with it.
               search.current?.querySelector("input")?.focus({ preventScroll: true });
             }}
@@ -165,10 +174,11 @@ export function PhoneTasks({ tasks, sheet, showLoop, nowMs }: { tasks: readonly 
           </Button>
         </div>
       ) : (
-        <Rows
-          // Another search is another list: it opens with its first rows.
-          key={`${loop ?? ""}\n${query}`}
-          items={matching}
+        <RowsTo
+          items={slice.tasks}
+          total={total}
+          limit={Math.max(drawn.rows, FIRST_ROWS)}
+          onLimit={tasks.showRows}
           itemKey={taskKey}
           render={(task) => {
             const row = rowOf(taskRow(task, nowMs));
@@ -207,10 +217,11 @@ interface TablesProps {
   ov: SpendOverview;
   sheet: DetailSheetControl;
   nowMs: number;
+  tasks: TaskList;
 }
 
-function TabBody({ tab, report, scope, ov, sheet, nowMs }: TablesProps & { tab: BreakdownTab }) {
-  if (tab === "tasks") return <PhoneTasks tasks={report.tasks} sheet={sheet} showLoop nowMs={nowMs} />;
+function TabBody({ tab, report, scope, ov, sheet, nowMs, tasks }: TablesProps & { tab: BreakdownTab }) {
+  if (tab === "tasks") return <PhoneTasks tasks={tasks} sheet={sheet} showLoop nowMs={nowMs} />;
   if (tab === "loops") {
     if (report.loops.length === 0) return <Quiet>No loop has reported a cost yet.</Quiet>;
     return (
@@ -401,22 +412,35 @@ function OpenLoop({ loop, second = false }: { loop: string; second?: boolean }) 
   );
 }
 
+const TASK_MARK = markOf("task", "");
+
+/** The task of an open sheet stays in what is read, though a refresh or a reload leaves its row out of the first ones. */
+function useOpenTask({ watch }: TaskList, { isOpen, record }: DetailSheetControl): void {
+  const key = isOpen && record?.startsWith(TASK_MARK) === true ? record.slice(TASK_MARK.length) : null;
+  useEffect(() => {
+    watch(key);
+    return () => watch(null);
+  }, [watch, key]);
+}
+
 /** The sheet of a task on the loop's own page, so without a way to that page. */
-export function PhoneTaskSheet({ tasks, sheet, repoUrl, nowMs }: { tasks: readonly TaskCostView[]; sheet: DetailSheetControl; repoUrl: string | null; nowMs: number }) {
+export function PhoneTaskSheet({ tasks, sheet, repoUrl, nowMs }: { tasks: TaskList; sheet: DetailSheetControl; repoUrl: string | null; nowMs: number }) {
+  useOpenTask(tasks, sheet);
   return (
-    <DetailSheet sheet={sheet} find={(mark) => tasks.find((task) => markOf("task", taskKey(task)) === mark) ?? null}>
+    <DetailSheet sheet={sheet} find={(mark) => tasks.find(mark.slice(TASK_MARK.length))}>
       {(task) => taskRecord(task, repoUrl, false, nowMs)}
     </DetailSheet>
   );
 }
 
 /** The one sheet of the section. The page mounts it beside the section, not in it, so it outlives a turn to a wide screen. */
-export function PhoneTablesSheet({ report, scope, ov, sheet, nowMs, repoUrls }: TablesProps & { repoUrls: Record<string, string | null> }) {
-  const find = (mark: string): SheetRecord | null => {
+export function PhoneTablesSheet({ report, scope, ov, sheet, nowMs, repoUrls, tasks }: TablesProps & { repoUrls: Record<string, string | null> }) {
+  useOpenTask(tasks, sheet);
+  const find = (mark: string): SheetRecord | null | undefined => {
     const key = mark.slice(mark.indexOf(":") + 1);
     switch (mark.slice(0, mark.indexOf(":"))) {
       case "task": {
-        const task = recordOf(report.tasks, taskKey, key);
+        const task = tasks.find(key);
         return task && taskRecord(task, repoUrls[task.loop] ?? null, true, nowMs);
       }
       case "loop": {

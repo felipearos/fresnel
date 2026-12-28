@@ -52,6 +52,15 @@ it("keeps Bun responsive during cold reads and retains accounting across worker 
       renameSync(file, file + '.old');
       writeFileSync(file, event('rotated', 4) + '\\n');
       assert.equal((await source()).spend.total, 4);
+      // The question the change stream asks goes through the same worker.
+      const asked = [{ loop: 'rafa', path: file }];
+      await source.moved(asked);
+      assert.deepEqual(await source.moved(asked), { loops: [], plan: false });
+      appendFileSync(file, JSON.stringify({ type: 'assistant', message: 'words' }) + '\\n');
+      assert.deepEqual(await source.moved(asked), { loops: [], plan: false });
+      appendFileSync(file, event('later', 6) + '\\n');
+      assert.deepEqual(await source.moved(asked), { loops: ['rafa'], plan: false });
+      assert.equal((await source()).spend.total, 6);
       console.log('responsive; cumulative=5/7; torn-line; expiry; truncation; rotation');
     } finally { source.close(); rmSync(root, { recursive: true, force: true }); }
   `;

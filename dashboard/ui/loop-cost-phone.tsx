@@ -13,14 +13,14 @@ import { codexTokens, COST_NOTE } from "./usage";
 import { compactTokens, usd } from "./usage-format";
 import { PhoneTasks, PhoneTaskSheet } from "./usage-tables-phone";
 import { useDetailSheet } from "./use-detail-sheet";
+import type { TaskList } from "./use-task-list";
 
 /** The Usage page's rows reach the edges of the screen; here they stand under a fold's title, as the other sections' do. */
 const IN_A_FOLD = "[&_[data-page-bleed]]:mx-0! [&_[data-page-bleed]]:border-y-0! [&_[data-slot=record-row]]:px-3!";
 
-export function PhoneLoopCost({ report, loop, repoUrl }: { report: UsageReport; loop: string; repoUrl: string | null }) {
+export function PhoneLoopCost({ report, tasks, loop, repoUrl }: { report: UsageReport; tasks: TaskList; loop: string; repoUrl: string | null }) {
   const nowMs = Date.parse(report.generatedAt);
   const spend = report.loops.find((entry) => entry.loop === loop);
-  const tasks = report.tasks.filter((task) => task.loop === loop);
   const models = spend?.models ?? [];
   const taskSheet = useDetailSheet("loop-task-costs");
   const modelSheet = useDetailSheet("loop-model-costs");
@@ -42,7 +42,7 @@ export function PhoneLoopCost({ report, loop, repoUrl }: { report: UsageReport; 
         ))}
       </dl>
       <Part title="Cost per task">
-        <div className={tasks.length === 0 ? "px-3" : IN_A_FOLD}>
+        <div className={tasks.slice.page.all === 0 ? "px-3" : IN_A_FOLD}>
           <PhoneTasks tasks={tasks} sheet={taskSheet} showLoop={false} nowMs={nowMs} />
         </div>
       </Part>

@@ -43,6 +43,7 @@ import type {
   ProjectView,
 } from "../contracts";
 import { ROLE_PANELS } from "../contracts";
+import { taskKey } from "../usage-tasks";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
@@ -150,8 +151,8 @@ import {
   useLoopHolds,
   useTimeFormat,
   useUnreadAlerts,
-  useUsage,
 } from "./use-reads";
+import { useUsageTasks, type TaskList } from "./use-task-list";
 import { awaitsApproval, BAR_PAGES, badgeCount, barPageOf, needsOperator } from "./bottom-bar-model";
 import { type BarPlace, PhoneDock } from "./bottom-bar";
 import { landingProject, pagePath, parseLocation, projectName } from "./project-model";
@@ -869,7 +870,7 @@ function AgentCard({ entry, cap, navigate, onSent }: { entry: DashboardLoop; cap
 }
 
 function UsagePage({ project, repoUrls, navigate }: { project: string; repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
-  const { read: usage, refresh } = useUsage();
+  const { read: usage, refresh, tasks } = useUsageTasks(null);
   if (usage.state === "loading") return <UsageLoading />;
   // A failed refresh keeps showing the last report it read, under a line saying so.
   const report = usage.data;
@@ -877,7 +878,7 @@ function UsagePage({ project, repoUrls, navigate }: { project: string; repoUrls:
     return (
       <div className="space-y-3">
         <ReadNote read={usage} />
-        <UsageOverview project={project} report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
+        <UsageOverview project={project} report={report} tasks={tasks} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
       </div>
     );
   }
@@ -1690,6 +1691,7 @@ function LoopSections({
   panel,
   controlStatus,
   usage,
+  tasks,
   doctor,
   nowMs,
   refresh,
@@ -1701,6 +1703,8 @@ function LoopSections({
   panel: Read<DashboardLoop>;
   controlStatus: ControlView | null;
   usage: Read<ProjectUsageReport>;
+  /** The loop's own tasks out of that usage. */
+  tasks: TaskList;
   doctor: PluginDoctorState;
   nowMs: number;
   refresh: () => void;
@@ -1710,8 +1714,8 @@ function LoopSections({
   const panels = ROLE_PANELS[entry.role];
   const usageData = usage.state === "loading" ? null : usage.data;
   const loopSpend = usageData?.loops.find((row) => row.loop === entry.loop) ?? null;
-  const loopTasks = usageData?.tasks.filter((task) => task.loop === entry.loop) ?? [];
-  const ticket = entry.issue === null ? null : (loopTasks.find((task) => task.issue === entry.issue) ?? null);
+  const taskCount = tasks.slice.page.all;
+  const ticket = entry.issue === null ? null : (tasks.find(taskKey({ loop: entry.loop, issue: entry.issue })) ?? null);
   const lastCommand = controlStatus?.commands[0] ?? null;
   const runFacts = [entry.run, entry.usage?.context.model].filter(Boolean);
   const runsLine = entry.harness === undefined ? "every start, with its harness version" : `now on ${entry.harness.version}`;
@@ -1753,7 +1757,7 @@ function LoopSections({
   const cost = usageData && (
     <>
       <div data-thumb-links className="space-y-4">
-        <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+        <LoopUsage report={usageData} tasks={tasks} loop={entry.loop} repoUrl={entry.repoUrl} />
       </div>
       <SeeAll to="/usage" navigate={navigate}>
         Every loop's cost in Usage
@@ -1816,10 +1820,10 @@ function LoopSections({
             // There from the start, so the rows under it do not move when the usage lands.
             cost: usageData
               ? {
-                  ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: loopTasks.length }),
+                  ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: taskCount }),
                   body: (
                     <>
-                      <PhoneLoopCost report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                      <PhoneLoopCost report={usageData} tasks={tasks} loop={entry.loop} repoUrl={entry.repoUrl} />
                       {seeAll("/usage", "Every loop's cost in Usage")}
                     </>
                   ),
@@ -1892,7 +1896,7 @@ function LoopSections({
         </DetailRow>
 
         {cost && (
-          <DetailRow id="cost" title="Cost" meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}>
+          <DetailRow id="cost" title="Cost" meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${taskCount} tasks`}>
             {cost}
           </DetailRow>
         )}
@@ -1938,7 +1942,7 @@ function LoopDetail({
   const entry = view.kind === "data" ? view.data : null;
   const controlStatus = control.state === "loading" ? null : control.data;
   const nowMs = feed.state === "ready" ? feed.at.getTime() : Date.now();
-  const usage = useUsage().read;
+  const { read: usage, tasks: costTasks } = useUsageTasks(name, entry === null || entry.issue === null ? null : taskKey({ loop: name, issue: entry.issue }));
   const phone = useIsMobile();
   // Above both forms of the page: a phone on its side is as wide as a desktop, and turning it must not lose a command that is out.
   const controlsMemory = useControlsMemories()(name);
@@ -2075,6 +2079,7 @@ function LoopDetail({
               panel={panel}
               controlStatus={controlStatus}
               usage={usage}
+              tasks={costTasks}
               doctor={doctor}
               nowMs={nowMs}
               refresh={refresh}
