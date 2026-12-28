@@ -15,6 +15,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { createEvalsAdapter } from "../evals-adapter";
 import { createAgentsAdapter } from "../agents-adapter";
+import { createHarness } from "../cli-read";
 import { coderRoster } from "../contracts";
 import type { RuntimeSnapshot } from "../contracts";
 import { createRalphControlAdapter, type Executor } from "../control-adapter";
@@ -169,7 +170,7 @@ function machine(over: { usage?: () => Promise<unknown>; clock?: () => number; e
     lineup: async (request) => Response.json({ path: new URL(request.url).pathname, loop: new URL(request.url).searchParams.get("loop") }),
     jav,
     intake,
-    evals: createEvalsAdapter({ cliDir: HARNESS, root: f.root, bunPath: "bun", exec: over.evalsExec ?? failing }),
+    evals: createEvalsAdapter({ harness: createHarness({ cliDir: HARNESS, bunPath: "bun", exec: over.evalsExec ?? failing }), root: f.root, project: "fixture" }),
   };
   let nowMs = Date.parse("2026-10-09T00:00:05.000Z");
   const handler = createHandler({

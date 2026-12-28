@@ -324,6 +324,8 @@ export interface HarnessSurface<T> {
   narrow: (value: unknown) => T;
   /** Variables the command must not inherit. The place's own are set after these are removed. */
   without?: readonly string[];
+  /** Variables the command is given on top of the inherited ones, such as a wait that must fit `timeoutMs`. The place's own win. */
+  env?: Readonly<Record<string, string>>;
   /**
    * A non-zero exit may still carry an answer in stdout, such as a refusal in
    * JSON. Not for a "text" surface: nothing fails to parse there, so whatever
@@ -381,20 +383,22 @@ const commandName = (surface: HarnessSurface<unknown>): string => {
 
 /**
  * Why a command failed, as one line. The harness scripts start their own
- * message with their name, so that line wins over progress before it and usage
- * after it; without one, the last line that is not crash noise is the message.
- * Some scripts print `String(error)` after their name, so the `Error: ` that
- * adds goes too: it tells the operator nothing. A message that ends in a colon
+ * message with their name, some with its folder (`connectors/store:`), so that
+ * line wins over progress before it and usage after it; without one, the last
+ * line that is not crash noise is the message. Some scripts print `String(error)`
+ * after their name, so the `Error: ` that adds goes too: it tells the operator nothing. A message that ends in a colon
  * is a heading, such as "config.json is invalid:", so the indented lines under
  * it come along.
  */
 const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stderr: string): string => {
   const lines = stderr.split(/\r?\n/);
-  const prefix = `${basename(surface.script, extname(surface.script))}:`;
-  const textOf = (line: string): string => line.slice(prefix.length).trim().replace(/^Error:(\s+|$)/, "");
+  const path = surface.script.slice(0, surface.script.length - extname(surface.script).length);
+  const names = [`${basename(path)}:`, `${path}:`];
+  const nameOf = (line: string): string | undefined => names.find((name) => line.startsWith(name));
+  const textOf = (line: string): string => line.slice(nameOf(line)?.length ?? 0).trim().replace(/^Error:(\s+|$)/, "");
   // A name with nothing after it is no reason, neither here nor as the last line below.
-  const saysNothing = (line: string): boolean => line.startsWith(prefix) && textOf(line) === "";
-  const at = lines.map((line) => line.startsWith(prefix) && textOf(line) !== "").lastIndexOf(true);
+  const saysNothing = (line: string): boolean => nameOf(line) !== undefined && textOf(line) === "";
+  const at = lines.map((line) => nameOf(line) !== undefined && textOf(line) !== "").lastIndexOf(true);
   if (at !== -1) {
     const own = textOf(lines[at]!);
     if (!own.endsWith(":")) return own;
@@ -439,6 +443,7 @@ export function createHarness(config: { cliDir: string; bunPath: string; exec: E
     const root = place.root === undefined ? undefined : resolve(place.root);
     const env: Env = { ...(config.env ?? process.env) };
     for (const name of surface.without ?? []) delete env[name];
+    Object.assign(env, surface.env);
     // Literals, not the adapter's constants: `./adapter` imports this module.
     if (root !== undefined) env.RALPH_STATE_ROOT = root;
     if (place.config !== undefined) env.RALPH_PROJECT = resolve(place.config);
