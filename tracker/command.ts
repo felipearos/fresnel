@@ -69,7 +69,7 @@ export interface GhOptions extends CommandLimits {
 
 /** What one `gh` call came to. */
 export interface GhRun {
-  /** `unknown`: this side ended the call, so a write may have landed and must not be repeated. */
+  /** `unknown`: this side ended the call, so a write may have landed. Repeat it only when it sets a state. */
   outcome: "ok" | "failed" | "unknown";
   /** As printed; empty when `unknown`. */
   stdout: string;

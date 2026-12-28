@@ -214,8 +214,19 @@ describe("a reply", () => {
     expect(said.join("\n")).toContain("Do not send this reply again");
   });
 
+  // `gh` ends by itself here, so the runner calls it failed; GitHub may have stored the reply first.
+  it.each<[string, GhRun]>([
+    ["a 502", { ...ghFailed("gh: HTTP 502"), stdout: "HTTP/2.0 502 Bad Gateway\r\n\r\n" }],
+    ["a dropped connection", ghFailed('Post "https://api.github.com/repos/o/n/pulls/9/comments/11/replies": unexpected EOF')],
+  ])("that ended in %s is looked for, and is not posted twice", async (_, answer) => {
+    expect(await send(answer, ghOk(JSON.stringify([comment()])))).toMatchObject({ exit: 0, posts: 1 });
+    expect(await send(answer, ghOk("[]"))).toMatchObject({ exit: 6, posts: 1 });
+  });
+
   it("that GitHub refused is an error, and one it throttled past the budget is a wait", async () => {
     expect(await send(ghFailed("gh: Not Found (HTTP 404)"))).toMatchObject({ exit: 5, posts: 1 });
+    const headed = { ...ghFailed("gh: Validation Failed"), stdout: "HTTP/2.0 422 Unprocessable Entity\r\n\r\n{}" };
+    expect((await send(headed)).calls).toHaveLength(1);
     vi.stubEnv("RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS", "0");
     expect(await send(ghFailed("gh: API rate limit exceeded (HTTP 403)"))).toMatchObject({ exit: 75, posts: 1 });
   });

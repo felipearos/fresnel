@@ -3741,13 +3741,17 @@ give each call a limit of its own (#1250): two minutes, and four for the two
 reads that page a whole backlog (all closed issues, and a capped project's open
 pull requests). At the limit the command gets SIGTERM and, five seconds later,
 SIGKILL. The call fails with `timed out after 120s; if it was a write, it may
-have landed`. That is never read as a throttle and nothing repeats it by itself.
+have landed`. That is never read as a throttle, and nothing repeats it by itself
+but `claims/park-blocked-pr.ts`, which sets a pull request to draft or ready once
+more, because setting a state twice is harmless (#1252).
 A comment, and a new ticket that carries a marker, are looked for once: found,
 the write counts as made; otherwise the message goes on with `looked again and
 did not find it` or `it could not be read back` (#1251). A reply to a review
 thread is looked for the same way by `review-threads.ts reply`, the command its
-list prints under each thread: it exits 0 when the reply is there, and 6 when it
-cannot tell, in which case the reply must not be sent again (#1252).
+list prints under each thread: it posts with a limit of 45 seconds and looks with
+one of 20, also after a 5xx or a dropped connection, since GitHub may have stored
+the reply first. It exits 0 when the reply is there, and 6 when it cannot tell,
+in which case the reply must not be sent again (#1252).
 A claim that ends this way also ends the look for a ticket, so a loop does not
 take a second one. Other calls keep their own limits: the reads of checks (30
 seconds), of Actions logs (two minutes) and of the host lease (one minute) get
@@ -3755,7 +3759,8 @@ SIGKILL at once, and the verifier's, the sentinel's and the reviewer's gates
 end a call after one minute the way described above.
 
 `review/review-threads.ts`, the merge step's read of a pull request's review
-threads, waits on the same policy for at most 60 seconds and then exits 75.
+threads, waits on the same policy for at most 60 seconds (its `reply`, 40) and
+then exits 75.
 When GitHub's answer says the hourly quota is spent and when it resets, the
 message names both, the reset as a UTC time taken from GitHub's own header.
 Any other throttle (a secondary limit, or an answer without those headers)

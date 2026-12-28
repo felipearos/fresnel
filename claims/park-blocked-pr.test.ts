@@ -14,7 +14,7 @@ import { defaultDeps, MAX_PARKED_PRS, type ParkBlockedDeps, parkBlockedPr } from
 import type { IssueLive } from "./park-probe";
 import { type ListedPark, listStore } from "./park-store";
 
-subprocessSuite("runs the CLI under bun over a real git checkout");
+subprocessSuite("runs the CLI under bun over a real git checkout, and a fake gh under bash");
 
 const REPO = "acme/app";
 const previousProject = process.env.RALPH_PROJECT;

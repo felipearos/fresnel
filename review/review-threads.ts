@@ -20,9 +20,9 @@
  *   bun review-threads.ts <pr> [--repo owner/name] [--json]
  *   bun review-threads.ts reply <pr> <comment-id> --repo owner/name --body-file <file>
  *
- * The second form answers a thread. A bare `gh api` that is cut off leaves
- * nobody knowing whether the reply is there, and sending it again posts it
- * twice. So this one looks for it, and says so when it still cannot tell (#1252).
+ * The second form answers a thread. A bare `gh api` that is cut off, or that a
+ * gateway answers with a 502, leaves nobody knowing whether the reply is there,
+ * and sending it again posts it twice. So this one looks for it, and says so when it still cannot tell (#1252).
  *
  * Exit codes are the contract; the prompt reads them:
  *   0  no open threads; or the reply is posted
@@ -246,6 +246,8 @@ const retryDeps: RetryDeps = {
 /** One run's patience, shared by all its reads, and what the latest refusal said. */
 interface Patience {
   budget: RetryBudget;
+  /** The most seconds this run sleeps on a throttle, whatever the policy says. */
+  maxWaitSeconds: number;
   /** Set when the latest refusal was a spent hourly quota; `resetsAt` is null when GitHub gave no usable time. */
   spentQuota: { resetsAt: string | null; detail: string } | null;
 }
@@ -284,6 +286,9 @@ function classifyGhFailure(error: unknown, patience: Patience): RateLimitSignal 
  */
 const MAX_WAIT_SECONDS = 60;
 
+/** A reply sleeps less: its post and its look have to fit in the same 120 s. */
+const REPLY_MAX_WAIT_SECONDS = 40;
+
 /**
  * One `gh` call that rides out a throttle, which is a refusal, so a write may
  * be sent again after it. The budget is the whole run's, so
@@ -292,7 +297,7 @@ const MAX_WAIT_SECONDS = 60;
  */
 function ghPatiently(args: string[], patience: Patience, limits?: CommandLimits): Promise<string> {
   const policy = retryPolicy(process.env);
-  const capped = { ...policy, budgetSeconds: Math.min(policy.budgetSeconds, MAX_WAIT_SECONDS) };
+  const capped = { ...policy, budgetSeconds: Math.min(policy.budgetSeconds, patience.maxWaitSeconds) };
   return withRateLimitRetry(
     () => gh(args, limits),
     (error) => classifyGhFailure(error, patience),
@@ -334,9 +339,12 @@ async function readThreads(
 /** The exit status for a reply that may or may not be posted. */
 const REPLY_IN_DOUBT_EXIT = 6;
 
-/** Together under the two minutes a model's Bash call lasts by default. */
-const REPLY_LIMITS: CommandLimits = { timeoutMs: 60_000 };
-const LOOK_LIMITS: CommandLimits = { timeoutMs: 30_000 };
+/**
+ * With `REPLY_MAX_WAIT_SECONDS` and the grace each call gets to end, under the
+ * two minutes a model's Bash call lasts by default.
+ */
+const REPLY_LIMITS: CommandLimits = { timeoutMs: 45_000 };
+const LOOK_LIMITS: CommandLimits = { timeoutMs: 20_000 };
 
 export interface Reply {
   pr: number;
@@ -362,7 +370,16 @@ async function lookForReply(comments: string, thread: number, body: string, sinc
   }
 }
 
-/** Posts one reply, and looks for it when the call was cut off. Never sends it twice. */
+/**
+ * Whether GitHub turned the reply down, so it is surely not posted. Only a 4xx
+ * says that: a 5xx or a dropped connection can follow a reply that was stored.
+ */
+function refused(run: GhRun): boolean {
+  const status = parseIncluded(run.stdout).status ?? Number(/\(HTTP (\d{3})\)/.exec(run.reason ?? "")?.[1]);
+  return run.outcome === "failed" && status >= 400 && status < 500;
+}
+
+/** Posts one reply, and looks for it unless GitHub took or refused it. Never sends it twice. */
 async function postReply({ pr, thread, repo, file }: Reply, patience: Patience): Promise<number> {
   const body = readFileSync(file, "utf8");
   const comments = `repos/${repo}/pulls/${pr}/comments`;
@@ -370,7 +387,7 @@ async function postReply({ pr, thread, repo, file }: Reply, patience: Patience):
   try {
     await ghPatiently(["api", "--include", `${comments}/${thread}/replies`, "-F", `body=@${file}`], patience, REPLY_LIMITS);
   } catch (error) {
-    if (!(error instanceof GhError) || error.run.outcome !== "unknown") throw error;
+    if (!(error instanceof GhError) || refused(error.run)) throw error;
     const look = await lookForReply(comments, thread, body, since);
     if (look !== "landed") {
       console.error(`review-threads: ${inDoubt(error.message, look)}. Do not send this reply again.`);
@@ -440,7 +457,8 @@ export async function main(argv: string[]): Promise<number> {
     console.error(options);
     return 64;
   }
-  const patience: Patience = { budget: { waitedSeconds: 0 }, spentQuota: null };
+  const maxWaitSeconds = "thread" in options ? REPLY_MAX_WAIT_SECONDS : MAX_WAIT_SECONDS;
+  const patience: Patience = { budget: { waitedSeconds: 0 }, maxWaitSeconds, spentQuota: null };
   try {
     if ("thread" in options) return await postReply(options, patience);
     const { viewer, repo, threads } = await readThreads(options.pr, options.repo, patience);

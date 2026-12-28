@@ -235,11 +235,13 @@ function run(command: string, args: string[], env: Record<string, string | undef
 }
 
 function gh(args: string[], env: Record<string, string | undefined>, cwd: string, { repeatable = false } = {}): string {
-  const call = () => ghSync(args, { cwd, env, timeoutMs: 60_000 });
-  let ran = call();
+  const call = (timeoutMs: number) => ghSync(args, { cwd, env, timeoutMs });
+  let ran = call(60_000);
   // Ended by this side, so it may have landed or not: a call that sets a state
   // is safe to repeat, and the second answer says which state it is in.
-  if (repeatable && ran.outcome === "unknown") ran = call();
+  // Shorter, because ralph.sh ends this whole command after 300 s, and the way
+  // back out of a draft has to fit in that as well.
+  if (repeatable && ran.outcome === "unknown") ran = call(20_000);
   if (ran.outcome === "ok") return ran.stdout;
   // The reason of a call that was ended names the call already.
   throw new Error(ran.outcome === "unknown" ? (ran.reason ?? "") : `gh ${args.slice(0, 3).join(" ")} failed: ${ran.reason}`);

@@ -193,7 +193,8 @@ const carries = (body: string, marker: string): boolean => body.split(/\r?\n/).i
 /**
  * The ticket a cut-off create left behind, or the doubt thrown on. The marker
  * alone is enough to know it by: the registry was read just before the create
- * and held none. A later run settles a doubt, because it reads the registry again.
+ * and held none. A later run reads the registry again, which settles a doubt once
+ * the list shows the ticket.
  */
 function filedAfterAll(stopped: CommandStoppedError, repo: string, marker: string, gh: FindingGh): string {
   let rows: { body: string; url: string }[];
