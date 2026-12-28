@@ -10,6 +10,7 @@
   },
   "scripts": {
     "test": "bun x vitest run",
+    "test:changed": "bash ci/test-changed.sh",
     "typecheck": "bash ci/typecheck.sh",
     "lint": "bun x oxlint@1.83.0 --deny-warnings --ignore-pattern node_modules .",
     "next": "bun frontier/next.ts",

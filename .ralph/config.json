@@ -22,7 +22,7 @@
     "locale": "en"
   },
   "gates": {
-    "test": "bun run test",
+    "test": "bun run test:changed",
     "typecheck": "bun run typecheck",
     "lint": "bun run lint"
   },

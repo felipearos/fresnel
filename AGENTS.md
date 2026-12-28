@@ -18,6 +18,7 @@ and commit messages refer to the private repository this public one replaced on
 | Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui`, `dashboard/site` and `dashboard/app-worker`, at once and incrementally (`ci/typecheck.sh`) |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
 | Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
+| Tests of a change | `bun run test:changed` | what the checkout's changes can reach (`ci/test-changed.sh`); the loops' `test` gate |
 | One suite | `bun x vitest run <file>.test.ts` | |
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
 | Landing page | `bun run site:dev` / `bun run site:build` | `dashboard/site/README.md` |
@@ -33,8 +34,8 @@ every suite but the demo's browser ones when a script reaches the change and the
 demo is not built of it, or everything when the suite's configuration changes); `main` and the merge
 queue run the full suite, and `main` skips a tree the queue has just passed
 (`ci/green-run.sh`). The
-loops still run the `test` gate on their own host, so the suite must pass on a
-loaded machine. The Buildkite pipeline
+loops still run their `test` gate (`bun run test:changed`) on their own host, so
+the suite must pass on a loaded machine. The Buildkite pipeline
 (`.buildkite/pipeline.yml`, agent in `ops/buildkite`) is the fallback.
 
 ## Where things live
@@ -141,7 +142,7 @@ folder by what it does; tests sit beside their sources.
   #604, #607; `check-table.test.ts` pins that no second table is added, and
   `required-checks-env.test.ts` that no other module reads the startup list of required checks, #608), `pr-wait.ts`, `merge-wait.ts`,
   `ci-queue.ts`, `ci-cancelled.ts` (a cancelled build is not a red one), `base-red.ts`,
-  and this repository's own CI helpers: `test-scope.ts`, `green-run.sh` (whether
+  and this repository's own CI helpers: `test-scope.ts`, `test-changed.sh` (the same choice for a checkout), `green-run.sh` (whether
   a run already passed the full suite on this tree) and `typecheck.sh`; `merge-queue-timeout.test.ts`
   pins that `.mergify.yml`'s `checks_timeout` covers two test jobs in a row (#788).
 - `review/` — the review stages' helpers: `local-review.ts`,

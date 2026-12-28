@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ALWAYS_RUN, type Change, DEMO_BROWSER, demoInputs, importGraph, namedByInTree, namesFile, type ScopeInput, SHELL_BUILD, testScope, withoutMkdir } from "./test-scope";
+import { ALWAYS_RUN, type Change, DEMO_BROWSER, demoInputs, importGraph, leftToCi, namedByInTree, namesFile, type ScopeInput, SHELL_BUILD, testScope, withoutMkdir } from "./test-scope";
 
 const change = (path: string, status: Change["status"] = "M"): Change => ({ path, status });
 
@@ -188,6 +188,25 @@ describe("testScope", () => {
   it("lists each path once", () => {
     const scope = testScope(input([change("dashboard/a.ts"), change("dashboard/a.test.ts")], { named: { "dashboard/a.ts": ["dashboard/a.test.ts"] } }));
     expect(scope).toEqual({ mode: "affected", related: ["dashboard/a.ts", "dashboard/a.test.ts", ...ALWAYS_RUN] });
+  });
+});
+
+describe("leftToCi", () => {
+  const pages = "dashboard/demo/phone/pages.e2e.test.ts";
+  const backlog = "dashboard/demo/phone/backlog.e2e.test.ts";
+
+  it("leaves the demo's browser suites to CI, but not the walk over every page", () => {
+    expect(leftToCi([change("dashboard/ui/backlog.tsx")])).toEqual(DEMO_BROWSER.filter((suite) => suite !== pages));
+  });
+
+  it("keeps a suite the branch edits, and the one of a screen it edits", () => {
+    for (const path of [backlog, "dashboard/demo/phone/backlog.screen.ts"]) {
+      expect(leftToCi([change(path)]), path).toEqual(DEMO_BROWSER.filter((suite) => suite !== pages && suite !== backlog));
+    }
+  });
+
+  it("leaves out nothing when what the phone suites share changes", () => {
+    expect(leftToCi([change("dashboard/demo/phone/suite.ts")])).toEqual([]);
   });
 });
 

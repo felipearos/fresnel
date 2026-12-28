@@ -12,7 +12,10 @@ Your local gate, in this order:
 1. `bun x vitest run <paths>` for the suites that own what you touched
 2. `bun run typecheck`
 3. `bun run lint`
-4. `bun run test` — the whole suite; it has to pass on a loaded host
+4. `bun run test:changed` — every test the change can reach, picked as CI picks
+   them; it has to pass on a loaded host. It names how many of the demo's
+   browser suites it leaves to CI. Do not run the whole suite (`bun run test`)
+   as well: the pull request's CI and the merge queue do
 
 Never create an env file to get a gate past validation; a gate that fails on
 environment is a finding to report.
@@ -120,7 +123,7 @@ The gate, in this order:
 1. `bun x vitest run <paths>` for the suites that own what the fix touched
 2. `bun run typecheck`
 3. `bun run lint`
-4. `bun run test`, the whole suite; if the host is busy by the fence above,
+4. `bun run test:changed`, what the change can reach; if the host is busy by the fence above,
    leave it to CI and say so in the pull request
 
 A test that only fails on a busy host is fixed by the rules in `AGENTS.md`

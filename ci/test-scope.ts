@@ -223,14 +223,17 @@ const git = (...args: string[]): string => {
 
 /** `git diff --name-status` between `base` and HEAD, renames kept as R. */
 export function changesSince(base: string): Change[] {
-  return git("diff", "--name-status", "--find-renames", `${base}...HEAD`)
+  return parseChanges(git("diff", "--name-status", "--find-renames", `${base}...HEAD`));
+}
+
+const parseChanges = (nameStatus: string): Change[] =>
+  nameStatus
     .split("\n")
     .filter(Boolean)
     .map((line) => {
       const [status, ...paths] = line.split("\t");
       return { status: status![0] as Change["status"], path: paths[paths.length - 1]! };
     });
-}
 
 /** Tracked files (journal and learnings aside) whose text contains any of `needles`. */
 function grepTree(needles: string[]): string[] {
@@ -358,18 +361,51 @@ export function demoInputs(files: readonly string[], imports: (path: string) => 
 }
 
 /**
+ * What a run before the pull request (`bun run test:changed`) leaves to CI: the
+ * demo's browser suites, 50 minutes of one core, unless the branch edits that
+ * suite, or the screen it is about. Every branch build runs them on machines
+ * of its own before anything merges. The walk over all the pages stays: it
+ * is short, and a page that does not draw fails it. A change to what the
+ * phone suites share is a change to each of them, so nothing is left out.
+ */
+export function leftToCi(changes: readonly Change[]): string[] {
+  const phone = changes.map(({ path }) => path).filter((path) => path.startsWith("dashboard/demo/phone/"));
+  if (phone.some((path) => !isTest(path) && !PHONE_SCREEN.test(path))) return [];
+  const edited = new Set(changes.map(({ path }) => path.replace(/\.screen\.ts$/, ".e2e.test.ts")));
+  return DEMO_BROWSER.filter((suite) => suite !== PHONE_PAGES_SUITE && !edited.has(suite));
+}
+
+/** What the checkout holds beyond `base`, committed or not: a gate often runs before the commit. */
+export function changesInCheckout(base: string): Change[] {
+  const tracked = parseChanges(git("diff", "--name-status", "--find-renames", base));
+  const untracked = git("ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean);
+  return [...tracked, ...untracked.map((path): Change => ({ path, status: "A" }))];
+}
+
+/**
  * `bun ci/test-scope.ts <base>`: prints `full` and the reason; `most`, the
  * reason and one `--exclude=<suite>` per line for vitest; or `affected` and one path per
  * line to hand to `vitest related`.
+ *
+ * With `--local` it reads the checkout, uncommitted files included, and prints
+ * the arguments `ci/test-changed.sh` runs vitest with, one per line, after a
+ * line that says why.
  */
 if (import.meta.main) {
   const base = process.argv[2];
-  if (!base) {
-    console.error("usage: bun ci/test-scope.ts <base-commit>");
+  const local = process.argv[3] === "--local";
+  if (!base || (process.argv[3] !== undefined && !local)) {
+    console.error("usage: bun ci/test-scope.ts <base-commit> [--local]");
     process.exit(2);
   }
   const { importers, imports, files } = importGraph();
-  const scope = testScope({ changes: changesSince(base), namedBy: namedByInTree, importers, inDemo: demoInputs(files, imports) });
-  if (scope.mode === "affected") console.log(["affected", ...scope.related].join("\n"));
-  else console.log([scope.mode, scope.reason, ...(scope.mode === "most" ? scope.skip.map((suite) => `--exclude=${suite}`) : [])].join("\n"));
+  const changes = local ? changesInCheckout(base) : changesSince(base);
+  const scope = testScope({ changes, namedBy: namedByInTree, importers, inDemo: demoInputs(files, imports) });
+  const without = (suites: readonly string[]): string[] => suites.map((suite) => `--exclude=${suite}`);
+  if (local) {
+    const left = leftToCi(changes);
+    if (scope.mode === "affected") console.log([`what the change can reach, ${left.length} browser suites left to CI`, "related", "--run", ...without(left), ...scope.related.filter((path) => !left.includes(path))].join("\n"));
+    else console.log([`${scope.reason}; ${left.length} browser suites left to CI`, "run", ...without(left)].join("\n"));
+  } else if (scope.mode === "affected") console.log(["affected", ...scope.related].join("\n"));
+  else console.log([scope.mode, scope.reason, ...(scope.mode === "most" ? without(scope.skip) : [])].join("\n"));
 }
