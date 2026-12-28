@@ -290,7 +290,8 @@ describe("the launcher", () => {
     const h = harness();
     const commit = await h.setUp();
     // Reads and never answers; like git, it ends when the launcher that asks is gone.
-    const killed = h.launch({ FAKE_CAT_FILE: "exec cat > /dev/null" });
+    // No `exec`: the shell must keep stdout open, or this reads as a git that died.
+    const killed = h.launch({ FAKE_CAT_FILE: "cat > /dev/null" });
     await vi.waitFor(() => expect(readdirSync(h.trees)).toHaveLength(1), 20_000);
     killed.child.kill("SIGKILL");
     expect(readdirSync(h.trees)[0]).toMatch(/^building-/);
