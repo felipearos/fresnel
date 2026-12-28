@@ -114,12 +114,12 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
     timeoutOf.set(recorder.exec, timeoutMs);
     return recorder.exec;
   });
-  /** The timeouts of the executors that ran `script`, one per call. */
+  /** The time limit each call of `script` ran under: the invocation's own, else its executor's. */
   const ranOn = (script: string, where: (invocation: Invocation) => boolean = () => true): (number | undefined)[] =>
     recorders.flatMap((recorder) =>
       recorder.calls
         .filter(({ invocation }) => scriptOf(invocation) === script && where(invocation))
-        .map(() => timeoutOf.get(recorder.exec)),
+        .map(({ invocation }) => invocation.timeoutMs ?? timeoutOf.get(recorder.exec)),
     );
   /** Every invocation of `script`, on whichever executor. */
   const callsOf = (script: string): Invocation[] =>
@@ -351,11 +351,15 @@ describe("composeServer", () => {
     expect(ranOn("plugins/plugin-doctor.ts").length).toBeGreaterThan(0);
     for (const timeout of ranOn("plugins/plugin-doctor.ts")) expect(timeout).toBe(240_000);
 
-    // The sleep reads on its own short executor; Jav and intake on theirs.
+    // The sleep and the ticket reads each carry their own limit; Jav and intake have their executor's.
     await composed.fetch(get("/api/p/a/sleep"));
     await composed.fetch(get("/api/p/a/jav"));
     await composed.fetch(get("/api/p/a/intake"));
+    await composed.fetch(get("/api/p/a/ticket?number=7"));
+    await composed.fetch(get("/api/p/a/ticket/openers"));
     expect(ranOn("loop/project-sleep.ts")).toEqual([20_000]);
+    expect(ranOn("tracker/tracker.ts")).toEqual([30_000]);
+    expect(ranOn("plugins/ticket-openers.ts")).toEqual([160_000]);
     expect(ranOn("models/jav.ts")).toEqual([20_000]);
     expect(ranOn("clerk/clerk-intake.ts")).toEqual([20_000]);
 

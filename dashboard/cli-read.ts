@@ -10,10 +10,16 @@
  * declarations are what a closed surface list will be built from (the
  * read-only test's rewrite is a later ticket of spec #601).
  *
+ * `createHarness` is the narrower door for one question to a harness script:
+ * `harness.at(place).ask(surface, call)`. The place sets the folder and the
+ * variables the script finds its project by, and the answer is a value or one
+ * sentence saying why there is none. It never throws, so no caller has to
+ * decide again what a failed command means or which line of stderr to show.
+ *
  * It spawns nothing itself — the injected executor does — and reaches the
  * executor port through `./executor`, which imports no adapter.
  */
-import { join } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 
 import type { Env } from "./contracts";
 import { guarded, type Executor, type Invocation } from "./executor";
@@ -277,4 +283,159 @@ export function createCliReader(config: CliReaderConfig): CliReader {
   };
 
   return { read: read as CliReader["read"], view };
+}
+
+/**
+ * Where a harness command looks. A place names only what its command needs: a
+ * field that is left out sets no variable, so the command falls back to its own
+ * way of finding it.
+ */
+export interface HarnessPlace {
+  /** The checkout whose state is read: `RALPH_STATE_ROOT`, and the folder the command runs in. */
+  root?: string;
+  /** The checkout whose committed config is read: `RALPH_PROJECT`. */
+  config?: string;
+  /** The project's id: `RALPH_PROJECT_ID`. */
+  id?: string;
+}
+
+/** One question a harness script answers in JSON. */
+export interface HarnessSurface<T> {
+  /** Relative to the harness checkout. */
+  script: string;
+  /** Fixed argv; a call's args are appended. */
+  args: readonly string[];
+  timeoutMs: number;
+  /**
+   * Narrows the parsed answer. A throw means an unexpected shape, and its
+   * message ends a sentence that starts with the command: "printed an
+   * unexpected shape".
+   */
+  narrow: (value: unknown) => T;
+  /** Variables the command must not inherit. The place's own are set after these are removed. */
+  without?: readonly string[];
+  /** A non-zero exit may still carry an answer in stdout, such as a refusal in JSON. */
+  answersOnFailure?: boolean;
+}
+
+/** The answer, or one sentence saying why there is none, with the exit status (null: it never reached one). */
+export type HarnessAnswer<T> = { ok: true; value: T } | { ok: false; why: string; status: number | null };
+
+export interface HarnessCall {
+  /** Appended to the surface's fixed argv. */
+  args?: readonly string[];
+  /** Written to stdin. */
+  input?: string;
+}
+
+export interface Harness {
+  at(place: HarnessPlace): {
+    /** Never rejects: every failure is an answer with `ok: false`. */
+    ask<T>(surface: HarnessSurface<T>, call?: HarnessCall): Promise<HarnessAnswer<T>>;
+  };
+}
+
+/** The lines of a crash that do not say what went wrong. */
+const CRASH_NOISE: readonly RegExp[] = [
+  // Nothing to read: a blank line, or the caret under a code frame.
+  /^[\s^]*$/,
+  // A stack frame. Always indented, unlike a sentence that starts with "at".
+  /^\s+at /,
+  // A code frame: `12 | const x = 1;`.
+  /^\s*\d+ \|( |$)/,
+  // The runtime's version line.
+  /^Bun v\S+ \(.*\)$/,
+  /^Node\.js v\S+$/,
+  // A property of the error, which Bun prints after its message: `    code: "ENOENT"`.
+  /^\s+\w+: (".*"|-?\d+),?$/,
+  // What the executor says for a child that ended or was killed in silence: the argv, not a reason.
+  /^Command failed: /,
+];
+
+/** How a command is named to the operator: `project-sleep.ts status`, `connectors.ts`. */
+const commandName = (surface: HarnessSurface<unknown>): string => {
+  const [first] = surface.args;
+  const script = basename(surface.script);
+  return first === undefined || first.startsWith("-") ? script : `${script} ${first}`;
+};
+
+/**
+ * Why a command failed, as one line. The harness scripts start their own
+ * message with their name, so that line wins over progress before it and usage
+ * after it; without one, the last line that is not crash noise is the message.
+ */
+const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stderr: string): string => {
+  const lines = stderr.split(/\r?\n/);
+  const prefix = `${basename(surface.script, extname(surface.script))}:`;
+  const own = lines
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => line.slice(prefix.length).trim())
+    .filter((line) => line !== "")
+    .at(-1);
+  if (own !== undefined) return own;
+  const last = lines.filter((line) => line.trim() !== prefix && !CRASH_NOISE.some((noise) => noise.test(line))).at(-1);
+  if (last !== undefined) return last.trim();
+  const command = commandName(surface);
+  return status === null ? `${command} did not finish` : `${command} exited ${status} without saying why`;
+};
+
+/**
+ * Reads stdout as the surface's answer. Output that is not JSON is never
+ * quoted, since it may carry a token; a narrow's message is shown as it is, so
+ * a narrow whose answer may hold one must not quote it either.
+ */
+const answerOf = <T>(surface: HarnessSurface<T>, stdout: string): { ok: true; value: T } | { ok: false; why: string } => {
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    return { ok: false, why: `${commandName(surface)} answered something other than JSON` };
+  }
+  try {
+    return { ok: true, value: surface.narrow(value) };
+  } catch (error) {
+    const message = error instanceof RalphContractError ? error.detail : messageOf(error);
+    return { ok: false, why: `${commandName(surface)} ${message}` };
+  }
+};
+
+export function createHarness(config: { cliDir: string; bunPath: string; exec: Executor; env?: Env }): Harness {
+  const run = guarded(config.exec);
+  const home = resolve(config.cliDir);
+
+  const invocationOf = (place: HarnessPlace, surface: HarnessSurface<unknown>, call: HarnessCall): Invocation => {
+    const root = place.root === undefined ? undefined : resolve(place.root);
+    const env: Env = { ...(config.env ?? process.env) };
+    for (const name of surface.without ?? []) delete env[name];
+    // Literals, not the adapter's constants: `./adapter` imports this module.
+    if (root !== undefined) env.RALPH_STATE_ROOT = root;
+    if (place.config !== undefined) env.RALPH_PROJECT = resolve(place.config);
+    if (place.id !== undefined) env.RALPH_PROJECT_ID = place.id;
+    const invocation: Invocation = {
+      command: config.bunPath,
+      args: [join(home, surface.script), ...surface.args, ...(call.args ?? [])],
+      cwd: root ?? home,
+      env,
+      timeoutMs: surface.timeoutMs,
+    };
+    if (call.input !== undefined) invocation.input = call.input;
+    return invocation;
+  };
+
+  return {
+    at: (place) => ({
+      async ask(surface, call = {}) {
+        const { status, stdout, stderr } = await run(invocationOf(place, surface, call));
+        if (status === 0) {
+          const answer = answerOf(surface, stdout);
+          return answer.ok ? answer : { ...answer, status };
+        }
+        if (surface.answersOnFailure === true) {
+          const answer = answerOf(surface, stdout);
+          if (answer.ok) return answer;
+        }
+        return { ok: false, why: reasonOf(surface, status, stderr), status };
+      },
+    }),
+  };
 }
