@@ -1699,8 +1699,12 @@ export const HARNESS_FILES = [
   "frontier/pr-cap.ts",
   "frontier/pull-requests.ts",
   "loop/push-fence.ts",
-  // `project-config.ts` judges the gates and the worktree setup by it.
+  // The rule leaves `project-config.ts` judges the gates, the worktree setup
+  // and the verifier, sentinel and reviewer blocks by.
   "loop/gate-rules.ts",
+  "loop/verifier-rules.ts",
+  "loop/sentinel-rules.ts",
+  "loop/reviewer-rules.ts",
   "models/jav.ts",
   "claims/block-reason.ts",
   "claims/loop-name.ts",

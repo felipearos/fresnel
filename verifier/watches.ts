@@ -13,7 +13,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { VerifierMode } from "../loop/project-config";
+import type { VerifierMode } from "../loop/verifier-rules";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { AcceptanceResult, DeployedPr, VerdictKind } from "./verdict";
 

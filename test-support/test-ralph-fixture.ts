@@ -237,8 +237,12 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/project.sh',
     'loop/paths.ts',
     'loop/project-config.ts',
-    // It judges the gates and the worktree setup by this leaf.
+    // It judges the gates, the worktree setup and the verifier, sentinel and
+    // reviewer blocks by these leaves.
     'loop/gate-rules.ts',
+    'loop/verifier-rules.ts',
+    'loop/sentinel-rules.ts',
+    'loop/reviewer-rules.ts',
     // It matches `ciDoctor.quarantine.file` against `neverTouch` with the diff
     // guard's own glob matcher, a leaf that imports nothing.
     'executor-guard/diff-guard.ts',
