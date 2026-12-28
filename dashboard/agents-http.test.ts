@@ -49,7 +49,8 @@ import type {
   VerifierView,
   StartResult,
 } from "./contracts";
-import { coderRoster, REVIEWER_RULE_DEFAULTS, type LoopRole } from "./contracts";
+import { coderRoster, type LoopRole } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS } from "../loop/reviewer-rules";
 import { addNotice } from "./ui/agents-model";
 import { createProcessExecutor, createRalphControlAdapter } from "./control-adapter";
 import { createRalphLifecycleAdapter } from "./lifecycle-adapter";

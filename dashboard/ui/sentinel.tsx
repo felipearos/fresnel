@@ -15,7 +15,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
-import { SENTINEL_RULE_DEFAULTS, type SentinelMode } from "../contracts";
+import { SENTINEL_RULE_DEFAULTS, type SentinelMode } from "../../loop/sentinel-rules";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";

@@ -14,7 +14,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
-import { VERIFIER_RULE_DEFAULTS, type VerifierMode } from "../contracts";
+import { VERIFIER_RULE_DEFAULTS, type VerifierMode } from "../../loop/verifier-rules";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

@@ -1,7 +1,8 @@
 /**
  * The dashboard's own vocabulary, on this side of the process boundary.
  *
- * Nothing here imports a ralph TypeScript module. The shapes below are the
+ * Nothing here imports ralph TypeScript but the types of three rule leaves
+ * (house rule 3), which the compiler erases. The shapes below are the
  * *narrowed* copies of what the runtime's JSON actually contains: the adapter
  * is the only code that knows the CLI names, flags and raw JSON, and it hands
  * the aggregation these types. That is what makes the GUI extractable — move
@@ -12,6 +13,9 @@
  * the adapter can validate JSON against the same list the type is built from;
  * a second, hand-written list is how a reader and a validator come to disagree.
  */
+import type { ReviewerMode } from "../loop/reviewer-rules";
+import type { SentinelMode } from "../loop/sentinel-rules";
+import type { VerifierMode } from "../loop/verifier-rules";
 
 export const LOOP_STATUSES = [
   "running",
@@ -4124,16 +4128,11 @@ export type RulesSaveResult =
 /* ------------------------------------------------------- verifier rules */
 
 /**
- * A verifier's rules as the settings form edits them: a hand-kept copy of
- * `loop/project-config.ts`'s `VERIFIER_MODES` and the rule part of its
- * `VERIFIER_DEFAULTS` (`contract-parity.test.ts` fences the two). The
- * production URL, deploy source and Sentry project are not rules here: the
+ * A verifier's rules as the settings form edits them, every key spelled. The
+ * modes, defaults and checks are the harness's own, in `loop/verifier-rules.ts`.
+ * The production URL, deploy source and Sentry project are not rules here: the
  * form never changes where a verifier looks, only how it judges.
  */
-export const VERIFIER_MODES = ["observe", "report", "act"] as const;
-export type VerifierMode = (typeof VERIFIER_MODES)[number];
-
-/** A verifier's rules, every key spelled. */
 export interface VerifierRules {
   /** False switches the verifier off; its gate keeps polling (#789). */
   enabled: boolean;
@@ -4144,16 +4143,6 @@ export interface VerifierRules {
   follow: { loopPrs: boolean; humanPrs: boolean };
   mode: VerifierMode;
 }
-
-export const VERIFIER_RULE_DEFAULTS = {
-  enabled: true,
-  windowHours: 24,
-  checkIns: [1, 6, 24],
-  trafficFloor: true,
-  revert: { rateFactor: 5, minEvents: 10, minUsers: 2 },
-  follow: { loopPrs: true, humanPrs: true },
-  mode: "observe",
-} as const satisfies VerifierRules;
 
 /**
  * The rules as the base branch's `verifier` block actually spells them: a key
@@ -4191,18 +4180,12 @@ export type ProposeVerifierResult = RulesSaveResult;
 /* ------------------------------------------------------- sentinel rules */
 
 /**
- * A sentinel's rules as the settings form edits them: a hand-kept copy of
- * `loop/project-config.ts`'s `SENTINEL_MODES`, `SENTINEL_RULE_KEYS` and
- * `SENTINEL_DEFAULTS` (`contract-parity.test.ts` fences them). The reporter
- * and language are not rules here, as for the verifier: the form never
- * changes where a sentinel looks, only how high its bar is.
+ * A sentinel's rules as the settings form edits them, every key spelled. The
+ * modes, keys, defaults and checks are the harness's own, in
+ * `loop/sentinel-rules.ts`. The reporter and language are not rules here, as
+ * for the verifier: the form never changes where a sentinel looks, only how
+ * high its bar is.
  */
-export const SENTINEL_MODES = ["observe", "file"] as const;
-export type SentinelMode = (typeof SENTINEL_MODES)[number];
-
-export const SENTINEL_RULE_KEYS = ["enabled", "lookbackHours", "minEvents", "minUsers", "maxPerDay", "mode"] as const;
-
-/** A sentinel's rules, every key spelled. */
 export interface SentinelRules {
   /** False switches the sentinel off; its gate keeps polling (#789). */
   enabled: boolean;
@@ -4212,15 +4195,6 @@ export interface SentinelRules {
   maxPerDay: number;
   mode: SentinelMode;
 }
-
-export const SENTINEL_RULE_DEFAULTS = {
-  enabled: true,
-  lookbackHours: 24,
-  minEvents: 10,
-  minUsers: 2,
-  maxPerDay: 5,
-  mode: "observe",
-} as const satisfies SentinelRules;
 
 /**
  * The rules as the base branch's `sentinel` block actually spells them: a key
@@ -4318,27 +4292,11 @@ export type ProposeSentinelResult = RulesSaveResult;
 /* ------------------------------------------------------- reviewer rules */
 
 /**
- * A reviewer's rules as the settings form edits them (loggd#3618): a
- * hand-kept copy of `loop/project-config.ts`'s `REVIEWER_MODES`,
- * `REVIEWER_RULE_KEYS` and the rule part of `REVIEWER_DEFAULTS`
- * (`contract-parity.test.ts` fences them): every key of the block, the skip
- * lists and docs pattern included. The panel of reviewers lives in
- * `models.json`.
+ * A reviewer's rules as the settings form edits them (loggd#3618), every key
+ * spelled: every key of the block, the skip lists and docs pattern included.
+ * The modes, keys, defaults and checks are the harness's own, in
+ * `loop/reviewer-rules.ts`. The panel of reviewers lives in `models.json`.
  */
-export const REVIEWER_MODES = ["observe", "comment"] as const;
-export type ReviewerMode = (typeof REVIEWER_MODES)[number];
-
-export const REVIEWER_RULE_KEYS = [
-  "enabled",
-  "mode",
-  "settleMinutes",
-  "maxPerDay",
-  "skipAuthors",
-  "skipBranchPrefixes",
-  "docsPattern",
-] as const;
-
-/** A reviewer's rules, every key spelled. */
 export interface ReviewerRules {
   /** False stops its gate listing, posting and handing over. */
   enabled: boolean;
@@ -4352,18 +4310,6 @@ export interface ReviewerRules {
   /** A regular expression over a changed path: a diff of nothing but matching paths is skipped. */
   docsPattern: string;
 }
-
-// The lists are typed `string[]`, not left to `as const`'s readonly tuples,
-// so the defaults still satisfy `ReviewerRules` and spread into one.
-export const REVIEWER_RULE_DEFAULTS = {
-  enabled: true,
-  mode: "observe",
-  settleMinutes: 5,
-  maxPerDay: 40,
-  skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"] as string[],
-  skipBranchPrefixes: ["renovate/", "dependabot/"] as string[],
-  docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
-} as const satisfies ReviewerRules;
 
 /** The rules as the base branch's `reviewer` block spells them: a key it leaves out is absent. */
 export interface ReviewerRulesView {
