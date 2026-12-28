@@ -3308,11 +3308,17 @@ the first 8 hex digits of the SHA-256 of the worktree's real path. It takes that
 name too when a dead supervisor's children cannot be stopped in time. Every start
 looks under both names for a live supervisor of its worktree first. Without
 `systemd-run --user`, when it refuses, or when other worktrees hold both names,
-it falls back to `nohup setsid`; `loop.stdout` says which path it took. After a
-`systemd-run` that refused or stalled, a background step then moves the running
-loop into the `<hash>` scope, waiting up to a minute for a slow user manager
-(#1301); until it has, or if it fails, the loop shares the cgroup it was
-launched from, such as the dashboard's, and that cgroup's memory limit.
+it falls back to `nohup setsid`; `loop.stdout` says which path it took. A user
+manager that gives no answer within 3 seconds, as after a boot on a loaded host,
+does not hold up the start either: the loop is launched the same way. After a
+stalled manager, or a `systemd-run` that refused or stalled, a background step
+then moves the running loop into the `<hash>` scope (#1301). It waits up to 15
+minutes for the manager to answer, and ends early when the manager refuses or the
+loop ends. Until it has moved the loop, or if it cannot, the loop shares the
+cgroup it was launched from, such as the dashboard's, and that cgroup's memory
+limit. Memory that a process already had in use when it was moved stays counted
+there until the process frees it or ends. Every question to systemd has a time limit, so a start fits the
+dashboard's 30 second limit however many of them hang.
 `RALPH_LOOP_SCOPE=off` forces the fallback (the test suite sets it). A reboot is covered by the dashboard's
 reconciler, which restarts every loop that died without choosing to stop and,
 since #6, every loop the shutdown itself stopped: a supervisor's trap records

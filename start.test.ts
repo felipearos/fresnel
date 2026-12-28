@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -356,7 +357,9 @@ describe("the daily Ralph starter", () => {
  * FAKE_LOOP_MEMORY is its line, `fail` or `hang`. `busctl` is the move into the
  * slice after a fallback launch: it records its argv, and writes the scope it
  * was asked for as the cgroup of the pids it was given, under `procRoot`
- * (RALPH_PROC_ROOT). FAKE_BUSCTL is `fail` or `hang`.
+ * (RALPH_PROC_ROOT). FAKE_BUSCTL is `fail`, `hang`, or `late`: no answer to the
+ * first call. While the file FAKE_STALLED names exists, `systemctl` answers
+ * nothing, as with a manager that is stalled.
  */
 function fakeSystemd(root: string): { runLog: string; ctlLog: string; busLog: string; procRoot: string } {
   const bin = join(root, "bin");
@@ -375,6 +378,8 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string; busLog: st
       'case "${FAKE_BUSCTL:-}" in',
       '  fail) echo "Call failed: Unit already exists"; exit 1 ;;',
       "  hang) exec sleep 20 ;;",
+      // What `timeout` exits with when it has to cut the call short.
+      `  late) [ "$(wc -l < ${JSON.stringify(busLog)})" -gt 1 ] || exit 124 ;;`,
       "esac",
       'sleep "${FAKE_BUSCTL_DELAY:-0}"',
       '[[ "$*" =~ StartTransientUnit\\ [^\\ ]+\\ ([^\\ ]+)\\ fail\\ 3\\ PIDs\\ au\\ 2\\ ([0-9]+)\\ ([0-9]+)\\ Slice\\ s\\ ([^\\ ]+) ]] || exit 0',
@@ -409,9 +414,12 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string; busLog: st
     join(bin, "systemctl"),
     [
       "#!/usr/bin/env bash",
+      'while [ -e "${FAKE_STALLED:-/nonexistent}" ]; do sleep 0.05; done',
       'if [[ "$*" =~ -[0-9a-f]{8}\\.scope$ ]]; then',
       '  FAKE_UNIT_LOADSTATE="${FAKE_SECOND_LOADSTATE:-}" FAKE_UNIT_CGROUP="${FAKE_SECOND_CGROUP:-}"',
       '  [ -n "${FAKE_SECOND_HANG:-}" ] && exec sleep 60',
+      'elif [[ "$*" == *.scope ]] && [ -n "${FAKE_FIRST_HANG:-}" ]; then',
+      "  exec sleep 60",
       "fi",
       'case "$*" in',
       "  *show-environment*) exit 0 ;;",
@@ -794,6 +802,125 @@ function heldScope(cgroupRoot: string, name: string, cwd: string): { pid: number
   return { pid, cgroup };
 }
 
+/**
+ * A user manager that answers nothing: the first question alone would outlast
+ * the dashboard's 30 s start timeout. `thaw` makes it answer.
+ */
+function stalledStarter() {
+  const work = scratchStarter();
+  const fakes = fakeSystemd(work.root);
+  const stalled = join(work.root, "stalled");
+  writeFileSync(stalled, "");
+  return {
+    ...work,
+    ...fakes,
+    env: { RALPH_LOOP_SCOPE: "", RALPH_START_WAIT_FACTOR: "1", RALPH_PROC_ROOT: fakes.procRoot, FAKE_STALLED: stalled },
+    thaw: () => rmSync(stalled),
+    scope: `${secondUnit(work.root)}.scope`,
+  };
+}
+
+/** Polls until the background step of `home`'s start.sh is gone, or throws after 20 s. */
+function awaitMoverGone(home: string): void {
+  const deadline = Date.now() + 20_000;
+  while (spawnSync("pgrep", ["-f", join(home, "start.sh")]).status === 0) {
+    if (Date.now() > deadline) throw new Error("start.sh still waits for the user manager");
+    execFileSync("sleep", ["0.05"]);
+  }
+}
+
+describe("a stalled user manager", () => {
+  it("does not stop the start, and the loop is moved into the limited slice once it answers", () => {
+    const work = stalledStarter();
+    const run = start(work.root, work.env);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\);/);
+    publishedPid(work.root);
+    expect(loopLog(work.root)).toContain("launching with nohup setsid: the systemd user manager is stalled");
+    expect(readFileSync(work.busLog, "utf8")).toBe("");
+    work.thaw();
+    const log = awaitLoopLog(work.root, "moved the loop");
+    expect(log).toContain(`moved the loop into ${work.scope}`);
+    expect(log.indexOf("memory limit of ralphloops.slice: MemoryHigh=")).toBeGreaterThan(0);
+    expect(log.indexOf("memory limit of ralphloops.slice: MemoryHigh=")).toBeLessThan(log.indexOf("moved the loop"));
+    expect(readFileSync(work.runLog, "utf8")).toBe("");
+    expect(recordedInvocations(work.argvFile)).toHaveLength(1);
+  });
+
+  it("starts nothing beside this worktree's own supervisor, when the pid file lost it", () => {
+    const work = stalledStarter();
+    const own = heldScope(join(work.root, "cgroup"), "first", work.root);
+    const run = start(work.root, work.env);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe(`Ralph supervisor already running (pid ${own.pid}).\n`);
+    expect(readFileSync(work.argvFile, "utf8")).toBe("");
+    expect(publishedPid(work.root)).toBe(own.pid);
+  });
+
+  it("starts beside another worktree's supervisor", () => {
+    const work = stalledStarter();
+    const other = heldScope(join(work.root, "cgroup"), "first", join(work.root, "..", "other"));
+    const run = start(work.root, work.env);
+    expect(run.stdout).toMatch(/^Started Ralph supervisor \(pid \d+\);/);
+    expect(publishedPid(work.root)).not.toBe(other.pid);
+  });
+
+  it("asks for the move again when it got no answer", () => {
+    const work = scratchStarter();
+    const fakes = fakeSystemd(work.root);
+    const run = start(work.root, { RALPH_LOOP_SCOPE: "", FAKE_SYSTEMD_RUN_FAIL: "1", FAKE_BUSCTL: "late", RALPH_PROC_ROOT: fakes.procRoot });
+    expect(run.status).toBe(0);
+    publishedPid(work.root);
+    expect(awaitLoopLog(work.root, "moved the loop")).toContain(`moved the loop into ${secondUnit(work.root)}.scope`);
+    expect(readFileSync(fakes.busLog, "utf8").trim().split("\n")).toHaveLength(2);
+  });
+
+  it("is given up in the end, and the log names the cgroup the loop runs in", () => {
+    const work = stalledStarter();
+    const run = start(work.root, { ...work.env, RALPH_MOVE_WAIT_SECONDS: "0" });
+    expect(run.status).toBe(0);
+    const pid = publishedPid(work.root);
+    awaitMoverGone(work.home);
+    const log = loopLog(work.root);
+    expect(log).toContain(`could not move the loop into ${work.scope}: the user manager did not answer`);
+    expect(log).toContain("the loop runs in cgroup ");
+    expect(() => process.kill(pid, 0)).not.toThrow();
+  });
+
+  it("is not waited for once the loop has ended", () => {
+    const work = stalledStarter();
+    expect(start(work.root, work.env).status).toBe(0);
+    const pid = publishedPid(work.root);
+    process.kill(pid, "SIGTERM");
+    while (existsSync(`/proc/${pid}`)) execFileSync("sleep", ["0.02"]);
+    work.thaw();
+    awaitMoverGone(work.home);
+    expect(readFileSync(work.busLog, "utf8")).toBe("");
+    expect(loopLog(work.root)).not.toContain("the loop into");
+  });
+
+  it("still has the loop moved when the start is killed before the pid is published", async () => {
+    const work = stalledStarter();
+    const run = spawn(join(work.home, "start.sh"), {
+      cwd: work.root,
+      stdio: "ignore",
+      env: { ...process.env, PATH: `${join(work.root, "bin")}:${process.env.PATH}`, ...work.env, FAKE_NOHUP_DELAY: "1.5" },
+    });
+    const ended = new Promise((done) => run.once("exit", (_code, signal) => done(signal)));
+    mkdirSync(join(work.root, ".ralph", "logs"), { recursive: true });
+    writeFileSync(join(work.root, ".ralph", "logs", "loop.stdout"), "", { flag: "a" });
+    awaitLoopLog(work.root, "launching with nohup setsid");
+    // The move's own process is the second start.sh.
+    while (spawnSync("pgrep", ["-fc", join(work.home, "start.sh")], { encoding: "utf8" }).stdout.trim() === "1") execFileSync("sleep", ["0.02"]);
+    run.kill("SIGTERM");
+    expect(await ended).toBe("SIGTERM");
+    work.thaw();
+    expect(awaitLoopLog(work.root, "moved the loop")).toContain(`moved the loop into ${work.scope}`);
+    publishedPid(work.root);
+    expect(recordedInvocations(work.argvFile)).toHaveLength(1);
+  });
+});
+
 describe("the unit's second name", () => {
   it("starts nothing beside this worktree's supervisor under it, when the pid file is empty and the first name is free", () => {
     const work = scratchStarter();
@@ -937,8 +1064,8 @@ describe("the memory limit all loops share", () => {
 
   // Every fake sleeps a minute, twice the suite's own limit: a call with no
   // time limit at all fails here.
-  it("still starts when every call it added hangs", () => {
-    const { log } = limited({ FAKE_SET_PROPERTY: "hang", FAKE_LOOP_MEMORY: "hang", FAKE_SECOND_HANG: "1" });
+  it("still starts when every call but the first one hangs", () => {
+    const { log } = limited({ FAKE_FIRST_HANG: "1", FAKE_SET_PROPERTY: "hang", FAKE_LOOP_MEMORY: "hang", FAKE_SECOND_HANG: "1" });
     expect(log).toContain("memory limit not confirmed");
   });
 });
