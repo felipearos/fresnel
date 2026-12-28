@@ -154,7 +154,7 @@ export async function writeComment(io: HasGh, target: "issue" | "pr", number: nu
   );
 }
 
-/** `gh issue create` prints the new issue's URL; the number is its last segment. `triage/apply.ts:366` is the other copy of this parse. */
+/** `gh issue create` prints the new issue's URL; the number is its last segment. `triage/apply.ts` has the other copy of this parse. */
 export function issueNumberOf(stdout: string): number | null {
   const match = /\/(\d+)\s*$/.exec(stdout.trim());
   return match === null ? null : Number(match[1]);

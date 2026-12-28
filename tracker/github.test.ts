@@ -884,7 +884,7 @@ describe("a create that timed out (#1251)", () => {
 });
 
 describe("a comment that timed out (#1251)", () => {
-  const body = "rico loop starting on this";
+  const body = "loop starting on this";
 
   it("counts as posted when it landed", async () => {
     const github = flakyGithub();

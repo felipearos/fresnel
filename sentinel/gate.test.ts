@@ -1318,7 +1318,7 @@ describe("sentinel/gate file mode (#682)", () => {
       expect(commentsOn(deps.tracker, number)).toHaveLength(1);
     });
 
-    it("keeps the day spent when the comment may have landed, so the next poll does not post it twice (#1251)", async () => {
+    it("takes a comment that may have landed for made, today and tomorrow, until the events double again (#1251)", async () => {
       const seed = seedOf([fresh("3702")]);
       const deps = fileDeps(seed);
       const number = await fileIt(deps, "sentry:3702");
@@ -1328,7 +1328,13 @@ describe("sentinel/gate file mode (#682)", () => {
       expect((await poll(deps)).why).toContain("recurrence check failed for 1: gh issue comment failed: timed out");
       expect((await poll(deps)).why).not.toContain("commented");
       expect(commentsOn(deps.tracker, number)).toEqual([]);
-      expect(readStore(deps.storePath).issues["sentry:3702"]!.recurrence!.commentedOn).not.toBeNull();
+
+      const tomorrow = fileDeps(seed, { tracker: deps.tracker, storePath: deps.storePath, now: new Date(NOW.getTime() + 20 * 3_600_000) });
+      expect((await poll(tomorrow)).why).not.toContain("commented");
+      expect(commentsOn(deps.tracker, number)).toEqual([]);
+      setEvents(seed, 48);
+      expect((await poll(tomorrow)).why).toContain("commented 1");
+      expect(commentsOn(deps.tracker, number)).toHaveLength(1);
     });
   });
 });

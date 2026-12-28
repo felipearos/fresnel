@@ -7,8 +7,8 @@
 
 /**
  * How far this host's clock may run ahead of the tracker's. Anything older is
- * not this write: loops post the same words again ("rico loop starting on
- * this"), and a closed ticket can carry the same marker.
+ * not this write: loops post the same words again ("<loop> loop
+ * starting on this"), and a closed ticket can carry the same marker.
  */
 export const CLOCK_SKEW_MS = 60_000;
 

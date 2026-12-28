@@ -222,7 +222,8 @@ export async function withRateLimitRetry<T>(
  * A failed read of <source>, as a gate reports it to the runner (#634): the
  * one place that decides whether it was throttled, for a reader that did not
  * already know. <failure> is the error, or its text; <throttle> the wait the
- * reader was given, if any.
+ * reader was given, if any. The 429 looked for here is another service's
+ * (Buildkite, Sentry); GitHub's rule is `classifyRateLimit` alone.
  */
 export function unreadOf(source: string, failure: unknown, known?: { retryAfterSeconds: number | null }): Unread {
   const detail = failure instanceof Error ? failure.message : String(failure);

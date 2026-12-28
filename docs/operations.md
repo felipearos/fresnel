@@ -942,7 +942,8 @@ pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
 `frontier/next-tasks.ts`),
 `loop/bounded-run.ts` (one run of a command that always ends),
 `tracker/command.ts` (the one way to run `gh`; the runners the tracker, the
-frontier and the gates still call are wrappers around it), `ci-doctor/gh.ts`
+frontier and the gates still call are wrappers around it, and the modules that
+start `gh` themselves move to it in #1252 and #1253), `ci-doctor/gh.ts`
 (the doctor's `gh` calls, and its ticket writes with their second look),
 `ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
 `ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
@@ -2923,6 +2924,7 @@ whose issue is still unresolved, least recently checked first:
 
 - An open ticket gets one comment a UTC day when the issue's events in the
   lookback at least doubled since the count last posted (or counted at filing).
+  A comment that timed out and may be on the ticket counts as posted.
 - A closed ticket, unless it was closed as canceled (a duplicate or not
   planned), whose issue was seen after the close, is still over the bar, and is
   either flagged regressed by Sentry or seen more than 24 hours after the close,
@@ -3739,12 +3741,15 @@ give each call a limit of its own (#1250): two minutes, and four for the two
 reads that page a whole backlog (all closed issues, and a capped project's open
 pull requests). At the limit the command gets SIGTERM and, five seconds later,
 SIGKILL. The call fails with `timed out after 120s; if it was a write, it may
-have landed`. That is never read as a throttle and nothing repeats it by itself;
-a claim that ends this way also ends the look for a ticket, so a loop does not
+have landed`. That is never read as a throttle and nothing repeats it by itself.
+A comment, and a new ticket that carries a marker, are looked for once: found,
+the write counts as made; otherwise the message goes on with `looked again and
+did not find it` or `it could not be read back` (#1251).
+A claim that ends this way also ends the look for a ticket, so a loop does not
 take a second one. Other calls keep their own limits: the reads of checks (30
 seconds), of Actions logs (two minutes) and of the host lease (one minute) get
 SIGKILL at once, and the verifier's, the sentinel's and the reviewer's gates
-end a call after one minute with SIGTERM alone.
+end a call after one minute the way described above.
 
 `review/review-threads.ts`, the merge step's read of a pull request's review
 threads, waits on the same policy for at most 60 seconds and then exits 75.
