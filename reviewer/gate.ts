@@ -397,7 +397,7 @@ async function fileFollowUp(tracker: Tracker, ticket: { title: string; body: str
   if (missing.includes(FOLLOW_UP_LABEL)) {
     throw new Error(`the tracker has no '${FOLLOW_UP_LABEL}' label and could not create it; refusing to file a P1 follow-up`);
   }
-  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL, ...repoLabels] });
+  const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL, ...repoLabels], marker: ticket.token });
   return { number: created.number, created: true };
 }
 

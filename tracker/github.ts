@@ -21,6 +21,7 @@ import {
 } from "../frontier/github-rate-limit";
 import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
 import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, run, type CommandLimits, type GhCall } from "./command";
+import { inDoubt, landedComment, landedIssue, RECENT_ISSUES } from "./look-back";
 import {
   TrackerIssueNotFoundError,
   wipLabelsOn,
@@ -414,6 +415,32 @@ function namingMissingIssues(
   };
 }
 
+/**
+ * Sends one write, once. When this side ended it, `look` reads whether it
+ * landed (null: not there). Not there or not readable rejects with the doubt,
+ * still as a `CommandStoppedError`, so no caller takes it for a plain failure
+ * and sends it again. Every other failure passes unread: gh answered.
+ */
+async function writeOnce<T>(write: () => Promise<T>, look: (since: number) => Promise<T | null>): Promise<T> {
+  // Taken before the write, so whatever it made is never older than this.
+  const since = Date.now();
+  try {
+    return await write();
+  } catch (error) {
+    if (!(error instanceof CommandStoppedError)) throw error;
+    let found: "missing" | "unread" = "missing";
+    try {
+      const landed = await look(since);
+      if (landed !== null) return landed;
+    } catch {
+      found = "unread";
+    }
+    const doubt = new CommandStoppedError(inDoubt(error.message, found), "");
+    doubt.cause = error;
+    throw doubt;
+  }
+}
+
 interface GhIssueView {
   number: number;
   title: string;
@@ -624,6 +651,9 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     ...rest,
   ];
 
+  const commentsOf = async (number: number): Promise<IssueComment[]> =>
+    (await readJson<{ comments: IssueComment[] }>(onIssue("view", number, "--json", "comments"))).comments;
+
   const labelsOf = async (number: number): Promise<string[]> =>
     (await readJson<{ labels: { name: string }[] }>(onIssue("view", number, "--json", "labels"))).labels.map(
       (label) => label.name,
@@ -814,8 +844,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     },
 
     async comments(number) {
-      const { comments } = await readJson<{ comments: IssueComment[] }>(onIssue("view", number, "--json", "comments"));
-      return comments.map((comment) => ({ body: comment.body, createdAt: comment.createdAt }));
+      return (await commentsOf(number)).map((comment) => ({ body: comment.body, createdAt: comment.createdAt }));
     },
 
     withLabel: (label, { state = "open", limit = 100, updatedSince } = {}) =>
@@ -843,27 +872,55 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     },
 
     async comment(number, body) {
-      await gh(onIssue("comment", number, "--body", body));
+      await writeOnce<true>(
+        async () => {
+          await gh(onIssue("comment", number, "--body", body));
+          return true;
+        },
+        async (since) => (landedComment(await commentsOf(number), body, since) ? true : null),
+      );
     },
 
     async create(issue): Promise<TrackerCreatedIssue> {
-      const printed = await gh([
-        "issue",
-        "create",
-        ...repoFlag,
-        "--title",
-        issue.title,
-        "--body",
-        issue.body,
-        ...(issue.labels === undefined || issue.labels.length === 0 ? [] : ["--label", issue.labels.join(",")]),
-      ]);
-      // `gh issue create` prints the new issue's URL and nothing else.
-      const created = /\/issues\/([0-9]+)\s*$/.exec(printed.trim());
-      if (created === null) throw new Error(`gh issue create printed no issue URL: ${printed.trim().slice(0, 200)}`);
-      const number = Number(created[1]);
       // `issue.state` is ignored: GitHub issues have no workflow states, which
       // the interface calls out, so it is not a warning either.
-      return { number, url: `https://github.com/${repo}/issues/${number}`, ...none };
+      const made = (number: number): TrackerCreatedIssue => ({ number, url: `https://github.com/${repo}/issues/${number}`, ...none });
+      const write = async (): Promise<TrackerCreatedIssue> => {
+        const printed = await gh([
+          "issue",
+          "create",
+          ...repoFlag,
+          "--title",
+          issue.title,
+          "--body",
+          issue.body,
+          ...(issue.labels === undefined || issue.labels.length === 0 ? [] : ["--label", issue.labels.join(",")]),
+        ]);
+        // `gh issue create` prints the new issue's URL and nothing else.
+        const created = /\/issues\/([0-9]+)\s*$/.exec(printed.trim());
+        if (created === null) throw new Error(`gh issue create printed no issue URL: ${printed.trim().slice(0, 200)}`);
+        return made(Number(created[1]));
+      };
+      const { marker } = issue;
+      // Nothing in the body to know the issue by, so there is nothing to look for.
+      if (marker === undefined) return write();
+      return writeOnce(write, async (since) => {
+        // The plain list, not `--search`: the search index lags a write by
+        // seconds to minutes, and would say a landed issue is missing.
+        const recent = await readJson<{ number: number; body: string; createdAt: string }[]>([
+          "issue",
+          "list",
+          ...repoFlag,
+          "--state",
+          "all",
+          "--limit",
+          String(RECENT_ISSUES),
+          "--json",
+          "number,body,createdAt",
+        ]);
+        const landed = landedIssue(recent, marker, since);
+        return landed === null ? null : made(landed.number);
+      });
     },
 
     async editBody(number, body) {

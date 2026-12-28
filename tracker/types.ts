@@ -194,6 +194,11 @@ export interface TrackerNewIssue {
   labels?: readonly string[];
   /** The workflow state to open it in; the tracker's own default when omitted, and ignored on a tracker without states. */
   state?: string;
+  /**
+   * The marker `body` carries, the one `findByBodyMarker` is asked for, so a
+   * create that timed out can be looked for. Only GitHub reads it today.
+   */
+  marker?: string;
 }
 
 /**
@@ -268,6 +273,11 @@ export interface Tracker {
   removeLabels(number: number, labels: readonly string[]): Promise<void>;
   /** Assign to `login`, or to the credential's own user when omitted. */
   assign(number: number, login?: string): Promise<void>;
+  /**
+   * A rejection does not always mean nothing was posted: on GitHub a call that
+   * timed out is looked for once, and a `CommandStoppedError` says the comment
+   * was not found or could not be read back. Never post it again on that.
+   */
   comment(number: number, body: string): Promise<void>;
 
   /** The claim label, then (where the tracker has states) the claimed state. */
@@ -304,6 +314,11 @@ export interface Tracker {
    * A state the tracker does not have comes back as `warning`, never thrown,
    * for the reason `TrackerCreatedIssue` gives. A failure to create at all
    * throws, like every other write.
+   *
+   * On GitHub a `CommandStoppedError` means the issue may exist all the same:
+   * the call timed out, and the look for `marker` did not find it or could not
+   * read (without a marker there is no look). Ask `findByBodyMarker` before
+   * creating again.
    */
   create(issue: TrackerNewIssue): Promise<TrackerCreatedIssue>;
   /** Replace the body, leaving the title, labels and state alone: a triager rewriting a report into a brief. */
