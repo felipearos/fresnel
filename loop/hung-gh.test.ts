@@ -171,6 +171,7 @@ describe("the other readers", () => {
     expect(failure?.stdout).toBe("");
     expect(classifyRateLimit(failure!.message)).toBeNull();
     expect(starts().length).toBeLessThanOrEqual(1);
+    for (const pid of starts()) await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 20_000);
   });
 
   it("the synchronous ones a poll reaches are ended although gh ignores SIGTERM", () => {

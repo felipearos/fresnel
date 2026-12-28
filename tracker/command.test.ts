@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { boundedGh, boundedTrackerGh, CommandError, run, stoppedMessage } from "./command";
+import { boundedGh, boundedTrackerGh, CommandError, CommandStoppedError, run, stoppedMessage } from "./command";
 
 subprocessSuite("a fake gh and a fake git that ignore SIGTERM");
 
@@ -136,6 +136,7 @@ describe("run", () => {
     expect(write.message).toBe("gh issue create failed: timed out after 5s; if it was a write, it may have landed");
     expect(fetch.message).toBe("git fetch origin failed: timed out after 5s; if it was a write, it may have landed");
     for (const failure of [write, fetch]) {
+      expect(failure).toBeInstanceOf(CommandStoppedError);
       expect(failure.stdout).toBe("");
       expect(classifyRateLimit(failure.message)).toBeNull();
     }

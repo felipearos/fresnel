@@ -49,7 +49,7 @@ import {
   type RetryBudget,
   type RetryDeps,
 } from "../frontier/github-rate-limit";
-import { boundedRun } from "../loop/bounded-run";
+import { boundedRun, isStopped } from "../loop/bounded-run";
 import { COMMAND_TIMEOUT_MS, stoppedMessage, type CommandLimits } from "../tracker/command";
 
 export interface ThreadComment {
@@ -222,7 +222,7 @@ class GhError extends Error {
 /** One `gh` read, ended after two minutes when it does not answer (#1250). Exported for its test. */
 export async function gh(args: string[], { timeoutMs = COMMAND_TIMEOUT_MS, graceMs }: CommandLimits = {}): Promise<string> {
   const { stdout, stderr, end } = await boundedRun("gh", args, { timeoutMs, graceMs });
-  if (end.how === "timed-out" || end.how === "printed-too-much") throw new GhError(stoppedMessage("gh", args, end), "");
+  if (isStopped(end)) throw new GhError(stoppedMessage("gh", args, end), "");
   if (end.how === "exited" && end.code === 0) return stdout;
   // stdout stays out of the message: it is a whole response, not a reason.
   throw new GhError(`gh ${args[0]} failed: ${(stderr || (end.how === "not-started" ? end.message : "")).trim()}`, stdout);

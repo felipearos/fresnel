@@ -3,7 +3,7 @@
  * The run every bounded call sits on (#1250): how it ended is told apart, and
  * it ends. `probe-run.test.ts` covers the rest through `runProbe`.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { boundedRun, stoppedReason } from "./bounded-run";
 
-subprocessSuite("bash scripts that hang and ignore signals");
+subprocessSuite("bash scripts that hang and ignore signals, and bun");
 
 const PLENTY = 20_000;
 /** A limit meant to be reached, after the script has set itself up on a loaded host. */
@@ -46,6 +46,24 @@ describe("boundedRun", () => {
     expect(missing.end).toMatchObject({ how: "not-started", message: expect.stringContaining("ENOENT") });
     // A NUL makes spawn throw instead of emitting an error.
     expect((await boundedRun("bash", ["\0"], { timeoutMs: PLENTY })).end.how).toBe("not-started");
+  });
+
+  it.concurrent("says so when the host is out of file descriptors, and raises nothing", async () => {
+    const script = join(dir, "no-descriptors.ts");
+    writeFileSync(
+      script,
+      [
+        'import { openSync } from "node:fs";',
+        `import { boundedRun } from ${JSON.stringify(join(import.meta.dirname, "bounded-run.ts"))};`,
+        'try { for (;;) openSync("/dev/null", "r"); } catch {}',
+        'const { end } = await boundedRun("true", [], { timeoutMs: 20_000 });',
+        "console.log(JSON.stringify(end));",
+      ].join("\n"),
+    );
+    // Bun, as the gates run: an uncaught exception would end it with status 1.
+    const run = await bash(`ulimit -n 64; exec bun ${script}`);
+    expect(run).toMatchObject({ stderr: "", end: { how: "exited", code: 0 } });
+    expect(JSON.parse(run.stdout)).toMatchObject({ how: "not-started", message: expect.stringContaining("EMFILE") });
   });
 
   it.concurrent("calls a command that exits 0 on our SIGTERM timed out", async () => {

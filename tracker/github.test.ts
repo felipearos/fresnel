@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClosedCensusStore } from "./closed-census";
-import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, type GhCall } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, type GhCall } from "./command";
 import { trackerContract, type Seed } from "./contract";
 import { createGithubTracker, missingIssueNumber, OPEN_ISSUE_CENSUS_LIMIT, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
 import { foreignRefKey } from "./types";
@@ -311,6 +311,18 @@ describe("github tracker", () => {
     await tracker.comments(9).catch(() => {});
     expect(limits).toEqual([{ timeoutMs: BACKLOG_READ_TIMEOUT_MS }, undefined]);
     expect(BACKLOG_READ_TIMEOUT_MS).toBeGreaterThan(COMMAND_TIMEOUT_MS);
+  });
+
+  it("asks for sub-issues once when the call had to be ended, neither in halves nor for the next chunk (#1250)", async () => {
+    let calls = 0;
+    const read: GhCall = async () => {
+      calls += 1;
+      throw new CommandStoppedError("gh api graphql failed: timed out after 120s; if it was a write, it may have landed", "");
+    };
+    const numbers = Array.from({ length: 250 }, (_, at) => at + 1);
+    const answer = await createGithubTracker({ repo: REPO, owner: "felipe", gh: read, read }).subIssues!(numbers);
+    expect(calls).toBe(1);
+    expect([...answer.values()]).toEqual(numbers.map(() => null));
   });
 
   it("reads an issue's label edits from its events, oldest first, and nothing else", async () => {

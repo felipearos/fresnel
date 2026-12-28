@@ -20,7 +20,7 @@ import {
   type RetryBudget,
 } from "../frontier/github-rate-limit";
 import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
-import { BACKLOG_READ_TIMEOUT_MS, CommandError, run, type CommandLimits, type GhCall } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, run, type CommandLimits, type GhCall } from "./command";
 import {
   TrackerIssueNotFoundError,
   wipLabelsOn,
@@ -512,7 +512,12 @@ export async function readSubIssues(
   }
   const chunks = (list: number[], size: number): number[][] =>
     Array.from({ length: Math.ceil(list.length / size) }, (_, at) => list.slice(at * size, (at + 1) * size));
+  // Set by a call that had to be ended (#1250). GitHub is not answering, so
+  // neither that chunk's halves nor the chunks after it are asked: each would
+  // wait out the whole limit again, inside a gate's poll.
+  let unanswered = false;
   const query = async <T>(chunk: number[], fields: string): Promise<Record<string, T | null> | null> => {
+    if (unanswered) return null;
     const aliases = chunk.map((number) => `i${number}: issue(number: ${number}) { ${fields} }`).join(" ");
     const text = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${aliases} } }`;
     try {
@@ -527,9 +532,10 @@ export async function readSubIssues(
         `query=${text}`,
       ]);
       return page.data?.repository ?? null;
-    } catch {
+    } catch (error) {
       // A failed chunk is unknown for its issues, never "none", and never a
       // throw out of a pass that must not stop (house rule 1).
+      if (error instanceof CommandStoppedError) unanswered = true;
       return null;
     }
   };

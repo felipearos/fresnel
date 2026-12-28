@@ -109,6 +109,7 @@ import {
 } from './next-tasks';
 import type { ProjectIdentity } from './relations';
 import { RateLimitedError } from './github-rate-limit';
+import { CommandStoppedError } from '../tracker/command';
 import { OPEN_ISSUE_CENSUS_LIMIT, createGithubTracker } from '../tracker/github';
 import { decide, frontierOutcome } from './frontier-gate';
 import type { IssueComment } from '../claims/block-reason';
@@ -2679,6 +2680,22 @@ describe('takeOne', () => {
     await expect(takeOne(readyUnits(takeOneCandidates(frontier)), io)).rejects.toBeInstanceOf(RateLimitedError);
     expect(reads).toEqual([20]);
     expect(hub.writes).toEqual([]);
+  });
+
+  it('stops at a claim that timed out, which may have landed, instead of taking a second ticket (#1250)', async () => {
+    const { frontier } = classifyOnly(twoTrees());
+    const claimed: number[] = [];
+    const io = {
+      ...fakeHub().io,
+      claim: async (n: number) => {
+        claimed.push(n);
+        throw new CommandStoppedError('gh issue edit failed: timed out after 120s; if it was a write, it may have landed', '');
+      },
+    };
+    const units = readyUnits(takeOneCandidates(frontier));
+    expect(units.length).toBeGreaterThan(1);
+    await expect(takeOne(units, io)).rejects.toBeInstanceOf(CommandStoppedError);
+    expect(claimed).toHaveLength(1);
   });
 
   it('claims a ticket whose linked PR the probe reports closed', async () => {

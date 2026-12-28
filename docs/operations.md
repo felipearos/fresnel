@@ -3733,14 +3733,18 @@ the claim run itself fails, the gate logs why and the session claims instead; if
 the run was cut off after it took the ticket, that session finds `<loop>-wip` on
 it and resumes it as this loop's own claim.
 
-Every single `gh` or `git` call of the frontier and the GitHub tracker, and
-every `gh` call of the ci-doctor's and the pr-medic's gates and of
-`review/review-threads.ts`, has a limit of its own (#1250): two minutes, and
-four for the two reads that page a whole backlog (all closed issues, and a
-capped project's open pull requests). At the limit the command gets SIGTERM and,
-five seconds later, SIGKILL. The call fails with `timed out after 120s; if it
-was a write, it may have landed`. That is never read as a throttle and nothing
-repeats it by itself.
+The runner of the frontier and the GitHub tracker (`run`), the ci-doctor's,
+which the pr-medic's gate uses too, and the one of `review/review-threads.ts`
+give each call a limit of its own (#1250): two minutes, and four for the two
+reads that page a whole backlog (all closed issues, and a capped project's open
+pull requests). At the limit the command gets SIGTERM and, five seconds later,
+SIGKILL. The call fails with `timed out after 120s; if it was a write, it may
+have landed`. That is never read as a throttle and nothing repeats it by itself;
+a claim that ends this way also ends the look for a ticket, so a loop does not
+take a second one. Other calls keep their own limits: the reads of checks (30
+seconds), of Actions logs (two minutes) and of the host lease (one minute) get
+SIGKILL at once, and the verifier's, the sentinel's and the reviewer's gates
+end a call after one minute with SIGTERM alone.
 
 `review/review-threads.ts`, the merge step's read of a pull request's review
 threads, waits on the same policy for at most 60 seconds and then exits 75.

@@ -8,7 +8,7 @@
  * It imports only node builtins. `tracker/command.ts` runs on it, and importing
  * `probe-run.ts` there instead would close an import cycle through the frontier.
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 export interface BoundedRunOptions {
   timeoutMs: number;
@@ -31,6 +31,9 @@ export interface BoundedRun {
   stderr: string;
   end: RunEnd;
 }
+
+/** Whether this side ended the run: the child may have done its work all the same. */
+export const isStopped = (end: RunEnd): end is Stopped => end.how === "timed-out" || end.how === "printed-too-much";
 
 const DEFAULT_GRACE_MS = 5000;
 const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
@@ -64,14 +67,18 @@ export function boundedRun(
       resolve({ stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8"), end });
     };
 
-    let child;
+    let running: ChildProcess;
     try {
-      child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+      running = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       settle({ how: "not-started", message: messageOf(error) });
       return;
     }
-    const running = child;
+    // Before anything touches the streams: out of file descriptors, spawn gives a
+    // child without them and says why in an event, which nobody hearing it
+    // would turn into an uncaught exception.
+    running.on("error", (error) => settle(stopped ?? { how: "not-started", message: messageOf(error) }));
+    running.on("close", (code, signal) => settle(stopped ?? { how: "exited", code, signal }));
 
     const stop = (end: Stopped): void => {
       if (stopped !== null) return;
@@ -82,8 +89,8 @@ export function boundedRun(
         running.kill("SIGKILL");
         // A grandchild can hold the pipes open for good, so `close` is not
         // waited for, and nothing of the child may keep this process alive.
-        running.stdout.destroy();
-        running.stderr.destroy();
+        running.stdout?.destroy();
+        running.stderr?.destroy();
         running.unref();
         settle(end);
       }, graceMs);
@@ -97,11 +104,8 @@ export function boundedRun(
         else chunks.push(chunk);
       };
     };
-    running.stdout.on("data", collect(stdout));
-    running.stderr.on("data", collect(stderr));
-
-    running.on("error", (error) => settle(stopped ?? { how: "not-started", message: messageOf(error) }));
-    running.on("close", (code, signal) => settle(stopped ?? { how: "exited", code, signal }));
+    running.stdout?.on("data", collect(stdout));
+    running.stderr?.on("data", collect(stderr));
     timeout = setTimeout(() => stop({ how: "timed-out", timeoutMs }), timeoutMs);
   });
 }

@@ -20,7 +20,7 @@
  */
 
 import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
-import { boundedRun } from "../loop/bounded-run";
+import { boundedRun, isStopped } from "../loop/bounded-run";
 import { projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
 import { COMMAND_TIMEOUT_MS, stoppedMessage, type CommandLimits } from "../tracker/command";
@@ -41,7 +41,7 @@ export type Gh = (args: string[]) => Promise<Ran>;
  * for fifty issue bodies at once.
  *
  * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
- * imports it rather than keeping a third copy of these six lines.
+ * imports it rather than keeping a copy of its own.
  */
 export const ghRunner = async (
   args: string[],
@@ -55,7 +55,7 @@ export const ghRunner = async (
     return { ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
   }
   const { stdout, stderr, end } = await boundedRun("gh", onIssues, { timeoutMs, graceMs });
-  if (end.how === "timed-out" || end.how === "printed-too-much") {
+  if (isStopped(end)) {
     // None of the partial output: `stoppedMessage` says why.
     return { ok: false, stdout: "", stderr: stoppedMessage("gh", onIssues, end) };
   }

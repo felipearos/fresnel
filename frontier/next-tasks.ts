@@ -118,7 +118,7 @@ import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReferen
 import { planIdentity } from "./plan";
 import { capText, claimedTickets, countOpen, isFull, readCapPulls, type CapCount, type CapPull } from "./pr-cap";
 import { provenance } from "./pull-requests";
-import { BACKLOG_READ_TIMEOUT_MS, CommandError, run, type GhCall } from "../tracker/command";
+import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, run, type GhCall } from "../tracker/command";
 import {
   classifyDependencyFailure,
   classifyGhFailure,
@@ -4032,6 +4032,7 @@ export async function takeOne(
     const probe = dryRun ? unit.tickets.slice(0, 1) : unit.tickets;
     const taken: ClaimedTicket[] = [];
     for (const candidate of probe) {
+      let claiming = false;
       try {
         const live = await io.readLive(candidate.number);
         const obstruction = await loopClaimObstruction(live, io.isOpenPr, {
@@ -4070,6 +4071,7 @@ export async function takeOne(
         // The unit is named by the first ticket actually taken — the one the
         // caller sees as `ticket` — so an obstructed first candidate does not
         // name a unit nobody holds. A unit of one is its own unit.
+        claiming = true;
         if (!dryRun) await io.claim(candidate.number, taken[0]?.number ?? candidate.number);
         taken.push(named(candidate));
       } catch (error) {
@@ -4077,6 +4079,10 @@ export async function takeOne(
         // the same limit, and recording it as an obstruction would report a busy
         // backlog ("every candidate is held") for what is a GitHub wait.
         if (isRateLimited(error)) throw error;
+        // A claim that ran out of time may have landed (#1250). Going on would
+        // leave this loop holding two tickets; the next look finds its own
+        // label on this one, if it is there, and resumes it.
+        if (claiming && error instanceof CommandStoppedError) throw error;
         const message = error instanceof Error ? error.message : String(error);
         obstructed.push({ number: candidate.number, reason: message });
       }

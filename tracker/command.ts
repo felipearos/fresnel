@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 
-import { boundedRun, stoppedReason, type RunEnd, type Stopped } from "../loop/bounded-run";
+import { boundedRun, isStopped, stoppedReason, type RunEnd, type Stopped } from "../loop/bounded-run";
 
 /** A failed command, with what it printed: `gh api --include` puts the headers there. */
 export class CommandError extends Error {
@@ -16,6 +16,13 @@ export class CommandError extends Error {
     super(message);
   }
 }
+
+/**
+ * A call this side ended. Its own class because a write may have landed and a
+ * read must not be asked again at once, which a caller that goes on after an
+ * ordinary failure has to tell apart.
+ */
+export class CommandStoppedError extends CommandError {}
 
 /** How long a call may take before it is ended: a `gh` that never answers must not hold a gate for ever (#1250). */
 export const COMMAND_TIMEOUT_MS = 120_000;
@@ -64,9 +71,7 @@ export async function run(
   { timeoutMs = COMMAND_TIMEOUT_MS, graceMs }: CommandLimits = {},
 ): Promise<string> {
   const { stdout, stderr, end } = await boundedRun(bin, args, { timeoutMs, graceMs });
-  if (end.how === "timed-out" || end.how === "printed-too-much") {
-    throw new CommandError(stoppedMessage(bin, args, end), "");
-  }
+  if (isStopped(end)) throw new CommandStoppedError(stoppedMessage(bin, args, end), "");
   if (end.how === "exited" && end.code === 0) return stdout;
   throw new CommandError(`${bin} ${args.join(" ")} failed: ${stderr || silentReason(end)}`, stdout);
 }
@@ -98,6 +103,8 @@ export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], in
 
 /**
  * `boundedGh` as a tracker's `gh`. Not `boundedGh` itself: its second argument
- * is stdin, where a tracker passes the limit one call asks for.
+ * is stdin, where a tracker passes the limit one call asks for. It keeps what
+ * `boundedGh` does at the limit: SIGTERM alone, until #1251 moves both onto
+ * `boundedRun`.
  */
 export const boundedTrackerGh = (root: string): GhCall => (args, limits) => boundedGh(root, limits?.timeoutMs)(args);
