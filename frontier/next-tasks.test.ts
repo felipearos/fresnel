@@ -109,6 +109,7 @@ import {
 } from './next-tasks';
 import type { ProjectIdentity } from './relations';
 import { RateLimitedError } from './github-rate-limit';
+import { CommandStoppedError } from '../tracker/command';
 import { OPEN_ISSUE_CENSUS_LIMIT, createGithubTracker } from '../tracker/github';
 import { decide, frontierOutcome } from './frontier-gate';
 import type { IssueComment } from '../claims/block-reason';
@@ -2681,6 +2682,22 @@ describe('takeOne', () => {
     expect(hub.writes).toEqual([]);
   });
 
+  it('stops at a claim that timed out, which may have landed, instead of taking a second ticket (#1250)', async () => {
+    const { frontier } = classifyOnly(twoTrees());
+    const claimed: number[] = [];
+    const io = {
+      ...fakeHub().io,
+      claim: async (n: number) => {
+        claimed.push(n);
+        throw new CommandStoppedError('gh issue edit failed: timed out after 120s; if it was a write, it may have landed', '');
+      },
+    };
+    const units = readyUnits(takeOneCandidates(frontier));
+    expect(units.length).toBeGreaterThan(1);
+    await expect(takeOne(units, io)).rejects.toBeInstanceOf(CommandStoppedError);
+    expect(claimed).toHaveLength(1);
+  });
+
   it('claims a ticket whose linked PR the probe reports closed', async () => {
     // The mirror of the test above, and the regression that keeps the fence
     // from being "any PR": a closed-unmerged PR is nobody's claim, and the
@@ -4635,6 +4652,9 @@ describe('reclaiming an expired lease', () => {
         '  console.log(JSON.stringify(open ? Object.keys(all).map((k) => ({ number: Number(k), title: `ticket ${k}`, body: bodyOf(k), ...shape(k) })) : []));',
         '} else if (noun === "pr" && verb === "list") {',
         '  console.log("[]");',
+        '} else if (noun === "api" && process.env.FAKE_GH_THROTTLE === "too-quickly") {',
+        '  console.error("GraphQL: was submitted too quickly");',
+        '  process.exit(1);',
         '} else if (noun === "api" && process.env.FAKE_GH_THROTTLE) {',
         '  // GitHub\'s answer on 2026-09-28: a 403 worded like the primary limit, with quota left.',
         '  console.log("HTTP/2.0 403 Forbidden\\nX-Ratelimit-Remaining: 4999\\n\\n{\\"message\\":\\"API rate limit exceeded for user ID 1.\\"}");',
@@ -4821,6 +4841,16 @@ describe('reclaiming an expired lease', () => {
     expect(pick).toMatchObject({ ticket: null, claimed: false, obstructed: [], rateLimited: true });
     expect(pick.error).toContain('GitHub rate limit (secondary)');
     expect(pick.retryAfterSeconds).toBeGreaterThan(0);
+  });
+
+  it('--take-one reports "was submitted too quickly" the same way, which its gate backs off on (#1250)', () => {
+    const f = fixture({ 7: { labels: ['ready-for-agent'], assignees: [] } });
+    const out = f.run(['--take-one', '--dry-run'], 'ralph', {
+      FAKE_GH_THROTTLE: 'too-quickly',
+      RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: '0',
+    });
+    expect(out.status).toBe(75);
+    expect(JSON.parse(out.stdout)).toMatchObject({ ticket: null, claimed: false, rateLimited: true });
   });
 
   it('--take-one costs a fixed handful of gh calls however many tickets are open', () => {

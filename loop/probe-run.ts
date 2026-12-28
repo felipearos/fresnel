@@ -6,10 +6,10 @@
  * promise always settles, whatever the child does with its signals and pipes,
  * and that the reason is safe to print: one short line, with no secret in it.
  */
-import { spawn } from "node:child_process";
 import { basename } from "node:path";
 
 import { buildRedactor, hasPatterns, loadSignalConfig } from "../runners/runner-failure";
+import { boundedRun, stoppedReason, type BoundedRun } from "./bounded-run";
 import { stripAnsi } from "./timeline";
 
 export interface ProbeRun {
@@ -27,7 +27,6 @@ export interface ProbeOptions {
 
 type Redactor = (text: string) => string;
 
-const MAX_BUFFER = 32 * 1024 * 1024;
 const REASON_MAX = 240;
 const REASON_HEAD = 80;
 const ELISION = " … ";
@@ -89,77 +88,20 @@ function stderrReason(stderr: string): string | null {
   return line === null ? null : bound(line);
 }
 
-const duration = (ms: number): string => (ms < 1000 ? `${ms}ms` : `${ms / 1000}s`);
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** Why the run is no answer, or null when it is one. */
+function reasonOf(name: string, { stderr, end }: BoundedRun): string | null {
+  if (end.how === "not-started") return failureReason(end.message);
+  if (end.how !== "exited") return `${name} ${stoppedReason(end)}`;
+  if (end.code === 0) return null;
+  return (
+    stderrReason(stderr) ??
+    (end.code === null ? `${name} was killed by ${end.signal}` : `${name} exited with status ${end.code}`)
+  );
+}
 
 /** Runs `command` for at most `timeoutMs` plus `graceMs`. Never rejects. */
-export function runProbe(
-  command: string,
-  args: string[],
-  { timeoutMs, graceMs = 5000 }: ProbeOptions,
-): Promise<ProbeRun> {
-  return new Promise((resolve) => {
-    const name = basename(command);
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    /** Set once this side ends the run; it outranks whatever the child then reports. */
-    let stopped: string | null = null;
-    let timeout: NodeJS.Timeout | undefined;
-    let grace: NodeJS.Timeout | undefined;
-
-    const settle = (reason: string | null): void => {
-      clearTimeout(timeout);
-      clearTimeout(grace);
-      resolve({ ok: reason === null, stdout: Buffer.concat(stdout).toString("utf8"), reason });
-    };
-
-    let child;
-    try {
-      child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-    } catch (error) {
-      settle(failureReason(messageOf(error)));
-      return;
-    }
-    const running = child;
-
-    const stop = (reason: string): void => {
-      if (stopped !== null) return;
-      stopped = reason;
-      clearTimeout(timeout);
-      running.kill("SIGTERM");
-      grace = setTimeout(() => {
-        running.kill("SIGKILL");
-        // A grandchild can hold the pipes open for good, so `close` is not
-        // waited for, and nothing of the child may keep this process alive.
-        running.stdout.destroy();
-        running.stderr.destroy();
-        running.unref();
-        settle(reason);
-      }, graceMs);
-    };
-
-    const collect = (chunks: Buffer[]) => {
-      let size = 0;
-      return (chunk: Buffer): void => {
-        size += chunk.length;
-        if (size > MAX_BUFFER) stop(`${name} printed more than ${MAX_BUFFER / 1024 / 1024} MB`);
-        else chunks.push(chunk);
-      };
-    };
-    running.stdout.on("data", collect(stdout));
-    running.stderr.on("data", collect(stderr));
-
-    running.on("error", (error) => settle(stopped ?? failureReason(messageOf(error))));
-    running.on("close", (code, signal) => {
-      if (stopped !== null) settle(stopped);
-      else if (code === 0) settle(null);
-      else {
-        settle(
-          stderrReason(Buffer.concat(stderr).toString("utf8")) ??
-            (code === null ? `${name} was killed by ${signal}` : `${name} exited with status ${code}`),
-        );
-      }
-    });
-    timeout = setTimeout(() => stop(`${name} timed out after ${duration(timeoutMs)}`), timeoutMs);
-  });
+export async function runProbe(command: string, args: string[], options: ProbeOptions): Promise<ProbeRun> {
+  const ran = await boundedRun(command, args, options);
+  const reason = reasonOf(basename(command), ran);
+  return { ok: reason === null, stdout: ran.stdout, reason };
 }

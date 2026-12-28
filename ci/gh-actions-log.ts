@@ -694,8 +694,10 @@ function jobLogs(
  * could have read. Exported for the ci-doctor's Actions scan, which reads the
  * same logs.
  */
-export const runGhForLogs: Gh = (args) => {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 120_000, maxBuffer: 256 * 1024 * 1024 });
+export const runGhForLogs = (args: string[], timeoutMs = 120_000): ReturnType<Gh> => {
+  // SIGKILL: the ci-doctor's poll reads through this, and a gh that ignores the
+  // default SIGTERM would hold it past the limit (#1250).
+  const result = spawnSync("gh", args, { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 256 * 1024 * 1024 });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", error: result.error };
 };
 
