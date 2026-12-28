@@ -24,7 +24,6 @@
  * With no chromium on the host the browser half is skipped; that a CI host has
  * one is `../click-through.e2e.test.ts`'s to check.
  */
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,9 +31,8 @@ import { type Browser, type BrowserContext, chromium, type Locator, type Page } 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { findChromium } from "../../e2e-chromium";
-import { bunPath } from "../../fixtures";
 import { subprocessSuite } from "../../../test-support/test-timeouts";
-import { type BuiltDemo, RENDER_TIMEOUT_MS, rendered, serve } from "../built-demo";
+import { type BuiltDemo, RENDER_TIMEOUT_MS, rendered, serve, sharedBuild } from "../built-demo";
 import { SHOWCASE_ID } from "../page-context";
 import { auditPage, budgetLine, lengthProblems, measureLength } from "../phone-audit";
 import { DEMO_SEED, DEMO_SPEED } from "../world";
@@ -423,8 +421,8 @@ export function outOfReach(save: string | null): { fields: number; problems: str
 }
 
 /**
- * The browser half of a test file: `tests` run on the built demo, served for
- * this file alone, and each sheet of `screen` is opened and measured. `null`
+ * The browser half of a test file: `tests` run on the built demo, built once
+ * for the whole run and served for this file alone, and each sheet of `screen` is opened and measured. `null`
  * is for the tests of every page alike, which have no screen of their own.
  */
 export function phoneSuite(screen: Screen | null, tests: () => void = () => {}): void {
@@ -433,9 +431,7 @@ export function phoneSuite(screen: Screen | null, tests: () => void = () => {}):
 
     beforeAll(async () => {
       scratch = mkdtempSync(join(tmpdir(), "ralph-demo-phone-"));
-      const dist = join(scratch, "dist");
-      execFileSync(bunPath(), [join(import.meta.dirname, "../build.ts"), dist], { stdio: "pipe" });
-      demo = await serve(dist);
+      demo = await serve(await sharedBuild(join(scratch, "dist")));
       browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
     });
 
