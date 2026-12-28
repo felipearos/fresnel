@@ -67,8 +67,8 @@ export type Scope = { mode: "full"; reason: string } | { mode: "most"; reason: s
 
 /**
  * Suites that read files they do not import: the whole tree as text, or a
- * graph walked by hand. No import graph leads to them, and each takes about a
- * second.
+ * graph walked by hand. No import graph leads to them, and each takes a
+ * second or, for the dashboard's guard, a few.
  */
 export const ALWAYS_RUN = [
   "dashboard/card-link-guard.test.ts",
