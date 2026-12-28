@@ -17,7 +17,8 @@ and commit messages refer to the private repository this public one replaced on
 | Install | `bun install --frozen-lockfile` | Bun >= 1.4 |
 | Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui`, `dashboard/site` and `dashboard/app-worker`, at once and incrementally (`ci/typecheck.sh`) |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
-| Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
+| Tests | `bun run test` | vitest, the whole suite; CI runs it before a merge |
+| Tests a change reaches | `bun run test:changed` | the local gate (`ci/test-changed.sh`); exits 3, untested, when that is everything and the host is busy |
 | One suite | `bun x vitest run <file>.test.ts` | |
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
 | Landing page | `bun run site:dev` / `bun run site:build` | `dashboard/site/README.md` |
@@ -32,8 +33,8 @@ only when every other did. A branch runs only the tests its change can reach
 or everything when a script, prompt or config changes); `main` and the merge
 queue run the full suite, and `main` skips a tree the queue has just passed
 (`ci/green-run.sh`). The
-loops still run the `test` gate on their own host, so the suite must pass on a
-loaded machine. The Buildkite pipeline
+loops run `bun run test:changed` on their own host, the same selection over
+uncommitted work too, so every test must pass on a loaded machine. The Buildkite pipeline
 (`.buildkite/pipeline.yml`, agent in `ops/buildkite`) is the fallback.
 
 ## Where things live
@@ -304,7 +305,7 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 4. **Tests survive a loaded host.** *Where:* every `*.test.ts`. A test that
    spawns a process calls `subprocessSuite(...)`; wait on a predicate, never a
    fixed sleep; never raise `testTimeout`; assert a wall-clock figure as a
-   floor, never an exact value. *Why:* each loop's `test` gate runs on the
+   floor, never an exact value. *Why:* each loop's test gate runs on the
    same machine as the other live loops, so a test that only passes on an
    idle host fails every loop's PR at night.
 5. **No client lives in the harness.** *Where:* code, prompts, tests, fixtures
