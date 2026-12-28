@@ -22,6 +22,7 @@ import { promptHash, type ProposalState, type StoredPromptVerdict, type StoredPr
 import type { EvalRunSummary } from "./eval-runs";
 import { validateConfig } from "../models/models";
 import { applyOverlay, isPromptFile } from "../prompts/prompt-overlay";
+import { ghProblem } from "../tracker/command";
 import type { Gh } from "../verifier/deploys";
 import { openRevertPr, type Git } from "../verifier/revert";
 
@@ -80,7 +81,7 @@ export async function openProposalPr(deps: OpenProposalPrDeps, input: OpenPropos
 
   const branch = proposalBranch(proposal.id);
   const listed = await gh(["pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url"]);
-  if (!listed.ok) throw failed(`gh pr list --head ${branch}`, listed);
+  if (listed.outcome !== "ok") throw new Error(ghProblem(["pr", "list", `--head ${branch}`], listed));
   const found = JSON.parse(listed.stdout) as { number: number; state: "OPEN" | "CLOSED" | "MERGED"; url: string }[];
   const open = found.find((pr) => pr.state === "OPEN");
   if (open !== undefined) return { kind: "exists", number: open.number, url: open.url };
@@ -161,7 +162,7 @@ export async function openProposalPr(deps: OpenProposalPrDeps, input: OpenPropos
     // Two clicks (local and relayed) can both pass the lookup above; the loser's create
     // fails because the winner's PR exists, and that PR is the answer, not a failure.
     const again = await gh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,state,url"]);
-    const raced = again.ok ? (JSON.parse(again.stdout) as { number: number; url: string }[])[0] : undefined;
+    const raced = again.outcome === "ok" ? (JSON.parse(again.stdout) as { number: number; url: string }[])[0] : undefined;
     if (raced !== undefined) return { kind: "exists", number: raced.number, url: raced.url };
     throw error;
   }

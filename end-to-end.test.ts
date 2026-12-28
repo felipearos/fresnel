@@ -80,6 +80,7 @@ import {
 import { CLERK_DEFAULTS, parseProjectConfig, sentinelRules, verifierRules, type ClerkRules } from "./loop/project-config";
 import { ALLOWED_COMMANDS, ALLOWED_GIT_SUBCOMMANDS, attribute } from "./runners/runner-failure";
 import { NO_HOST_CLAIMS } from "./test-support/census";
+import { ghFailed, ghOk } from "./test-support/gh-run";
 import { subprocessSuite } from "./test-support/test-timeouts";
 import { FIXTURE_CONFIG, runSupervisor, scratchWorktree } from "./test-support/test-ralph-fixture";
 import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "./test-support/test-git-env";
@@ -2878,9 +2879,9 @@ describe("a verifier watch, from a merged PR to its verdict", () => {
       closingIssuesReferences: [{ number: 184 }],
     };
     const gh: VerifierGh = async (args) => {
-      if (args[0] === "pr" && args[1] === "list") return { ok: true, stdout: JSON.stringify([pr]), stderr: "" };
-      if (args[0] === "pr" && args[1] === "view" && args[2] === "12") return { ok: true, stdout: "app/settings/page.tsx\nlib/x.ts\n", stderr: "" };
-      return { ok: false, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+      if (args[0] === "pr" && args[1] === "list") return ghOk(JSON.stringify([pr]));
+      if (args[0] === "pr" && args[1] === "view" && args[2] === "12") return ghOk("app/settings/page.tsx\nlib/x.ts\n");
+      return ghFailed(`unexpected gh ${args.join(" ")}`);
     };
     const deployments = [{ uid: "dpl_1", url: "dpl_1.vercel.app", created: T0, ready: T0, meta: { githubCommitSha: "m12" } }];
     const fetcher: VerifierFetch = async () => new Response(JSON.stringify({ deployments }), { status: 200 });

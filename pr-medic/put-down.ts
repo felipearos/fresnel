@@ -33,9 +33,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { failureText } from "../ci-doctor/gh";
 import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { type BackoffState, defaultNotify, EXHAUSTED_RELATIVE_PATH, type Notify, readState, STATE_RELATIVE_PATH } from "../loop/backoff";
 import { projectRoot } from "../loop/paths";
+import { ghSync } from "../tracker/command";
 import { type CaseDeps, type CaseProject, caseProject, type CaseView, halfBlocked, liveDeps, reading, REFUSED_EXIT, run, type Verdict, VIEW_FIELDS } from "./case";
 
 const PREFIX = "pr-medic/put-down";
@@ -123,7 +125,7 @@ export async function putDown(state: BackoffState | null, spent: Spent | null, d
 
     const read = (): CaseView | string => {
       const ran = cases.gh(["pr", "view", String(pr), "--repo", project.repo, "--json", VIEW_FIELDS]);
-      if (ran.status !== 0) return oneLine(`${ran.stderr} ${ran.stdout}`) || `gh exited ${ran.status}`;
+      if (ran.outcome !== "ok") return oneLine(failureText(ran));
       try {
         return JSON.parse(ran.stdout) as CaseView;
       } catch (error) {
@@ -244,10 +246,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
       ...liveDeps(cwd, env),
       // Shorter than the verb's own bound, so that a `gh` that hangs still
       // leaves the alert time to go out before `ralph.sh` ends the whole.
-      gh: (args) => {
-        const out = spawnSync("gh", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: TIMEOUT_MS });
-        return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.error?.message ?? out.stderr ?? "" };
-      },
+      gh: (args) => ghSync(args, { cwd, timeoutMs: TIMEOUT_MS }),
     },
     unsaved: () => unsavedWork(cwd),
     notify: defaultNotify(env, cwd),

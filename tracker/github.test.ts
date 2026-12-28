@@ -4,7 +4,7 @@ import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { emptyStore, recordCandidate } from "../sentinel/store";
 import { fileTicket, SENTINEL_LABEL } from "../sentinel/file";
 import type { ClosedCensusStore } from "./closed-census";
-import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, type GhCall } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, ghFailure, type GhCall } from "./command";
 import { trackerContract, type Seed } from "./contract";
 import { createGithubTracker, missingIssueNumber, OPEN_ISSUE_CENSUS_LIMIT, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
 import { foreignRefKey } from "./types";
@@ -49,11 +49,11 @@ function emulatedGh(seed: Seed, failing: { add?: string[]; remove?: string[] } =
     const at = args.indexOf(name);
     return at === -1 ? undefined : args[at + 1];
   };
-  // Shaped as `run` reports it: the argv, then gh's own stderr line.
+  // Shaped as `ghText` reports it: the call, then gh's own stderr line.
   const get = (args: string[]) =>
     issues.get(Number(args[2])) ??
     (() => {
-      throw new CommandError(`gh ${args.join(" ")} failed: GraphQL: Could not resolve to an issue with the number of ${args[2]}`, "");
+      throw new CommandError(ghFailure(args, `GraphQL: Could not resolve to an issue with the number of ${args[2]}`), "");
     })();
   const shape = (issue: NonNullable<ReturnType<typeof issues.get>>, fields: string) => {
     const full: Record<string, unknown> = {

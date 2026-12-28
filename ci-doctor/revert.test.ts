@@ -25,10 +25,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { CLAIM_REFUSED_EXIT } from "../claims/claim-lease";
 import { DEFAULT_NEVER_TOUCH } from "../executor-guard/diff-guard";
+import { isRateLimited } from "../frontier/github-rate-limit";
 import { URGENT_LABEL } from "../frontier/next-tasks";
 
 import { caseToken, issueBodyWithCaseMarker } from "./case-issue";
-import type { Gh, Ran } from "./gh";
+import type { Gh } from "./gh";
 import { emptyStore, readStore, withStore, type Case, type CiHealthStore } from "./store";
 import {
   autoRevert,
@@ -46,6 +47,7 @@ import {
   revertPrBody,
   revertMarker,
   noticeMarker as revertNoticeMarker,
+  openPrFor,
   runDecide,
   runFailed,
   runRetire,
@@ -57,6 +59,8 @@ import {
   type RevertRequest,
   type StoreIo,
 } from "./revert";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 const KEY = "regression:src/a.test.ts > renders";
 const FLAKE_KEY = "flake:src/d.test.ts > flaps";
@@ -68,9 +72,12 @@ const SHORT = SHA.slice(0, 10);
  * cannot drift on what "wrote nothing" means.
  * ---------------------------------------------------------------------- */
 
-const ok = (stdout = ""): Ran => ({ ok: true, stdout, stderr: "" });
-const bad = (stderr: string): Ran => ({ ok: false, stdout: "", stderr });
-const json = (value: unknown): Ran => ok(JSON.stringify(value));
+const ok = (stdout = ""): GhRun => ghOk(stdout);
+/** What a fake `git` answers. */
+type GitRun = ReturnType<Git>;
+const gitOk = (stdout = ""): GitRun => ({ ok: true, stdout, stderr: "" });
+const bad = (stderr: string): GitRun => ({ ok: false, stdout: "", stderr });
+const json = (value: unknown): GhRun => ok(JSON.stringify(value));
 
 interface Row {
   number: number;
@@ -101,7 +108,7 @@ interface GhOver {
 function fakeGh(over: GhOver = {}): Gh & { calls: string[] } {
   const issues = [...(over.issueNumbers ?? [501, 502, 503])];
   const calls: string[] = [];
-  const gh = (async (args: string[]): Promise<Ran> => {
+  const gh = (async (args: string[]): Promise<GhRun> => {
     calls.push(args.join(" "));
     if (args[0] === "pr" && args[1] === "create") return ok(over.prUrl ?? "https://github.com/o/r/pull/777\n");
     if (args[0] === "pr" && args[1] === "list") return json(over.prs ?? []);
@@ -127,12 +134,12 @@ const marked = (number: number, key: string, labels: string[] = ["ci-health"]): 
 });
 
 /** A `git` keyed by the whole argv, recording order. Anything unlisted succeeds silently. */
-function fakeGit(over: Record<string, Ran> = {}): Git & { calls: string[] } {
+function fakeGit(over: Record<string, GitRun> = {}): Git & { calls: string[] } {
   const calls: string[] = [];
-  const git = ((args: string[]): Ran => {
+  const git = ((args: string[]): GitRun => {
     const line = args.join(" ");
     calls.push(line);
-    return over[line] ?? ok("");
+    return over[line] ?? gitOk("");
   }) as Git & { calls: string[] };
   git.calls = calls;
   return git;
@@ -302,7 +309,7 @@ describe("AC 2 — the forward fix links the revert and is blocked by its issue"
 });
 
 describe("AC 3 — every refusal files urgent and opens nothing", () => {
-  const refuses = async (over: { case?: Case; config?: unknown; rows?: Row[]; git?: Record<string, Ran> }) => {
+  const refuses = async (over: { case?: Case; config?: unknown; rows?: Row[]; git?: Record<string, GitRun> }) => {
     const store = await seeded(storePath(), (s) => {
       s.cases[KEY] = over.case ?? regression();
     });
@@ -351,15 +358,15 @@ describe("AC 3 — every refusal files urgent and opens nothing", () => {
   });
 
   it("refuses to revert a revert", async () => {
-    await refuses({ git: { [`log -1 --format=%s ${SHA}`]: ok('Revert "feat: the thing"\n') } });
+    await refuses({ git: { [`log -1 --format=%s ${SHA}`]: gitOk('Revert "feat: the thing"\n') } });
   });
 
   it("refuses to revert a revert found by its body trailer", async () => {
-    await refuses({ git: { [`log -1 --format=%b ${SHA}`]: ok("This reverts commit abc1234.\n") } });
+    await refuses({ git: { [`log -1 --format=%b ${SHA}`]: gitOk("This reverts commit abc1234.\n") } });
   });
 
   it("refuses a culprit that touches a neverTouch path", async () => {
-    await refuses({ git: { [`show --name-only --format= ${SHA}`]: ok(".buildkite/pipeline.yml\nsrc/a.ts\n") } });
+    await refuses({ git: { [`show --name-only --format= ${SHA}`]: gitOk(".buildkite/pipeline.yml\nsrc/a.ts\n") } });
   });
 
   it("refuses when the revert does not apply, and leaves the checkout at the base", async () => {
@@ -456,7 +463,7 @@ describe("what round 1's reviews found missing", () => {
     const gh = fakeGh();
     const d = deps({
       store,
-      io: io({ gh, git: fakeGit({ [`log -1 --format=%b ${SHA}`]: ok(`${revertMarker("abc1234")}\n`) }) }),
+      io: io({ gh, git: fakeGit({ [`log -1 --format=%b ${SHA}`]: gitOk(`${revertMarker("abc1234")}\n`) }) }),
     });
     expect(await runRevert(ARGV, d)).toBe(0);
     expect(created(gh, "pr")).toEqual([]);
@@ -491,7 +498,7 @@ describe("what round 1's reviews found missing", () => {
     const branch = `ralph/610-revert-${SHORT}`;
     const git = fakeGit({
       // The remote already has it — this is what the resume must notice.
-      [`ls-remote --heads origin ${branch}`]: ok(`abc123\trefs/heads/${branch}\n`),
+      [`ls-remote --heads origin ${branch}`]: gitOk(`abc123\trefs/heads/${branch}\n`),
       // And real git's answers if it went through the probe anyway.
       [`branch -m ${scratchBranch(SHA)} ${branch}`]: bad(`fatal: a branch named '${branch}' already exists`),
       [`push --set-upstream origin ${branch}`]: bad("! [rejected] (non-fast-forward)"),
@@ -518,7 +525,7 @@ describe("what round 1's reviews found missing", () => {
       s.reverts[SHA] = { case: KEY, issue: 610, pr: null, forwardIssue: null, state: "open" };
     });
     const branch = `ralph/610-revert-${SHORT}`;
-    const git = fakeGit({ [`ls-remote --heads origin ${branch}`]: ok("") });
+    const git = fakeGit({ [`ls-remote --heads origin ${branch}`]: gitOk("") });
     const gh = fakeGh({ views: { 610: marked(610, revertCaseKey(SHA), ["ci-health", "ralph-wip"]) }, issueNumbers: [620] });
     const d = deps({ store, io: io({ gh, git }) });
 
@@ -574,7 +581,7 @@ describe("what round 1's reviews found missing", () => {
     });
     const gh = fakeGh();
     const broken: Gh & { calls: string[] } = Object.assign(
-      async (args: string[]): Promise<Ran> => (args[1] === "list" && args[0] === "issue" ? ok("{}") : gh(args)),
+      async (args: string[]): Promise<GhRun> => (args[1] === "list" && args[0] === "issue" ? ok("{}") : gh(args)),
       { calls: gh.calls },
     );
     const d = deps({ store, io: io({ gh: broken }) });
@@ -587,7 +594,7 @@ describe("what round 1's reviews found missing", () => {
     const store = await seeded(storePath(), (s) => {
       s.cases[KEY] = regression();
     });
-    const d = deps({ store, io: io({ git: fakeGit({ "status --porcelain": ok(" M src/a.ts\n") }) }) });
+    const d = deps({ store, io: io({ git: fakeGit({ "status --porcelain": gitOk(" M src/a.ts\n") }) }) });
     await expect(runRevert(ARGV, d)).rejects.toThrow(/not clean/);
   });
 
@@ -616,8 +623,8 @@ describe("what round 1's reviews found missing", () => {
     const base = fakeGh({ issueNumbers: [610] });
     const token = caseToken(forwardCaseKey(SHA));
     const gh: Gh & { calls: string[] } = Object.assign(
-      async (args: string[]): Promise<Ran> =>
-        args[0] === "issue" && args[1] === "list" && args.join(" ").includes(token) ? bad("could not search") : base(args),
+      async (args: string[]): Promise<GhRun> =>
+        args[0] === "issue" && args[1] === "list" && args.join(" ").includes(token) ? ghFailed("could not search") : base(args),
       { calls: base.calls },
     );
     const d = deps({ store, io: io({ gh }) });
@@ -627,6 +634,59 @@ describe("what round 1's reviews found missing", () => {
     expect(await runRevert(ARGV, d)).toBe(1);
     expect(d.lines.join("\n")).toContain("forward fix could not be filed");
     expect(readStore(store.path).reverts[SHA]).toMatchObject({ pr: 777, forwardIssue: null });
+  });
+});
+
+describe("a `pr create` that timed out (#1253)", () => {
+  /** A revert whose `pr create` this side ended; `look` answers the read after it. */
+  const timedOut = async (look: () => GhRun) => {
+    const store = await seeded(storePath(), (s) => {
+      s.cases[KEY] = regression();
+    });
+    const base = fakeGh();
+    const gh: Gh & { calls: string[] } = Object.assign(
+      async (args: string[]): Promise<GhRun> => {
+        const answer = await base(args);
+        if (args[0] !== "pr") return answer;
+        if (args[1] === "create") return ghUnknown("gh pr create failed: timed out after 120s; if it was a write, it may have landed");
+        return args[1] === "list" && created(base, "pr").length > 0 ? look() : answer;
+      },
+      { calls: base.calls },
+    );
+    return { store, gh, d: deps({ store, io: io({ gh }) }) };
+  };
+
+  it("uses the pull request that landed", async () => {
+    const { store, gh, d } = await timedOut(() => json([{ number: 778, createdAt: new Date().toISOString() }]));
+    expect(await runRevert(ARGV, d)).toBe(0);
+    expect(created(gh, "pr")).toHaveLength(1);
+    expect(gh.calls.filter((call) => call.startsWith("pr list")).at(-1)).toBe(
+      `pr list --head ralph/501-revert-${SHORT} --state all --limit 5 --json number,createdAt`,
+    );
+    expect(readStore(store.path).reverts[SHA]).toMatchObject({ pr: 778, state: "open" });
+  });
+
+  it.each([
+    ["it is missing", () => json([]), "did not find it"],
+    ["the look is throttled", () => ghFailed("API rate limit exceeded"), "could not be read back"],
+  ])("throws the doubt, not a throttle, and does not send it again when %s", async (_name, look, words) => {
+    const { store, gh, d } = await timedOut(look);
+    const error: unknown = await runRevert(ARGV, d).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(words);
+    expect(isRateLimited(error)).toBe(false);
+    expect(created(gh, "pr")).toHaveLength(1);
+    expect(readStore(store.path).reverts[SHA]).toMatchObject({ pr: null });
+  });
+});
+
+describe("openPrFor", () => {
+  it.each([
+    ["fails", ghFailed("HTTP 502: Bad Gateway")],
+    ["is cut off", ghUnknown("gh pr list failed: timed out after 120s")],
+    ["does not answer a list", ghOk("not json")],
+  ])("throws when the read %s, rather than say there is none", async (_name, answer) => {
+    await expect(openPrFor({ gh: async () => answer }, "ralph/501-revert-abc")).rejects.toThrow();
   });
 });
 
@@ -937,7 +997,7 @@ describe("a revert where the tickets are another repository's issues (#924)", ()
   });
 
   it("finds the culprit's ticket by its repository", async () => {
-    const io = (body: string) => ({ gh: async (): Promise<Ran> => ({ ok: true, stdout: JSON.stringify({ body }), stderr: "" }) });
+    const io = (body: string) => ({ gh: async (): Promise<GhRun> => ghOk(JSON.stringify({ body })) });
     expect(await closedBy(io("Closes #12"), 3)).toBe(12);
     expect(await closedBy(io("Closes #12"), 3, home.issues)).toBeNull();
     expect(await closedBy(io(`Closes ${home.issues}#12`), 3, home.issues)).toBe(12);

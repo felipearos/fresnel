@@ -15,6 +15,7 @@ import { join, relative, resolve } from "node:path";
 import { CONNECTORS, SLOTS, type ConnectorCheck, type ConnectorEntry, type SlotId } from "./catalog";
 import { loadProjectConfig, sentinelRules, verifierRules, type ProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
+import { gh, ghProblem } from "../tracker/command";
 import { readCredential, type CredentialReading } from "../tracker/credentials";
 import { POSTHOG_TOKEN_ENV, SENTRY_TOKEN_ENV as SENTINEL_SENTRY_TOKEN_ENV } from "../sentinel/credentials";
 import { connectorForSecret, legacySlackSettingsPath, readStoredSecret, storedTokenPath, type StoredTokenReading } from "./store";
@@ -147,6 +148,7 @@ export interface ConnectorsDeps {
   readDotenvFile(path: string): DotenvFileRead;
   secretSource(runner: SecretsRunner, env: Record<string, string | undefined>): SecretSource;
   run: ProcessRunner;
+  gh: typeof gh;
   /** The file names under `<root>/.github/workflows`; throws when it cannot be listed. */
   listWorkflows(root: string): string[];
   env: Record<string, string | undefined>;
@@ -188,6 +190,7 @@ export const defaultDeps: ConnectorsDeps = {
         ? onePasswordSource({ vault: env.RALPH_SECRETS_VAULT ?? "", item: env.RALPH_SECRETS_ITEM ?? "", timeoutMs: OP_TIMEOUT_MS })
         : secretSourceFor(runner, env),
   run: runProcess,
+  gh,
   listWorkflows: (root) => readdirSync(join(root, ".github", "workflows")),
   env: process.env,
 };
@@ -211,6 +214,9 @@ const TRACKER_NAMES: Record<ProjectConfig["tracker"]["kind"], string> = {
   local: "Local",
 };
 
+/** What a tool said, short enough for one line of a card. */
+const oneLine = (said: string): string => said.replace(/\s+/g, " ").trim().slice(0, 200);
+
 /**
  * A bounded CLI call that never throws: a spawn error is a failure like any
  * other. `label` names it in every failure: `argv[0]` unless that is only a
@@ -221,7 +227,7 @@ async function runBounded(run: ProcessRunner, argv: string[], timeoutMs: number,
     const result = await run(argv, timeoutMs);
     if (result.timedOut) return { ok: false, why: `${label} did not answer within ${Math.round(timeoutMs / 1000)}s` };
     if (result.code !== 0) {
-      const said = result.stderr.replace(/\s+/g, " ").trim().slice(0, 200);
+      const said = oneLine(result.stderr);
       return { ok: false, why: `${label} exited ${result.code ?? "abnormally"}${said ? `: ${said}` : ""}` };
     }
     return { ok: true, stdout: result.stdout };
@@ -375,9 +381,11 @@ class Reads {
 
   /** The `gh` login: one call shared by every Connector that names it. */
   ghLogin(): Promise<Login> {
-    this.login ??= runBounded(this.deps.run, ["gh", "api", "user", "--jq", ".login"], GH_TIMEOUT_MS).then((result): Login => {
-      if (!result.ok) return result;
-      const login = result.stdout.trim();
+    const args = ["api", "user", "--jq", ".login"];
+    this.login ??= this.deps.gh(args, { timeoutMs: GH_TIMEOUT_MS }).then((run): Login => {
+      if (run.outcome === "unknown") return { ok: false, why: `gh did not answer within ${Math.round(GH_TIMEOUT_MS / 1000)}s` };
+      if (run.outcome === "failed") return { ok: false, why: oneLine(ghProblem(args.slice(0, 2), run)) };
+      const login = run.stdout.trim();
       return login === "" ? { ok: false, why: "gh answered with no login" } : { ok: true, login };
     });
     return this.login;

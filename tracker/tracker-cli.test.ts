@@ -8,7 +8,7 @@ import { listStore } from "../claims/park-store";
 
 import { EXIT, main } from "./tracker";
 import { FakeThrottle, createFakeTracker, type FakeTrackerOptions } from "./fake";
-import { CommandError } from "./command";
+import { CommandError, ghFailure } from "./command";
 import { createGithubTracker } from "./github";
 import { TrackerUnavailableError } from "./types";
 import { writeCredential } from "./credentials";
@@ -378,9 +378,9 @@ describe("tracker.ts on a missing issue (#18)", () => {
     const code = await main(argv, { tracker: () => tracker, loop: () => "ralph", out: () => {}, err: (line) => err.push(line) });
     return { code, err };
   };
-  /** gh's answer for a missing issue, after the argv the way `run` reports it. */
+  /** gh's answer for a missing issue, after the call the way `ghText` reports it. */
   const missing = (number: number) => (args: string[]) =>
-    new CommandError(`gh ${args.join(" ")} failed: GraphQL: Could not resolve to an issue or pull request with the number of ${number}.`, "");
+    new CommandError(ghFailure(args, `GraphQL: Could not resolve to an issue or pull request with the number of ${number}.`), "");
 
   it("says the issue does not exist instead of gh's GraphQL text, and exits 1", async () => {
     const { code, err } = await failingGithub(["view", "999"], missing(999));
@@ -403,7 +403,7 @@ describe("tracker.ts on a missing issue (#18)", () => {
   });
 
   it("never reads a quoted phrase in the argv as gh's answer", async () => {
-    // `run` puts the whole argv in the message: a comment quoting the phrase
+    // Whatever a message quotes of the argv, a comment with the phrase in it
     // that fails for another reason must keep that reason.
     const quoted = "GraphQL: Could not resolve to an issue or pull request with the number of 4021.";
     const failure = new CommandError(`gh issue comment 17 --repo acme/widgets --body ${quoted} failed: HTTP 502: Bad Gateway`, "");

@@ -187,7 +187,6 @@
  * the `control` event so the writer can recognise its own commands.
  */
 
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
@@ -217,6 +216,7 @@ import {
 import { logChange } from "./run-log";
 import { projectRoot } from "./paths";
 import { ownIssues } from "./project-config";
+import { ghSync } from "../tracker/command";
 import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 import { clearLedger, isPhase, PHASES, type Phase } from "./phase";
 import { baseEvent, offer, offerEvents, type PluginEvent } from "../plugins/plugins";
@@ -1364,12 +1364,8 @@ function removeClaimLabel(root: string, issue: number, label: string): LabelRemo
   const gh = (args: string[]): { ok: true; stdout: string } | { ok: false; why: string } => {
     // Two calls must fit inside the dashboard's 30s recovery poll, or the page
     // shows a poll failure instead of this command's recorded outcome.
-    const result = spawnSync("gh", args, { cwd: root, encoding: "utf8", timeout: 10_000 });
-    if (result.error) return { ok: false, why: result.error.message };
-    if (result.status !== 0) {
-      return { ok: false, why: (result.stderr || result.stdout || `gh exited ${result.status}`).trim() };
-    }
-    return { ok: true, stdout: result.stdout };
+    const run = ghSync(args, { cwd: root, timeoutMs: 10_000 });
+    return run.outcome === "ok" ? { ok: true, stdout: run.stdout } : { ok: false, why: run.reason ?? "" };
   };
   const viewed = gh(["issue", "view", String(issue), "--json", "labels"]);
   if (!viewed.ok) return viewed;

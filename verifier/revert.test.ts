@@ -10,7 +10,10 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { CancelProbe } from "../ci/ci-cancelled";
+import { classifyRateLimit } from "../frontier/github-rate-limit";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import type { GhRun } from "../tracker/command";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER } from "./merged";
 import {
@@ -129,14 +132,12 @@ describe("pushRevert", () => {
 });
 
 /** A fake `gh`: answers by the first two args, logging every call. */
-const fakeGh = (answers: Record<string, { ok?: boolean; stdout?: string; stderr?: string }>, onCall?: (args: string[]) => void): { gh: Gh; calls: string[][] } => {
+const fakeGh = (answers: Record<string, GhRun>, onCall?: (args: string[]) => void): { gh: Gh; calls: string[][] } => {
   const calls: string[][] = [];
   const gh: Gh = async (args) => {
     calls.push(args);
     onCall?.(args);
-    const answer = answers[`${args[0]} ${args[1]}`];
-    if (answer === undefined) return { ok: false, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
-    return { ok: answer.ok ?? true, stdout: answer.stdout ?? "", stderr: answer.stderr ?? "" };
+    return answers[`${args[0]} ${args[1]}`] ?? ghFailed(`unexpected gh ${args.join(" ")}`);
   };
   return { gh, calls };
 };
@@ -163,23 +164,23 @@ describe("isRevert", () => {
 
 describe("gh reads and writes", () => {
   it("reads a PR's title and body, throwing with gh's stderr", async () => {
-    expect(await readPr(fakeGh({ "pr view": { stdout: JSON.stringify({ title: "feat: x", body: "Closes #2" }) } }).gh, 7)).toEqual({ title: "feat: x", body: "Closes #2" });
-    await expect(readPr(fakeGh({ "pr view": { ok: false, stderr: "no PR 7" } }).gh, 7)).rejects.toThrow(/no PR 7/);
+    expect(await readPr(fakeGh({ "pr view": ghOk(JSON.stringify({ title: "feat: x", body: "Closes #2" })) }).gh, 7)).toEqual({ title: "feat: x", body: "Closes #2" });
+    await expect(readPr(fakeGh({ "pr view": ghFailed("no PR 7") }).gh, 7)).rejects.toThrow(/no PR 7/);
   });
 
   it("finds the revert PR already opened from the verifier's branch, or none", async () => {
-    const none = fakeGh({ "pr list": { stdout: "[]" } });
+    const none = fakeGh({ "pr list": ghOk("[]") });
     expect(await existingRevertPr(none.gh, 11)).toBeNull();
     expect(none.calls[0]).toEqual(["pr", "list", "--head", "verifier/revert-11", "--state", "all", "--json", "number,state,url"]);
-    const found = fakeGh({ "pr list": { stdout: JSON.stringify([{ number: 30, state: "CLOSED", url: "https://github.com/o/r/pull/30" }]) } });
+    const found = fakeGh({ "pr list": ghOk(JSON.stringify([{ number: 30, state: "CLOSED", url: "https://github.com/o/r/pull/30" }])) });
     expect(await existingRevertPr(found.gh, 11)).toEqual({ number: 30, state: "CLOSED", url: "https://github.com/o/r/pull/30" });
-    await expect(existingRevertPr(fakeGh({ "pr list": { ok: false, stderr: "HTTP 502" } }).gh, 11)).rejects.toThrow(/HTTP 502/);
+    await expect(existingRevertPr(fakeGh({ "pr list": ghFailed("HTTP 502") }).gh, 11)).rejects.toThrow(/HTTP 502/);
   });
 
   it("opens the revert PR from a body file and parses its number", async () => {
     let bodySeen: string | null = null;
     let bodyFile = "";
-    const { gh } = fakeGh({ "pr create": { stdout: "Creating pull request...\nhttps://github.com/o/r/pull/77\n" } }, (args) => {
+    const { gh } = fakeGh({ "pr create": ghOk("Creating pull request...\nhttps://github.com/o/r/pull/77\n") }, (args) => {
       bodyFile = args[args.indexOf("--body-file") + 1]!;
       bodySeen = readFileSync(bodyFile, "utf8");
     });
@@ -187,14 +188,62 @@ describe("gh reads and writes", () => {
     expect(opened).toEqual({ number: 77, url: "https://github.com/o/r/pull/77" });
     expect(bodySeen).toBe(`${revertMarker(11)}\nwhy`);
     expect(existsSync(bodyFile)).toBe(false);
-    await expect(openRevertPr(fakeGh({ "pr create": { ok: false, stderr: "already exists" } }).gh, { base: "main", branch: "b", title: "t", body: "" })).rejects.toThrow(/already exists/);
+    await expect(openRevertPr(fakeGh({ "pr create": ghFailed("already exists") }).gh, { base: "main", branch: "b", title: "t", body: "" })).rejects.toThrow(/already exists/);
+  });
+});
+
+describe("openRevertPr when its create was cut off", () => {
+  const CUT_OFF = "gh pr create failed: timed out after 60s; if it was a write, it may have landed";
+  const PR = { base: "main", branch: "verifier/revert-11", title: "Revert #11", body: "why" };
+  const open = (look: GhRun) => {
+    const { gh, calls } = fakeGh({ "pr create": ghUnknown(CUT_OFF), "pr list": look });
+    return { opened: openRevertPr(gh, PR), calls };
+  };
+  const row = (number: number, createdAt: number) => ({ number, url: `https://github.com/o/r/pull/${number}`, createdAt: new Date(createdAt).toISOString() });
+  const HOUR_MS = 3_600_000;
+
+  /** One create and one look, whatever the look says. */
+  const expectOneOfEach = (calls: string[][]): void => {
+    expect(calls.map((args) => args.slice(0, 2).join(" "))).toEqual(["pr create", "pr list"]);
+    expect(calls[1]).toEqual(["pr", "list", "--head", "verifier/revert-11", "--state", "all", "--json", "number,url,createdAt"]);
+  };
+
+  it("returns the pull request that was opened after all", async () => {
+    const { opened, calls } = open(ghOk(JSON.stringify([row(77, Date.now()), row(30, Date.now() - HOUR_MS)])));
+    expect(await opened).toEqual({ number: 77, url: "https://github.com/o/r/pull/77" });
+    expectOneOfEach(calls);
+  });
+
+  it("throws, and does not send it again, when the branch has only an older one", async () => {
+    const { opened, calls } = open(ghOk(JSON.stringify([row(30, Date.now() - HOUR_MS)])));
+    await expect(opened).rejects.toThrow(new Error(`${CUT_OFF}; looked again and did not find it`));
+    expectOneOfEach(calls);
+  });
+
+  it.each([
+    ["was throttled", ghFailed("API rate limit exceeded for user ID 1")],
+    ["was cut off too", ghUnknown("gh pr list failed: timed out after 60s")],
+    ["did not answer JSON", ghOk("rate limit exceeded")],
+  ])("throws without quoting the look when it %s", async (_, look) => {
+    const { opened, calls } = open(look);
+    const error = await opened.then(() => null, (thrown: Error) => thrown);
+    expect(error?.message).toBe(`${CUT_OFF}; it could not be read back`);
+    // A doubt that read as a throttle would be retried, and the create sent twice.
+    expect(classifyRateLimit(error!.message)).toBeNull();
+    expectOneOfEach(calls);
+  });
+
+  it("does not look after a create that plainly failed", async () => {
+    const { gh, calls } = fakeGh({ "pr create": ghFailed("No commits between main and verifier/revert-11") });
+    await expect(openRevertPr(gh, PR)).rejects.toThrow(new Error("gh pr create --head verifier/revert-11 failed: No commits between main and verifier/revert-11"));
+    expect(calls).toHaveLength(1);
   });
 });
 
 describe("revertPrStatus", () => {
   const view = (rollup: unknown[], mergeable = "MERGEABLE", mergeStateStatus = "CLEAN"): Gh =>
     fakeGh({
-      "pr view": { stdout: JSON.stringify({ state: "OPEN", mergedAt: null, labels: [], headRefOid: "abc", statusCheckRollup: rollup, mergeable, mergeStateStatus }) },
+      "pr view": ghOk(JSON.stringify({ state: "OPEN", mergedAt: null, labels: [], headRefOid: "abc", statusCheckRollup: rollup, mergeable, mergeStateStatus })),
     }).gh;
   const run = (name: string, conclusion: string | null): unknown => ({ __typename: "CheckRun", name, status: conclusion === null ? "IN_PROGRESS" : "COMPLETED", conclusion });
 
@@ -254,7 +303,7 @@ describe("revertPrStatus", () => {
   });
 
   it("throws on a gh failure or unparseable output", async () => {
-    await expect(revertPrStatus(fakeGh({ "pr view": { ok: false, stderr: "boom" } }).gh, 78, [])).rejects.toThrow(/boom/);
-    await expect(revertPrStatus(fakeGh({ "pr view": { stdout: "not json" } }).gh, 78, [])).rejects.toThrow(/unparseable/);
+    await expect(revertPrStatus(fakeGh({ "pr view": ghFailed("boom") }).gh, 78, [])).rejects.toThrow(/boom/);
+    await expect(revertPrStatus(fakeGh({ "pr view": ghOk("not json") }).gh, 78, [])).rejects.toThrow(/unparseable/);
   });
 });

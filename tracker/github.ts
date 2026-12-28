@@ -20,7 +20,7 @@ import {
   type RetryBudget,
 } from "../frontier/github-rate-limit";
 import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
-import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, run, type CommandLimits, type GhCall } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, ghFailure, ghText, type CommandLimits, type GhCall } from "./command";
 import { inDoubt, landedComment, landedIssue, RECENT_ISSUES } from "./look-back";
 import {
   TrackerIssueNotFoundError,
@@ -392,9 +392,8 @@ export function missingIssueNumber(message: string): number | null {
  * still surfaces as itself; every other failure is rethrown unchanged.
  *
  * Only a call aimed at one issue (`issue <verb> <n>`) is translated, and only
- * when gh's own text names that same number: `run` puts the whole argv in the
- * message, so a comment or title quoting the phrase must not turn an
- * unrelated failure (a 502, a throttle on a write) into "no issue".
+ * when gh's own text starts with it and names that same number: a failure whose
+ * text only quotes the phrase must not read as "no issue".
  */
 function namingMissingIssues(
   call: GhCall,
@@ -407,7 +406,7 @@ function namingMissingIssues(
       const target = args[0] === "issue" && /^[1-9][0-9]*$/.test(args[2] ?? "") ? Number(args[2]) : null;
       if (target === null) throw error;
       const message = error instanceof Error ? error.message : String(error);
-      const command = `gh ${args.join(" ")} failed: `;
+      const command = ghFailure(args, "");
       const said = message.startsWith(command) ? message.slice(command.length) : message;
       if (missingIssueNumber(said) !== target) throw error;
       throw new TrackerIssueNotFoundError(`#${target}`, repo, { cause: error });
@@ -637,7 +636,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   const pinned = options.pinned ?? true;
   const repoFlag = pinned ? ["--repo", repo] : [];
   const apiRepo = pinned ? repo : "{owner}/{repo}";
-  const rawGh = options.gh ?? ((args, limits) => run("gh", args, limits));
+  const rawGh = options.gh ?? ghText();
   // The retry wraps the raw gh, and the missing-issue translation wraps the
   // retry: classifying after the retry keeps a throttle a throttle.
   const gh = namingMissingIssues(rawGh, repo);
