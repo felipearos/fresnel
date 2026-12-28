@@ -1689,6 +1689,7 @@ export const HARNESS_FILES = [
   "models/models.json",
   "frontier/frontier-gate.ts",
   "frontier/next.ts",
+  "frontier/kept-tree.ts",
   "frontier/next-tasks.ts",
   "frontier/github-rate-limit.ts",
   "frontier/branch-claims.ts",
