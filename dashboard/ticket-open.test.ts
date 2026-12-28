@@ -2,9 +2,11 @@
 /** The ticket tab's Open in: the adapter's one script, the group's two rows and the T3 Code link. */
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExecResult, Invocation } from "./executor";
+import { createHarness } from "./cli-read";
+import type { ExecResult } from "./executor";
 import type { LocalContext } from "./local-world";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
+import { createRecordingExecutor } from "./recording-executor";
 import { createTicketOpenAdapter } from "./ticket-open-adapter";
 import { parseTicketOpenRequest, ticketOpenGroup } from "./ticket-open-group";
 import { t3Link } from "./ui/open-ticket-in-model";
@@ -13,37 +15,51 @@ const TICKET = { ref: "#72", title: "Publish & ship", url: "https://github.com/a
 
 describe("the adapter", () => {
   const over = (result: Partial<ExecResult>) => {
-    const calls: Invocation[] = [];
-    const adapter = createTicketOpenAdapter({
-      cliDir: "/harness",
-      root: "/repo",
-      bunPath: "bun",
-      env: {},
-      exec: async (call) => {
-        calls.push(call);
-        return { status: 0, stdout: "", stderr: "", ...result } as ExecResult;
-      },
-    });
-    return { adapter, calls };
+    const recorder = createRecordingExecutor({ fallback: { status: 0, stdout: "", stderr: "", ...result } });
+    const harness = createHarness({ cliDir: "/harness", bunPath: "/bin/bun", exec: recorder.exec, env: {} });
+    return { adapter: createTicketOpenAdapter({ harness, root: "/repo" }), calls: recorder.calls };
   };
 
   it("hands the ticket over on stdin, in the project's checkout", async () => {
     const { adapter, calls } = over({ stdout: '{"version":1,"problem":null}' });
     expect(await adapter.open("board", TICKET)).toEqual({ problem: null });
-    expect(calls[0]).toMatchObject({ args: ["/harness/plugins/ticket-openers.ts", "open", "--plugin", "board"], cwd: "/repo", input: JSON.stringify(TICKET) });
-    expect(calls[0]!.env!.RALPH_STATE_ROOT).toBe("/repo");
+    expect(calls.map(({ invocation }) => invocation)).toEqual([
+      {
+        command: "/bin/bun",
+        args: ["/harness/plugins/ticket-openers.ts", "open", "--plugin", "board"],
+        cwd: "/repo",
+        env: { RALPH_STATE_ROOT: "/repo" },
+        input: JSON.stringify(TICKET),
+        timeoutMs: 160_000,
+      },
+    ]);
   });
 
-  it("reads the list, and says what went wrong instead of throwing", async () => {
-    expect(await over({ stdout: '{"version":1,"openers":[{"id":"board","title":"Board","mark":{"viewBox":"0 0 24 24","path":"M0 0h24"}},{"id":"plain","mark":{"path":7}},{}],"problem":null}' }).adapter.list()).toEqual({
+  it("reads the list, keeping the rows it can read", async () => {
+    const { adapter, calls } = over({ stdout: '{"version":1,"openers":[{"id":"board","title":"Board","mark":{"viewBox":"0 0 24 24","path":"M0 0h24"}},{"id":"plain","mark":{"path":7}},{}],"problem":null}' });
+    expect(await adapter.list()).toEqual({
       openers: [
         { id: "board", title: "Board", mark: { viewBox: "0 0 24 24", path: "M0 0h24" } },
         { id: "plain", title: "plain", mark: null },
       ],
       problem: null,
     });
-    expect(await over({ status: 1, stderr: "x\nboom" }).adapter.list()).toEqual({ openers: [], problem: "boom" });
-    expect((await over({ status: null }).adapter.open("board", TICKET)).problem).toMatch(/did not finish/);
+    expect(calls[0]!.invocation.args.slice(1)).toEqual(["list"]);
+  });
+
+  it("shows the problem a refused open prints, over its stderr", async () => {
+    const refused = { status: 1, stdout: '{"version":1,"problem":"no plugin named board"}', stderr: "ticket-openers: exited" };
+    expect(await over(refused).adapter.open("board", TICKET)).toEqual({ problem: "no plugin named board" });
+  });
+
+  it("says what went wrong instead of throwing", async () => {
+    const failed = { status: 1, stderr: "x\nboom" };
+    expect(await over(failed).adapter.list()).toEqual({ openers: [], problem: "boom" });
+    expect(await over(failed).adapter.open("board", TICKET)).toEqual({ problem: "boom" });
+  });
+
+  it.each(['{"version":2,"problem":null}', "[]", "null"])("refuses %s as an answer", async (stdout) => {
+    expect(await over({ stdout }).adapter.list()).toEqual({ openers: [], problem: "ticket-openers.ts list printed an unexpected shape" });
   });
 });
 

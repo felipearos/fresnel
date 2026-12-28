@@ -3084,6 +3084,15 @@ rule fails, the module is the finding: do not widen the list to pass.
   per-worktree and per-source reads (observe, claims, usage, timeline, runner
   failures, the journal) `unavailable`; the PR-status chips, the Following view
   and the learnings files `any`.
+  Its `createHarness` asks one harness command and never throws:
+  `harness.at(place).ask(surface, { args, input })` answers `{ ok: true, value }`
+  or `{ ok: false, why, status }`, where a null `status` means the command never
+  finished. The place gives the working folder and `RALPH_STATE_ROOT`,
+  `RALPH_PROJECT` and `RALPH_PROJECT_ID`; the surface declares the script, its
+  argv, its time limit and its narrow. `why` is the last error line that starts
+  with the script's own name, else the last line that says something, stack
+  traces left out. The ticket tab, Open in and the project's sleep use it
+  (#1270); the composition builds it once.
 - `dispatch.ts` — a **pure layer over the control adapter** (which owns the executor): address the
   command to the loop's observed run, refuse a replaced run rather than
   redirect it, deliver, and read the recorded outcome back. It reimplements no
@@ -4622,6 +4631,8 @@ script and inspect it with `recording-executor.ts`: answers by matcher (fixed,
 computed, or a throw for the `guarded()` path) and one ordered log of every
 call. `cli-read.test.ts` drives
 the CLI read module's policies and cache that way on a fake clock;
+`harness-ask.test.ts` drives `createHarness`'s invocation and every way a
+command can fail, so an adapter's suite keeps only its own argv and narrow;
 `adapter-cli-reads.test.ts` drives the frontier, Following and PR-status reads
 through `createRalphAdapter` with a recording executor beside the real CLI
 fixture; `models/jav.test.ts` and `intake-adapter.test.ts` drive the Jav read and
@@ -4636,7 +4647,7 @@ driven in-process: `server-handler.test.ts` hands each `Request` to
 state and nothing fake sits on PATH. `server.test.ts` spawns the actual Bun
 server only for what the entrypoint alone can show (its header lists the
 cases), and `compose.test.ts` pins the wiring itself — which surface's
-commands run on which timeout's executor — with the real adapters over
+commands run under which time limit — with the real adapters over
 recording executors; `preview-compose.test.ts`
 drives the preview's no-process composition the same way. `dev.test.ts`
 spawns the real server with `dev.ts --target` in front of it and pins the
