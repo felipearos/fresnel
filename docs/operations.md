@@ -3750,12 +3750,13 @@ gh pr create failed: timed out after 60s; if it was a write, it may have landed;
 ```
 
 The first is a call nothing looked for: a read, or most writes that only set a
-state, such as a label. It is never read as a throttle. No run sends it again by itself
+state, such as a label that is added. It is never read as a throttle. No run sends it again by itself
 but `claims/park-blocked-pr.ts`, which sets a pull request to draft or ready once
 more, because setting a state twice is harmless (#1252).
 A write that would make a second thing is looked for once: a comment, a new
 ticket that carries a marker, a revert's pull request, by its branch, the
-revert's merge and a merge-queue entry; and so is every write of the triager's
+revert's merge and a merge-queue entry. So is a label taken off by itself
+through the tracker (not the one a claim or a hand-off changes), and so is every write of the triager's
 apply, labels and closes included. An alert's comment is not looked for: the
 record says `ambiguous`, and it is not sent again. Found, the write counts as made and the log says nothing of the
 timeout. Otherwise the message ends as in the second line (the look did not
@@ -4434,11 +4435,17 @@ The tool is the one place the rules live:
   neither the added nor the removed ones. A created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
-  reported as unverified. Then the `<loop>-wip` comes off every ticket of the
-  unit (a batch-mate the plan already unlabelled is left alone), every lease
-  the unit's claim wrote is released (`claims/claim-lease.ts release <unit>
-  --unit`, the tickets read from the lease store under this run and loop), and
-  the marker comment lands.
+  reported as unverified. Then the unit is released by `releaseUnit`
+  (`triage/release.ts`), the same on every tracker: the `<loop>-wip` comes off
+  every ticket of the unit, every lease the unit's claim wrote is released
+  (`claims/claim-lease.ts release <unit> --unit`, the tickets read from the
+  lease store under this run and loop), and the marker comment lands. Each
+  ticket's labels are read just before, so a claim already gone is left alone.
+  The marker carries a hash of the unit's body: a body that cannot be read
+  leaves no marker. A label, a lease or a marker that failed is reported as the
+  `problem` of an apply that still exits 0. A failed marker is the exception on
+  Linear, Jira and the local tracker: the apply exits 75 when it was throttled
+  and 1 otherwise, so the plan is run again.
 
 A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed or the labels could not be read,
 3 refused, 6 reverted, 64 usage, 75 rate limited.
