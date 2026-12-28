@@ -7,7 +7,7 @@
  * the environment, builds the shell and the real dependencies, and serves
  * what this returns. Executors come in through `deps.executor`, one per
  * timeout surface, and are only ever handed on as an `exec:`, to an adapter or
- * to the one `createHarness`, whose surfaces each carry their own time limit.
+ * to a `createHarness`, whose surfaces each carry their own time limit.
  * Every adapter that runs a command is built here from its real factory over
  * one of those executors — the project read through `deps.ralphAdapter`, the
  * rest named directly — so a test answers the whole server's commands through
@@ -45,7 +45,7 @@ import { createAutomationsAdapter } from "./automations-adapter";
 import { createOnboardingAdapter } from "./onboarding-adapter";
 import type { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
-import { createProjectReposAdapter, PROJECT_REPOS_TIMEOUT_MS } from "./project-repos-adapter";
+import { createProjectReposAdapter } from "./project-repos-adapter";
 import { createPushAdapter } from "./push-adapter";
 import { createHarnessVersionKeeper, harnessLoopsFrom } from "./harness-version";
 import { createHarnessVersionAdapter } from "./harness-version-adapter";
@@ -134,8 +134,8 @@ export interface ServerDeps {
   projectSleepAdapter: typeof createProjectSleepAdapter;
   /**
    * The learnings-filing factory, a dep of its own because the design preview
-   * answers the filing from canned in-memory state. Its exec is the
-   * learnings-file executor's.
+   * answers the filing from canned in-memory state. It asks through the
+   * harness the pages read from.
    */
   learningsFileAdapter: typeof createLearningsFileAdapter;
   factories: ExecFreeFactories;
@@ -163,8 +163,10 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   const { config, registry, harness, reconciling, factories } = deps;
   const log = deps.log ?? CONSOLE;
   const defaultExecutor = deps.executor();
-  // One for the server: a surface asked through it carries its own time limit.
+  // One per harness checkout for the server: a surface asked through them carries its own time limit.
   const harnessCommands = createHarness({ cliDir: harness, bunPath: config.bunPath ?? defaultBunPath(), exec: defaultExecutor });
+  // The checkout the pages read the loops' state and the learnings from.
+  const readHarnessCommands = createHarness({ cliDir: config.cliDir, bunPath: config.bunPath ?? defaultBunPath(), exec: defaultExecutor });
   const controlAdapterFor = (worktree: string) =>
     createRalphControlAdapter({
       cliDir: config.cliDir,
@@ -248,13 +250,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     interrupt: factories.interrupt({ root: worktree }),
     control: controlAdapterFor(worktree),
   });
-  // The Claude accounts CLI reads and writes small files on this host.
-  const claudeAccountsExecutor = deps.executor(20_000);
   // The connectors CLI waits on `gh`, `doppler` and Slack's status hook, 10s each and run together.
   const connectorsExecutor = deps.executor(CONNECTORS_TIMEOUT_MS);
-  // Filing a learning publishes through the journal lock and opens an issue:
-  // it waits on the network like Unblock & resume's writes do.
-  const learningsFileExecutor = deps.executor(240_000);
   // Listing reads every run's report; starting validates the plan and launches. Neither waits on a trial.
   const evalsExecutor = deps.executor(60_000);
   // Jav's and intake's CLIs: 20s is the bound each adapter took by default.
@@ -378,12 +375,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       },
       // The registry is the host's; the registered checkout gives the roster,
       // the committed rule and the git common dir the override lives in.
-      claudeAccounts: createClaudeAccountsAdapter({
-        cliDir: harness,
-        root: project.path,
-        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: claudeAccountsExecutor,
-      }),
+      claudeAccounts: createClaudeAccountsAdapter({ harness: harnessCommands, root: project.path }),
       // Run in the checkout holding the project's config, so the Connectors
       // named are the base branch's, with this host's credentials behind them.
       connectors: createConnectorsAdapter({
@@ -395,12 +387,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       }),
       // The same harness checkout the snapshot reads the learnings from, so
       // the entry the button names is the one the publisher edits.
-      learningsFile: deps.learningsFileAdapter({
-        cliDir: config.cliDir,
-        root: project.path,
-        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: learningsFileExecutor,
-      }),
+      learningsFile: deps.learningsFileAdapter({ harness: readHarnessCommands, root: project.path, journal: config.cliDir }),
       // The registered checkout: its experiment logs hold the project's runs.
       evals: createEvalsAdapter({
         cliDir: harness,
@@ -418,15 +405,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // Cloning a repo takes as long as the network does; it stays under
   // `server.ts`'s `idleTimeout`.
   const onboardingExecutor = deps.executor(240_000);
-  // Its timeout is its own: labelling a long backlog, one ticket at a time, is one run.
-  const projectReposExecutor = deps.executor(PROJECT_REPOS_TIMEOUT_MS);
-  const projectRepos = (root: string) =>
-    createProjectReposAdapter({
-      cliDir: config.cliDir,
-      root,
-      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-      exec: projectReposExecutor,
-    });
+  const projectRepos = (root: string) => createProjectReposAdapter({ harness: readHarnessCommands, root });
   const onboarding = createOnboarding({
     adapter: createOnboardingAdapter({
       cliDir: config.cliDir,
@@ -443,12 +422,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // Automations are the machine's: one adapter over the harness's CLI, run
   // from the harness checkout. A save or a Run now returns at once (the run
   // itself is detached), so a control read's budget is enough.
-  const automationsExecutor = deps.executor(30_000);
-  const automations = createAutomationsAdapter({
-    cliDir: config.cliDir,
-    ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-    exec: automationsExecutor,
-  });
+  const automations = createAutomationsAdapter({ harness: readHarnessCommands });
   // One chat registry for the whole server: a chat id is only meaningful to
   // the process that minted it, and each chat is stamped with its project.
   // A Create with agent chat (#167) also needs a worktree of the harness and

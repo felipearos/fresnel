@@ -305,7 +305,7 @@ describe("composeServer", () => {
     const a = tempDir("a");
     const worktree = tempDir("wt");
     mkdirSync(join(worktree, ".ralph", "logs"), { recursive: true });
-    const { composed, ranOn, recorders, timeoutOf, ralphAdapters } = compose([entry("a", a)], worktree);
+    const { composed, ranOn, callsOf, recorders, timeoutOf, ralphAdapters } = compose([entry("a", a)], worktree);
 
     // Onboarding, built with the server, on the 240s executor: a setup read
     // probes the checkout with `git`, and nothing else has run a command yet.
@@ -366,6 +366,17 @@ describe("composeServer", () => {
     // Filing a learning publishes and opens an issue, so it waits as long as a handback.
     await composed.fetch(post("/api/p/a/learnings/file", { slug: "a-learning", scope: "harness" }));
     expect(ranOn("review/findings.ts")).toEqual([240_000]);
+    await composed.fetch(get("/api/p/a/claude-accounts"));
+    await composed.fetch(get("/api/automations"));
+    await composed.fetch(post("/api/p/a/repos", { action: "cap", max: 3 }));
+    expect(ranOn("runners/claude-account.ts")).toEqual([20_000]);
+    expect(ranOn("automations/automations.ts")).toEqual([30_000]);
+    expect(ranOn("projects/projects.ts")).toEqual([230_000]);
+    // Two harness checkouts: the accounts run from the harness, the rest from the one the pages read.
+    const ranFrom = (script: string) => callsOf(script).map(({ args }) => args[0]);
+    expect(ranFrom("runners/claude-account.ts")).toEqual([join(HARNESS, "runners/claude-account.ts")]);
+    for (const script of ["review/findings.ts", "automations/automations.ts", "projects/projects.ts"]) expect(ranFrom(script)).toEqual([join(CLI_DIR, script)]);
+    expect(callsOf("review/findings.ts")[0]!.env.RALPH_JOURNAL_HOME).toBe(CLI_DIR);
 
     // The handback runs when a chat's Unblock & resume is confirmed. What the
     // adapters then answer is not this test's subject; whose executor is.
@@ -378,7 +389,7 @@ describe("composeServer", () => {
     // composeServer asks for the 240s executor once per surface; this fake
     // answers each ask with a new one (`main()` shares one, which is fine:
     // an executor holds no state).
-    expect(recorders.filter((recorder) => timeoutOf.get(recorder.exec) === 240_000)).toHaveLength(4);
+    expect(recorders.filter((recorder) => timeoutOf.get(recorder.exec) === 240_000)).toHaveLength(3);
     composed.chats.stopAll();
   });
 

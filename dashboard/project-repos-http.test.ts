@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { bunPath } from "./fixtures";
+import { createHarness } from "./cli-read";
 import { createProcessExecutor } from "./executor";
 import { createOnboarding } from "./onboarding";
 import { createOnboardingAdapter } from "./onboarding-adapter";
@@ -29,7 +30,8 @@ function machine() {
   vi.stubEnv("XDG_CONFIG_HOME", host.env.XDG_CONFIG_HOME!);
   const registry = createProjectRegistry({ file: host.registryFile, seed: [], override: null });
   const exec = createProcessExecutor();
-  const repos = (root: string) => createProjectReposAdapter({ cliDir: HARNESS, root, bunPath: bunPath(), env: host.env, exec });
+  const harness = createHarness({ cliDir: HARNESS, bunPath: bunPath(), env: host.env, exec });
+  const repos = (root: string) => createProjectReposAdapter({ harness, root });
   const onboarding = createOnboarding({
     adapter: createOnboardingAdapter({ cliDir: HARNESS, harness: HARNESS, home: host.home, bunPath: bunPath(), env: host.env, exec }),
     registry,

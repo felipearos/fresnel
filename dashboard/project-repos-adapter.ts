@@ -7,29 +7,58 @@
  * Each verb takes the CLI's own `--dry-run`, so what the page shows before a
  * change is the plan the change will follow. The CLI is run in the project's
  * registered checkout; which project that is, it reads from there.
+ *
+ * It asks through the harness (`cli-read.ts`), which never rejects.
  */
-import { join, resolve } from "node:path";
+import { isRecord } from "./adapter";
+import type { Harness, HarnessSurface } from "./cli-read";
+import type { LoopRole, ProjectReposRequest, ProjectReposResult } from "./contracts";
 
-import { defaultBunPath, isRecord } from "./adapter";
-import type { Env, LoopRole, ProjectReposRequest, ProjectReposResult } from "./contracts";
-import { guarded, type Executor } from "./executor";
+/** What the CLI prints with `--json`, whatever status it exits with. */
+interface ProjectsAnswer extends ProjectReposResult {
+  ok: boolean;
+  refusals: string[];
+}
 
-export const PROJECTS_SCRIPT = "projects/projects.ts";
+/** The repositories of the project file the CLI answers with; off-shape, none, since they are only shown. */
+function reposIn(project: unknown): ProjectReposResult["repos"] {
+  if (!isRecord(project) || !Array.isArray(project.repos)) return [];
+  return project.repos.flatMap((repo: unknown) =>
+    isRecord(repo) && typeof repo.key === "string" && typeof repo.slug === "string" && typeof repo.label === "string" ? [{ key: repo.key, slug: repo.slug, label: repo.label }] : [],
+  );
+}
+
+const lines = (value: unknown): string[] | null => (Array.isArray(value) && value.every((line) => typeof line === "string") ? value : null);
+
+function narrowProjects(value: unknown): ProjectsAnswer {
+  const answer = isRecord(value) ? value : {};
+  const [refusals, steps, notes] = [lines(answer.refusals), lines(answer.steps), lines(answer.notes)];
+  if (refusals === null || steps === null || notes === null) throw new Error("printed an unexpected shape");
+  return { ok: answer.ok === true, refusals, dryRun: answer.dryRun === true, steps, notes, repos: reposIn(answer.project) };
+}
+
+const SURFACE = {
+  script: "projects/projects.ts",
+  // The first repository's open tickets are labelled one by one when a second joins, so a long backlog takes minutes.
+  timeoutMs: 230_000,
+  // The project is the one of the checkout it runs in, not the one the dashboard was started in.
+  without: ["RALPH_PROJECT", "RALPH_PROJECT_ID"],
+  // A refusal is JSON too, with exit 1.
+  answersOnFailure: true,
+  narrow: narrowProjects,
+};
 
 /** Every verb the page runs; the read-only suite pins the list. Each is followed by its values, its options and `--json`. */
 export const PROJECT_REPOS_SURFACE = {
-  rename: { script: PROJECTS_SCRIPT, args: ["rename"] },
-  cap: { script: PROJECTS_SCRIPT, args: ["cap"] },
-  tracker: { script: PROJECTS_SCRIPT, args: ["tracker"] },
-  add: { script: PROJECTS_SCRIPT, args: ["add"] },
-  remove: { script: PROJECTS_SCRIPT, args: ["remove"] },
-  route: { script: PROJECTS_SCRIPT, args: ["route"] },
-  addLoop: { script: PROJECTS_SCRIPT, args: ["add-loop"] },
-  removeLoop: { script: PROJECTS_SCRIPT, args: ["remove-loop"] },
-} as const;
-
-/** The first repository's open tickets are labelled one by one when a second joins, so a long backlog takes minutes. */
-export const PROJECT_REPOS_TIMEOUT_MS = 230_000;
+  rename: { ...SURFACE, args: ["rename"] },
+  cap: { ...SURFACE, args: ["cap"] },
+  tracker: { ...SURFACE, args: ["tracker"] },
+  add: { ...SURFACE, args: ["add"] },
+  remove: { ...SURFACE, args: ["remove"] },
+  route: { ...SURFACE, args: ["route"] },
+  addLoop: { ...SURFACE, args: ["add-loop"] },
+  removeLoop: { ...SURFACE, args: ["remove-loop"] },
+} satisfies Record<string, HarnessSurface<ProjectsAnswer>>;
 
 /** `refusals`: the CLI said no, each in its own words. `failed`: it did not answer. */
 export type ProjectReposAnswer = { ok: true; value: ProjectReposResult } | { ok: false; refusals: string[] } | { ok: false; failed: string };
@@ -43,80 +72,55 @@ export interface ProjectReposAdapter {
 }
 
 export interface ProjectReposAdapterConfig {
-  /** The harness checkout `projects/projects.ts` is run from. */
-  cliDir: string;
-  /** The project's registered checkout. */
+  harness: Harness;
+  /** The project's registered checkout: the folder the CLI runs in. */
   root: string;
-  bunPath?: string;
-  env?: Env;
-  exec: Executor;
 }
 
-/** A value that may start with a dash goes after `--`, where it cannot be read as an option. */
+/** What follows the verb. A value that may start with a dash goes after `--`, where it cannot be read as an option. */
 export function projectReposArgs(request: ProjectReposRequest): string[] {
   const dryRun = request.dryRun === true ? ["--dry-run"] : [];
   const option = (name: string, value: string | undefined): string[] => (value === undefined ? [] : [`--${name}=${value}`]);
   switch (request.action) {
     case "rename":
-      return [...PROJECT_REPOS_SURFACE.rename.args, "--json", ...dryRun, "--", request.name];
+      return ["--json", ...dryRun, "--", request.name];
     case "cap":
-      return [...PROJECT_REPOS_SURFACE.cap.args, "--json", ...dryRun, "--", request.max === null ? "none" : String(request.max)];
+      return ["--json", ...dryRun, "--", request.max === null ? "none" : String(request.max)];
     case "add": {
       const { path, key, label, homeKey, homeLabel } = request;
-      return [...PROJECT_REPOS_SURFACE.add.args, "--json", ...dryRun, ...option("key", key), ...option("label", label), ...option("home-key", homeKey), ...option("home-label", homeLabel), "--", path];
+      return ["--json", ...dryRun, ...option("key", key), ...option("label", label), ...option("home-key", homeKey), ...option("home-label", homeLabel), "--", path];
     }
     case "remove":
-      return [...PROJECT_REPOS_SURFACE.remove.args, "--json", ...dryRun, "--", request.key];
+      return ["--json", ...dryRun, "--", request.key];
     case "route":
-      return [...PROJECT_REPOS_SURFACE.route.args, "--json", ...dryRun, "--", String(request.ticket), request.repo];
+      return ["--json", ...dryRun, "--", String(request.ticket), request.repo];
   }
 }
 
-/** The repositories of the project file the CLI answers with; off-shape, none, since they are only shown. */
-function reposIn(project: unknown): ProjectReposResult["repos"] {
-  if (!isRecord(project) || !Array.isArray(project.repos)) return [];
-  return project.repos.flatMap((repo: unknown) =>
-    isRecord(repo) && typeof repo.key === "string" && typeof repo.slug === "string" && typeof repo.label === "string" ? [{ key: repo.key, slug: repo.slug, label: repo.label }] : [],
-  );
-}
-
-const lines = (value: unknown): string[] | null => (Array.isArray(value) && value.every((line) => typeof line === "string") ? value : null);
-
 export function createProjectReposAdapter(config: ProjectReposAdapterConfig): ProjectReposAdapter {
-  const cliDir = resolve(config.cliDir);
-  const exec = guarded(config.exec);
-  const call = async (verb: string, args: string[]): Promise<ProjectReposAnswer> => {
-    const { RALPH_PROJECT: _checkout, RALPH_PROJECT_ID: _id, ...env } = { ...process.env, ...config.env };
-    const result = await exec({
-      command: config.bunPath ?? defaultBunPath(),
-      args: [join(cliDir, PROJECTS_SCRIPT), ...args],
-      cwd: config.root,
-      env,
-    });
-    const said = result.stderr.trim().split("\n").filter((line) => line !== "").at(-1);
-    const failed = (what: string): ProjectReposAnswer => ({ ok: false, failed: `projects.ts ${verb} ${what}${said === undefined ? "" : `: ${said}`}` });
-    if (result.status === null) return failed("did not finish. Run it again: it goes on where it stopped");
-    let answer: unknown;
-    try {
-      answer = JSON.parse(result.stdout);
-    } catch {
-      return failed(`exited ${result.status} with no answer`);
+  const at = config.harness.at({ folder: config.root });
+  const call = async (surface: HarnessSurface<ProjectsAnswer>, args: string[]): Promise<ProjectReposAnswer> => {
+    const answer = await at.ask(surface, { args });
+    const command = `projects.ts ${surface.args[0]}`;
+    if (answer.status === null) {
+      // Killed on the way, whatever it had printed: every change can be run again.
+      const why = answer.ok || answer.why === `${command} did not finish` ? "" : `: ${answer.why}`;
+      return { ok: false, failed: `${command} did not finish. Run it again: it goes on where it stopped${why}` };
     }
-    if (!isRecord(answer)) return failed("printed an unexpected shape");
-    const [refusals, steps, notes] = [lines(answer.refusals), lines(answer.steps), lines(answer.notes)];
-    if (refusals === null || steps === null || notes === null) return failed("printed an unexpected shape");
-    if (answer.ok === false && refusals.length > 0) return { ok: false, refusals };
-    if (answer.ok !== true || result.status !== 0) return failed(`exited ${result.status}`);
-    return { ok: true, value: { dryRun: answer.dryRun === true, steps, notes, repos: reposIn(answer.project) } };
+    if (!answer.ok) return { ok: false, failed: answer.why };
+    const { ok, refusals, ...value } = answer.value;
+    if (!ok && refusals.length > 0) return { ok: false, refusals };
+    if (!ok || answer.status !== 0) return { ok: false, failed: `${command} exited ${answer.status} without saying why` };
+    return { ok: true, value };
   };
   return {
-    run: (request) => call(request.action, projectReposArgs(request)),
-    tracker: (block) => call("tracker", [...PROJECT_REPOS_SURFACE.tracker.args, "--json", "--", block === null ? "github" : JSON.stringify(block)]),
+    run: (request) => call(PROJECT_REPOS_SURFACE[request.action], projectReposArgs(request)),
+    tracker: (block) => call(PROJECT_REPOS_SURFACE.tracker, ["--json", "--", block === null ? "github" : JSON.stringify(block)]),
     loop: (edit, dryRun) => {
       const flags = ["--json", ...(dryRun ? ["--dry-run"] : [])];
       return "add" in edit
-        ? call("add-loop", [...PROJECT_REPOS_SURFACE.addLoop.args, ...flags, `--role=${edit.role}`, "--", edit.add])
-        : call("remove-loop", [...PROJECT_REPOS_SURFACE.removeLoop.args, ...flags, "--", edit.remove]);
+        ? call(PROJECT_REPOS_SURFACE.addLoop, [...flags, `--role=${edit.role}`, "--", edit.add])
+        : call(PROJECT_REPOS_SURFACE.removeLoop, [...flags, "--", edit.remove]);
     },
   };
 }
