@@ -109,12 +109,16 @@ jobs:
           FRESNEL_CI_PART: check
         run: .buildkite/test.sh
 
-  # The suite, in four parts of about equal length (test-support/test-shards.ts).
-  # Four, because the organization's plan runs 20 jobs at once and the loops
-  # open pull requests in bursts: more parts would finish one pull request
-  # sooner and make the others wait. The 4 is spelled three times below.
+  # The suite, in sixteen parts of about equal length (test-support/test-shards.ts).
+  # Sixteen, because with `typecheck and lint` that is a whole run inside the 20
+  # jobs the organization's plan runs at once. The loops open pull requests in
+  # bursts, and one that finds the 20 taken waits; it still ends sooner than
+  # with fewer parts, because the runs ahead of it do: replaying the 392 runs of
+  # 2026-12-22 to 27 under that limit, a run takes 572 s on average in 4 parts,
+  # 350 in 8 and 266 in 16. To change the number, change the list: the total is
+  # read from its length.
   suite:
-    name: suite ${{ matrix.shard }}/4
+    name: suite ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-24.04
@@ -123,7 +127,7 @@ jobs:
       # A loop fixes what it is shown: let every part finish and report.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -171,7 +175,7 @@ jobs:
           FRESNEL_CI_BASE: ${{ github.base_ref == 'main' && 'HEAD^1' || '' }}
           BUILDKITE_BRANCH: ${{ github.head_ref || github.ref_name }}
           FRESNEL_CI_PART: suite
-          FRESNEL_CI_SHARD: ${{ matrix.shard }}/4
+          FRESNEL_CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # The runner's 4 cores but one: left to itself the suite reads the
           # load the install leaves behind, and may take a single worker.
           RALPH_TEST_MAX_WORKERS: 3
