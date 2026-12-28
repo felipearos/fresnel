@@ -87,6 +87,10 @@ mapfile -t scope <<<"$out"
 if [ "${scope[0]}" = "full" ]; then
   echo "--- full suite: ${scope[1]}"
   full_suite
+elif [ "${scope[0]}" = "most" ] && [ "${#scope[@]}" -gt 2 ]; then
+  echo "--- every suite but the demo's browser ones ($(( ${#scope[@]} - 2 ))): ${scope[1]}"
+  # Never marked as a green tree: it is not the full suite.
+  bun run test ${shard[@]+"${shard[@]}"} "${scope[@]:2}" 9>&-
 elif [ "${scope[0]}" = "affected" ] && [ "${#scope[@]}" -gt 1 ]; then
   echo "--- affected tests since ${base:0:8}: $(( ${#scope[@]} - 1 )) paths, then what imports them"
   printf '  %s\n' "${scope[@]:1}"

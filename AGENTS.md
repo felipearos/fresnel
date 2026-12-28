@@ -18,7 +18,7 @@ and commit messages refer to the private repository this public one replaced on
 | Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui`, `dashboard/site` and `dashboard/app-worker`, at once and incrementally (`ci/typecheck.sh`) |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
 | Tests | `bun run test` | vitest, the whole suite; CI runs it before a merge |
-| Tests a change reaches | `bun run test:changed` | the local gate (`ci/test-changed.sh`); exits 3, untested, when that is everything and the host is busy |
+| Tests a change reaches | `bun run test:changed` | the local gate (`ci/test-changed.sh`); exits 3, untested, when that is everything, or all but the demo's browser suites, and the host is busy |
 | One suite | `bun x vitest run <file>.test.ts` | |
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
 | Landing page | `bun run site:dev` / `bun run site:build` | `dashboard/site/README.md` |
@@ -30,7 +30,8 @@ typecheck with lint and the suite in sixteen shards of about equal time
 (`test-support/test-shards.ts`), all at once; `test` is the last job and passes
 only when every other did. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
-or everything when a script, prompt or config changes); `main` and the merge
+every suite but the demo's browser ones when a script reaches the change and the
+demo is not built of it, or everything when the suite's configuration changes); `main` and the merge
 queue run the full suite, and `main` skips a tree the queue has just passed
 (`ci/green-run.sh`). The
 loops run `bun run test:changed` on their own host, the same selection over
