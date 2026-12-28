@@ -5,17 +5,25 @@
  * It says how the run ended and leaves the wording to the caller: a probe
  * redacts its reason, a tracker call keeps what `gh` printed.
  *
+ * Two forms, one result: `boundedRun`, and `boundedRunSync` for a caller that
+ * cannot await.
+ *
  * It imports only node builtins. `tracker/command.ts` runs on it, and importing
  * `probe-run.ts` there instead would close an import cycle through the frontier.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
 
 export interface BoundedRunOptions {
   timeoutMs: number;
-  /** How long a child gets to end after SIGTERM before SIGKILL. */
+  /** How long a child gets to end after SIGTERM before SIGKILL. The synchronous form sends SIGKILL at once. */
   graceMs?: number;
   /** The most one stream may print. */
   maxBytes?: number;
+  cwd?: string;
+  /** The child's whole environment, as `spawn` takes it; this process's when left out. */
+  env?: NodeJS.ProcessEnv;
+  /** Written to the child's stdin, which is then closed. Without it stdin is empty. */
+  input?: string;
 }
 
 /** This side ended the run, so what the child did or printed is not its answer. */
@@ -51,7 +59,7 @@ export const stoppedReason = (end: Stopped): string =>
 export function boundedRun(
   command: string,
   args: string[],
-  { timeoutMs, graceMs = DEFAULT_GRACE_MS, maxBytes = DEFAULT_MAX_BYTES }: BoundedRunOptions,
+  { timeoutMs, graceMs = DEFAULT_GRACE_MS, maxBytes = DEFAULT_MAX_BYTES, cwd, env, input }: BoundedRunOptions,
 ): Promise<BoundedRun> {
   return new Promise((resolve) => {
     const stdout: Buffer[] = [];
@@ -69,7 +77,7 @@ export function boundedRun(
 
     let running: ChildProcess;
     try {
-      running = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+      running = spawn(command, args, { cwd, env, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
     } catch (error) {
       settle({ how: "not-started", message: messageOf(error) });
       return;
@@ -89,6 +97,7 @@ export function boundedRun(
         running.kill("SIGKILL");
         // A grandchild can hold the pipes open for good, so `close` is not
         // waited for, and nothing of the child may keep this process alive.
+        running.stdin?.destroy();
         running.stdout?.destroy();
         running.stderr?.destroy();
         running.unref();
@@ -106,6 +115,49 @@ export function boundedRun(
     };
     running.stdout?.on("data", collect(stdout));
     running.stderr?.on("data", collect(stderr));
+    // A child may exit without reading its input. Its exit is the answer, and an
+    // EPIPE nobody hears would be an uncaught exception.
+    running.stdin?.on("error", () => {});
+    running.stdin?.end(input);
     timeout = setTimeout(() => stop({ how: "timed-out", timeoutMs }), timeoutMs);
   });
+}
+
+/** How a synchronous run ended. The error is read first: a grandchild holding the pipes gives status 0 and ETIMEDOUT. */
+function syncEnd({ error, status, signal }: SpawnSyncReturns<Buffer>, timeoutMs: number, maxBytes: number): RunEnd {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ETIMEDOUT") return { how: "timed-out", timeoutMs };
+  if (code === "ENOBUFS") return { how: "printed-too-much", maxBytes };
+  // Node reports EPIPE for a child that ran and did not read its input; Bun does not.
+  const ranUnread = code === "EPIPE" && (status !== null || signal !== null);
+  if (error && !ranUnread) return { how: "not-started", message: messageOf(error) };
+  return { how: "exited", code: status, signal };
+}
+
+/**
+ * `boundedRun` for a caller that cannot await. Never throws. It blocks, so no
+ * timer can follow a SIGTERM up: the child is killed at the limit, without grace.
+ */
+export function boundedRunSync(
+  command: string,
+  args: string[],
+  { timeoutMs, maxBytes = DEFAULT_MAX_BYTES, cwd, env, input }: BoundedRunOptions,
+): BoundedRun {
+  try {
+    const ran = spawnSync(command, args, {
+      cwd,
+      env,
+      input,
+      stdio: [input ? "pipe" : "ignore", "pipe", "pipe"],
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      maxBuffer: maxBytes,
+    });
+    // A command that did not start has no streams, whatever the types say.
+    const text = (stream: Buffer | null | undefined): string => stream?.toString("utf8") ?? "";
+    return { stdout: text(ran.stdout), stderr: text(ran.stderr), end: syncEnd(ran, timeoutMs, maxBytes) };
+  } catch (error) {
+    // spawnSync throws on a NUL in an argument.
+    return { stdout: "", stderr: "", end: { how: "not-started", message: messageOf(error) } };
+  }
 }

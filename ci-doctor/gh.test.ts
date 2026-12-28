@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { classifyRateLimit } from "../frontier/github-rate-limit";
+import { classifyRateLimit, isRateLimited } from "../frontier/github-rate-limit";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { ghRunner } from "./gh";
+import { ghRunner, writeComment, type Ran } from "./gh";
 
 subprocessSuite("a fake gh that ignores SIGTERM");
 
@@ -55,9 +55,9 @@ afterAll(() => {
 });
 
 describe("ghRunner", () => {
-  it("resolves with both streams as gh printed them, on success and on failure", async () => {
-    expect(await ghRunner(["ok"])).toEqual({ ok: true, stdout: "out\n", stderr: "note\n" });
-    expect(await ghRunner(["fail"])).toEqual({ ok: false, stdout: "partial\n", stderr: "\nHTTP 502: bad gateway\n" });
+  it("resolves with stdout as gh printed it, and with the reason only on a failure", async () => {
+    expect(await ghRunner(["ok"])).toEqual({ ok: true, stdout: "out\n", stderr: "" });
+    expect(await ghRunner(["fail"])).toEqual({ ok: false, stdout: "partial\n", stderr: "HTTP 502: bad gateway" });
   });
 
   it("ends a write that never answers, once, and not as a throttle", async () => {
@@ -72,6 +72,7 @@ describe("ghRunner", () => {
       ok: false,
       stdout: "",
       stderr: "gh issue create failed: timed out after 5s; if it was a write, it may have landed",
+      unknown: true,
     });
     expect(classifyRateLimit(`${ran.stderr}\n${ran.stdout}`)).toBeNull();
 
@@ -85,9 +86,61 @@ describe("ghRunner", () => {
     process.env.PATH = join(dir, "nowhere");
     try {
       const ran = await ghRunner(["ok"]);
-      expect(ran).toMatchObject({ ok: false, stdout: "", stderr: expect.stringContaining("ENOENT") });
+      expect(ran).toEqual({ ok: false, stdout: "", stderr: expect.stringContaining("ENOENT") });
+      expect(ran).not.toHaveProperty("unknown");
     } finally {
       process.env.PATH = path;
     }
+  });
+});
+
+describe("writeComment", () => {
+  const STOPPED: Ran = { ok: false, stdout: "", stderr: "gh issue comment failed: timed out after 120s", unknown: true };
+  const comments = (...rows: { body: string; createdAt: string }[]): Ran => ({ ok: true, stdout: JSON.stringify({ comments: rows }), stderr: "" });
+  const now = (): string => new Date().toISOString();
+
+  /** A runner whose comment ends as `wrote` and whose look answers `look()`. */
+  const runner = (look: () => Ran, wrote: Ran = STOPPED) => {
+    const calls: string[][] = [];
+    const gh = async (args: string[]): Promise<Ran> => {
+      calls.push(args);
+      return args[1] === "comment" ? wrote : look();
+    };
+    return { gh, calls };
+  };
+
+  it.each(["issue", "pr"] as const)("takes a comment that timed out and landed on the %s for sent", async (target) => {
+    const io = runner(() => comments({ body: "hello", createdAt: now() }));
+    await writeComment(io, target, 7, "hello");
+    expect(io.calls).toEqual([
+      [target, "comment", "7", "--body", "hello"],
+      [target, "view", "7", "--json", "comments"],
+    ]);
+  });
+
+  it.each([
+    ["it is not there", () => comments(), "did not find it"],
+    [
+      "only an older one says the same",
+      () => comments({ body: "hello", createdAt: new Date(Date.now() - 3_600_000).toISOString() }),
+      "did not find it",
+    ],
+    ["the look is throttled", (): Ran => ({ ok: false, stdout: "", stderr: "API rate limit exceeded" }), "could not be read back"],
+    ["the look is not JSON", (): Ran => ({ ok: true, stdout: "API rate limit exceeded", stderr: "" }), "could not be read back"],
+    ["the look has no comments", (): Ran => ({ ok: true, stdout: "{}", stderr: "" }), "could not be read back"],
+  ])("says so, not as a throttle, and does not send it again when %s", async (_name, look, words) => {
+    const io = runner(look);
+    const error: unknown = await writeComment(io, "issue", 7, "hello").catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(words);
+    expect(isRateLimited(error)).toBe(false);
+    expect(classifyRateLimit((error as Error).message)).toBeNull();
+    expect(io.calls.map((args) => args[1])).toEqual(["comment", "view"]);
+  });
+
+  it("does not look when gh itself answered, and a throttle stays a throttle", async () => {
+    const io = runner(() => comments(), { ok: false, stdout: "", stderr: "API rate limit exceeded" });
+    await expect(writeComment(io, "issue", 7, "hello")).rejects.toSatisfy(isRateLimited);
+    expect(io.calls).toHaveLength(1);
   });
 });

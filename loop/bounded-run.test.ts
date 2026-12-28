@@ -3,13 +3,13 @@
  * The run every bounded call sits on (#1250): how it ended is told apart, and
  * it ends. `probe-run.test.ts` covers the rest through `runProbe`.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { boundedRun, stoppedReason } from "./bounded-run";
+import { boundedRun, boundedRunSync, stoppedReason, type BoundedRunOptions } from "./bounded-run";
 
 subprocessSuite("bash scripts that hang and ignore signals, and bun");
 
@@ -46,6 +46,12 @@ describe("boundedRun", () => {
     expect(missing.end).toMatchObject({ how: "not-started", message: expect.stringContaining("ENOENT") });
     // A NUL makes spawn throw instead of emitting an error.
     expect((await boundedRun("bash", ["\0"], { timeoutMs: PLENTY })).end.how).toBe("not-started");
+    expect(boundedRunSync("bash", ["\0"], { timeoutMs: PLENTY })).toMatchObject({ stdout: "", stderr: "", end: { how: "not-started" } });
+    expect(boundedRunSync(join(dir, "no-such-tool"), [], { timeoutMs: PLENTY })).toEqual({
+      stdout: "",
+      stderr: "",
+      end: { how: "not-started", message: expect.stringContaining("ENOENT") },
+    });
   });
 
   it.concurrent("says so when the host is out of file descriptors, and raises nothing", async () => {
@@ -89,6 +95,48 @@ describe("boundedRun", () => {
       expect(Buffer.byteLength(stdout + stderr)).toBeLessThanOrEqual(maxBytes);
     }
   });
+});
+
+/** More than a pipe holds, so a child that does not read it leaves the write unfinished. */
+const UNREAD = "x".repeat(4 * 1024 * 1024);
+
+describe.each([
+  ["boundedRun", boundedRun],
+  ["boundedRunSync", async (...args: Parameters<typeof boundedRunSync>) => boundedRunSync(...args)],
+])("%s", (_name, runIt) => {
+  const script = (text: string, options: Partial<BoundedRunOptions> = {}) =>
+    runIt("bash", ["-c", text], { timeoutMs: PLENTY, ...options });
+
+  it("runs in the directory and environment it is given, with its input on stdin", async () => {
+    const env = { PATH: process.env.PATH, GREETING: "hello" };
+    const ran = await script('pwd -P; echo "$GREETING"; cat', { cwd: dir, env, input: "from stdin" });
+    expect(ran.stdout).toBe(`${realpathSync(dir)}\nhello\nfrom stdin`);
+    // No input is an empty stdin, not the terminal's or a pipe nobody closes.
+    expect((await script("cat; echo done")).stdout).toBe("done\n");
+  });
+
+  it("takes the exit of a child that never read its input as its answer", async () => {
+    expect((await script("exit 0", { input: UNREAD })).end).toEqual({ how: "exited", code: 0, signal: null });
+    expect((await script("exit 3", { input: UNREAD })).end).toEqual({ how: "exited", code: 3, signal: null });
+    expect((await script("kill -KILL $$", { input: UNREAD })).end).toEqual({ how: "exited", code: null, signal: "SIGKILL" });
+  });
+});
+
+it("raises nothing under Bun, which the gates run on, when a child does not read its input", async () => {
+  const file = join(dir, "unread-input.ts");
+  writeFileSync(
+    file,
+    [
+      `import { boundedRun, boundedRunSync } from ${JSON.stringify(join(import.meta.dirname, "bounded-run.ts"))};`,
+      'const options = { timeoutMs: 20_000, input: "x".repeat(4 * 1024 * 1024) };',
+      'const ends = [(await boundedRun("true", [], options)).end, boundedRunSync("true", [], options).end];',
+      "console.log(JSON.stringify(ends));",
+    ].join("\n"),
+  );
+  const ran = await boundedRun("bun", [file], { timeoutMs: PLENTY });
+  expect(ran).toMatchObject({ stderr: "", end: { how: "exited", code: 0 } });
+  const exited = { how: "exited", code: 0, signal: null };
+  expect(JSON.parse(ran.stdout)).toEqual([exited, exited]);
 });
 
 describe("stoppedReason", () => {

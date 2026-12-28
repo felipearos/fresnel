@@ -66,7 +66,7 @@ import { projectRoot } from "../loop/paths";
 // the same six lines, and nothing in it imports this module.
 import { ticketMark } from "../frontier/relations";
 import { flagValue } from "./case-issue";
-import { ghRunner, throttled, ticketHome, write, type Gh } from "./gh";
+import { ghRunner, throttled, ticketHome, write, writeComment, type Gh } from "./gh";
 import { parkedCase } from "./gate";
 import { storePathFromGit, withStore, type Case, type CiHealthStore } from "./store";
 import { diagnosisToken, markerIndex, unparkMarker } from "./unpark-marker";
@@ -428,13 +428,12 @@ export async function unpark(
   }
   if (decision.act === "declined") {
     if (decision.comment) {
-      await write(io, [
+      await writeComment(
+        io,
         "issue",
-        "comment",
-        String(args.ticket),
-        "--body",
+        args.ticket,
         declinedComment({ ticket: args.ticket, diagnosis: args.diagnosis, why: decision.why, evidence: args.evidence }),
-      ]);
+      );
     }
     // Recorded, like a `nothing`. A refused ticket KEEPS its block label, so it
     // stays in the gate's parked search (`gate.ts:578-582`) — and with the
@@ -447,13 +446,12 @@ export async function unpark(
 
   // 1. The diagnosis, carrying the marker the next run reads.
   if (decision.comment) {
-    await write(io, [
+    await writeComment(
+      io,
       "issue",
-      "comment",
-      String(args.ticket),
-      "--body",
+      args.ticket,
       unparkComment({ ticket: args.ticket, diagnosis: args.diagnosis, evidence: args.evidence }),
-    ]);
+    );
   }
   // 2. The owner's block label, and nothing else. A `-wip` is the coder's claim.
   if (decision.removeLabel !== null) {

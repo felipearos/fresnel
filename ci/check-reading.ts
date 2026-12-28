@@ -17,6 +17,7 @@
  */
 import { spawnSync } from "node:child_process";
 
+import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { loadProjectConfig, parseProjectConfig, readProjectConfigAt } from "../loop/project-config";
 import type { CancelProbe, CancelledBuild } from "./ci-cancelled";
 
@@ -310,8 +311,8 @@ export const callGh = (gh: Gh, args: string[]): { ok: true; stdout: string } | {
   return { ok: true, stdout: result.stdout };
 };
 
-/** GraphQL's primary and secondary rate limits, as gh reports them. */
-export const isRateLimited = (error: string): boolean => /rate limit|submitted too quickly/i.test(error);
+/** Whether GitHub throttled the call, by the one rule every reader shares (#1251). */
+export const isRateLimited = (error: string): boolean => classifyRateLimit(error) !== null;
 
 const json = (raw: string): Record<string, unknown> | null => {
   try {
