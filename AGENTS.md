@@ -29,7 +29,8 @@ typecheck with lint and the suite in four shards of about equal time
 (`test-support/test-shards.ts`), all at once; `test` is the last job and passes
 only when every other did. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
-or everything when a script, prompt or config changes); `main` and the merge
+every suite but the demo's browser ones when a script reaches the change and the
+demo is not built of it, or everything when the suite's configuration changes); `main` and the merge
 queue run the full suite, and `main` skips a tree the queue has just passed
 (`ci/green-run.sh`). The
 loops still run the `test` gate on their own host, so the suite must pass on a
