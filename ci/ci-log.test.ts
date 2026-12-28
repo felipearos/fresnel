@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ghFailed, ghOk } from "../test-support/gh-run";
 import { BUILDKITE_RERUN_REFUSAL, main, routeFor } from "./ci-log";
 import type { Gh } from "./pr-wait";
 
@@ -26,8 +27,8 @@ function rollupGh(rollup: unknown[] | null): FakeGh {
   const calls: string[][] = [];
   const gh = ((args: string[]) => {
     calls.push(args);
-    if (rollup === null) return { status: 1, stdout: "", stderr: "gh: HTTP 502" };
-    return { status: 0, stdout: JSON.stringify({ statusCheckRollup: rollup }), stderr: "" };
+    if (rollup === null) return ghFailed("gh: HTTP 502");
+    return ghOk(JSON.stringify({ statusCheckRollup: rollup }));
   }) as FakeGh;
   gh.calls = calls;
   return gh;

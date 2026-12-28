@@ -6,11 +6,12 @@
  * These pin the part that matters most: it is NOT something loops race for.
  * Every limit below is enforced by the store, whatever the prompt says.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
+import { ghFailed, ghOk } from '../test-support/gh-run';
 import { subprocessSuite } from '../test-support/test-timeouts';
 
 import {
@@ -51,7 +52,7 @@ import type { Fence, FenceHold } from './buildkite-fence';
 // `turn-begin` below waits a real control-poll slice, so this file's runtime
 // follows the host's load — the 5 s default is what #187 showed stretching to
 // 13 s on the box that also runs the loops and CI.
-subprocessSuite('resolves the lease store with git rev-parse, and waits a real control slice');
+subprocessSuite('resolves the lease store with git rev-parse, waits a real control slice, and reads CI through a fake gh');
 
 const T0 = Date.parse('2026-09-29T10:40:00Z');
 const policy: Policy = parsePolicy({});
@@ -407,7 +408,7 @@ describe('the supervisor\'s wait', () => {
         const path = storePath();
         const { fence, calls } = fakeFence();
         const prs = JSON.stringify([{ number: 820, headRefName: 'testo/820', statusCheckRollup: [{ context: 'buildkite/acme', state: 'PENDING' }] }]);
-        const d = deps(path, { reads: mergeQueue, fence, mergeQueue: () => readMergeQueue('acme/web', ['buildkite/acme'], () => ({ ok: true, out: prs })) });
+        const d = deps(path, { reads: mergeQueue, fence, mergeQueue: () => readMergeQueue('acme/web', ['buildkite/acme'], () => ghOk(prs)) });
         expect((await acquire(request(), 1604, d)).outcome).toBe('granted');
         expect(calls[0]).toBe('pause 210m host lease: testo for #1604');
         expect(readStore(path).holder?.fenceUntil).toBe(new Date(T0 + 210 * 60_000).toISOString());
@@ -793,7 +794,7 @@ describe('reading CI', () => {
   const gh = (answers: Record<string, string | null>) => (args: string[]) => {
     const key = args[0] === 'pr' ? 'prs' : args[1]!.includes('/status?') ? 'status' : 'runs';
     const out = answers[key];
-    return out === null ? { ok: false, out: '' } : { ok: true, out: out ?? '' };
+    return out === null ? ghFailed('gh: HTTP 502') : ghOk(out ?? '');
   };
   const quiet = { runs: '{"check_runs":[]}', status: '{"statuses":[]}' };
 
@@ -852,13 +853,44 @@ describe('reading CI', () => {
     expect(calls).toHaveLength(3);
     expect(CI_READ_GH_CALLS).toBe(3);
   });
+
+  // spawnSync keeps 1 MB unless told otherwise, and a cut-off list was unreadable on a busy repository.
+  it('reads a pull request list past 1 MB to its end through the real runner', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'host-lease-gh-'));
+    try {
+      const passed = Array.from({ length: 50 }, (_, i) => ({
+        name: `job ${i}`, status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: `https://ci.example/${'x'.repeat(200)}/${i}`,
+      }));
+      const prs = Array.from({ length: 100 }, (_, i) => ({ number: i + 1, statusCheckRollup: passed as object[] }));
+      prs[99]!.statusCheckRollup = [...passed, { name: 'test', status: 'IN_PROGRESS' }];
+      const list = join(dir, 'prs.json');
+      writeFileSync(list, JSON.stringify(prs));
+      expect(statSync(list).size).toBeGreaterThan(1024 * 1024);
+      writeFileSync(join(dir, 'gh'), [
+        '#!/usr/bin/env bash',
+        'case "$*" in',
+        `  "pr list "*) cat "${list}" ;;`,
+        `  *"/check-runs?"*) echo '${quiet.runs}' ;;`,
+        `  *"/status?"*) echo '${quiet.status}' ;;`,
+        '  *) exit 1 ;;',
+        'esac',
+        '',
+      ].join('\n'));
+      chmodSync(join(dir, 'gh'), 0o755);
+      vi.stubEnv('PATH', `${dir}:${process.env.PATH ?? ''}`);
+      expect(readCi('o/r', 'main', ['test'])).toEqual({ busy: true, detail: 'pending: #100 test' });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('reading the merge queue (#660)', () => {
   const queued = (statusCheckRollup: unknown, number = 821) => ({ number, headRefName: 'mergify/merge-queue/0a1b2c', statusCheckRollup });
   const status = (state: string, context = 'buildkite/acme') => ({ __typename: 'StatusContext', context, state });
   const read = (prs: unknown, required = ['buildkite/acme']) =>
-    readMergeQueue('acme/web', required, () => ({ ok: true, out: typeof prs === 'string' ? prs : JSON.stringify(prs) }));
+    readMergeQueue('acme/web', required, () => ghOk(typeof prs === 'string' ? prs : JSON.stringify(prs)));
   const clear = { busy: false, detail: 'no merge-queue build is unfinished' };
   const unfinished = { busy: true, detail: 'merge-queue build #821 is unfinished (buildkite/acme)' };
   const unreadable: CiRead = { busy: true, detail: 'unreadable pull request list', unread: true };
@@ -894,7 +926,7 @@ describe('reading the merge queue (#660)', () => {
 
   it('costs one gh call, and is busy when it fails', () => {
     const calls: string[][] = [];
-    expect(readMergeQueue('acme/web', [], (args) => (calls.push(args), { ok: false, out: '' }))).toEqual({ busy: true, detail: 'could not list open pull requests', unread: true });
+    expect(readMergeQueue('acme/web', [], (args) => (calls.push(args), ghFailed('gh: HTTP 502')))).toEqual({ busy: true, detail: 'could not list open pull requests', unread: true });
     expect(calls).toEqual([['pr', 'list', '--repo', 'acme/web', '--state', 'open', '--limit', '200', '--json', 'number,headRefName,statusCheckRollup']]);
   });
 });
@@ -976,10 +1008,10 @@ describe('leaseInUse — the question a READER asks (#161)', () => {
 describe('the names readCi is asked about', () => {
   it('is what readCi counts on: an untrimmed name would make a pending check invisible', () => {
     const rollup = [{ __typename: 'CheckRun', name: 'buildkite/loggd', status: 'IN_PROGRESS' }];
-    const gh = (args: string[]): { ok: boolean; out: string } =>
+    const gh = (args: string[]) =>
       args.includes('pr')
-        ? { ok: true, out: JSON.stringify([{ number: 7, statusCheckRollup: rollup }]) }
-        : { ok: true, out: JSON.stringify({ check_runs: [], statuses: [] }) };
+        ? ghOk(JSON.stringify([{ number: 7, statusCheckRollup: rollup }]))
+        : ghOk(JSON.stringify({ check_runs: [], statuses: [] }));
     const required = requiredFromEnv({ RALPH_REQUIRED_CHECKS: '  buildkite/loggd  ' });
     expect(readCi('o/r', 'main', required, gh).busy).toBe(true);
     // The pre-fix spelling, for contrast: the same busy host reads as idle.

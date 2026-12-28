@@ -82,6 +82,7 @@ import { identity } from "../claims/host-lease";
 import { RALPH_HOME } from "./paths";
 import { readCommitChecks, readPullRequest, type Check, type Gh } from "../ci/check-reading";
 import { readSnapshot, type PrSnapshot } from "../ci/pr-wait";
+import { ghSync } from "../tracker/command";
 
 /** Beside the rest of the loop's bookkeeping, and gitignored with it. */
 export const STATE_RELATIVE_PATH = ".ralph/logs/backoff.json";
@@ -686,12 +687,8 @@ export const ghJson = (path: string, env: Record<string, string | undefined>, cw
 };
 
 /** The `Gh` that `ci/check-reading.ts` reads through, on `env`'s PATH and bounded like every spawn here. */
-const ghIn = (env: Record<string, string | undefined>, cwd: string): Gh => (args) => {
-  const out = spawnSync("gh", args, {
-    cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: SPAWN_TIMEOUT_MS,
-  });
-  return { status: out.status, stdout: out.stdout ?? "", stderr: out.stderr ?? "", error: out.error };
-};
+const ghIn = (env: Record<string, string | undefined>, cwd: string): Gh => (args) =>
+  ghSync(args, { cwd, env, timeoutMs: SPAWN_TIMEOUT_MS });
 
 /**
  * Whether `check` is red on the base commit; throws when its checks cannot be

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HelperError } from "../ci/bk-log";
 import type { ActionsJob, ActionsRun } from "../ci/gh-actions-log";
 import type { Gh } from "../ci/pr-wait";
+import { ghFailed } from "../test-support/gh-run";
 import { fakeActions, type FakeActions } from "./actions-fake";
 import { actionsSource, buildOf } from "./actions-source";
 import { eligibility } from "./revert";
@@ -281,7 +282,7 @@ describe("a scan over GitHub Actions runs", () => {
   it("throws and leaves the store alone when the runs list cannot be read", async () => {
     const fake = fakeActions([run({ id: 1001, commit: sha(1), conclusion: "failure", finished: "2026-09-28T11:00:00Z" })]);
     const failing: Gh = (args) =>
-      /\/actions\/runs\?/.test(args[1] ?? "") ? { status: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)" } : fake.gh(args);
+      /\/actions\/runs\?/.test(args[1] ?? "") ? ghFailed("gh: Server Error (HTTP 502)") : fake.gh(args);
     const path = storeFile();
     await expect(poll(fake, null, path, at("2026-09-28T12:00:00Z"), failing)).rejects.toBeInstanceOf(HelperError);
     expect(existsSync(path)).toBe(false);

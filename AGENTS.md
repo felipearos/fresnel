@@ -255,6 +255,7 @@ folder by what it does; tests sit beside their sources.
   suites); `two-repos.ts` (a project of two repositories, on disk, #917); `stalling-server.ts` (a local server that never finishes an answer);
   `push-service.ts` (a fake push service, and a browser that decrypts what it
   gets);
+  `gh-run.ts` (the shared `gh` runner's answers, for a fake `gh`, #1252);
   `fake-issues.ts` (the GitHub issues of several repositories, behind `gh`, #924);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `fixtures/mirror-check.ts` — the daily comparison of `fixtures/loggd/.ralph`

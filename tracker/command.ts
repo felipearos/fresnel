@@ -116,7 +116,13 @@ function readRun(bin: string, args: readonly string[], { stdout, stderr, end }: 
     return { outcome: "unknown", stdout: "", reason: stoppedMessage(bin, args, end), throttle: null };
   }
   if (end.how === "exited" && end.code === 0) return { outcome: "ok", stdout, reason: null, throttle: null };
-  const response = stdout === "" ? null : parseIncluded(stdout);
+  const printed = stdout === "" ? null : parseIncluded(stdout);
+  // GitHub's reason is on stderr. The body is read for one only when stderr has
+  // none, or when the headers show a refusal: the body of a partial GraphQL
+  // answer (HTTP 200) or of a job log holds other people's words, which may
+  // speak of a rate limit without there being one (#1252).
+  const bodyIsReason = stderr.trim() === "" || (printed?.status ?? 0) >= 400;
+  const response = printed === null || bodyIsReason ? printed : { ...printed, body: "" };
   const throttle = classifyRateLimit(stderr, response);
   const shown = throttle === null ? "" : throttleLine(response?.body ?? "");
   return { outcome: "failed", stdout, reason: stderr.trim() || shown || silentReason(end), throttle };
