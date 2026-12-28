@@ -52,8 +52,6 @@
  *   ralph/claim-race.ts <ticket>   one line on stdout; exit 0, 1 or 3
  */
 
-import { execFile } from "node:child_process";
-
 import { leasePathFromGit, leaseStatus, readLeaseStore, type ClaimLease } from "./claim-lease";
 import { provenance } from "../frontier/pull-requests";
 import {
@@ -70,6 +68,7 @@ import {
 } from "../frontier/next-tasks";
 import { routeObstruction } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";
+import { gh } from "../tracker/command";
 
 /** What a linked PR says about itself: whether it is open, and whose it is. */
 export interface LinkedPullRequest {
@@ -179,13 +178,12 @@ export async function claimRace(ticket: number, loop: LoopName, io: RaceIo): Pro
   };
 }
 
-function run(command: string, args: string[]): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    execFile(command, args, { maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) reject(new Error(`${command} ${args.join(" ")} failed: ${stderr || error.message}`));
-      else resolve(stdout);
-    });
-  });
+/** What GitHub says of a linked PR. It throws when unread, which `claimRace` reports as `unread` with the reason. */
+async function readPullRequest(n: number): Promise<LinkedPullRequest> {
+  const args = ["pr", "view", String(n), "--json", "state,body"];
+  const { outcome, stdout, reason } = await gh(args);
+  if (outcome !== "ok") throw new Error(outcome === "unknown" ? (reason ?? "") : `gh ${args.join(" ")} failed: ${reason}`);
+  return JSON.parse(stdout) as LinkedPullRequest;
 }
 
 async function main(): Promise<void> {
@@ -203,8 +201,7 @@ async function main(): Promise<void> {
   const verdict = await claimRace(ticket, loop, {
     lease: (n) => readLeaseStore(leasePathFromGit()).leases[String(n)],
     readLive: readLiveIssue,
-    readPullRequest: async (n) =>
-      JSON.parse(await run("gh", ["pr", "view", String(n), "--json", "state,body"])) as LinkedPullRequest,
+    readPullRequest,
     nowMs: Date.now(),
   });
   console.log(verdict.line);

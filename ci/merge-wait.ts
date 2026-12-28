@@ -35,7 +35,6 @@
  * `gh api graphql` call per poll (`gh pr view --json` does not offer it).
  * `direct` has no queue at all: the merge either landed or it did not.
  */
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -46,6 +45,7 @@ import { dirname, join } from "node:path";
 // medians (#163) read both out of one directory and cannot tell them apart.
 import type { WaitResult } from "./pr-wait";
 import { MERGE_METHODS, type MergeMethod } from "../loop/project-config";
+import { ghSync } from "../tracker/command";
 
 export const EXIT = {
   merged: 0,
@@ -236,12 +236,8 @@ export function parseSnapshot(raw: string): Snapshot | null {
 export type Read = { ok: true; snapshot: Snapshot } | { ok: false; error: string };
 
 const gh = (args: string[]): { ok: true; stdout: string } | { ok: false; error: string } => {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });
-  if (result.error) return { ok: false, error: result.error.message };
-  if (result.status !== 0) {
-    return { ok: false, error: (result.stderr || result.stdout || `gh exited ${result.status}`).trim() };
-  }
-  return { ok: true, stdout: result.stdout };
+  const { outcome, stdout, reason } = ghSync(args, { timeoutMs: 30_000 });
+  return outcome === "ok" ? { ok: true, stdout } : { ok: false, error: reason ?? "" };
 };
 
 export function readSnapshot(pr: string, repo: string | null, method: MergeMethod = "mergify"): Read {

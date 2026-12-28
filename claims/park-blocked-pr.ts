@@ -52,6 +52,7 @@ import { adoptedBy, hasLabel, provenance, type PullRequest } from "../frontier/p
 import { type BackoffState, defaultNotify, type Notify, parseClearedBy, readProjectRepo, readState, STATE_RELATIVE_PATH } from "../loop/backoff";
 import { RALPH_HOME } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig } from "../loop/project-config";
+import { ghSync } from "../tracker/command";
 import { defaultParkReader, type ParkReader } from "./park-probe";
 import { type Condition, configuredParkStorePath, HOLD_LABEL, type ListedPark, listStore } from "./park-store";
 
@@ -187,16 +188,19 @@ export async function parkBlockedPr(
     if (!deps.checkoutSafe()) return no("the checkout holds work that is not pushed");
     deps.detach();
     const drafted = !pr.isDraft;
-    if (drafted) deps.draft(pr.number);
     const summary = `PR #${pr.number} waits on ${wait.on}`;
+    let failure = `PR #${pr.number} could not be made a draft`;
     try {
+      if (drafted) deps.draft(pr.number);
+      failure = `ticket #${ticket} could not be blocked`;
       deps.block({ ticket, pr: pr.number, condition: wait.condition, summary });
     } catch (error) {
-      // Still claimed, so it must be a PR the loop shepherds again.
+      // Still claimed, so it must be a PR the loop shepherds again. A draft call
+      // that failed may have landed all the same, so it takes the same way back.
       if (drafted) {
-        try { deps.ready(pr.number); } catch (undo) { deps.log(`PR #${pr.number} is still a draft: ${message(undo)}`); }
+        try { deps.ready(pr.number); } catch (undo) { deps.log(`PR #${pr.number} may still be a draft: ${message(undo)}`); }
       }
-      return no(`ticket #${ticket} could not be blocked: ${message(error)}`);
+      return no(`${failure}: ${message(error)}`);
     }
     // `blocked:` leads, because the push is mirrored on the ticket as its block
     // record (`claims/block-reason.ts`). The blocker's own words come below it,
@@ -230,6 +234,17 @@ function run(command: string, args: string[], env: Record<string, string | undef
   return out.stdout;
 }
 
+function gh(args: string[], env: Record<string, string | undefined>, cwd: string, { repeatable = false } = {}): string {
+  const call = () => ghSync(args, { cwd, env, timeoutMs: 60_000 });
+  let ran = call();
+  // Ended by this side, so it may have landed or not: a call that sets a state
+  // is safe to repeat, and the second answer says which state it is in.
+  if (repeatable && ran.outcome === "unknown") ran = call();
+  if (ran.outcome === "ok") return ran.stdout;
+  // The reason of a call that was ended names the call already.
+  throw new Error(ran.outcome === "unknown" ? (ran.reason ?? "") : `gh ${args.slice(0, 3).join(" ")} failed: ${ran.reason}`);
+}
+
 /** An unreadable config is a project like before: the wait is then judged by this repository alone. */
 function ticketsElsewhere(cwd: string): string | null {
   try {
@@ -250,7 +265,7 @@ export function defaultDeps(env: Record<string, string | undefined>, cwd: string
     parks: () => listStore(configuredParkStorePath(env, cwd)),
     prs: () => {
       const listed: unknown = JSON.parse(
-        run("gh", ["pr", "list", ...inRepo, "--state", "open", "--limit", "200", "--json", "number,isDraft,body,labels,headRefName"], env, cwd),
+        gh(["pr", "list", ...inRepo, "--state", "open", "--limit", "200", "--json", "number,isDraft,body,labels,headRefName"], env, cwd),
       );
       return Array.isArray(listed) ? (listed as PullRequest[]) : null;
     },
@@ -259,8 +274,8 @@ export function defaultDeps(env: Record<string, string | undefined>, cwd: string
       run("git", ["status", "--porcelain", "--untracked-files=no"], env, cwd).trim() === "" &&
       run("git", ["rev-list", "--count", "HEAD", "--not", "--remotes"], env, cwd).trim() === "0",
     detach: () => void run("git", ["switch", "--detach", base], env, cwd),
-    draft: (pr) => void run("gh", ["pr", "ready", String(pr), "--undo", ...inRepo], env, cwd),
-    ready: (pr) => void run("gh", ["pr", "ready", String(pr), ...inRepo], env, cwd),
+    draft: (pr) => void gh(["pr", "ready", String(pr), "--undo", ...inRepo], env, cwd, { repeatable: true }),
+    ready: (pr) => void gh(["pr", "ready", String(pr), ...inRepo], env, cwd, { repeatable: true }),
     block: (handOff) => {
       const file = join(cwd, ".ralph/logs/block-park.json");
       mkdirSync(dirname(file), { recursive: true });

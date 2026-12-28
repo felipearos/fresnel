@@ -10,7 +10,7 @@ import type { PullRequest } from "../frontier/pull-requests";
 import { type BackoffState, STATE_RELATIVE_PATH } from "../loop/backoff";
 import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { MAX_PARKED_PRS, type ParkBlockedDeps, parkBlockedPr } from "./park-blocked-pr";
+import { defaultDeps, MAX_PARKED_PRS, type ParkBlockedDeps, parkBlockedPr } from "./park-blocked-pr";
 import type { IssueLive } from "./park-probe";
 import { type ListedPark, listStore } from "./park-store";
 
@@ -177,6 +177,20 @@ describe("what keeps today's backoff, with nothing written", () => {
     expect(did).toEqual(["detach", "draft 4729", "ready 4729"]);
   });
 
+  it("readies the PR again when the draft failed, since it may have landed, and blocks nothing", async () => {
+    const { deps, did } = setup({ draft: boom });
+    expect(await parkBlockedPr(state(), null, deps)).toEqual({ parked: false, why: "PR #4729 could not be made a draft: gh 502" });
+    expect(did).toEqual(["detach", "ready 4729"]);
+  });
+
+  it("says so when the way back from a failed draft fails too", async () => {
+    const logged: string[] = [];
+    const { deps, did } = setup({ draft: boom, ready: boom, log: (line) => void logged.push(line) });
+    expect(await parkBlockedPr(state(), null, deps)).toMatchObject({ parked: false, why: expect.stringContaining("made a draft") });
+    expect(did).toEqual(["detach"]);
+    expect(logged).toEqual(["PR #4729 may still be a draft: gh 502"]);
+  });
+
   it("carries at most MAX_PARKED_PRS of its own, counting neither other loops' nor a park with no PR", async () => {
     const full = Array.from({ length: MAX_PARKED_PRS }, (_, n) => parked(n + 1));
     const { deps, did } = setup({ parks: () => full });
@@ -184,6 +198,60 @@ describe("what keeps today's backoff, with nothing written", () => {
     expect(did).toEqual([]);
     const room = setup({ parks: () => [...full.slice(1), parked(50, "rafa"), parked(51, "ralph", null)] });
     expect(await parkBlockedPr(state(), null, room.deps)).toMatchObject({ parked: true });
+  });
+});
+
+describe("the real draft and ready calls", () => {
+  const roots: string[] = [];
+  afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
+
+  // More than the runner has room for, so it ends the call as `unknown` at
+  // once: the same outcome as a timeout, without waiting for one.
+  const UNKNOWN = "exec head -c 70000000 /dev/zero";
+  const FAILED = "echo 'HTTP 502' >&2; exit 1";
+
+  /** The real deps over a `gh` whose nth call runs the nth script, and the calls it got. */
+  const over = (...scripts: string[]) => {
+    const root = mkdtempSync(join(tmpdir(), "park-ready-"));
+    roots.push(root);
+    const calls = join(root, "gh.log");
+    writeFileSync(
+      join(root, "gh"),
+      [
+        "#!/usr/bin/env bash",
+        `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}`,
+        `case "$(wc -l < ${JSON.stringify(calls)} | tr -d ' ')" in`,
+        ...scripts.map((script, n) => `  ${n + 1}) ${script} ;;`),
+        "esac",
+      ].join("\n"),
+    );
+    chmodSync(join(root, "gh"), 0o755);
+    const deps = defaultDeps({ ...process.env, PATH: `${root}:${process.env.PATH ?? ""}` }, root);
+    return { deps, calls: () => readFileSync(calls, "utf8").trim().split("\n") };
+  };
+
+  it("repeats a call this side ended, once, since it sets a state", () => {
+    const draft = over(UNKNOWN, "exit 0");
+    draft.deps.draft(7);
+    expect(draft.calls()).toEqual(["pr ready 7 --undo", "pr ready 7 --undo"]);
+    const ready = over(UNKNOWN, "exit 0");
+    ready.deps.ready(7);
+    expect(ready.calls()).toEqual(["pr ready 7", "pr ready 7"]);
+  });
+
+  it("throws with the reason when the repeat is not ok either", () => {
+    const ended = over(UNKNOWN, UNKNOWN, "exit 0");
+    expect(() => ended.deps.draft(7)).toThrow("gh pr ready failed: printed more than 64 MB");
+    expect(ended.calls()).toHaveLength(2);
+    const failed = over(UNKNOWN, FAILED, "exit 0");
+    expect(() => failed.deps.draft(7)).toThrow("HTTP 502");
+    expect(failed.calls()).toHaveLength(2);
+  });
+
+  it("does not repeat a call that failed", () => {
+    const { deps, calls } = over(FAILED, "exit 0");
+    expect(() => deps.ready(7)).toThrow("gh pr ready 7 failed: HTTP 502");
+    expect(calls()).toEqual(["pr ready 7"]);
   });
 });
 
