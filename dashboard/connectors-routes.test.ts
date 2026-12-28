@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createConnectorsAdapter } from "./connectors-adapter";
-import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type ConnectorTestResult, type RuntimeSnapshot } from "./contracts";
+import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type ConnectorTestResult, type Env, type RuntimeSnapshot } from "./contracts";
 import type { Answer } from "./recording-executor";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
@@ -69,7 +69,7 @@ const ok = (body: unknown) => ({ status: 0, stdout: typeof body === "string" ? b
 
 const runtime: RuntimeSnapshot = { roster: coderRoster("ralph"), loops: [], reconciliation: { orphaned: [], prunable: [] } };
 
-function serve(answer: Answer) {
+function serve(answer: Answer, env?: Env) {
   const recorder = createRecordingExecutor({ fallback: answer });
   const scope: ProjectScope = {
     project: { id: PROJECT, path: ROOT, addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
@@ -79,6 +79,7 @@ function serve(answer: Answer) {
       root: ROOT,
       project: PROJECT,
       bunPath: "/bin/bun",
+      env,
       exec: recorder.exec,
       configCheckout: () => CONFIG_CHECKOUT,
     }),
@@ -270,18 +271,6 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     expect(recorder.calls[0]!.invocation.input).toBeUndefined();
   });
 
-  it("never hands the dashboard's own RALPH_PLUGINS to the store, so a stale one cannot block Disconnect", async () => {
-    vi.stubEnv("RALPH_PLUGINS", "discord");
-    try {
-      const { recorder, handler } = serve(ok({ removed: true }));
-      await handler(post("remove", { connector: "discord" }));
-      expect(recorder.calls[0]!.invocation.env).not.toHaveProperty("RALPH_PLUGINS");
-      expect(recorder.calls[0]!.invocation.env).toMatchObject({ RALPH_PROJECT_ID: PROJECT });
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it("answers a refused token with a 200 and the CLI's message, redacted of the token", async () => {
     // The planted-token trick: a vendor error that echoes the token back.
     const { handler } = serve({ status: 1, stdout: JSON.stringify({ ok: false, message: `Sentry refused ${TOKEN}: 401` }), stderr: "" });
@@ -385,5 +374,31 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     const response = await handler(post(path, null, "GET"));
     expect(response.status).toBe(405);
     expect(recorder.calls).toHaveLength(0);
+  });
+});
+
+describe("the environment the Connector CLIs run in (#1269)", () => {
+  const CALLS = [
+    { call: "the list", ask: () => request() },
+    { call: "test", ask: () => post("test", { connector: "discord", token: TOKEN }) },
+    { call: "save", ask: () => post("save", { connector: "discord", token: TOKEN }) },
+    { call: "remove", ask: () => post("remove", { connector: "discord" }) },
+  ];
+
+  // A stale RALPH_PLUGINS would have the list call a chosen Connector not chosen, and the store refuse its Disconnect.
+  it.each(CALLS.flatMap((row) => [{ ...row, from: "process.env" }, { ...row, from: "the adapter's env" }]))("never hands $call a RALPH_PLUGINS from $from", async ({ ask, from }) => {
+    const inherited = from === "process.env";
+    if (inherited) vi.stubEnv("RALPH_PLUGINS", "discord");
+    try {
+      const { recorder, handler } = serve(ok({}), inherited ? undefined : { RALPH_PLUGINS: "discord" });
+      await handler(ask());
+      expect(recorder.calls).toHaveLength(1);
+      const { cwd, env } = recorder.calls[0]!.invocation;
+      expect(cwd).toBe(CONFIG_CHECKOUT);
+      expect(env).toMatchObject({ RALPH_STATE_ROOT: ROOT, RALPH_PROJECT: CONFIG_CHECKOUT, RALPH_PROJECT_ID: PROJECT });
+      expect(env).not.toHaveProperty("RALPH_PLUGINS");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
