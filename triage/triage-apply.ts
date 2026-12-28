@@ -42,8 +42,9 @@ import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import type { IssueComment } from "../claims/block-reason";
 import { leasePathFromGit, readLeaseStore, unitLeasesOf } from "../claims/claim-lease";
 import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
+import { gh, ghSync, type GhRun } from "../tracker/command";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
-import { applySteps, restoreBodies, type ApplyIo, type IssueState } from "./apply";
+import { alreadyCommented, applySteps, carriesLabel, restoreBodies, writeOnce, type ApplyIo, type IssueState } from "./apply";
 import { carriesOpMarker, opMarker } from "./body";
 import { applyKeyedPlan, type KeyedApplyResult } from "./keyed";
 import { doneOps, ledgerPath, readLedger } from "./ledger";
@@ -110,8 +111,16 @@ interface Report {
   problem: string | null;
 }
 
-const run = (command: string, args: string[]): { ok: boolean; stdout: string; stderr: string } => {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000 });
+const CALL_TIMEOUT_MS = 120_000;
+
+/** `git` and the harness's own CLIs; every `gh` call goes through `tracker/command.ts`. */
+const run = (command: "git" | "bun", args: string[]): { ok: boolean; stdout: string; stderr: string } => {
+  const result = spawnSync(command, args, {
+    encoding: "utf8",
+    timeout: CALL_TIMEOUT_MS,
+    // A frontier answer or a plan can pass the 1 MB default, which kills the child.
+    maxBuffer: 64 * 1024 * 1024,
+  });
   return {
     ok: result.status === 0,
     stdout: result.stdout ?? "",
@@ -119,8 +128,11 @@ const run = (command: string, args: string[]): { ok: boolean; stdout: string; st
   };
 };
 
+/** For the reads whose callers, `validatePlan`'s callbacks, cannot await. */
+const readGh = (args: string[]): GhRun => ghSync(args, { timeoutMs: CALL_TIMEOUT_MS });
+
 const io: ApplyIo = {
-  gh: async (args) => run("gh", args),
+  gh: (args) => gh(args, { timeoutMs: CALL_TIMEOUT_MS }),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => new Date().toISOString(),
 };
@@ -134,8 +146,8 @@ const ruleReader =
   };
 
 const duplicateReader = (issue: number): DuplicateState => {
-  const read = run("gh", ["issue", "view", String(issue), "--json", "state,stateReason"]);
-  if (!read.ok) return { state: "unknown" };
+  const read = readGh(["issue", "view", String(issue), "--json", "state,stateReason"]);
+  if (read.outcome !== "ok") return { state: "unknown" };
   try {
     const parsed = JSON.parse(read.stdout) as { state?: string; stateReason?: string | null };
     if (parsed.state === "OPEN") return { state: "open" };
@@ -157,9 +169,9 @@ const duplicateReader = (issue: number): DuplicateState => {
  * `readStuckReasons` already uses for block records. Null on any fault, which
  * `validate.ts` turns into a refusal.
  */
-const commentReader = (issue: number): IssueComment[] | null => {
-  const read = run("gh", ["issue", "view", String(issue), "--json", "comments"]);
-  if (!read.ok) return null;
+export const commentReader = (issue: number): IssueComment[] | null => {
+  const read = readGh(["issue", "view", String(issue), "--json", "comments"]);
+  if (read.outcome !== "ok") return null;
   try {
     return (JSON.parse(read.stdout) as { comments?: IssueComment[] }).comments ?? [];
   } catch {
@@ -173,12 +185,9 @@ const commentReader = (issue: number): IssueComment[] | null => {
  * labels the repository has do not exist.
  */
 const existingLabels = (): { labels: Set<string> } | { why: string; rateLimited: boolean } => {
-  const read = run("gh", ["label", "list", "--limit", String(REPOSITORY_LABEL_LIMIT), "--json", "name"]);
-  if (!read.ok) {
-    return {
-      why: read.stderr.trim() || "gh label list failed without saying why",
-      rateLimited: classifyRateLimit(`${read.stderr}\n${read.stdout}`) !== null,
-    };
+  const read = readGh(["label", "list", "--limit", String(REPOSITORY_LABEL_LIMIT), "--json", "name"]);
+  if (read.outcome !== "ok") {
+    return { why: read.reason ?? "gh label list failed without saying why", rateLimited: read.throttle !== null };
   }
   try {
     const names = (JSON.parse(read.stdout) as { name: unknown }[]).map((label) => label.name);
@@ -537,10 +546,14 @@ export async function release(
       .map((mate) => mate.number),
   ];
   for (const issue of claimed) {
-    const removed = await deps.gh(["issue", "edit", String(issue), "--remove-label", wip]);
+    const { run: removed } = await writeOnce(
+      { io: deps },
+      ["issue", "edit", String(issue), "--remove-label", wip],
+      async () => !(await carriesLabel(issue, wip, { io: deps })),
+    );
     // Reported rather than swallowed: a `-wip` still on the issue is a claim
     // nobody holds, and the frontier hides the ticket from every loop.
-    if (!removed.ok) problems.push(`could not remove ${wip} from #${issue}: ${removed.stderr.trim()}`);
+    if (removed.outcome !== "ok") problems.push(`could not remove ${wip} from #${issue}: ${removed.reason}`);
     await deps.sleep(spacing);
   }
   // Best effort, and deliberately not fatal: the lease has a TTL, so a failed
@@ -561,27 +574,25 @@ export async function release(
   // reaches this line with nothing else to do. Without the lookup every rerun
   // would add another marker comment while reporting `writes: 0`.
   const posted = await deps.gh(["issue", "view", String(plan.unit), "--json", "comments", "--jq", ".comments[].body"]);
-  if (posted.ok && carriesOpMarker(posted.stdout, opId)) return problems;
+  if (posted.outcome === "ok" && carriesOpMarker(posted.stdout, opId)) return problems;
 
   const marker = formatTriageMarker(
-    { attempt: plan.attempt, outcome: plan.outcome, body: triageBodyHash(body.ok ? body.stdout : "") },
+    { attempt: plan.attempt, outcome: plan.outcome, body: triageBodyHash(body.outcome === "ok" ? body.stdout : "") },
     {
       loop: plan.loop,
       unit: plan.unit,
       op: opId,
-      labels: labels.ok ? labels.stdout.split("\n").filter((name) => name !== "") : [],
+      labels: labels.outcome === "ok" ? labels.stdout.split("\n").filter((name) => name !== "") : [],
       ...(plan.blockers === undefined ? {} : { blockers: plan.blockers }),
     },
   );
   await deps.sleep(spacing);
-  const commented = await deps.gh([
-    "issue",
-    "comment",
-    String(plan.unit),
-    "--body",
-    `${marker}\n${opMarker(opId)}`,
-  ]);
-  if (!commented.ok) problems.push(`could not leave the triage marker on #${plan.unit}: ${commented.stderr.trim()}`);
+  const { run: commented } = await writeOnce(
+    { io: deps },
+    ["issue", "comment", String(plan.unit), "--body", `${marker}\n${opMarker(opId)}`],
+    () => alreadyCommented(plan.unit, opId, { io: deps }),
+  );
+  if (commented.outcome !== "ok") problems.push(`could not leave the triage marker on #${plan.unit}: ${commented.reason}`);
   return problems;
 }
 

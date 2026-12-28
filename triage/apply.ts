@@ -15,6 +15,8 @@
  *   are made. A native `blocked by` edge is asked of GitHub's own dependency
  *   list before it is added or taken away, whether the plan asked for it or a
  *   `## Blocked by` section implied it (#567).
+ *   A write this side had to end is looked up once and never sent again
+ *   (#1253).
  * - **Reversible at the body level.** Every section edit keeps a before-image,
  *   so the caller can put the bodies back if the frontier cannot read the
  *   result.
@@ -22,8 +24,10 @@
  * Every GitHub call goes through the injected `gh`, so the whole engine is
  * testable without a network.
  */
-import { classifyRateLimit, type RateLimitSignal } from "../frontier/github-rate-limit";
+import type { RateLimitSignal } from "../frontier/github-rate-limit";
 import { SPEC_LABEL, classifyDependencyFailure } from "../frontier/next-tasks";
+import type { GhRun } from "../tracker/command";
+import { RECENT_ISSUES, inDoubt, landedIssue } from "../tracker/look-back";
 import {
   UNBLOCK_MARKER_OP,
   blockedLoopOf,
@@ -32,22 +36,19 @@ import {
   triageBodyHash,
 } from "./triage-marker";
 import { applySection } from "./body";
-import { carriesOpMarker, issueBodyWithOpMarker, withOpMarker } from "./body";
+import { carriesOpMarker, issueBodyWithOpMarker, opMarker, withOpMarker } from "./body";
 import { appendLedger, createdIssues, doneOps, readLedger, type LedgerEntry } from "./ledger";
 import type { Step } from "./order";
 import { DUPLICATE_LABEL, isRefLabelOp, unblockFor, type ApplyOp, type TriagePlan } from "./plan";
 
-export interface GhResult {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-}
-
 export interface ApplyIo {
-  gh(args: string[]): Promise<GhResult>;
+  gh(args: string[]): Promise<GhRun>;
   sleep(ms: number): Promise<void>;
   now(): string;
 }
+
+/** All a single call needs, so `release` can make one without an apply around it. */
+type GhContext = Pick<ApplyContext, "io">;
 
 /** What the apply knows about an issue before it touches it, from the census. */
 export interface IssueState {
@@ -177,7 +178,11 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       if (state !== undefined && !state.labels.has(op.label)) {
         return { op: op.op, result: "skipped", detail: `#${op.issue} does not carry ${op.label}` };
       }
-      await run(context, ["issue", "edit", String(op.issue), "--remove-label", op.label]);
+      await write(
+        context,
+        ["issue", "edit", String(op.issue), "--remove-label", op.label],
+        async () => !(await carriesLabel(op.issue, op.label, context)),
+      );
       state?.labels.delete(op.label);
       return { op: op.op, result: "applied" };
     }
@@ -193,7 +198,7 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
         return { op: op.op, result: "skipped", detail: `#${op.issue} already reads that way` };
       }
       if (!report.beforeImages.has(op.issue)) report.beforeImages.set(op.issue, state.body);
-      await run(context, ["issue", "edit", String(op.issue), "--body", next]);
+      await write(context, ["issue", "edit", String(op.issue), "--body", next], () => bodyReads(op.issue, next, context));
       state.body = next;
       return { op: op.op, result: "applied" };
     }
@@ -203,7 +208,9 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       if (await alreadyCommented(op.issue, op.opId, context)) {
         return { op: op.op, result: "skipped", detail: "a comment with this op id is already posted" };
       }
-      const posted = await run(context, ["issue", "comment", String(op.issue), "--body", body]);
+      const { run: posted } = await write(context, ["issue", "comment", String(op.issue), "--body", body], () =>
+        alreadyCommented(op.issue, op.opId, context),
+      );
       return { op: op.op, result: "applied", commentId: posted.stdout.trim() || undefined };
     }
 
@@ -219,8 +226,9 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       const args = ["issue", "create", "--title", op.title, "--body", body];
       const labels = [...(op.labels ?? []), ...inheritedRepoLabel(context)];
       for (const label of labels) args.push("--label", label);
-      const result = await run(context, args);
-      const number = issueNumberOf(result.stdout);
+      const since = Date.parse(context.io.now());
+      const { run: result, found } = await write(context, args, () => justCreated(op.opId, since, context));
+      const number = found ?? issueNumberOf(result.stdout);
       if (number === null) throw new Error(`could not read the new issue number from ${result.stdout.trim()}`);
       report.created.set(op.ref, number);
       context.state.set(number, {
@@ -252,8 +260,7 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
       return unlessNoDependencyData(op.op, op.issue, () => removeDependency(op.issue, op.blocker, op.op, context));
 
     case "close": {
-      const state = await run(context, ["issue", "view", String(op.issue), "--json", "state", "--jq", ".state"]);
-      if (state.stdout.trim() === "CLOSED") {
+      if (await isClosed(op.issue, context)) {
         return { op: op.op, result: "skipped", detail: `#${op.issue} is already closed` };
       }
       const args = ["issue", "close", String(op.issue)];
@@ -265,8 +272,12 @@ async function perform(op: ApplyOp, context: ApplyContext, report: ApplyReport):
         await addLabel(op.issue, DUPLICATE_LABEL, "add-label", context);
         args.push("--reason", "not planned");
       }
-      if (op.comment !== undefined) args.push("--comment", withOpMarker(op.comment, op.opId));
-      await run(context, args);
+      // `gh` posts the comment and then closes, so an earlier run that died in
+      // between left the comment on an open issue.
+      if (op.comment !== undefined && !(await alreadyCommented(op.issue, op.opId, context))) {
+        args.push("--comment", withOpMarker(op.comment, op.opId));
+      }
+      await write(context, args, () => isClosed(op.issue, context));
       return { op: op.op, result: "applied" };
     }
 
@@ -329,7 +340,7 @@ async function addLabel(
   if (state !== undefined && state.labels.has(label)) {
     return { op, result: "skipped", detail: `#${issue} already carries ${label}` };
   }
-  await run(context, ["issue", "edit", String(issue), "--add-label", label]);
+  await write(context, ["issue", "edit", String(issue), "--add-label", label], () => carriesLabel(issue, label, context));
   state?.labels.add(label);
   return { op, result: "applied" };
 }
@@ -353,10 +364,13 @@ async function addDependency(
   if (numbersIn(existing).includes(blocker)) {
     return { op, result: "skipped", detail: `#${issue} is already blocked by #${blocker}` };
   }
-  const id = await run(context, ["api", `repos/{owner}/{repo}/issues/${blocker}`, "--jq", ".id"]);
+  const read = await run(context, ["api", `repos/{owner}/{repo}/issues/${blocker}`, "--jq", ".id"]);
+  const id = read.stdout.trim();
   // `-F`, not `-f`: the endpoint takes issue_id as an integer, `-f` sends
   // every value as a string, and GitHub answers that with a 422 (#780).
-  await run(context, ["api", "--method", "POST", dependenciesPath(issue), "-F", `issue_id=${id.stdout.trim()}`]);
+  await write(context, ["api", "--method", "POST", dependenciesPath(issue), "-F", `issue_id=${id}`], async () =>
+    hasEdge(await readEdges(issue, context), id),
+  );
   return { op, result: "applied", detail: `#${issue} blocked by #${blocker}` };
 }
 
@@ -373,9 +387,7 @@ async function removeDependency(
   op: ApplyOp["op"],
   context: ApplyContext,
 ): Promise<Outcome> {
-  const answer = await readDependencies(issue, "[.[] | {number, id}]", context);
-  const edges = dependencyRefsIn(answer);
-  if (edges === null) throw new Error(`could not read the dependencies of #${issue} from ${answer.trim()}`);
+  const edges = await readEdges(issue, context);
   const absent: Outcome = { op, result: "skipped", detail: `#${issue} is not blocked by #${blocker}` };
   if (!edges.some((edge) => edge.number === blocker)) return absent;
 
@@ -384,8 +396,12 @@ async function removeDependency(
   if (!/^\d+$/.test(id)) throw new Error(`could not read the id of #${blocker} from ${id}`);
   // A dependency may be another repository's issue with the same number, and
   // that is not the edge the section named.
-  if (!edges.some((edge) => String(edge.id) === id)) return absent;
-  await run(context, ["api", "--method", "DELETE", `${dependenciesPath(issue)}/${id}`]);
+  if (!hasEdge(edges, id)) return absent;
+  await write(
+    context,
+    ["api", "--method", "DELETE", `${dependenciesPath(issue)}/${id}`],
+    async () => !hasEdge(await readEdges(issue, context), id),
+  );
   return { op, result: "applied", detail: `#${issue} no longer blocked by #${blocker}` };
 }
 
@@ -403,6 +419,21 @@ async function readDependencies(issue: number, jq: string, context: ApplyContext
     throw new NoDependencyData(error.message);
   }
 }
+
+interface Edge {
+  number: number;
+  id: number;
+}
+
+/** The edges with their REST ids. An answer that is not a list throws: it must not pass for "no edges". */
+async function readEdges(issue: number, context: ApplyContext): Promise<Edge[]> {
+  const answer = await readDependencies(issue, "[.[] | {number, id}]", context);
+  const edges = dependencyRefsIn(answer);
+  if (edges === null) throw new Error(`could not read the dependencies of #${issue} from ${answer.trim()}`);
+  return edges;
+}
+
+const hasEdge = (edges: readonly Edge[], id: string): boolean => edges.some((edge) => String(edge.id) === id);
 
 /**
  * A derived edge is a courtesy to the issue page: the section already gates
@@ -427,7 +458,7 @@ async function unlessNoDependencyData(
  * write is appended AFTER the write, so a kill in between leaves a comment with
  * no record of it. GitHub itself is the record in that window.
  */
-async function alreadyCommented(issue: number, opId: string, context: ApplyContext): Promise<boolean> {
+export async function alreadyCommented(issue: number, opId: string, context: GhContext): Promise<boolean> {
   const read = await run(context, [
     "issue",
     "view",
@@ -438,6 +469,44 @@ async function alreadyCommented(issue: number, opId: string, context: ApplyConte
     ".comments[].body",
   ]);
   return carriesOpMarker(read.stdout, opId);
+}
+
+/** Whether GitHub shows the label on the issue now. Its label names ignore case. */
+export async function carriesLabel(issue: number, label: string, context: GhContext): Promise<boolean> {
+  const read = await run(context, ["issue", "view", String(issue), "--json", "labels", "--jq", ".labels[].name"]);
+  return hasLabel(new Set(read.stdout.split("\n").map((name) => name.trim())), label);
+}
+
+/** GitHub may hand a body back with other line ends and without its outer whitespace. */
+const folded = (body: string): string => body.replaceAll("\r\n", "\n").trim();
+
+async function bodyReads(issue: number, body: string, context: GhContext): Promise<boolean> {
+  const read = await run(context, ["issue", "view", String(issue), "--json", "body", "--jq", ".body"]);
+  return folded(read.stdout) === folded(body);
+}
+
+async function isClosed(issue: number, context: GhContext): Promise<boolean> {
+  const read = await run(context, ["issue", "view", String(issue), "--json", "state", "--jq", ".state"]);
+  return read.stdout.trim() === "CLOSED";
+}
+
+/**
+ * The issue a stopped create left behind, or false. The plain list and not
+ * `--search`: the search index lags, and would not know an issue seconds old.
+ */
+async function justCreated(opId: string, since: number, context: GhContext): Promise<number | false> {
+  const read = await run(context, [
+    "issue",
+    "list",
+    "--state",
+    "all",
+    "--limit",
+    String(RECENT_ISSUES),
+    "--json",
+    "number,body,createdAt",
+  ]);
+  const rows = JSON.parse(read.stdout) as { number: number; body: string; createdAt: string }[];
+  return landedIssue(rows, opMarker(opId), since)?.number ?? false;
 }
 
 /**
@@ -485,14 +554,14 @@ function numbersIn(stdout: string): number[] {
 }
 
 /** The edges in a `--jq '[.[] | {number, id}]'` answer, or null when it is not one. */
-function dependencyRefsIn(stdout: string): { number: number; id: number }[] | null {
+function dependencyRefsIn(stdout: string): Edge[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
   } catch {
     return null;
   }
-  const isRef = (value: unknown): value is { number: number; id: number } => {
+  const isRef = (value: unknown): value is Edge => {
     const ref = value as { number?: unknown; id?: unknown } | null;
     return typeof ref?.number === "number" && typeof ref.id === "number";
   };
@@ -505,13 +574,52 @@ export function issueNumberOf(stdout: string): number | null {
   return match === null ? null : Number(match[1]);
 }
 
-async function run(context: ApplyContext, args: string[]): Promise<GhResult> {
-  const result = await context.io.gh(args);
-  if (result.ok) return result;
-  const message = `${result.stderr}\n${result.stdout}`.trim();
-  const signal = classifyRateLimit(message);
-  if (signal !== null) throw new RateLimited(signal);
-  throw new Error(message === "" ? `gh ${args[0]} failed` : message);
+async function run(context: GhContext, args: string[]): Promise<GhRun> {
+  return checked(await context.io.gh(args));
+}
+
+/** The run when it worked; otherwise a throw that says whether GitHub throttled it. */
+function checked(result: GhRun): GhRun {
+  if (result.outcome === "ok") return result;
+  if (result.throttle !== null) throw new RateLimited(result.throttle);
+  throw new Error(`${result.reason ?? ""}\n${result.stdout}`.trim());
+}
+
+/**
+ * Send one write, once.
+ *
+ * A write this side ended may have landed, and sending it again could make a
+ * second comment or issue. So `look` asks GitHub for it: there, it counts as
+ * made, and `found` is what the look returned. Missing or unreadable, the run
+ * stays `unknown` with the doubt in its reason. A throttled look is unreadable
+ * like any other: "rate limited" would invite a retry of a write that may be there.
+ */
+export async function writeOnce<T>(
+  context: GhContext,
+  args: string[],
+  look: () => Promise<T | false>,
+): Promise<{ run: GhRun; found: T | null }> {
+  const sent = await context.io.gh(args);
+  if (sent.outcome !== "unknown") return { run: sent, found: null };
+  let doubt: "missing" | "unread" = "missing";
+  try {
+    const found = await look();
+    if (found !== false) return { run: { outcome: "ok", stdout: "", reason: null, throttle: null }, found };
+  } catch {
+    doubt = "unread";
+  }
+  return { run: { ...sent, reason: inDoubt(sent.reason ?? "", doubt) }, found: null };
+}
+
+/** `writeOnce` for a step of the apply, which a write that did not work stops. */
+async function write<T>(
+  context: GhContext,
+  args: string[],
+  look: () => Promise<T | false>,
+): Promise<{ run: GhRun; found: T | null }> {
+  const written = await writeOnce(context, args, look);
+  checked(written.run);
+  return written;
 }
 
 /**
@@ -535,8 +643,10 @@ export async function restoreBodies(
   for (const [issue, body] of beforeImages) {
     if (!first) await context.io.sleep(context.spacingMs);
     first = false;
-    const result = await context.io.gh(["issue", "edit", String(issue), "--body", body]);
-    if (result.ok) restored.push(issue);
+    const { run: result } = await writeOnce(context, ["issue", "edit", String(issue), "--body", body], () =>
+      bodyReads(issue, body, context),
+    );
+    if (result.outcome === "ok") restored.push(issue);
     else failed.push(issue);
   }
   return { restored, failed };
