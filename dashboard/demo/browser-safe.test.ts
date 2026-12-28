@@ -3,7 +3,7 @@
  * may need Node or Bun. This walks the router's import graph as a bundler
  * would see it — type-only imports erased by the transformer Vite bundles the
  * demo with — and names the chain of files that reaches any Node or Bun module,
- * or any file outside `dashboard/` (house rule 3: the dashboard imports no
+ * or any file outside `dashboard/` (house rule 3: the demo router imports no
  * ralph code).
  *
  * The walks overlap, and transpiling is most of their cost, so each file is
@@ -74,7 +74,7 @@ async function walk(entry: string): Promise<Walk> {
       if (specifier.startsWith(".")) {
         const target = resolveRelative(file, specifier);
         if (target === null) offences.push(`${here.join(" -> ")} -> ${specifier} (unresolved)`);
-        // House rule 3: the dashboard never imports ralph TypeScript from outside it.
+        // The demo router takes nothing from outside the dashboard, not even a rule leaf (house rule 3): it has needed none.
         else if (!relative(ROOT, target).startsWith(`dashboard/`)) offences.push(`${here.join(" -> ")} -> ${relative(ROOT, target)} (outside dashboard/)`);
         else await visit(target, here);
       } else if (isServerOnly(specifier)) {

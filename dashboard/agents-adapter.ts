@@ -73,6 +73,7 @@ import type {
   WorktreeSetupStepState,
   WorktreeSetupStepView,
 } from "./contracts";
+import { WORKTREE_SETUP_DEFAULT_SECONDS } from "../loop/gate-rules";
 import { guarded, type ExecResult, type Executor, type Invocation } from "./control-adapter";
 import { createGateRunner, type GateRunView } from "./gate-run";
 
@@ -787,9 +788,6 @@ const narrowGates = (field: unknown): { name: string; command: string }[] =>
     ? Object.entries(field).flatMap(([name, command]) => (typeof command === "string" ? [{ name, command }] : []))
     : [];
 
-/** `project-config`'s defaults for a step that spells no limit or install flag (`resolveWorktreeSetup`). */
-export const SETUP_DEFAULT_TIMEOUT_SECONDS = 120;
-
 /**
  * `worktreeSetup` as an ordered list, dropping any entry without a string name
  * and command and filling a missing or mistyped limit or flag with its default.
@@ -803,7 +801,7 @@ const narrowWorktreeSetup = (field: unknown): WorktreeSetupStepConfig[] =>
                 name: step.name,
                 command: step.command,
                 timeoutSeconds:
-                  isCount(step.timeoutSeconds) && step.timeoutSeconds > 0 ? step.timeoutSeconds : SETUP_DEFAULT_TIMEOUT_SECONDS,
+                  isCount(step.timeoutSeconds) && step.timeoutSeconds > 0 ? step.timeoutSeconds : WORKTREE_SETUP_DEFAULT_SECONDS,
                 installsDependencies: typeof step.installsDependencies === "boolean" ? step.installsDependencies : false,
               },
             ]
