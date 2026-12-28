@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { STAGES, type Stage } from "../models/models";
@@ -298,15 +298,17 @@ function otherRuns(
   };
 }
 
-export function readTimeline(
-  worktree: string,
-  options: { iteration?: number; run?: string } = {},
-): TimelineRead {
+export interface TimelineFilter {
+  iteration?: number;
+  run?: string;
+}
+
+/** The logs that can hold what `options` asks for, newest first. */
+function candidateLogs(worktree: string, options: TimelineFilter): string[] {
   const logs = join(worktree, ".ralph/logs");
   const others = otherRuns(options.run);
-  let files: { name: string; modified: number; iteration: number }[];
   try {
-    files = readdirSync(logs)
+    return readdirSync(logs)
       .filter((name) => /^iter-.*\.events\.jsonl$/.test(name))
       .filter((name) => !others?.byName(name))
       .map((name) => ({
@@ -318,50 +320,145 @@ export function readTimeline(
       .sort(
         (left, right) =>
           right.modified - left.modified || right.iteration - left.iteration,
-      );
+      )
+      .map((file) => join(logs, file.name));
   } catch {
-    return { exists: false, path: null, events: [], activities: [] };
+    return [];
   }
+}
 
-  for (const file of files) {
-    const path = join(logs, file.name);
-    let events: TimelineEvent[];
-    try {
-      events = parseTimeline(readFileSync(path, "utf8"));
-    } catch {
-      continue;
-    }
-    const matching = events.filter(
-      (event) =>
-        (options.iteration === undefined ||
-          event.ralph_iteration === options.iteration) &&
-        (options.run === undefined || event.ralph_run === options.run),
+/** The events of `raw` that `options` asks for, and their activities in receipt order. */
+function select(
+  raw: string,
+  options: TimelineFilter,
+): { events: TimelineEvent[]; activities: TimelineActivity[] } {
+  const events = parseTimeline(raw).filter(
+    (event) =>
+      (options.iteration === undefined ||
+        event.ralph_iteration === options.iteration) &&
+      (options.run === undefined || event.ralph_run === options.run),
+  );
+  const activities = events
+    .flatMap(activitiesFor)
+    .sort((left, right) =>
+      left.at < right.at ? -1 : left.at > right.at ? 1 : 0,
     );
-    if (
-      matching.length === 0 &&
-      (options.iteration !== undefined || options.run !== undefined)
-    )
-      continue;
-    const selected = matching.length > 0 ? matching : events;
-    const activities = selected
-      .flatMap(activitiesFor)
-      .sort((left, right) =>
-        left.at < right.at ? -1 : left.at > right.at ? 1 : 0,
-      );
-    return { exists: true, path, events: selected, activities };
+  return { events, activities };
+}
+
+/** One whole log, or null when it cannot be read or holds nothing `options` asks for. */
+function readLog(path: string, options: TimelineFilter): ReturnType<typeof select> | null {
+  let selected: ReturnType<typeof select>;
+  try {
+    selected = select(readFileSync(path, "utf8"), options);
+  } catch {
+    return null;
+  }
+  const filtered = options.iteration !== undefined || options.run !== undefined;
+  return selected.events.length === 0 && filtered ? null : selected;
+}
+
+export function readTimeline(
+  worktree: string,
+  options: TimelineFilter = {},
+): TimelineRead {
+  for (const path of candidateLogs(worktree, options)) {
+    const log = readLog(path, options);
+    if (log) return { exists: true, path, ...log };
   }
   return { exists: false, path: null, events: [], activities: [] };
 }
 
+const TAIL_BYTES = 64 * 1024;
+const SCAN_BYTES = 256 * 1024;
+const STAMP_KEY = Buffer.from('"ralph_received_at"');
+/** Room for a stamp's key, its `:"`, and a value longer than any `ralph.sh` writes. */
+const STAMP_BYTES = STAMP_KEY.length + 2 + 64;
+
+/** Fill `buffer` from `position`. A log cut short since it was measured throws. */
+function readFully(fd: number, buffer: Buffer, position: number): void {
+  let filled = 0;
+  while (filled < buffer.length) {
+    const count = readSync(fd, buffer, filled, buffer.length - filled, position + filled);
+    if (count === 0) throw new Error("the log is shorter than it was");
+    filled += count;
+  }
+}
+
+/**
+ * Whether every event before `end` was received at `at` or earlier, told from
+ * the raw bytes: finding the stamps costs a small part of parsing the events.
+ *
+ * The key with bare quotes cannot come from inside a JSON string, where quotes
+ * are escaped. A stamp that is not plainly `:"…"` counts as a later one, so
+ * what cannot be read here is parsed.
+ */
+function noneReceivedAfter(fd: number, end: number, at: string): boolean {
+  const buffer = Buffer.allocUnsafe(Math.min(SCAN_BYTES, end));
+  // Chunks overlap by one stamp, so that one cut by an edge is whole in the next.
+  for (let position = 0; position < end; position += SCAN_BYTES - STAMP_BYTES) {
+    const chunk = buffer.subarray(0, Math.min(buffer.length, end - position));
+    readFully(fd, chunk, position);
+    const last = position + chunk.length === end;
+    for (
+      let found = chunk.indexOf(STAMP_KEY);
+      found !== -1 && (last || found < SCAN_BYTES - STAMP_BYTES);
+      found = chunk.indexOf(STAMP_KEY, found + STAMP_KEY.length)
+    ) {
+      const stamp = /^:"([^"\\]*)"/.exec(
+        chunk.toString("utf8", found + STAMP_KEY.length, found + STAMP_BYTES),
+      )?.[1];
+      if (stamp === undefined || stamp > at) return false;
+    }
+    if (last) break;
+  }
+  return true;
+}
+
+/**
+ * The newest activity of one log out of its last bytes, or null when they do
+ * not prove it and the whole log has to be read.
+ *
+ * The end of a log is not always its newest part: a writer stamps an event
+ * before it waits for the append lock, and a clock can be set back. So the
+ * bytes before the tail are searched for a later stamp, and the tail grows
+ * until it holds an activity that none of them beats.
+ */
+function newestInTail(path: string, options: TimelineFilter): TimelineActivity | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const { size } = fstatSync(fd);
+    for (let bytes = TAIL_BYTES; bytes < size; bytes *= 8) {
+      const tail = Buffer.allocUnsafe(bytes);
+      readFully(fd, tail, size - bytes);
+      // Starting after a newline drops the line, and the character, the edge cut.
+      const start = tail.indexOf("\n") + 1;
+      if (start === 0) continue;
+      const newest = select(tail.toString("utf8", start), options).activities.at(-1);
+      // On a tie the later line wins, which is the tail's.
+      if (newest && noneReceivedAfter(fd, size - bytes + start, newest.at)) return newest;
+    }
+  } catch {
+    // Whatever went wrong, the full read decides, as it did before there was a tail.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return null;
+}
+
+/** What `readTimeline` has as its last activity, without parsing the whole log for it. */
 export const lastTimelineActivity = (
   worktree: string,
-  options: { iteration?: number; run?: string } = {},
+  options: TimelineFilter = {},
 ): { exists: boolean; activity: TimelineActivity | null } => {
-  const timeline = readTimeline(worktree, options);
-  return {
-    exists: timeline.exists,
-    activity: timeline.activities.at(-1) ?? null,
-  };
+  for (const path of candidateLogs(worktree, options)) {
+    const newest = newestInTail(path, options);
+    if (newest) return { exists: true, activity: newest };
+    const log = readLog(path, options);
+    if (log) return { exists: true, activity: log.activities.at(-1) ?? null };
+  }
+  return { exists: false, activity: null };
 };
 
 /** Bumped only for a shape change a reader cannot absorb. */

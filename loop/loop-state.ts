@@ -73,7 +73,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { currentLoop } from "../frontier/next-tasks";
 import { isPhase, PHASES, type Phase } from "./phase";
-import { readTimeline, type TimelineRead, type TimelineActivity } from "./timeline";
+import { lastTimelineActivity, readTimeline, type TimelineRead, type TimelineActivity } from "./timeline";
 import { projectRoot } from "./paths";
 import { harnessFromEnv, logChange, type RunHarness } from "./run-log";
 
@@ -977,14 +977,22 @@ export function worktreeReport(
 ): { report: LoopReport; timeline: TimelineRead } | null {
   const { self, entries } = worktreeRegistry(root);
   const entry = entries.find((entry) => !entry.bare && resolved(entry.path) === self);
-  return entry ? reportForEntry(entry, clock, lazyScan(options.scan)) : null;
+  if (!entry) return null;
+  // The observer goes on to use every event, so its report comes from the same full read.
+  let timeline: TimelineRead = { exists: false, path: null, events: [], activities: [] };
+  const report = reportForEntry(entry, clock, lazyScan(options.scan), (path, filter) => {
+    timeline = readTimeline(path, filter);
+    return { exists: timeline.exists, activity: timeline.activities.at(-1) ?? null };
+  });
+  return { report, timeline };
 }
 
 function reportForEntry(
   entry: RegistryEntry,
   clock: Clock,
   scan: () => SupervisorScan,
-): { report: LoopReport; timeline: TimelineRead } {
+  readActivity: typeof lastTimelineActivity = lastTimelineActivity,
+): LoopReport {
   const directoryExists = existsSync(entry.path);
   // A worktree that is gone has no record to have a problem with: its row is
   // about the missing directory, and "no state file" underneath it would be
@@ -1018,12 +1026,12 @@ function reportForEntry(
   );
   const timeline =
     state && directoryExists
-      ? readTimeline(entry.path, {
+      ? readActivity(entry.path, {
           run: state.run,
           ...(state.iteration ? { iteration: state.iteration.index } : {}),
         })
-      : { exists: false, path: null, events: [], activities: [] };
-  const report: LoopReport = {
+      : { exists: false, activity: null };
+  return {
     worktree: entry.path,
     worktreeStatus,
     loopStatus,
@@ -1037,12 +1045,11 @@ function reportForEntry(
       state && directoryExists && !timeline.exists
         ? readLastStep(entry.path, state.run)
         : null,
-    lastActivity: timeline.activities.at(-1) ?? null,
+    lastActivity: timeline.activity,
     timelineExists: timeline.exists,
     supervisor,
     registryEntry: entry,
   };
-  return { report, timeline };
 }
 
 /** Reconcile all non-bare worktrees in the Git registry. */
@@ -1050,7 +1057,7 @@ export function snapshot(root: string, clock: Clock, options: { scan?: () => Sup
   const { self, entries } = worktreeRegistry(root);
   // One scan for the whole panel, taken only if some worktree needs it.
   const scan = lazyScan(options.scan);
-  const loops = entries.filter((entry) => !entry.bare).map((entry) => reportForEntry(entry, clock, scan).report);
+  const loops = entries.filter((entry) => !entry.bare).map((entry) => reportForEntry(entry, clock, scan));
   return {
     self,
     loops,
