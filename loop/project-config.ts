@@ -91,11 +91,31 @@ import { basename, isAbsolute, join, normalize, resolve } from "node:path";
 
 import type { IssueType } from "../clerk/plan";
 import { DEFAULT_NEVER_TOUCH, matchesGlob } from "../executor-guard/diff-guard";
+import {
+  GATE_EDIT_KEYS,
+  gatesProblems,
+  gateVar,
+  refuseFilesProblems,
+  relativePathProblem,
+  requiredChecksProblems,
+  WORKTREE_SETUP_DEFAULT_SECONDS,
+  WORKTREE_SETUP_EDIT_KEYS,
+  worktreeSetupProblems,
+} from "./gate-rules";
 import { CONFIG_RELATIVE_PATH, projectRoot } from "./paths";
 import { membershipOf, type ProjectFile } from "../projects/project-file";
 import { currentProjectId } from "./project-id";
 import { DEFAULT_ROLE, ROLES, isRole, roleDescriptor, type Role } from "../roles/roles";
 import type { AppLabels } from "../triage/intake";
+
+export {
+  GATE_EDIT_KEYS,
+  RESERVED_GATE_NAMES,
+  WORKTREE_SETUP_DEFAULT_SECONDS,
+  WORKTREE_SETUP_EDIT_KEYS,
+  WORKTREE_SETUP_MAX_SECONDS,
+  worktreeSetupProblems,
+} from "./gate-rules";
 
 export interface ProjectConfig {
   /** `owner/name` on GitHub. */
@@ -754,19 +774,6 @@ export type WorktreeSetupStep = {
   installsDependencies: boolean;
 };
 
-/**
- * The most the whole `worktreeSetup` may take, every step's limit summed. The
- * dashboard runs the steps inside the Add agent / Create checkout request,
- * and its server drops a request idle for 255 s. WHY 150 and not near 255:
- * the same Add agent request also fetches, edits the roster, runs `git
- * worktree add`, creates labels, pushes and runs `gh pr create`, each of
- * which can take minutes on a loaded host, so the setup gets 150 s and the
- * rest of the request ~100 s to answer.
- */
-export const WORKTREE_SETUP_MAX_SECONDS = 150;
-/** A step's limit when it does not set `timeoutSeconds`. */
-export const WORKTREE_SETUP_DEFAULT_SECONDS = 120;
-
 /** The browser size a project is used at: a store worker's phone, or an office desktop. */
 export type ScreenshotViewport = "phone" | "desktop";
 
@@ -994,15 +1001,6 @@ const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SCOPE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const GATE_NAME = /^[a-z][a-z0-9-]*$/;
-/**
- * Gate names whose `RALPH_GATE_<NAME>` export is one of the harness's own
- * settings (ralph.sh, frontier-gate.ts): a gate named `retry-max` would export
- * its command as the retry count and every loop would refuse to start, and
- * `names` would be overwritten by `RALPH_GATE_NAMES`. Refused, now that the
- * Settings page can add a gate in one Save (#692).
- */
-export const RESERVED_GATE_NAMES: readonly string[] = ["env", "names", "rate-limit-max-seconds", "retry-max", "retry-max-seconds", "retry-seconds"];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1022,19 +1020,6 @@ const isOnePasswordName = (value: unknown): value is string =>
 
 /** A newline in a value that becomes one line of a report or one shell word. */
 const ONE_LINE_BREAK = /[\n\r]/;
-
-/**
- * A project-relative path: not absolute, not climbing out, no whitespace or
- * control characters (these values become shell words in `--export`).
- */
-function relativePathProblem(value: unknown): string | null {
-  if (!isText(value)) return "must be a non-empty string";
-  if (/[\s\0]/.test(value)) return "must not contain whitespace";
-  if (isAbsolute(value)) return "must be relative to the project root";
-  const normal = normalize(value);
-  if (normal === ".." || normal.startsWith("../")) return "must stay inside the project";
-  return null;
-}
 
 /**
  * A path inside the harness repository: the same shape as a project-relative
@@ -1188,16 +1173,7 @@ export function validateProjectConfig(raw: unknown): string[] {
     }
   }
 
-  if ("refuseFiles" in raw) {
-    if (!Array.isArray(raw.refuseFiles)) {
-      problems.push("'refuseFiles' must be an array of project-relative paths");
-    } else {
-      raw.refuseFiles.forEach((path, index) => {
-        const problem = relativePathProblem(path);
-        if (problem) problems.push(`'refuseFiles[${index}]' ${problem}`);
-      });
-    }
-  }
+  if ("refuseFiles" in raw) problems.push(...refuseFilesProblems(raw.refuseFiles));
 
   if ("envCheck" in raw) {
     if (!Array.isArray(raw.envCheck) || !raw.envCheck.every((word) => typeof word === "string" && !word.includes("\0"))) {
@@ -1207,23 +1183,9 @@ export function validateProjectConfig(raw: unknown): string[] {
     }
   }
 
-  if ("requiredChecks" in raw) {
-    if (!Array.isArray(raw.requiredChecks) || !raw.requiredChecks.every((name) => isText(name) && !ONE_LINE_BREAK.test(name))) {
-      problems.push("'requiredChecks' must be an array of check names");
-    }
-  }
+  if ("requiredChecks" in raw) problems.push(...requiredChecksProblems(raw.requiredChecks));
 
-  if ("gates" in raw) {
-    if (!isObject(raw.gates)) {
-      problems.push("'gates' must be an object of name → command");
-    } else {
-      for (const [name, command] of Object.entries(raw.gates)) {
-        if (!GATE_NAME.test(name)) problems.push(`gate name '${name}' must be lowercase kebab-case`);
-        else if (RESERVED_GATE_NAMES.includes(name)) problems.push(`gate name '${name}' is reserved: the harness exports its own ${gateVar(name)}`);
-        if (!(isText(command) && !ONE_LINE_BREAK.test(command))) problems.push(`'gates.${name}' must be a one-line command`);
-      }
-    }
-  }
+  if ("gates" in raw) problems.push(...gatesProblems(raw.gates));
 
   for (const key of ["promptFragment", "coderFragment", "plan"] as const) {
     if (key in raw) {
@@ -2781,58 +2743,6 @@ export function screenshotsProblems(block: unknown): string[] {
   return problems;
 }
 
-/** Every problem with a `worktreeSetup` list, in document order. */
-export function worktreeSetupProblems(value: unknown): string[] {
-  if (!Array.isArray(value)) return ["'worktreeSetup' must be an array of steps, each with a 'name' and a 'command'"];
-  const problems: string[] = [];
-  const known = ["name", "command", "timeoutSeconds", "installsDependencies"];
-  const seen = new Set<string>();
-  let total = 0;
-  value.forEach((step, index) => {
-    const at = `worktreeSetup[${index}]`;
-    if (!isObject(step)) {
-      problems.push(`'${at}' must be an object with a 'name' and a 'command'`);
-      return;
-    }
-    for (const key of Object.keys(step)) {
-      if (!known.includes(key)) problems.push(`unknown key '${at}.${key}'`);
-    }
-    if (!(typeof step.name === "string" && GATE_NAME.test(step.name))) {
-      problems.push(`'${at}.name' must be lowercase kebab-case; got ${JSON.stringify(step.name)}`);
-    } else if (seen.has(step.name)) {
-      problems.push(`'${at}.name' '${step.name}' is a duplicate; every step needs its own name`);
-    } else {
-      seen.add(step.name);
-    }
-    if (!(isText(step.command) && !ONE_LINE_BREAK.test(step.command))) {
-      problems.push(`'${at}.command' must be a one-line command`);
-    }
-    if ("timeoutSeconds" in step) {
-      const limit = step.timeoutSeconds;
-      if (!(Number.isInteger(limit) && (limit as number) >= 1 && (limit as number) <= WORKTREE_SETUP_MAX_SECONDS)) {
-        problems.push(`'${at}.timeoutSeconds' must be a whole number of seconds from 1 to ${WORKTREE_SETUP_MAX_SECONDS}; got ${JSON.stringify(limit)}`);
-      } else {
-        total += limit as number;
-      }
-    } else {
-      total += WORKTREE_SETUP_DEFAULT_SECONDS;
-    }
-    if ("installsDependencies" in step && typeof step.installsDependencies !== "boolean") {
-      problems.push(`'${at}.installsDependencies' must be true or false; got ${JSON.stringify(step.installsDependencies)}`);
-    }
-  });
-  // WHY a sum and not only a per-step cap: the dashboard runs every step inside
-  // one Add agent / Create checkout request, and the server drops a request
-  // idle for 255 s, so the whole setup must fit in that one request.
-  if (total > WORKTREE_SETUP_MAX_SECONDS) {
-    problems.push(
-      `'worktreeSetup' may take at most ${WORKTREE_SETUP_MAX_SECONDS} s in all (every step's 'timeoutSeconds', ${WORKTREE_SETUP_DEFAULT_SECONDS} when unset), ` +
-        `because the dashboard runs the steps inside one request and its server times out an idle request at 255 s; these add up to ${total} s`,
-    );
-  }
-  return problems;
-}
-
 /** A valid `worktreeSetup` list with its defaults filled in. */
 export function resolveWorktreeSetup(value: unknown): WorktreeSetupStep[] {
   if (!Array.isArray(value)) return [];
@@ -3558,8 +3468,6 @@ export function loadProjectConfig(root: string = projectRoot()): ProjectConfig {
 /** Single-quoted for `eval`, with the one escape that form needs. */
 export const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
-const gateVar = (name: string): string => `RALPH_GATE_${name.toUpperCase().replace(/-/g, "_")}`;
-
 /**
  * `export` lines for `ralph.sh` to `eval`. Lists that are shell words
  * (withheld names, refused paths) are space-separated — the validator forbids
@@ -3818,22 +3726,6 @@ export function disconnectSentinel(text: string, source = CONFIG_RELATIVE_PATH):
   parseProjectConfig(next, source);
   return next;
 }
-
-/**
- * The keys that decide what a hand-off must pass (#692): the local gate
- * commands, the CI checks required green, and the files whose presence
- * refuses startup. The Settings page's Gates form edits exactly these, and
- * `settings-form-parity.test.ts` fails when the schema gains a key nobody
- * has classified, so a new gate-related key cannot silently miss the form.
- */
-export const GATE_EDIT_KEYS: readonly string[] = ["gates", "requiredChecks", "refuseFiles"];
-
-/**
- * The steps a new agent worktree runs after `git worktree add`. Kept out of
- * `GATE_EDIT_KEYS`: they decide how a checkout is prepared, not what a
- * hand-off must pass, and that list is pinned to the Gates form.
- */
-export const WORKTREE_SETUP_EDIT_KEYS: readonly string[] = ["worktreeSetup"];
 
 /**
  * The project keys the dashboard's Settings form may edit. Nothing else: the
