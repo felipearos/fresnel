@@ -80,7 +80,9 @@ describe("the core", () => {
     // One path, not a verb: the old control record, kept so a hold taken
     // before the split still holds.
     const legacy = (path: string, line: string): boolean =>
-      path === "loop/controls.ts" && line.includes('LEGACY_CONTROL_STATE_RELATIVE_PATH = ".ralph/logs/orca-controls.json"');
+      (path === "loop/controls.ts" && line.includes('LEGACY_CONTROL_STATE_RELATIVE_PATH = ".ralph/logs/orca-controls.json"')) ||
+      // The dashboard imports no ralph module, so the cache that watches the record names its path itself.
+      (path === "dashboard/control-status-cache.ts" && line.trim() === 'join(".ralph", "logs", "orca-controls.json"),');
     expect(offending(/orca/i, legacy)).toEqual([]);
   });
 });

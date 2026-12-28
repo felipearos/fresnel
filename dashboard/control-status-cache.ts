@@ -39,7 +39,11 @@ export const CONTROL_STATUS_TTL_MS = 30 * 60_000;
 export const SETTLED_MS = 2_000;
 
 /** What `controls status` reads in a loop's checkout, newest name first. */
-const RECORDS = [join(".ralph", "logs", "controls.json"), join(".ralph", "logs", "orca-controls.json")];
+const RECORDS = [
+  join(".ralph", "logs", "controls.json"),
+  // Spelled out because the dashboard imports no ralph module; `plugins/plugin-boundary.test.ts` allows this one line.
+  join(".ralph", "logs", "orca-controls.json"),
+];
 
 interface Stamp {
   text: string;
