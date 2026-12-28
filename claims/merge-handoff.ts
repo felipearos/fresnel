@@ -51,7 +51,8 @@ import { inQueueArgs, methodFromEnv, parseInQueue, DEFAULT_QUEUED_LABEL } from "
 import { isConflicting, judgeCi, parseCheck, relevantChecks, requiredFromBase, type Check, type CiVerdict } from "../ci/pr-wait";
 import { storePathFromGit, withStore } from "../ci-doctor/store";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
-import { READY_LABEL, doneLabelFor, withClaimLock, wipLabelFor } from "../frontier/next-tasks";
+import { doneLabelFor, wipLabelFor } from "./loop-name";
+import { READY_LABEL, withClaimLock } from "../frontier/next-tasks";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { defaultNotify, type Notify } from "../loop/backoff";
 import { snapshot, type LoopReport } from "../loop/loop-state";

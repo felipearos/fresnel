@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 
 import { isLoopPr } from "../backtest/backtest";
 import { spawnGh } from "../clerk/pulls";
-import { stuckLabelFor } from "../frontier/next-tasks";
+import { stuckLabelFor } from "../claims/loop-name";
 import { harnessJournalReader } from "../loop/observe";
 import { configuredParkStorePath, listStore } from "../claims/park-store";
 import { loadProjectConfig } from "../loop/project-config";

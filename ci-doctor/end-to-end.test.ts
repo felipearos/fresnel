@@ -394,7 +394,7 @@ describe("a confirmed flake, from the gate's verdict to a claimed ci-health issu
 
   it("requires exactly the labels this project must carry for a doc loop", () => {
     // The list AC 4 checks on loggd by hand, derived two ways at once — the
-    // triple from the loop's NAME (`next-tasks.ts:184-192`) and the role
+    // triple from the loop's NAME (`claims/loop-name.ts`) and the role
     // vocabulary from the ci-doctor descriptor (`roles.ts:567`).
     //
     // `loop/preflight.test.ts` already covers `roleLabels` and a doctor's whole

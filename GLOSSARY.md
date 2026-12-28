@@ -30,6 +30,12 @@ A loop's right to work in one of its Project's Repositories, held by one of its
 supervisors at a time.
 _Avoid_: lock, lease
 
+**Loop labels**:
+The three tracker labels made from a loop's name: `<loop>-wip` while it holds a
+ticket, `<loop>-blocked` when it is stuck on one, `<loop>-done` once its work
+is merged, or handed to the merge queue or to a person to merge.
+_Avoid_: status labels, claim tags
+
 ## Connectors
 
 **Connector**:

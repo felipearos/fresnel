@@ -118,7 +118,9 @@ folder by what it does; tests sit beside their sources.
   asked for at most once a minute (`--json` prints whether it is low), and
   `quota-stand-down.ts` whether a loop leaves the frontier unasked because of
   it, for an hour at most (#1003).
-- `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
+- `claims/` — `loop-name.ts` (which loop this is, the project's roster, and the
+  labels made from a loop's name; it never imports the frontier, #1258),
+  `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work
   would put this loop back on, #281), `loop-turn.ts` (which one of a loop's
