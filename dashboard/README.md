@@ -3089,7 +3089,9 @@ rule fails, the module is the finding: do not widen the list to pass.
   or `{ ok: false, why, status }`, where a null `status` means the command never
   finished. The place gives the working folder and `RALPH_STATE_ROOT`,
   `RALPH_PROJECT` and `RALPH_PROJECT_ID`; the surface declares the script, its
-  argv, its time limit and its narrow. `why` is the last error line that starts
+  argv, its time limit, its narrow, the variables it must not inherit
+  (`without`) and whether a non-zero exit may still carry an answer
+  (`answersOnFailure`). `why` is the last error line that starts
   with the script's own name, else the last line that says something, stack
   traces left out. The ticket tab, Open in and the project's sleep use it
   (#1270); the composition builds it once.
@@ -4657,8 +4659,8 @@ response held past Bun's idle timeout, and the SPA fallback;
 without starting anything. `app-install.e2e.test.ts` opens the design preview in
 Chromium and checks that it reads the manifest without an error and that the
 icons survive a platform's mask. `read-only.test.ts` pins the command surface and proves the handlers
-never invoke a write path. It also pins the exec boundary (#640): every
-adapter owns its `Executor`, so outside the adapter modules (`adapter.ts`,
+never invoke a write path. It also pins the exec boundary (#640): an
+adapter owns its `Executor`, or asks through `createHarness`, so outside the adapter modules (`adapter.ts`,
 `*-adapter.ts`, `cli-read.ts`, `executor.ts`, `reconcile.ts`, whose adapter
 factory shares the reconciler's module, and the test-only
 `recording-executor.ts`) no module imports the executor port, names an
@@ -4666,7 +4668,8 @@ factory shares the reconciler's module, and the test-only
 root, imports only `createProcessExecutor` of the port and calls it in one
 place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
-given once, and names it after that only as an adapter factory's `exec:`. The route, lifecycle, dispatch, doctor and
+given once, and names it after that only as an `exec:`, an adapter factory's or
+`createHarness`'s. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.
 
 ### Phone width

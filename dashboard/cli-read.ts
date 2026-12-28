@@ -379,7 +379,11 @@ const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stder
   return status === null ? `${command} did not finish` : `${command} exited ${status} without saying why`;
 };
 
-/** Reads stdout as the surface's answer. A failure never quotes stdout, which may carry a token. */
+/**
+ * Reads stdout as the surface's answer. Output that is not JSON is never
+ * quoted, since it may carry a token; a narrow's message is shown as it is, so
+ * a narrow whose answer may hold one must not quote it either.
+ */
 const answerOf = <T>(surface: HarnessSurface<T>, stdout: string): { ok: true; value: T } | { ok: false; why: string } => {
   let value: unknown;
   try {
