@@ -82,11 +82,20 @@ export async function releaseUnit(
 
   const wip = `${plan.loop}-wip`;
   // Each ticket is read before its removal: a label that is not there is not a
-  // write to make.
+  // write to make. One that cannot be read may still carry it, so the removal
+  // is tried all the same: the leases go next, and a rerun finds the mates by
+  // their leases, so a claim left here would stay on for good.
+  const mayCarry = async (ticket: number): Promise<boolean> => {
+    try {
+      return (await tracker.issue(ticket)).labels.includes(wip);
+    } catch (error) {
+      if (error instanceof TrackerUnavailableError) throw error;
+      return true;
+    }
+  };
   for (const ticket of new Set([plan.unit, ...options.mates])) {
     try {
-      const held = await tracker.issue(ticket);
-      if (held.labels.includes(wip)) await write(() => tracker.removeLabels(ticket, [wip]));
+      if (await mayCarry(ticket)) await write(() => tracker.removeLabels(ticket, [wip]));
     } catch (error) {
       if (error instanceof TrackerUnavailableError) throw error;
       // Reported rather than swallowed: a `-wip` still on the issue is a claim

@@ -146,6 +146,20 @@ describe.each(SHAPES)("releaseUnit on a %s-shaped tracker", (_shape, shape, ref)
     expect(tracker.writes).toEqual([`label- ${UNIT} ${WIP}`, `label- ${MATE} ${WIP}`, `leases ${UNIT}`, `comment ${UNIT}`]);
   });
 
+  // A rerun finds the mates by their leases, which are gone by then.
+  it.each([
+    ["the unit", UNIT],
+    ["a mate", MATE],
+  ])("still takes the claim off %s when the read before it fails once", async (_name, number) => {
+    const tracker = trackerOf(shape);
+    failRead(tracker, number, 1, new Error("HTTP 502"));
+
+    const result = await releaseUnit(tracker, PLAN, optionsOf(tracker).options);
+
+    expect(result).toMatchObject({ problems: [], marker: { state: "posted" } });
+    expect(labelsOf(tracker, number)).not.toContain(WIP);
+  });
+
   it.each<[string, ReleaseUnitOptions["releaseLeases"], string]>([
     ["fails", () => ({ ok: false, stderr: "the lease store was locked\n" }), "the lease store was locked"],
     ["fails without saying why", () => ({ ok: false, stderr: "" }), "claim-lease.ts failed"],
@@ -208,6 +222,7 @@ describe("releaseUnit: a tracker that is not connected", () => {
   const gone = new TrackerUnavailableError("no credential", "not-connected");
 
   it.each<[string, (tracker: FakeTracker) => void, string[]]>([
+    ["the first read", (tracker) => tracker.failNext("issue", gone), []],
     ["the label removal", (tracker) => tracker.failNext("removeLabels", gone), []],
     [
       "the read before the marker",

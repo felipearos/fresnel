@@ -345,6 +345,9 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
+  // Built before the first write, so nothing but the release itself can fail
+  // between the plan's writes and the claim coming off.
+  const tracker = createTracker(config, { projectId: currentProjectId(projectRoot()) });
   const applied = await applySteps({
     plan,
     steps,
@@ -396,7 +399,6 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
-  const tracker = createTracker(config, { projectId: currentProjectId(projectRoot()) });
   const released = await releaseUnit(tracker, plan, {
     mates: batchMatesOf(plan.unit),
     lead: null,
@@ -415,6 +417,8 @@ async function main(argv: string[]): Promise<number> {
       : []),
   ];
 
+  const problem = releaseProblems.length === 0 ? null : releaseProblems.join("; ");
+  const summary = `triage-apply: #${plan.unit} applied — ${applied.performed} writes, ${applied.skipped} already done`;
   return report(
     {
       unit: plan.unit,
@@ -423,10 +427,10 @@ async function main(argv: string[]): Promise<number> {
       skipped: applied.skipped,
       refusals: [],
       created,
-      problem: releaseProblems.length === 0 ? null : releaseProblems.join("; "),
+      problem,
     },
     flags,
-    `triage-apply: #${plan.unit} applied — ${applied.performed} writes, ${applied.skipped} already done`,
+    problem === null ? summary : `${summary}\n  - ${problem}`,
   );
 }
 

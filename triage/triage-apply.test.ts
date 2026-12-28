@@ -6,6 +6,7 @@ import { join, dirname } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { leasePathFromGit, readLeaseStore, writeLeaseStore, type ClaimLease } from "../claims/claim-lease";
 import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -750,7 +751,7 @@ describe("the CLI releases a GitHub unit through the tracker (#1261)", () => {
     // A run with no lease of its own, never the one the suite inherits.
     env: { RALPH_RUN_ID: "run-1", RALPH_LOOP_NAME: "ralph", RALPH_TRIAGE_WRITE_SPACING_MS: "0" },
   };
-  const apply = (over: Partial<typeof world> & { releaseReadError?: string; commentError?: string; recheckError?: string }) => {
+  const apply = (over: Partial<typeof world> & { releaseReadError?: string; commentError?: string; recheckError?: string; arrange?: (root: string) => void }) => {
     const result = runCli(validShape, ["--json"], { ...world, ...over });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(EXIT.ok);
@@ -772,6 +773,32 @@ describe("the CLI releases a GitHub unit through the tracker (#1261)", () => {
     expect(problem).toBeNull();
     expect(writes).toHaveLength(2);
     expect(writes[1]).toContain("issue comment 12 --repo your-org/your-repo --body <!-- ralph:triage ");
+  });
+
+  it("says the problem without --json too", () => {
+    const result = runCli(validShape, [], { ...world, commentError: "HTTP 502: Bad Gateway" });
+    expect(result.status).toBe(EXIT.ok);
+    expect(result.stdout).toMatch(/^triage-apply: #12 applied — 1 writes, 0 already done\n  - could not leave the triage marker on #12: .*HTTP 502/);
+  });
+
+  it("releases the tickets its leases name, and then the leases", () => {
+    const lease = (issue: number, run: string): ClaimLease => ({
+      version: 1, issue, run, owner: "tests", loop: "ralph", pid: null, host: "acme-host", worktree: "/tmp/acme", branch: null,
+      claim: "", logs: "", usageLedger: "", claimedAt: "2026-01-01T00:00:00Z", heartbeatAt: "2026-01-01T00:00:00Z",
+      expiresAt: "2026-01-01T01:00:00Z", attempt: 1, history: [], unit: 12,
+    });
+    let store = "";
+    const { problem, writes } = apply({
+      arrange: (root) => {
+        store = leasePathFromGit(root);
+        // The last one is another run's: neither its claim nor its lease is this release's to take.
+        writeLeaseStore(store, { version: 1, leases: { "12": lease(12, "run-1"), "13": lease(13, "run-1"), "14": lease(14, "run-2") } });
+      },
+    });
+    expect(problem).toBeNull();
+    expect(writes.slice(1, 3)).toEqual([CLAIM_REMOVAL, CLAIM_REMOVAL.replace("12", "13")]);
+    expect(writes).toHaveLength(4);
+    expect(Object.keys(readLeaseStore(store).leases)).toEqual(["14"]);
   });
 
   it("leaves no marker when the unit cannot be read, and reports it after the unverified frontier", () => {
