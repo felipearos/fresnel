@@ -63,7 +63,7 @@ import { createPostHogReporter } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import { roleDescriptor } from "../roles/roles";
 import type { Candidate, Reporter } from "../reporter/types";
-import { boundedTrackerGh } from "../tracker/command";
+import { boundedTrackerGh, CommandStoppedError } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV } from "./credentials";
 import { fileTicket, recurrenceComment, searchToken, templatedDraft } from "./file";
@@ -557,7 +557,8 @@ async function checkRecurrences(
   /**
    * One comment a UTC day on an open ticket whose issue at least doubled. The
    * day is reserved under the lock before the post, so two gates never post
-   * twice; a failed post gives the reservation back for the next poll.
+   * twice; a failed post gives the reservation back for the next poll, unless
+   * the post timed out: it may be on the ticket, so the day stays spent (#1251).
    */
   const onOpen = async (key: string, candidate: Candidate, number: number | null): Promise<void> => {
     const reserved = await withStore(deps.storePath, (store) => {
@@ -586,6 +587,7 @@ async function checkRecurrences(
         await writeTracker.comment(number, body);
       } catch (error) {
         fail(error);
+        if (error instanceof CommandStoppedError) return;
         await withStore(deps.storePath, (store) => {
           if (store.issues[key] !== undefined) releaseComment(store, key, day, reserved.previous);
         });

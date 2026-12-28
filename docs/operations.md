@@ -941,9 +941,9 @@ pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
 (where the plan lives and whose tickets it names; its fences are parsed in
 `frontier/next-tasks.ts`),
 `loop/bounded-run.ts` (one run of a command that always ends),
-`tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
-the reviewer's gates run, and `run`, which the GitHub tracker and the frontier
-use), `ci-doctor/gh.ts` (the doctor's `gh` runner),
+`tracker/command.ts` (the one way to run `gh`; the runners the tracker, the
+frontier and the gates still call are wrappers around it), `ci-doctor/gh.ts`
+(the doctor's `gh` calls, and its ticket writes with their second look),
 `ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
 `ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
 way as the doctor's).
