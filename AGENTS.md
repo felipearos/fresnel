@@ -25,7 +25,7 @@ and commit messages refer to the private repository this public one replaced on
 
 CI is GitHub Actions (`.github/workflows/ci.yml`, required check `test`):
 on GitHub-hosted runners, through `.buildkite/test.sh`: a `plan` job, then
-typecheck with lint and the suite in four shards of about equal time
+typecheck with lint and the suite in sixteen shards of about equal time
 (`test-support/test-shards.ts`), all at once; `test` is the last job and passes
 only when every other did. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
