@@ -48,6 +48,9 @@ describe("starts", () => {
     ['export { spawn } from "bun";', ["Bun.spawn"]],
     ['const { spawn } = await import("bun");', ["Bun.spawn"]],
     ['require("bun").spawn([]);', ["Bun.spawn"]],
+    ["global.Bun.spawn([]); self.Bun.spawnSync([]);", ["Bun.spawn", "Bun.spawnSync"]],
+    ["const { global: { Bun: { spawn } } } = globalThis;", ["Bun.spawn"]],
+    ['Bun.openInEditor("a.ts");', ["Bun.openInEditor"]],
     ['new Worker("./w.ts");', ["new Worker"]],
     ['new globalThis.Worker("./w.ts");', ["new Worker"]],
   ])("%s", (text, starts) => {
@@ -76,6 +79,10 @@ describe("starts", () => {
     "const needs = { Bun: 1 }; needs.Bun; tools.Bun.spawn();",
     "const { Bun: version } = needs;",
     "spawn([]);",
+    "globalThis.fetch(url); global.setTimeout(f, 1); if (typeof globalThis === 'object') {}",
+    "const { fetch } = globalThis;",
+    "const global = read(); f(global); global.kind;",
+    "function f(self) { return self; }",
     "const kind = Worker; let worker: Worker; new pool.Worker();",
   ])("nothing in: %s", (text) => {
     const { starts, writes } = read(text);
@@ -112,6 +119,21 @@ describe("Bun used whole", () => {
   ])("%s", (text) => {
     const { starts, writes } = read(text);
     expect({ starts, writes }).toEqual({ starts: ["Bun"], writes: ["Bun"] });
+  });
+});
+
+describe("the global object used whole", () => {
+  it.each([
+    "const g = globalThis; g.Bun.spawn([]);",
+    "const { ...g } = globalThis;",
+    "globalThis[name].spawn([]);",
+    "f(globalThis);",
+    "const g = global;",
+    "const { global: g } = globalThis;",
+    "f(self);",
+  ])("%s", (text) => {
+    const { starts, writes } = read(text);
+    expect({ starts, writes }).toEqual({ starts: ["globalThis"], writes: ["globalThis"] });
   });
 });
 
@@ -175,6 +197,8 @@ describe("writes", () => {
     ['const { readFile, ...rest } = require("fs/promises");', ["fs"]],
     ['Bun.write("a", "b"); Bun.file("a");', ["Bun.file", "Bun.write"]],
     ['Bun["write"]("a", "b");', ["Bun.write"]],
+    ['global.Bun.write("a", "b");', ["Bun.write"]],
+    ['Bun.build({ outdir: "x" });', ["Bun.build"]],
     ["const { file } = globalThis.Bun;", ["Bun.file"]],
     ['import { write as put } from "bun";', ["Bun.write"]],
     ['import { Database } from "bun:sqlite";', ["bun:sqlite"]],
@@ -215,6 +239,10 @@ describe("imports", () => {
     ['import x = require("x");', "x", false],
     ['await import("x");', "x", false],
     ["require(`x`);", "x", false],
+    ['import.meta.require("x");', "x", false],
+    ['module.require("x"); loader["require"]("x");', "x", false],
+    ['createRequire(import.meta.url)("x");', "x", false],
+    ['nodeModule.createRequire(import.meta.url)("x");', "x", false],
     ['import type x from "x";', "x", true],
     ['import type * as x from "x";', "x", true],
     ['import { type A, type B } from "x";', "x", true],
@@ -239,7 +267,8 @@ describe("imports", () => {
   it.each([
     '// import "x"',
     "const text = 'import \"x\"';",
-    'load("x"); loader.require("x");',
+    'load("x"); require.resolve("x");',
+    'const ssl = { require: true }; const need = "require";',
     "export { a };",
   ])("none in: %s", (text) => {
     expect(read(text)).toMatchObject({ imports: [], unreadable: [] });
@@ -249,6 +278,19 @@ describe("imports", () => {
     const { imports, unreadable } = read("await import(name); require(`./${name}`); require('a' + 'b'); import(name);");
     expect(imports).toEqual([]);
     expect(unreadable).toEqual(["import(name)", "require('a' + 'b')", "require(`./${name}`)"]);
+  });
+});
+
+describe("a loader that is handed on", () => {
+  it.each([
+    ['const load = require; load("x");', "require"],
+    ["f(import.meta.require);", "require"],
+    ["const { require: load } = module;", "require"],
+    ["const load = createRequire(import.meta.url);", "createRequire"],
+    ["f(createRequire);", "createRequire"],
+    ['import { createRequire as make } from "node:module";', "createRequire"],
+  ])("%s", (text, loader) => {
+    expect(read(text).unreadable).toEqual([loader]);
   });
 });
 
@@ -294,6 +336,16 @@ describe("resolveImport", () => {
   });
 });
 
+describe("resolveImport over a link", () => {
+  it("names the file a link leads to, not the link", () => {
+    const root = tree({ "loop/a.ts": "", "dashboard/b.ts": "" });
+    symlinkSync(join(root, "loop/a.ts"), join(root, "dashboard/x.ts"));
+    symlinkSync(join(root, "loop"), join(root, "dashboard/linked"));
+    expect(resolveImport(root, "dashboard/b.ts", "./x")).toBe("loop/a.ts");
+    expect(resolveImport(root, "dashboard/b.ts", "./linked/a")).toBe("loop/a.ts");
+  });
+});
+
 describe("findModules", () => {
   it("reads every module under the folders but the tests and what is not source", () => {
     const kept = ["a.ts", "b.tsx", "c.mts", "d.cts", "deep/er/i.ts", "e.js", "f.jsx", "g.mjs", "h.cjs"].map((name) => `app/${name}`);
@@ -317,7 +369,7 @@ describe("findModules", () => {
     expect(() => findModules(tree({}), ["gone"])).toThrow(/ENOENT/);
   });
 
-  // The hosted parts alone: `dashboard/read-only.test.ts` reads all 600 modules.
+  // The hosted parts alone: `dashboard/read-only.test.ts` reads every module.
   it("reads this repository's own files", () => {
     const files = findModules(ROOT, ["dashboard/remote"]).map(({ file }) => file);
     expect(files).toContain("dashboard/remote/bridge.ts");

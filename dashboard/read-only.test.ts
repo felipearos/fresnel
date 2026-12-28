@@ -254,6 +254,16 @@ const PROCESSES: Limit[] = [
     why: "Test infrastructure: builds the demo with `bun`, once per test run.",
   },
   { files: ["dashboard/fixtures.ts"], may: ["node:child_process"], why: "Test infrastructure: finds `bun` and `git`, and makes scratch repositories." },
+  {
+    files: ["dashboard/app-worker/worker.ts"],
+    may: ["globalThis"],
+    why: "The service worker gives its own scope, `self`, a typed name. It runs in the browser, where that scope holds no `Bun`.",
+  },
+  {
+    files: ["dashboard/remote/e2e-supabase.ts"],
+    may: ["Bun.plugin"],
+    why: "Test infrastructure: puts a stand-in in the place of Supabase's client, in the process that loads it.",
+  },
 ];
 
 /** The only modules that may signal one. `.kill` is a child's own method; `process.kill` takes any pid. */
@@ -357,7 +367,7 @@ const WRITES: Limit[] = [
     may: ["mkdir", "writeFile"],
     why: "`writeShell` writes the bundle into the directory it is given, the remote dashboard's static output; the server only calls the in-memory `buildShell`.",
   },
-  { files: ["dashboard/demo/build.ts"], may: ["copyFile"], why: "Developer tool: the built demo's `404.html`." },
+  { files: ["dashboard/demo/build.ts"], may: ["copyFile"], why: "Developer tool: the built demo's `404.html`; Vite writes the rest of its folder." },
   {
     files: ["dashboard/site/scripts/shots.ts"],
     may: ["mkdirSync", "mkdtempSync", "rmSync"],
@@ -374,7 +384,94 @@ const WRITES: Limit[] = [
     may: ["appendFileSync", "chmodSync", "mkdirSync", "mkdtempSync", "renameSync", "writeFileSync"],
     why: "Test infrastructure: scratch harnesses and repositories.",
   },
+  {
+    files: ["dashboard/app-worker/worker.ts"],
+    may: ["globalThis"],
+    why: "The service worker gives its own scope, `self`, a typed name. It runs in the browser, where that scope holds no `Bun`.",
+  },
+  {
+    files: ["dashboard/remote/e2e-supabase.ts"],
+    may: ["Bun.plugin"],
+    why: "Test infrastructure: puts a stand-in in the place of Supabase's client, in the process that loads it.",
+  },
 ];
+
+/**
+ * The packages and builtins a module may take code from, by the part of the
+ * dashboard they serve. The rules above cannot see into a package, and one that
+ * runs commands (`execa`, `tinyexec`) needs no `child_process` in sight, so a
+ * new package is a decision. What a listed builtin is used for is still under
+ * the rules above.
+ */
+interface Shelf {
+  /** Files, and folders ending in "/". */
+  under: string[];
+  may: string[];
+  why: string;
+}
+const NODE_READS = ["node:crypto", "node:net", "node:os", "node:path", "node:timers/promises", "node:url", "node:util", "node:zlib"];
+const PACKAGES: Shelf[] = [
+  { under: ["dashboard/", "api/"], may: NODE_READS, why: "Node's own, and none starts a process or writes a file." },
+  {
+    under: ["dashboard/"],
+    may: ["bun:ffi", "node:child_process", "node:fs", "node:fs/promises", "node:worker_threads", "playwright-core"],
+    why: "`PROCESSES` and `WRITES` say which module may, and to do what.",
+  },
+  { under: ["dashboard/demo/built-demo.ts"], may: ["node:http"], why: "Test infrastructure: serves the built demo to a browser." },
+  { under: ["dashboard/remote/bridge.ts", "api/index.ts"], may: ["postgres"], why: "The hosted store, from the bridge's side and from the function's." },
+  { under: ["dashboard/remote/wake.ts"], may: ["@supabase/supabase-js"], why: "The store's wake channel." },
+  { under: ["dashboard/remote/test-store.ts"], may: ["@electric-sql/pglite"], why: "Test infrastructure: the hosted store in memory." },
+  { under: ["dashboard/remote/e2e-supabase.ts"], may: ["bun"], why: "Test infrastructure: puts a stand-in in the place of Supabase's client." },
+  {
+    under: ["dashboard/app-install.ts", "dashboard/build.ts", "dashboard/demo/", "dashboard/dev.ts", "dashboard/site/", "dashboard/vite-config.ts"],
+    may: ["vite"],
+    why: "The builds. Vite writes the folder it is told to and can start a process, so only they may load it.",
+  },
+  { under: ["dashboard/site/vite.config.ts", "dashboard/vite-config.ts"], may: ["@tailwindcss/vite", "@vitejs/plugin-react"], why: "Those builds' plugins." },
+  { under: ["dashboard/demo/"], may: ["vitest"], why: "Test infrastructure: what the demo's browser suites share." },
+  {
+    under: ["dashboard/ui/", "dashboard/site/src/", "dashboard/demo/"],
+    may: ["class-variance-authority", "clsx", "lucide-react", "radix-ui", "react", "react-dom", "react-dom/client", "tailwind-merge"],
+    why: "What the pages are drawn with, in a browser.",
+  },
+  {
+    under: ["dashboard/ui/"],
+    may: [
+      "@blobatar/react",
+      "@blobatar/react/gaze",
+      "@tanstack/query-core",
+      "@tanstack/react-router",
+      "@tanstack/react-table",
+      "blobatar/expression",
+      "react-resizable-panels",
+      "streamdown",
+      "use-stick-to-bottom",
+    ],
+    why: "The shell's own, in a browser.",
+  },
+];
+
+/** The packages and builtins a module takes code from. */
+const packageUses = (module: Module): string[] =>
+  module.imports.flatMap(({ specifier, target, typeOnly }) => (target === null && !typeOnly ? [specifier] : []));
+
+/** What is taken from a package nobody shelved there, and what is shelved and taken by nobody. */
+function packageBreaches(modules: Module[], shelves: Shelf[]): string[] {
+  const holds = ({ under }: Shelf, file: string): boolean => under.some((part) => (part.endsWith("/") ? file.startsWith(part) : file === part));
+  return [
+    ...modules.flatMap((module) =>
+      packageUses(module)
+        .filter((name) => !shelves.some((shelf) => shelf.may.includes(name) && holds(shelf, module.file)))
+        .map((name) => `${module.file}: ${name}`),
+    ),
+    ...shelves.flatMap((shelf) => {
+      const users = modules.filter(({ file }) => holds(shelf, file));
+      return shelf.may
+        .filter((name) => !users.some((module) => packageUses(module).includes(name)))
+        .map((name) => `${shelf.under.join(", ")}: ${name} (listed, not used)`);
+    }),
+  ].sort();
+}
 
 /** An import no rule can follow, because its specifier is worked out at run time. */
 const UNREADABLE: Limit[] = [
@@ -402,6 +499,25 @@ const isAdapter = (name: string): boolean =>
   name === "adapter-script.ts" ||
   // `createReconcileAdapter` lives in the reconciler's own module (#637).
   name === "reconcile.ts";
+
+/**
+ * The modules reached from `entry`, itself included, by the imports `follows`
+ * takes. `brings` leaves out what is imported for its types alone.
+ */
+function reachedFrom(modules: Module[], entry: string, follows: (target: string) => boolean, brings = false): Module[] {
+  const byFile = new Map(modules.map((module) => [module.file, module]));
+  const reached = new Map<string, Module>();
+  const visit = (file: string): void => {
+    const module = byFile.get(file);
+    if (module === undefined || reached.has(file)) return;
+    reached.set(file, module);
+    for (const { target, typeOnly } of module.imports) {
+      if (target !== null && follows(target) && !(brings && typeOnly)) visit(target);
+    }
+  };
+  visit(entry);
+  return [...reached.values()];
+}
 
 /** What leaves this machine: the Vercel function and its handler, and the route table the browser bundle imports too. */
 const SHIPS = ["api/index.ts", "dashboard/remote/handler.ts", "dashboard/route-table.ts"];
@@ -539,6 +655,54 @@ describe("the rules every module is under", () => {
     for (const { uses, limits } of RULES) expect(breaches([...MODULES, module], uses, limits)).toEqual([]);
   });
 
+  describe("takes code only from the packages listed for its part of the dashboard", () => {
+    it("holds for every module", () => {
+      expect(packageBreaches(MODULES, PACKAGES)).toEqual([]);
+    });
+
+    it.each([
+      ['import { x } from "tinyexec";', "made-up.ts", "tinyexec"],
+      ['const { execa } = await import("execa");', "made-up.ts", "execa"],
+      ['import { chromium } from "playwright";', "made-up.ts", "playwright"],
+      ['import.meta.require("node:vm");', "made-up.ts", "node:vm"],
+      // Listed, but for another part.
+      ['import { build } from "vite";', "made-up.ts", "vite"],
+      ['import postgres from "postgres";', "remote/made-up.ts", "postgres"],
+    ])("catches a new module that says %s", (text, name, use) => {
+      expect(packageBreaches([...MODULES, made(text, name)], PACKAGES)).toEqual([`dashboard/${name}: ${use}`]);
+    });
+
+    it("asks nothing of an import for its types, and catches an entry nobody uses any more", () => {
+      expect(packageBreaches([...MODULES, made('import type { Plugin } from "vite";')], PACKAGES)).toEqual([]);
+      const gone: Shelf = { under: ["dashboard/"], may: ["left-pad"], why: "a made-up entry" };
+      expect(packageBreaches(MODULES, [...PACKAGES, gone])).toEqual(["dashboard/: left-pad (listed, not used)"]);
+    });
+  });
+
+  // `check-reading.ts` and `loop-memory.ts` are server modules the page takes
+  // too: one import of `node:fs` in either and the shell no longer loads.
+  describe("brings nothing of Node's or Bun's into the page", () => {
+    const ENTRY = "dashboard/ui/main.tsx";
+    const offences = (modules: Module[]): string[] =>
+      reachedFrom(modules, ENTRY, () => true, true).flatMap((module) =>
+        packageUses(module)
+          .filter((name) => /^(?:node:|bun(?::|$))/.test(name))
+          .map((name) => `${module.file}: ${name}`),
+      );
+
+    it("holds for every module the page reaches", () => {
+      const files = reachedFrom(MODULES, ENTRY, () => true, true).map(({ file }) => file);
+      expect(files).toEqual(expect.arrayContaining(["dashboard/check-reading.ts", "dashboard/loop-memory.ts", "dashboard/ui/app.tsx"]));
+      expect(offences(MODULES)).toEqual([]);
+    });
+
+    it("catches one that reads a file", () => {
+      const broken = made('import { readFileSync } from "node:fs";', "loop-memory.ts");
+      const world = MODULES.map((module) => (module.file === broken.file ? broken : module));
+      expect(offences(world)).toEqual(["dashboard/loop-memory.ts: node:fs"]);
+    });
+  });
+
   it("ships no adapter, no executor and no harness code", () => {
     const { files, offences } = shipped(MODULES, SHIPS);
     expect(offences).toEqual([]);
@@ -581,6 +745,12 @@ describe("the leaves the dashboard shares with the harness", () => {
     // Who may take it for its types only is `HARNESS`'s; one page takes code
     // from it, so the leaf itself must keep importing nothing (#299).
     expect(leafImports("lineup/contracts.ts")).toEqual([]);
+  });
+
+  it("pins that the route shapes import nothing", () => {
+    // Not the harness's, but shared as widely: the Vercel function takes it, so
+    // whatever it pulled in would go into that bundle (its own header says so).
+    expect(leafImports("dashboard/routes.ts")).toEqual([]);
   });
 });
 
@@ -700,15 +870,33 @@ describe("the remote bridge's surface", () => {
     expect(scrub).toMatch(/const REDACT_ARGS = \["redact"\] as const;/);
   });
 
+  /** What the bridge's own modules take from outside `remote/`. Followed from the bridge, so a new module of it is read too. */
+  const bridgeReach = (modules: Module[]): { files: string[]; outside: string[] } => {
+    const inRemote = (target: string): boolean => target.startsWith("dashboard/remote/");
+    const own = reachedFrom(modules, "dashboard/remote/bridge.ts", inRemote);
+    const outside = own.flatMap((module) =>
+      module.imports.flatMap(({ target }) => (target === null || inRemote(target) ? [] : [`${module.file}: ${target}`])),
+    );
+    return { files: own.map(({ file }) => file).sort(), outside };
+  };
+  const breaksBridge = (modules: Module[]): string[] =>
+    bridgeReach(modules).outside.filter((use) => !/: dashboard\/(?:contracts|route-table)\.ts$/.test(use));
+
   it("imports no ralph module and no dashboard adapter", () => {
-    for (const file of REMOTE) {
-      for (const specifier of importsOf(source(file))) {
-        if (!specifier.startsWith(".")) continue;
-        // Its own siblings, and the dependency-free contracts module; nothing else on disk.
-        expect(["./collect", "./local-stream", "./relay", "./scrub", "./wake", "../contracts", "../route-table"], `${file} imports ${specifier}`).toContain(specifier);
-      }
-    }
+    expect(breaksBridge(MODULES)).toEqual([]);
+    // A module the bridge gains is one the checks of this block must name.
+    expect(bridgeReach(MODULES).files).toEqual([...REMOTE, "remote/relay.ts"].map((file) => `${DASHBOARD}${file}`).sort());
     expect(importsOf(source("contracts.ts"))).toEqual([]);
+  });
+
+  it.each([
+    ['import { createProcessExecutor } from "../executor";', "dashboard/executor.ts"],
+    ['import { controls } from "../control-adapter";', "dashboard/control-adapter.ts"],
+    ['import type { Lifecycle } from "../lifecycle";', "dashboard/lifecycle.ts"],
+  ])("catches a relay that says %s", (text, target) => {
+    const relay = readModule("dashboard/remote/relay.ts", text, REPO);
+    const world = MODULES.map((module) => (module.file === relay.file ? relay : module));
+    expect(breaksBridge(world)).toEqual([`dashboard/remote/relay.ts: ${target}`]);
   });
 
   // The page follows a relay only on the routes its command table marks as

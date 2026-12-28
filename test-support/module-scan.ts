@@ -3,7 +3,7 @@
  * one or write a file, read off its syntax tree (#1266).
  *
  * The facts only: which module may do what is the caller's rule, so nothing
- * here names a module of this repository. Where the text cannot say what is
+ * here names a module of this repository (`pathOf` knows its two path aliases). Where the text cannot say what is
  * taken (`Bun[name]`, a whole `fs`), the fact is the widest one, since a guard
  * that guesses "harmless" is the one a write path slips through.
  *
@@ -11,7 +11,7 @@
  * `Bun.spawn(` is not a use of it. No type checker, so a value is followed
  * through the expression it stands in and not through a variable.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, posix, relative, sep } from "node:path";
 import ts from "typescript";
 
@@ -34,7 +34,7 @@ export interface Module {
   signals: string[];
   /** Ways it can write a file. */
   writes: string[];
-  /** Imports whose specifier is not a plain string, as written: `import(name)`. */
+  /** Imports nobody can follow: a specifier that is not a plain string, as written (`import(name)`), or a loader handed on (`require`). */
   unreadable: string[];
 }
 
@@ -67,6 +67,17 @@ const SQLITE_MODULE = /^(?:bun|node):sqlite$/;
 const BUN_STARTS = new Set(["spawn", "spawnSync", "$"]);
 /** `file` because what it returns has a `write` and a `writer`. */
 const BUN_WRITES = new Set(["write", "file"]);
+/**
+ * The members of `Bun` that do neither. One that is on no list counts as both
+ * (`Bun.build` writes a bundle, `Bun.openInEditor` starts an editor), so a new
+ * API of Bun's needs no edit here to be noticed.
+ */
+const BUN_HARMLESS = new Set([
+  "serve", "sleep", "sleepSync", "env", "argv", "main", "version", "revision", "nanoseconds", "which", "hash", "inspect",
+  "peek", "Cookie", "CookieMap", "CryptoHasher", "Glob", "TOML", "YAML", "semver", "password", "randomUUIDv7", "deepEquals",
+  "escapeHTML", "stringWidth", "stripANSI", "fileURLToPath", "pathToFileURL", "resolve", "resolveSync", "gzipSync",
+  "gunzipSync", "deflateSync", "inflateSync", "readableStreamToText", "readableStreamToJSON", "readableStreamToBytes",
+]);
 
 /** The names of `fs` that only read. Every other one counts as a write, so a new writing API needs no edit here. */
 const FS_READS = new Set([
@@ -179,10 +190,32 @@ function patternTaking(node: ts.Node): Pattern | null {
   return null;
 }
 
+/** The name an expression ends in: `b` for `b` and for `a.b`. */
+function lastName(node: ts.Node): string | null {
+  const inner = unwrap(node);
+  if (ts.isIdentifier(inner)) return inner.text;
+  return isAccess(inner) ? memberOf(inner) : null;
+}
+
+/**
+ * Does this expression load a module when it is called? `require`, on its own
+ * or as a member (`import.meta.require` is Bun's, `module.require` Node's), or
+ * what `createRequire(…)` returns.
+ */
+function isLoader(node: ts.Node): boolean {
+  const inner = unwrap(node);
+  return lastName(inner) === "require" || (ts.isCallExpression(inner) && lastName(inner.expression) === "createRequire");
+}
+
 /** `import(…)` or `require(…)`. */
 const isImportCall = (node: ts.Node): node is ts.CallExpression =>
-  ts.isCallExpression(node) &&
-  (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"));
+  ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || isLoader(node.expression));
+
+/** Is this expression what a call calls? */
+function isCalled(node: ts.Node): boolean {
+  const outer = wrapped(node);
+  return ts.isCallExpression(outer.parent) && outer.parent.expression === outer;
+}
 
 /** The plain string an import call names, or null. */
 function specifierOf(call: ts.CallExpression): string | null {
@@ -197,9 +230,14 @@ function moduleValue(call: ts.CallExpression): ts.Node | null {
   return ts.isAwaitExpression(parent) ? parent : null;
 }
 
-/** The followed object a member of `globalThis` is. */
-const globalMember = (member: string | null): Origin | null =>
-  member === "Bun" || member === "process" || member === "globalThis" ? member : null;
+/** The other names of `globalThis`, which a module may also give a variable of its own. */
+const GLOBAL_ALIASES = new Set(["global", "self"]);
+
+/** The followed object a member of `globalThis` is, or a bare name. */
+function globalMember(member: string | null): Origin | null {
+  if (member === "Bun" || member === "process" || member === "globalThis") return member;
+  return member !== null && GLOBAL_ALIASES.has(member) ? "globalThis" : null;
+}
 
 /** Which followed object this expression is, or null. */
 function originOf(node: ts.Node): Origin | null {
@@ -292,6 +330,21 @@ function isTypeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean 
   return clause.elements.length > 0 && declaredNames(node).length === 0;
 }
 
+/** Which other names of `globalThis` this file declares as variables of its own. */
+function declaredAliases(source: ts.SourceFile): Set<string> {
+  const declared = new Set<string>();
+  // Most files name neither, and the walk is over every node.
+  if (![...GLOBAL_ALIASES].some((alias) => source.text.includes(alias))) return declared;
+  const visit = (node: ts.Node): void => {
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) {
+      if (GLOBAL_ALIASES.has(node.name.text)) declared.add(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return declared;
+}
+
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The facts of one module's text. `file` is relative to `root`, which is only read to resolve the imports. */
@@ -302,6 +355,7 @@ export function readModule(file: string, text: string, root: string): Module {
   const signals = new Set<string>();
   const writes = new Set<string>();
   const unreadable = new Set<string>();
+  const ownNames = declaredAliases(source);
 
   const addImport = (specifier: string, typeOnly: boolean): void => {
     const key = `${specifier}\n${typeOnly}`;
@@ -317,7 +371,16 @@ export function readModule(file: string, text: string, root: string): Module {
       starts.add(`Bun.${member}`);
     } else if (BUN_WRITES.has(member)) {
       writes.add(`Bun.${member}`);
+    } else if (!BUN_HARMLESS.has(member)) {
+      starts.add(`Bun.${member}`);
+      writes.add(`Bun.${member}`);
     }
+  };
+
+  /** The global object out of sight: `Bun` can be taken from it anywhere. */
+  const takeGlobal = (): void => {
+    starts.add("globalThis");
+    writes.add("globalThis");
   };
 
   const takeFs = (member: string | null): void => {
@@ -374,6 +437,7 @@ export function readModule(file: string, text: string, root: string): Module {
     for (const { member, nested } of takenBy(pattern)) {
       if (origin === "Bun") takeBun(member);
       else if (origin === "globalThis" && member === "Bun" && nested === null) takeBun(null);
+      else if (origin === "globalThis" && (member === null || (globalMember(member) === "globalThis" && nested === null))) takeGlobal();
       if (member === "kill") signals.add(origin === "process" ? "process.kill" : ".kill");
     }
   };
@@ -384,6 +448,29 @@ export function readModule(file: string, text: string, root: string): Module {
     // `Bun[name]` is caught as a `Bun` whose member is out of sight.
     if (origin === "Bun" && member !== null) takeBun(member);
     if (member === "kill") signals.add(origin === "process" ? "process.kill" : ".kill");
+  };
+
+  /** A loader that is not called on the spot can load anything, under any name. */
+  const visitLoader = (node: ts.Node): void => {
+    if (ts.isImportSpecifier(node) || ts.isBindingElement(node)) {
+      const taken = node.propertyName ?? node.name;
+      // `createRequire` by its own name is judged where it is used.
+      if (ts.isIdentifier(taken) && taken.text === "createRequire" && node.propertyName !== undefined) unreadable.add("createRequire");
+      if (ts.isBindingElement(node) && ts.isIdentifier(taken) && taken.text === "require") unreadable.add("require");
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      // The name in `a.require` and `a.createRequire` belongs to the access, judged as a whole.
+      if (!isReference(node) || (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) return;
+    } else if (!isAccess(node) && !ts.isCallExpression(node)) {
+      return;
+    }
+    if (isCalled(node)) return;
+    // `require.resolve("x")` and the like name a file and load nothing.
+    const { parent } = wrapped(node);
+    if (isAccess(parent) && unwrap(parent.expression) === node) return;
+    if (isLoader(node)) unreadable.add(ts.isCallExpression(node) ? "createRequire" : "require");
+    else if (lastName(node) === "createRequire") unreadable.add("createRequire");
   };
 
   const visit = (node: ts.Node): void => {
@@ -397,6 +484,8 @@ export function readModule(file: string, text: string, root: string): Module {
         const typeOnly = isTypeOnly(node);
         addImport(node.moduleSpecifier.text, typeOnly);
         if (!typeOnly) takeFrom(node.moduleSpecifier.text, declaredNames(node));
+        const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : undefined;
+        if (bindings !== undefined && ts.isNamedImports(bindings)) bindings.elements.forEach(visitLoader);
         return;
       }
       if (ts.isExportDeclaration(node) && node.isTypeOnly) return;
@@ -436,6 +525,10 @@ export function readModule(file: string, text: string, root: string): Module {
     if (!isWrapper(node) && originOf(node) === "Bun" && !(ts.isIdentifier(node) && !isReference(node)) && !isTakenInSight(node)) {
       takeBun(null);
     }
+    if (!isWrapper(node) && originOf(node) === "globalThis" && !isTakenInSight(node)) {
+      if (!ts.isIdentifier(node) || (isReference(node) && !ownNames.has(node.text))) takeGlobal();
+    }
+    visitLoader(node);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -501,5 +594,8 @@ export function resolveImport(root: string, from: string, specifier: string): st
   ];
   const isFile = (candidate: string): boolean =>
     statSync(posix.join(root, candidate), { throwIfNoEntry: false })?.isFile() ?? false;
-  return candidates.find(isFile) ?? path;
+  const found = candidates.find(isFile);
+  if (found === undefined) return path;
+  // By its real path: a link inside the dashboard to a harness file is that harness file.
+  return relative(realpathSync.native(root), realpathSync.native(posix.join(root, found))).split(sep).join("/");
 }

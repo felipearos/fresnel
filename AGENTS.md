@@ -231,7 +231,8 @@ folder by what it does; tests sit beside their sources.
   pins that with rules over every module it finds in the folders: which may import
   which harness module, start a process, signal one or write a file, each a closed
   list with reasons. An import between two of the dashboard's own modules edits
-  nothing there; a rule that fails is a finding, not a list to widen (#1266). Every HTTP route is one row of the route registry
+  nothing there; a rule that fails is a finding, not a list to widen (#1266).
+  Every HTTP route is one row of the route registry
   (`dashboard/route-table.ts`), decided by four adapters: the local server's
   feature groups (`*-group.ts`, put together in `local-world.ts`), the design
   preview, the demo and the hosted function. To add one, follow "The route

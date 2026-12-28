@@ -2946,10 +2946,12 @@ shape (a `timeline` version other than 1, a malformed observation) is a 500.
 The GUI is extractable from day one. It speaks to the Ralph runtime **across a
 process/JSON boundary**, never by importing ralph TypeScript. The exceptions are
 the `HARNESS` list of `read-only.test.ts`, each with its reason: `loop/paths.ts` (where the
-harness and project are) for the server, `loop/project-id.ts` (a project's id
+harness and project are) for the server and the preview, `loop/project-id.ts` (a project's id
 from its checkout's `.git`) for the registry — the rule the loops key their
 lineup and Jav blocks by, so the two cannot disagree — `records/learnings.ts`
-(the learnings file format), and the lineup editor. None runs loop code.
+(the learnings file format), the lineup editor, the landing page's figures
+(`docs/images/data.json`) and what the suites share of `test-support/`. None runs
+loop code.
 
 ### What the guard reads
 
@@ -2964,15 +2966,24 @@ exactly: a use nobody listed fails, and so does an entry nobody uses.
 | `HARNESS` | import which harness module, and whether for its types only |
 | `PROCESSES` | start a process: `node:child_process`, Bun's `spawn` and `$`, a worker, `bun:ffi`, a Playwright browser |
 | `SIGNALS` | signal one: `process.kill`, or a child's own `.kill` |
-| `WRITES` | write a file: any `node:fs` name not known to only read, `Bun.write`, `Bun.file` |
-| `UNREADABLE` | import a module whose name is worked out at run time |
+| `WRITES` | write a file: any `node:fs` name not known to only read, `Bun.write`, `Bun.file`, SQLite |
+| `UNREADABLE` | import a module whose name is worked out at run time, or hand `require` on |
+| `PACKAGES` | take code from which package or builtin, by the part of the dashboard it is in |
 
-`SHIPS` is the last rule: it follows the imports from the hosted function
+A member of `Bun` the scan does not know to be harmless counts as starting and as
+writing, and so does the global object handed on whole.
+
+`SHIPS` follows the imports from the hosted function
 (`api/index.ts`, `remote/handler.ts`) and from `route-table.ts`, and fails on an
-adapter, the executor, harness code, or a module that starts, signals or writes.
+adapter, the executor, harness code, or a module that starts, signals, writes or
+imports a name worked out at run time. The bridge's modules are followed the same
+way and take only `contracts.ts` and `route-table.ts` from outside `remote/`, and
+nothing the page reaches from `ui/main.tsx` may import a Node or Bun builtin.
 
 An import between two of the dashboard's own modules edits nothing here. When a
 rule fails, the module is the finding: do not widen the list to pass.
+
+### The modules
 
 - `contracts.ts` — the dashboard's own typed view models, and nothing else.
 - `adapter.ts` — **the only read-only code that names ralph commands, flags,
@@ -4371,7 +4382,7 @@ killed with `kill -9`.
 - `lifecycle.ts`'s `resumeWork` — start again over an interrupted run's work:
   refused over a live or unseen supervisor and over an unconfirmed stop, then
   `start.sh` with the resume flag, answering with the checkout report.
-- `interrupt-adapter.ts` — the only module that may signal a process: reads
+- `interrupt-adapter.ts` — the only module that may signal a loop: reads
   the pid file, runs the five checks against `/proc`, signals a process group,
   reads what is left of it, and appends the audit file. It imports only
   `node:fs`, `node:path` and the contracts.
