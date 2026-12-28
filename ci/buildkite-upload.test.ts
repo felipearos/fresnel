@@ -131,6 +131,7 @@ function greenFixture(files: string[]) {
   const git = (...args: string[]) => {
     const out = run(["git", ...args]);
     if (out.status !== 0) throw new Error(`git ${args.join(" ")}: ${out.stderr}`);
+    return out.stdout.trim();
   };
   copyFileSync(GREEN_TREE, join(repo, ".buildkite", "green-tree.sh"));
   git("add", ".");
@@ -146,7 +147,7 @@ function greenFixture(files: string[]) {
     const out = run(["bash", ".buildkite/upload.sh"], { BUILDKITE_BRANCH: build.branch, BUILDKITE_PULL_REQUEST: build.pr, ...extra });
     return { ...out, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
   };
-  return { repo, marks, commit, green, uploadAs, run };
+  return { repo, marks, commit, git, green, uploadAs, run };
 }
 
 /**
@@ -166,7 +167,7 @@ function testStepFixture(failing = "") {
   copyFileSync(TEST_STEP, join(fx.repo, ".buildkite", "test.sh"));
   // On GitHub Actions this suite itself runs inside one part of the work: its
   // variables must not reach the script under test.
-  const whole = { FRESNEL_CI_PART: "", FRESNEL_CI_SHARD: "" };
+  const whole = { FRESNEL_CI_PART: "", FRESNEL_CI_SHARD: "", FRESNEL_CI_BASE: "" };
   const step = (branch: string, part: NodeJS.ProcessEnv = {}) => {
     const out = fx.run(["bash", ".buildkite/test.sh"], {
       ...whole,
@@ -192,7 +193,7 @@ function testStepFixture(failing = "") {
       FRESNEL_CI_LOCK: join(fx.repo, "..", "suite.lock"),
     });
   };
-  return { step, isGreen, redRebuild };
+  return { step, isGreen, redRebuild, git: fx.git };
 }
 
 describe(".buildkite/test.sh and the trees it has passed", () => {
@@ -237,6 +238,20 @@ describe(".buildkite/test.sh split over GitHub Actions' jobs", () => {
     expect(suite.status).toBe(0);
     expect(suite.ran).toEqual(["install --frozen-lockfile", "run test --shard=2/4"]);
     expect(isGreen()).toBe(false);
+  });
+
+  it("compares a pull request's merge commit with its first parent, without asking for the history", () => {
+    const { step, git } = testStepFixture();
+    git("checkout", "-q", "-b", "topic");
+    git("commit", "-q", "--allow-empty", "-m", "topic");
+    git("checkout", "-q", "-");
+    git("commit", "-q", "--allow-empty", "-m", "main moved on");
+    const main = git("rev-parse", "HEAD");
+    git("merge", "-q", "--no-ff", "-m", "merge", "topic");
+    // The fixture has no `origin`: a fetch would fail the step before it asked for a scope.
+    const suite = { FRESNEL_CI_PART: "suite", FRESNEL_CI_SHARD: "1/4" };
+    expect(step("topic", { ...suite, FRESNEL_CI_BASE: "HEAD^1" }).ran).toContain(`ci/test-scope.ts ${main}`);
+    expect(step("topic", suite).ran.join()).not.toContain("test-scope");
   });
 
   it("fails the job of the part that failed", () => {
