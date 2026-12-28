@@ -384,7 +384,9 @@ const commandName = (surface: HarnessSurface<unknown>): string => {
  * message with their name, so that line wins over progress before it and usage
  * after it; without one, the last line that is not crash noise is the message.
  * Some scripts print `String(error)` after their name, so the `Error: ` that
- * adds goes too: it tells the operator nothing.
+ * adds goes too: it tells the operator nothing. A message that ends in a colon
+ * is a heading, such as "config.json is invalid:", so the indented lines under
+ * it come along.
  */
 const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stderr: string): string => {
   const lines = stderr.split(/\r?\n/);
@@ -392,12 +394,15 @@ const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stder
   const textOf = (line: string): string => line.slice(prefix.length).trim().replace(/^Error:(\s+|$)/, "");
   // A name with nothing after it is no reason, neither here nor as the last line below.
   const saysNothing = (line: string): boolean => line.startsWith(prefix) && textOf(line) === "";
-  const own = lines
-    .filter((line) => line.startsWith(prefix))
-    .map(textOf)
-    .filter((line) => line !== "")
-    .at(-1);
-  if (own !== undefined) return own;
+  const at = lines.map((line) => line.startsWith(prefix) && textOf(line) !== "").lastIndexOf(true);
+  if (at !== -1) {
+    const own = textOf(lines[at]!);
+    if (!own.endsWith(":")) return own;
+    const rest = lines.slice(at + 1);
+    const end = rest.findIndex((line) => !/^\s+\S/.test(line) || CRASH_NOISE.some((noise) => noise.test(line)));
+    const under = (end === -1 ? rest : rest.slice(0, end)).map((line) => line.trim().replace(/^- /, ""));
+    return under.length === 0 ? own : `${own} ${under.join("; ")}`;
+  }
   const last = lines.filter((line) => !saysNothing(line.trim()) && !CRASH_NOISE.some((noise) => noise.test(line))).at(-1);
   if (last !== undefined) return last.trim();
   const command = commandName(surface);

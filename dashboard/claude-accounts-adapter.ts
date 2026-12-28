@@ -142,7 +142,7 @@ export const CLAUDE_ACCOUNTS_SURFACE = {
 } satisfies Record<string, HarnessSurface<ClaudeAccountsView> | HarnessSurface<string>>;
 
 /** The verb one request runs, and what follows it; the view is read again afterwards. */
-export function claudeAccountsCall(request: ClaudeAccountsRequest): { surface: HarnessSurface<string>; args: string[] } {
+function claudeAccountsCall(request: ClaudeAccountsRequest): { surface: HarnessSurface<string>; args: string[] } {
   const S = CLAUDE_ACCOUNTS_SURFACE;
   switch (request.action) {
     case "add":

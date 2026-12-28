@@ -3095,7 +3095,8 @@ rule fails, the module is the finding: do not widen the list to pass.
   argv, its time limit, whether it answers in JSON or text, its narrow, the variables it must not inherit
   (`without`) and whether a non-zero exit may still carry an answer
   (`answersOnFailure`). `why` is the last error line that starts
-  with the script's own name, else the last line that says something, stack
+  with the script's own name (with the lines under it when it ends in a colon),
+  else the last line that says something, stack
   traces left out. The ticket tab, Open in and the project's sleep use it
   (#1270), and so do filing a learning, a project's repositories, Automations and
   the Claude accounts (#1271); the composition builds one for the harness checkout

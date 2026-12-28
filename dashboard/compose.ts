@@ -420,8 +420,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     },
   });
   // Automations are the machine's: one adapter over the harness's CLI, run
-  // from the harness checkout. A save or a Run now returns at once (the run
-  // itself is detached), so a control read's budget is enough.
+  // from the harness checkout.
   const automations = createAutomationsAdapter({ harness: readHarnessCommands });
   // One chat registry for the whole server: a chat id is only meaningful to
   // the process that minted it, and each chat is stamped with its project.

@@ -52,6 +52,11 @@ describe("the learnings-file adapter", () => {
       { status: 1, stdout: "", stderr: 'learning revised: …\nfindings: Error: ssh-key: its Fix already reads "#2818"\nleft the draft\n' },
       'ssh-key: its Fix already reads "#2818"',
     ],
+    [
+      "every problem of a config the CLI cannot read",
+      { status: 1, stdout: "", stderr: "findings: ProjectConfigError: config.json is invalid:\n  - 'repo' is missing\n  - 'loops' is empty\n" },
+      "ProjectConfigError: config.json is invalid: 'repo' is missing; 'loops' is empty",
+    ],
     ["no answer in time", { status: null, stdout: "", stderr: "" }, "findings.ts file did not finish"],
     ["an exit without a word", { status: 1, stdout: "", stderr: "" }, "findings.ts file exited 1 without saying why"],
     ["something other than JSON", { status: 0, stdout: "nope", stderr: "" }, "findings.ts file answered something other than JSON"],

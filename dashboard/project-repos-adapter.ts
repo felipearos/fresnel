@@ -110,7 +110,8 @@ export function createProjectReposAdapter(config: ProjectReposAdapterConfig): Pr
     if (!answer.ok) return { ok: false, failed: answer.why };
     const { ok, refusals, ...value } = answer.value;
     if (!ok && refusals.length > 0) return { ok: false, refusals };
-    if (!ok || answer.status !== 0) return { ok: false, failed: `${command} exited ${answer.status} without saying why` };
+    // The answer and the exit contradict each other, so neither is believed.
+    if (!ok || answer.status !== 0) return { ok: false, failed: `${command} exited ${answer.status}` };
     return { ok: true, value };
   };
   return {

@@ -86,14 +86,17 @@ describe("the answer to a change", () => {
       [{ status: null, stderr: "Command failed: bun /harness/projects/projects.ts remove" }, unfinished],
       [{ status: null, stderr: "projects: labelling 12 tickets\n" }, `${unfinished}: labelling 12 tickets`],
       // Killed after it had answered: it may not have released the project's lock.
-      [{ status: null, stdout: said({}) }, unfinished],
+      [{ status: null, stdout: said({}), stderr: "a warning\n" }, unfinished],
       [{ status: 2, stderr: "projects: unknown option --x\nusage: …\n" }, "unknown option --x"],
+      [{ status: 2, stderr: "usage: bun projects/projects.ts show\n       | remove <key>\n" }, "| remove <key>"],
       [{ status: 1 }, "projects.ts remove exited 1 without saying why"],
+      [{ status: 1, stdout: "[]" }, "projects.ts remove exited 1 without saying why"],
+      [{ status: 1, stdout: "[]", stderr: "projects: no such repository\n" }, "no such repository"],
       [{ stdout: "nope", stderr: "a warning\n" }, "projects.ts remove answered something other than JSON"],
       [{ stdout: "[]", stderr: "a warning\n" }, "projects.ts remove printed an unexpected shape"],
       [{ stdout: said({ steps: "a" }) }, "projects.ts remove printed an unexpected shape"],
-      [{ status: 1, stdout: said({}) }, "projects.ts remove exited 1 without saying why"],
-      [{ stdout: said({ ok: false }) }, "projects.ts remove exited 0 without saying why"],
+      [{ status: 1, stdout: said({}), stderr: "a warning\n" }, "projects.ts remove exited 1"],
+      [{ stdout: said({ ok: false }) }, "projects.ts remove exited 0"],
     ];
     for (const [result, failed] of cases) expect(await run(result)).toEqual({ ok: false, failed });
   });
