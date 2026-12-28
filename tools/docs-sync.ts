@@ -31,27 +31,56 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
-/** Which doc describes which code. A path matches the first rule whose pattern it fits. */
-export const AREAS: readonly { name: string; pattern: RegExp; docs: readonly string[] }[] = [
-  { name: "the dashboard", pattern: /^dashboard\//, docs: ["dashboard/README.md"] },
-  { name: "the lineup editor", pattern: /^lineup\//, docs: ["lineup/README.md"] },
-  { name: "the README cards' data or look", pattern: /^docs\/images\/(data\.json|render\.ts)$/, docs: ["docs/images/numbers.png", "docs/images/crew.png", "docs/images/coders.png", "docs/images/hours.png"] },
+export type Area = { name: string; code: readonly string[]; docs: readonly string[] };
+
+/**
+ * Which doc describes which code. Every area is checked, so a path that two of
+ * them cover raises both reminders. An entry of `code` that ends in `/` is a
+ * folder and covers everything under it; any other entry is one exact path from
+ * the root. They are plain paths, not patterns, so the test can hold each one
+ * against the checkout: the patterns here before kept naming the root's files
+ * after they had moved into folders, and raised nothing (#1249).
+ */
+export const AREAS: readonly Area[] = [
+  { name: "the dashboard", code: ["dashboard/"], docs: ["dashboard/README.md"] },
+  { name: "the lineup editor", code: ["lineup/"], docs: ["lineup/README.md"] },
+  {
+    name: "the README cards' data or look",
+    code: ["docs/images/data.json", "docs/images/render.ts"],
+    docs: ["docs/images/numbers.png", "docs/images/crew.png", "docs/images/coders.png", "docs/images/hours.png"],
+  },
   {
     name: "a role",
-    pattern: /^(roles\.ts|role-[a-z-]+\.ts|prompts\/|ci-doctor\/|pr-medic\/|sentinel\/|verifier\/|clerk\/|triage\/)/,
+    code: ["roles/", "prompts/", "ci-doctor/", "pr-medic/", "sentinel/", "verifier/", "clerk/", "triage/", "reviewer/"],
     docs: ["docs/operations.md", "docs/adding-an-agent.md"],
   },
   {
     name: "project setup",
-    pattern: /^(project-config\.ts|examples\/|preflight\.ts|start\.sh)/,
+    code: ["loop/project-config.ts", "loop/preflight.ts", "start.sh", "examples/"],
     docs: ["docs/operations.md", "README.md"],
   },
   {
     name: "the supervisor",
-    pattern: /^(ralph\.sh|ralph-once\.sh|models\.ts|models\.json|jav\.ts|frontier\/|frontier-gate\.ts|tracker\/|tracker\.ts|secrets\/|plugins\/|plugins\.ts|controls\.ts|usage-[a-z]+\.ts|claude-account\.ts)/,
+    code: [
+      "ralph.sh",
+      "ralph-once.sh",
+      "models/",
+      "frontier/",
+      "tracker/",
+      "secrets/",
+      "plugins/",
+      "loop/controls.ts",
+      "usage/",
+      "runners/claude-account.ts",
+    ],
     docs: ["docs/operations.md"],
   },
 ];
+
+/** Whether an entry of an area's `code` covers a path. */
+export function covers(entry: string, path: string): boolean {
+  return entry.endsWith("/") ? path.startsWith(entry) : path === entry;
+}
 
 /**
  * The dashboard's routes and pages, which the demo (`dashboard/demo/`) must
@@ -68,14 +97,19 @@ export type Change = { path: string; added: boolean };
 /**
  * What a session should check, given the files it changed, the lines it
  * added, and the text of the docs it would update. Pure, so the test can
- * drive every case.
+ * drive every case; `areas` is an argument for the same reason.
  */
-export function reminders(changes: readonly Change[], addedLines: readonly string[], docs: (path: string) => string): string[] {
+export function reminders(
+  changes: readonly Change[],
+  addedLines: readonly string[],
+  docs: (path: string) => string,
+  areas: readonly Area[] = AREAS,
+): string[] {
   const touched = new Set(changes.map((c) => c.path));
   const out: string[] = [];
 
-  for (const area of AREAS) {
-    const hits = changes.filter((c) => !IGNORED.test(c.path) && area.pattern.test(c.path)).map((c) => c.path);
+  for (const area of areas) {
+    const hits = changes.filter((c) => !IGNORED.test(c.path) && area.code.some((entry) => covers(entry, c.path))).map((c) => c.path);
     if (hits.length === 0 || area.docs.some((doc) => touched.has(doc))) continue;
     out.push(`${area.name} changed (${list(hits)}) but ${area.docs.map((d) => `\`${d}\``).join(" and ")} did not`);
   }
