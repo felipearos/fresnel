@@ -4434,11 +4434,15 @@ The tool is the one place the rules live:
   neither the added nor the removed ones. A created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
-  reported as unverified. Then the `<loop>-wip` comes off every ticket of the
-  unit (a batch-mate the plan already unlabelled is left alone), every lease
-  the unit's claim wrote is released (`claims/claim-lease.ts release <unit>
-  --unit`, the tickets read from the lease store under this run and loop), and
-  the marker comment lands.
+  reported as unverified. Then the unit is released by `releaseUnit`
+  (`triage/release.ts`), the same on every tracker: the `<loop>-wip` comes off
+  every ticket of the unit, every lease the unit's claim wrote is released
+  (`claims/claim-lease.ts release <unit> --unit`, the tickets read from the
+  lease store under this run and loop), and the marker comment lands. Each
+  ticket's labels are read just before, so a claim already gone is left alone.
+  The marker carries a hash of the unit's body: a body that cannot be read
+  leaves no marker. That, like any other failure here, is reported as the
+  `problem` of an apply that still exits 0.
 
 A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed or the labels could not be read,
 3 refused, 6 reverted, 64 usage, 75 rate limited.

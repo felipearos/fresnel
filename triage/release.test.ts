@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeThrottle, createFakeTracker, type FakeIssue, type FakeTracker, type FakeTrackerOptions } from "../tracker/fake";
+import type { GhCall } from "../tracker/command";
+import { createTracker } from "../tracker/index";
 import { TrackerUnavailableError } from "../tracker/types";
 import type { TriagePlan } from "./plan";
 import { releaseUnit, type ReleaseUnitOptions } from "./release";
@@ -276,5 +278,68 @@ describe("releaseUnit: the wait between writes", () => {
   it("waits after an attempt that failed", async () => {
     const failed = (tracker: FakeTracker) => tracker.failNext("removeLabels", new Error("boom"));
     expect(await timelineOf(false, failed)).toEqual(AFTER_THE_FIRST);
+  });
+});
+
+describe("releaseUnit over the GitHub adapter", () => {
+  const REPO = "example-org/acme-app";
+
+  /** A GitHub that keeps what is written, and the argv of every write. */
+  function statefulGh() {
+    const issues = new Map([
+      [UNIT, { labels: ["spec", "ready-for-agent", WIP], comments: [] as { body: string; createdAt: string }[] }],
+      [MATE, { labels: ["spec", WIP], comments: [] }],
+    ]);
+    const writes: string[][] = [];
+    const gh: GhCall = async (args) => {
+      const number = Number(args[2]);
+      const issue = issues.get(number)!;
+      if (args[1] === "view") {
+        return JSON.stringify({
+          number,
+          title: "A ticket",
+          body: "the body",
+          state: "OPEN",
+          labels: issue.labels.map((name) => ({ name })),
+          assignees: [],
+          author: { login: "your-github-login" },
+          url: `https://github.com/${REPO}/issues/${number}`,
+          closedAt: null,
+          stateReason: null,
+          comments: issue.comments,
+        });
+      }
+      writes.push(args);
+      const written = args.at(-1)!;
+      if (args[1] === "edit") issue.labels = issue.labels.filter((label) => label !== written);
+      else issue.comments.push({ body: written, createdAt: "2026-01-01T00:00:00Z" });
+      return "";
+    };
+    return { gh, writes };
+  }
+
+  it("sends these commands, pinned to the repository, and none on a rerun", async () => {
+    const { gh, writes } = statefulGh();
+    const tracker = createTracker(
+      { repo: REPO, owner: "your-github-login", tracker: { kind: "github" } },
+      { projectId: "acme-app", github: { gh, read: gh } },
+    );
+    const options: ReleaseUnitOptions = {
+      mates: [MATE],
+      lead: null,
+      releaseLeases: () => ({ ok: true, stderr: "" }),
+      spacing: { ms: 0, sleep: async () => {}, owed: true },
+    };
+
+    expect(await releaseUnit(tracker, PLAN, options)).toMatchObject({ writes: 3, problems: [], marker: { state: "posted" } });
+    expect(writes).toEqual([
+      ["issue", "edit", "12", "--repo", REPO, "--remove-label", WIP],
+      ["issue", "edit", "13", "--repo", REPO, "--remove-label", WIP],
+      ["issue", "comment", "12", "--repo", REPO, "--body", NULL_LEAD_COMMENT],
+    ]);
+
+    writes.length = 0;
+    expect(await releaseUnit(tracker, PLAN, options)).toEqual({ writes: 0, skipped: 1, problems: [], marker: { state: "present" } });
+    expect(writes).toEqual([]);
   });
 });
