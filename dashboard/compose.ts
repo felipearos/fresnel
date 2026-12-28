@@ -49,7 +49,7 @@ import { createProjectReposAdapter } from "./project-repos-adapter";
 import { createPushAdapter } from "./push-adapter";
 import { createHarnessVersionKeeper, harnessLoopsFrom } from "./harness-version";
 import { createHarnessVersionAdapter } from "./harness-version-adapter";
-import { CONNECTORS_TIMEOUT_MS, createConnectorsAdapter } from "./connectors-adapter";
+import { createConnectorsAdapter } from "./connectors-adapter";
 import { createEvalsAdapter } from "./evals-adapter";
 import type { createLearningsFileAdapter } from "./learnings-file-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
@@ -188,16 +188,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       exec: defaultExecutor,
     }),
   });
-  // A Fix all can wait on a runtime starting and several bounded plugin calls;
-  // it stays under `server.ts`'s `idleTimeout`.
-  const doctorExecutor = deps.executor(240_000);
-  const doctor: DoctorFactory = ({ worktree }) =>
-    createDoctorAdapter({
-      cliDir: config.cliDir,
-      root: worktree,
-      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-      exec: doctorExecutor,
-    });
+  const doctor: DoctorFactory = ({ worktree }) => createDoctorAdapter({ harness: readHarnessCommands, root: worktree });
   // Fetches, pushes and `gh pr create` go over the network.
   const agentsExecutor = deps.executor(120_000);
   // One rules-PR cache for the process: the adapter below is per request. A
@@ -250,10 +241,6 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     interrupt: factories.interrupt({ root: worktree }),
     control: controlAdapterFor(worktree),
   });
-  // The connectors CLI waits on `gh`, `doppler` and Slack's status hook, 10s each and run together.
-  const connectorsExecutor = deps.executor(CONNECTORS_TIMEOUT_MS);
-  // Listing reads every run's report; starting validates the plan and launches. Neither waits on a trial.
-  const evalsExecutor = deps.executor(60_000);
   // Jav's and intake's CLIs: 20s is the bound each adapter took by default.
   const cliExecutor = deps.executor(20_000);
   // The side panel's PR reads: `gh`, on demand.
@@ -378,26 +365,12 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       claudeAccounts: createClaudeAccountsAdapter({ harness: harnessCommands, root: project.path }),
       // Run in the checkout holding the project's config, so the Connectors
       // named are the base branch's, with this host's credentials behind them.
-      connectors: createConnectorsAdapter({
-        cliDir: harness,
-        root: project.path,
-        project: project.id,
-        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: connectorsExecutor,
-      }),
+      connectors: createConnectorsAdapter({ harness: harnessCommands, root: project.path, project: project.id }),
       // The same harness checkout the snapshot reads the learnings from, so
       // the entry the button names is the one the publisher edits.
       learningsFile: deps.learningsFileAdapter({ harness: readHarnessCommands, root: project.path, journal: config.cliDir }),
       // The registered checkout: its experiment logs hold the project's runs.
-      evals: createEvalsAdapter({
-        cliDir: harness,
-        root: project.path,
-        // The registry id, as the loops stamp it: the suggestions filter the
-        // speed ledger by it and look up a keyed tracker's credential under it.
-        env: { RALPH_PROJECT_ID: project.id },
-        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: evalsExecutor,
-      }),
+      evals: createEvalsAdapter({ harness: harnessCommands, root: project.path, project: project.id }),
     };
     scopes.set(key, scope);
     return scope;

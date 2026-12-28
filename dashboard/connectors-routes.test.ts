@@ -9,8 +9,9 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { createHarness } from "./cli-read";
 import { createConnectorsAdapter } from "./connectors-adapter";
-import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type ConnectorTestResult, type Env, type RuntimeSnapshot } from "./contracts";
+import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type Env, type RuntimeSnapshot } from "./contracts";
 import type { Answer } from "./recording-executor";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
@@ -75,12 +76,9 @@ function serve(answer: Answer, env?: Env) {
     project: { id: PROJECT, path: ROOT, addedAt: "2026-10-01T00:00:00.000Z", source: "local" },
     adapter: { read: vi.fn(async () => runtime) },
     connectors: createConnectorsAdapter({
-      cliDir: HARNESS,
+      harness: createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", env, exec: recorder.exec }),
       root: ROOT,
       project: PROJECT,
-      bunPath: "/bin/bun",
-      env,
-      exec: recorder.exec,
       configCheckout: () => CONFIG_CHECKOUT,
     }),
   };
@@ -99,7 +97,8 @@ describe("GET /api/connectors", () => {
     const { recorder, handler } = serve(ok(REPORT));
     expect((await handler(request())).status).toBe(200);
     expect(recorder.calls).toHaveLength(1);
-    expect(recorder.calls[0]!.invocation).toMatchObject({ command: "/bin/bun", args: [SCRIPT, "--json"], cwd: CONFIG_CHECKOUT });
+    expect(recorder.calls[0]!.invocation).toMatchObject({ command: "/bin/bun", args: [SCRIPT, "--json"], cwd: CONFIG_CHECKOUT, timeoutMs: 30_000 });
+    expect(recorder.calls[0]!.invocation.input).toBeUndefined();
     // The credentials the CLI reads are filed under the project id, so it is named, never guessed from the checkout.
     expect(recorder.calls[0]!.invocation.env).toMatchObject({ RALPH_PROJECT_ID: PROJECT });
   });
@@ -142,11 +141,12 @@ describe("GET /api/connectors", () => {
   });
 
   it.each([
-    ["a non-zero exit", { status: 3, stdout: "", stderr: "no project root" }, /exited 3: no project root/],
-    ["a run that never finished", { status: null, stdout: "", stderr: "timed out" }, /did not finish: timed out/],
-    ["garbage on stdout", ok("not json"), /did not print JSON/],
-    ["JSON of the wrong shape", ok({ slots: "nope" }), /unexpected shape/],
-    ["an executor that rejects", { throw: new Error("spawn bun ENOENT") }, /ENOENT/],
+    ["a non-zero exit", { status: 3, stdout: "", stderr: "connectors: no project root\n" }, "no project root"],
+    ["a silent non-zero exit", { status: 3, stdout: "", stderr: "" }, "connectors.ts exited 3 without saying why"],
+    ["a run that never finished", { status: null, stdout: "", stderr: "" }, "connectors.ts did not finish"],
+    ["garbage on stdout", ok("planted-secret"), "connectors.ts answered something other than JSON"],
+    ["JSON of the wrong shape", ok({ slots: "planted-secret" }), "connectors.ts printed an unexpected shape"],
+    ["an executor that rejects", { throw: new Error("spawn bun ENOENT") }, "spawn bun ENOENT"],
   ] as const)("answers %s with a 200 view and a problem", async (_name, answer, problem) => {
     const { handler } = serve(answer as Answer);
     const response = await handler(request());
@@ -154,8 +154,7 @@ describe("GET /api/connectors", () => {
     const view = (await response.json()) as ConnectorsView;
     expect(view.project).toBe(PROJECT);
     expect(view.slots).toEqual([]);
-    expect(view.problems).toHaveLength(1);
-    expect(view.problems[0]).toMatch(problem);
+    expect(view.problems).toEqual([problem]);
   });
 
   it("leaves a malformed slot out with a problem naming its place, never its content", async () => {
@@ -230,7 +229,7 @@ describe("POST /api/connectors/{test,save,remove}", () => {
     expect(await response.json()).toEqual({ ok: true, as: "acme-org", message: "Sentry took the token" });
     expect(recorder.calls).toHaveLength(1);
     const invocation = recorder.calls[0]!.invocation;
-    expect(invocation).toMatchObject({ command: "/bin/bun", args: [STORE, "test", "sentry", "--project", PROJECT], cwd: CONFIG_CHECKOUT });
+    expect(invocation).toMatchObject({ command: "/bin/bun", args: [STORE, "test", "sentry", "--project", PROJECT], cwd: CONFIG_CHECKOUT, timeoutMs: 30_000 });
     expect(invocation.env).toMatchObject({ RALPH_PROJECT_ID: PROJECT });
     expect(invocation.args.join(" ")).not.toContain(TOKEN);
     expect(JSON.parse(invocation.input!)).toEqual({ token: TOKEN, org: "acme-org" });
@@ -332,18 +331,56 @@ describe("POST /api/connectors/{test,save,remove}", () => {
   });
 
   it.each([
-    ["a usage exit", { status: 64, stdout: "", stderr: "connectors/store: missing --project <id>" }, /^connectors\/store\.ts test: exited 64: connectors\/store: missing/],
-    ["a run that never finished", { status: null, stdout: "", stderr: "timed out" }, /^connectors\/store\.ts test: did not finish: timed out/],
-    ["garbage on stdout", ok("not json"), /^connectors\/store\.ts test: did not print JSON/],
-    ["JSON of the wrong shape", ok({ saved: true }), /^connectors\/store\.ts test: printed an unexpected shape/],
-    ["an executor that rejects", { throw: new Error("spawn bun ENOENT") }, /^connectors\/store\.ts test: did not finish: spawn bun ENOENT/],
-  ] as const)("answers %s with ok:false naming the CLI and verb", async (_name, answer, message) => {
+    ["a usage exit", { status: 64, stdout: "", stderr: "connectors/store: missing --project <id>\nusage: bun connectors/store.ts <test|save|remove>\n" }, "missing --project <id>"],
+    ["a silent failure", { status: 1, stdout: "", stderr: "" }, "store.ts <verb> exited 1 without saying why"],
+    ["a crash that says why", { status: 1, stdout: "", stderr: "error: EACCES: permission denied\n      at main (/h/connectors/store.ts:1:1)\n" }, "error: EACCES: permission denied"],
+    ["a run that never finished", { status: null, stdout: "", stderr: "" }, "store.ts <verb> did not finish"],
+    ["garbage on stdout", ok("not json"), "store.ts <verb> answered something other than JSON"],
+    ["JSON of the wrong shape", ok({ other: true }), "store.ts <verb> printed an unexpected shape"],
+    ["an executor that rejects", { throw: new Error("spawn bun ENOENT") }, "spawn bun ENOENT"],
+  ] as const)("answers %s with ok:false and the reason", async (_name, answer, message) => {
     const { handler } = serve(answer as Answer);
-    const response = await handler(post("test", { connector: "sentry", token: TOKEN }));
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as ConnectorTestResult;
-    expect(body.ok).toBe(false);
-    expect(body.message).toMatch(message);
+    for (const verb of ["test", "save", "remove"]) {
+      const response = await handler(post(verb, { connector: "sentry", token: TOKEN }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: false, message: message.replace("<verb>", verb) });
+    }
+  });
+
+  // Every way a command can answer, each printing the token everywhere it can.
+  const LONGER = `${TOKEN}-and-more`;
+  const QUOTED = 'acme"quoted\\secret';
+  const LINES = "acme-first-line\nacme-second-line";
+  it.each([
+    ["a refusal", (said: string) => ({ status: 1, stdout: JSON.stringify({ ok: false, message: said }), stderr: said })],
+    ["its own line", (said: string) => ({ status: 2, stdout: said, stderr: `connectors/store: refused ${said}` })],
+    ["the last line", (said: string) => ({ status: 2, stdout: "", stderr: `progress\n${said}` })],
+    ["a heading", (said: string) => ({ status: 2, stdout: "", stderr: `store: refused:\n  - ${said}\n  - ${said}` })],
+    ["a printed JSON body", (said: string) => ({ status: 2, stdout: "", stderr: JSON.stringify({ sent: said }) })],
+    ["output that is not JSON", (said: string) => ok(said)],
+    ["an unexpected shape", (said: string) => ok({ [said]: said })],
+    ["a run that never finished", (said: string) => ({ status: null, stdout: said, stderr: said })],
+    ["an executor that rejects", (said: string) => ({ throw: new Error(`could not run ${said}`) })],
+  ] satisfies [string, (said: string) => Answer][])("never shows a token in a reason, from %s", async (_name, answerWith) => {
+    for (const body of [
+      { token: TOKEN },
+      // One secret inside the other: neither may leave the rest of the longer on show.
+      { token: TOKEN, retryToken: LONGER },
+      { token: LONGER, retryToken: TOKEN },
+      { token: QUOTED },
+      { token: LINES },
+    ]) {
+      const secrets = Object.values(body);
+      const { handler } = serve(answerWith(secrets.join(" ")));
+      for (const verb of ["test", "save"]) {
+        const answer = (await (await handler(post(verb, { connector: "buildkite", ...body }))).json()) as { ok: boolean; message: string };
+        expect(answer.ok).toBe(false);
+        expect(answer.message).not.toBe("");
+        for (const part of ["-and-more", ...secrets, JSON.stringify(QUOTED).slice(1, -1), ...LINES.split("\n")]) {
+          expect(answer.message, `${verb} with ${JSON.stringify(body)}`).not.toContain(part);
+        }
+      }
+    }
   });
 
   it.each([

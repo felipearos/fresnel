@@ -372,11 +372,16 @@ describe("composeServer", () => {
     expect(ranOn("runners/claude-account.ts")).toEqual([20_000]);
     expect(ranOn("automations/automations.ts")).toEqual([30_000]);
     expect(ranOn("projects/projects.ts")).toEqual([230_000]);
-    // Two harness checkouts: the accounts run from the harness, the rest from the one the pages read.
+    await composed.fetch(get("/api/p/a/connectors"));
+    await composed.fetch(get("/api/p/a/evals"));
+    expect(ranOn("connectors/connectors.ts")).toEqual([30_000]);
+    expect(ranOn("evals/experiments.ts")).toEqual([60_000]);
+    // Two harness checkouts: these three run from the harness, the rest from the one the pages read.
     const ranFrom = (script: string) => callsOf(script).map(({ args }) => args[0]);
-    expect(ranFrom("runners/claude-account.ts")).toEqual([join(HARNESS, "runners/claude-account.ts")]);
-    for (const script of ["review/findings.ts", "automations/automations.ts", "projects/projects.ts"]) expect(ranFrom(script)).toEqual([join(CLI_DIR, script)]);
+    for (const script of ["runners/claude-account.ts", "connectors/connectors.ts", "evals/experiments.ts"]) expect(ranFrom(script)).toEqual([join(HARNESS, script)]);
+    for (const script of ["plugins/plugin-doctor.ts", "review/findings.ts", "automations/automations.ts", "projects/projects.ts"]) expect(ranFrom(script)).toEqual([join(CLI_DIR, script)]);
     expect(callsOf("review/findings.ts")[0]!.env.RALPH_JOURNAL_HOME).toBe(CLI_DIR);
+    for (const script of ["connectors/connectors.ts", "evals/experiments.ts"]) expect(callsOf(script)[0]!.env.RALPH_PROJECT_ID).toBe("a");
 
     // The handback runs when a chat's Unblock & resume is confirmed. What the
     // adapters then answer is not this test's subject; whose executor is.
@@ -389,7 +394,7 @@ describe("composeServer", () => {
     // composeServer asks for the 240s executor once per surface; this fake
     // answers each ask with a new one (`main()` shares one, which is fine:
     // an executor holds no state).
-    expect(recorders.filter((recorder) => timeoutOf.get(recorder.exec) === 240_000)).toHaveLength(3);
+    expect(recorders.filter((recorder) => timeoutOf.get(recorder.exec) === 240_000)).toHaveLength(2);
     composed.chats.stopAll();
   });
 

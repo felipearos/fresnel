@@ -3095,13 +3095,14 @@ rule fails, the module is the finding: do not widen the list to pass.
   `folder`, the working folder alone), `RALPH_PROJECT`, `RALPH_PROJECT_ID` and
   `RALPH_JOURNAL_HOME`; the surface declares the script, its
   argv, its time limit, whether it answers in JSON or text, its narrow, the variables it must not inherit
-  (`without`) and whether a non-zero exit may still carry an answer
+  (`without`), those it is given (`env`) and whether a non-zero exit may still carry an answer
   (`answersOnFailure`). `why` is the last error line that starts
-  with the script's own name (with the lines under it when it ends in a colon),
+  with the script's own name, with or without its folder (with the lines under it when it ends in a colon),
   else the last line that says something, stack
   traces left out. The ticket tab, Open in and the project's sleep use it
   (#1270), and so do filing a learning, a project's repositories, Automations and
-  the Claude accounts (#1271); the composition builds one for the harness checkout
+  the Claude accounts (#1271), and Connectors, the plugin doctor and Evals
+  (#1272); the composition builds one for the harness checkout
   and one for the checkout the pages read from.
 - `dispatch.ts` — a **pure layer over the control adapter** (which owns the executor): address the
   command to the loop's observed run, refuse a replaced run rather than
@@ -4253,9 +4254,9 @@ rule fails, the module is the finding: do not widen the list to pass.
 - `doctor-adapter.ts` and `doctor-group.ts` — the Fix panel: one invocation of
   the harness's `plugins/plugin-doctor.ts` for a loop's checkout, its answer narrowed
   (an unreadable one is a `problem`, never a failed page), and the registry
-  handler that validates the request and answers it (#351). The adapter owns its exec behind
-  `guarded()` and exposes one `run`, so an executor that rejects is a failed
-  view with a `problem`, not a 500. The plugin doctor holds each plugin's own
+  handler that validates the request and answers it (#351). The adapter asks through
+  `createHarness` and exposes one `run`, so a doctor that could not run is a
+  failed view with a `problem`, not a 500. The plugin doctor holds each plugin's own
   verb allowlist; nothing on the page's side names one.
 
 - `records-adapter.ts`, `records.ts` and `records-group.ts` — the
@@ -4680,7 +4681,9 @@ root, imports only `createProcessExecutor` of the port and calls it in one
 place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
 given once, and names it after that only as an `exec:`, an adapter factory's or
-`createHarness`'s. The route, lifecycle, dispatch, doctor and
+`createHarness`'s. An adapter that runs harness commands and still handles the
+bun path or reads their error output itself is on that suite's closed list with
+its reason (`BY_ITSELF`, #1272); a new one asks through `createHarness`. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.
 
 ### Phone width
