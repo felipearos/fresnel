@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### Three park-blocked-pr tests fail in a worktree whose loop is outside the default roster (2026-12-28)
+<!-- learning: park-blocked-pr-test-reads-loop-name -->
+- **Seen:** `claims/park-blocked-pr.test.ts`, "the real draft and ready calls", 3 failed and 35 passed in rosa's worktree on `origin/main` after PR #1343 merged, and the same on 9023654b0 before it: `.ralph/loop-name must be one of ralph, rafa, …; got 'rosa'`. `defaultDeps` calls `currentLoop`, which reads the worktree's own `.ralph/loop-name`. CI passes, since its checkout has no such file.
+- **Workaround:** in a worktree whose `.ralph/loop-name` is not in the default roster, ignore exactly those 3 failures when the error is the roster line above; any other failure in the file is real.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1345
+- **Change:** in `claims/park-blocked-pr.test.ts`, make the "real draft and ready calls" suite independent of the checkout it runs in: give `defaultDeps` a loop name from the test (`RALPH_LOOP_NAME`, restored afterwards) or a scratch root of its own.
+- **Verify:** with `.ralph/loop-name` holding `rosa`, `bun x vitest run claims/park-blocked-pr.test.ts` passes all 38 tests; it passes too with the file absent.
+
 ### A loop whose scope start stalls runs under the dashboard's memory limit (2026-12-28)
 <!-- learning: loop-fallback-start-inherits-dashboard-limit -->
 - **Seen:** rico on #1269 (PR #1299), 2026-12-28 04:10Z. The dashboard's reconciler restarted the loop on a loaded host, `systemd-run` did not give a pid in time (status 143) and `start.sh` fell back to `nohup setsid`. Its log says "no memory limit", but the loop inherited `ralph-dashboard.service`'s cgroup (`memory.high` 2 GB, max 4 GB, shared with the dashboard). Node then chose a heap of about 1 GB and `bun run typecheck` ran out of memory twice, with no type error printed. At 05:09:52Z the running loop was in a new scope in `ralphloops.slice`, where Node's heap limit is 4144 MB; what moved it was not found.
