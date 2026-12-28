@@ -943,7 +943,7 @@ pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
 `loop/bounded-run.ts` (one run of a command that always ends),
 `tracker/command.ts` (the one way to run `gh`; the runners the tracker, the
 frontier and the gates still call are wrappers around it, and the modules that
-start `gh` themselves move to it in #1252 and #1253), `ci-doctor/gh.ts`
+start `gh` themselves move to it in #1253), `ci-doctor/gh.ts`
 (the doctor's `gh` calls, and its ticket writes with their second look),
 `ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
 `ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
@@ -3744,7 +3744,10 @@ SIGKILL. The call fails with `timed out after 120s; if it was a write, it may
 have landed`. That is never read as a throttle and nothing repeats it by itself.
 A comment, and a new ticket that carries a marker, are looked for once: found,
 the write counts as made; otherwise the message goes on with `looked again and
-did not find it` or `it could not be read back` (#1251).
+did not find it` or `it could not be read back` (#1251). A reply to a review
+thread is looked for the same way by `review-threads.ts reply`, the command its
+list prints under each thread: it exits 0 when the reply is there, and 6 when it
+cannot tell, in which case the reply must not be sent again (#1252).
 A claim that ends this way also ends the look for a ticket, so a loop does not
 take a second one. Other calls keep their own limits: the reads of checks (30
 seconds), of Actions logs (two minutes) and of the host lease (one minute) get

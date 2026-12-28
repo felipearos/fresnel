@@ -5,7 +5,7 @@
  *
  * The other runners here (`run`, `boundedGh`, `boundedTrackerGh`) and the
  * doctor's `ghRunner` are thin wrappers that keep older callers' shapes until
- * those move over (#1252, #1253).
+ * those move over (#1253).
  *
  * It must not reach the frontier, which imports it: `command.test.ts` pins that.
  */
@@ -148,7 +148,7 @@ export const ghSync = (args: string[], options: GhOptions = {}): GhRun =>
  * One binary, one convention: the failing command in the message, so a caller
  * reading a stack knows which invocation produced it. It rejects on a failure.
  *
- * Temporary: its `gh` callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its `gh` callers move to `gh` in #1253, then it goes.
  */
 export async function run(bin: string, args: string[], limits: CommandLimits = {}): Promise<string> {
   const { outcome, stdout, reason } = await execute(bin, args, limits);
@@ -165,7 +165,7 @@ const firstLine = (text: string): string => text.split("\n").find((line) => line
  * runner, with the stdout its rate-limit classifier reads, and takes stdin
  * when given (the reviewer posts its review body through it).
  *
- * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its callers move to `gh` in #1253, then it goes.
  */
 export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], input?: string) => Promise<string> {
   return async (args, input) => {
@@ -183,6 +183,6 @@ export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], in
  * `boundedGh` as a tracker's `gh`. Not `boundedGh` itself: its second argument
  * is stdin, where a tracker passes the limit one call asks for.
  *
- * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its callers move to `gh` in #1253, then it goes.
  */
 export const boundedTrackerGh = (root: string): GhCall => (args, limits) => boundedGh(root, limits?.timeoutMs)(args);
