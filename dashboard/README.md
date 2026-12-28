@@ -3575,7 +3575,8 @@ rule fails, the module is the finding: do not widen the list to pass.
   reason, each answered read a JSON success), each `*-pages.test.ts`
   pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
-  Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
+  Bun module or any file outside `dashboard/` but one rule leaf
+  (`loop/sentinel-rules.ts`, #1268), `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
   `click-through.e2e.test.ts` (#106), with `click-through-walk.e2e.test.ts` for

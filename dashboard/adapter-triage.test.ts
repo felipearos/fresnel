@@ -136,7 +136,7 @@ describe("triage writes in the trailing hour", () => {
 
 describe("the write cap the panel shows", () => {
   it("mirrors the validator's default, so a configured cap is read the same way", () => {
-    // `contracts.ts` imports no ralph module, so its copy of the default is a
+    // `contracts.ts` takes no harness code, so its copy of the default is a
     // mirror. Changing `RALPH_TRIAGE_MAX_WRITES`'s default in the validator and
     // not here would have the dashboard quoting a number the validator would
     // not apply.

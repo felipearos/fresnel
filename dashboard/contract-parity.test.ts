@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * `dashboard/contracts.ts` is the dashboard's standalone contract surface and
- * imports nothing from the harness, so every enumeration it validates against
- * is a hand-kept copy of the harness's own. A copy that drifts is not a type
+ * takes no code from the harness, so every enumeration it holds is a hand-kept
+ * copy of the harness's own. A copy that drifts is not a type
  * error — it is a runtime throw in front of the operator: `adapter.ts`
  * validates with `oneOf`, which `fail()`s on a value its list does not hold,
  * and `frontier/next-tasks.ts` spreads raw `BlockReason`s straight into

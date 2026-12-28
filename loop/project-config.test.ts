@@ -2863,3 +2863,41 @@ describe("the worktree setup steps", () => {
     expect(() => editProject(loggdText, { worktreeSetup: [{ ...ENV, command: "a\nb" }] })).toThrow("'worktreeSetup[0].command' must be a one-line command");
   });
 });
+
+/** Each block's rules are checked in a leaf (#1268): this pins where its problems stand among the block's others. */
+describe("the whole list of problems of a role's block with several faults", () => {
+  const listed = (role: string, block: object): string[] => validateProjectConfig({ ...LOGGD, loops: [...LOGGD.loops, { name: "acme", role }], [role]: block });
+
+  it("puts the verifier's rules after its connection and before its language and merge command", () => {
+    expect(
+      listed("verifier", { mergeCommand: [], language: "fr", mode: "loud", windowHours: 0, sentry: 1, deploy: { source: "ftp" }, productionUrl: "x", bogus: 1 }),
+    ).toEqual([
+      "unknown key 'verifier.bogus'",
+      "'verifier.productionUrl' must be an absolute http(s) URL such as 'https://loggd.app'; got \"x\"",
+      "'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got \"ftp\"",
+      "'verifier.sentry' must be an object with 'org' and 'project'; got 1",
+      "'verifier.windowHours' must be a positive number; got 0",
+      "'verifier.mode' must be 'observe', 'report' or 'act'; got \"loud\"",
+      "'verifier.language' must be 'en' or 'es'; got \"fr\"",
+      "'verifier.mergeCommand' must be a non-empty list of non-empty gh arguments such as [\"pr\", \"merge\", \"{pr}\", \"--squash\"]; got []",
+    ]);
+  });
+
+  it("puts the sentinel's rules after its reporter and before its language", () => {
+    expect(listed("sentinel", { language: "fr", mode: "act", enabled: 0, reporter: { kind: "sentry", org: "acme", project: "" }, bogus: 1 })).toEqual([
+      "unknown key 'sentinel.bogus'",
+      "'sentinel.reporter.project' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got \"\"",
+      "'sentinel.enabled' must be true or false; got 0",
+      "'sentinel.mode' must be 'observe' or 'file'; got \"act\"",
+      "'sentinel.language' must be 'en' or 'es'; got \"fr\"",
+    ]);
+  });
+
+  it("puts the reviewer's rules after its unknown keys", () => {
+    expect(listed("reviewer", { docsPattern: "(", maxPerDay: 0, bogus: 1 })).toEqual([
+      "unknown key 'reviewer.bogus'",
+      "'reviewer.maxPerDay' must be a whole number of at least 1; got 0",
+      "'reviewer.docsPattern' must be a regular expression over a changed path; got \"(\"",
+    ]);
+  });
+});

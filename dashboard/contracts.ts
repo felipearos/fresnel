@@ -741,7 +741,7 @@ export interface Ownership {
  * reason; `unknown` is no record, or none could be read.
  *
  * A hand-kept copy of `claims/block-reason.ts`'s own list, because this module is the
- * dashboard's standalone contract surface and imports nothing from the
+ * dashboard's standalone contract surface and takes no code from the
  * harness. The two must move together: `adapter.ts` validates an incoming
  * `kind` against this list with `oneOf`, which THROWS on a value it does not
  * hold, and `frontier/next-tasks.ts` spreads raw `BlockReason`s into
@@ -818,7 +818,7 @@ export interface ParkReason {
  * The triager's intake buckets, in the intake's own priority order.
  *
  * A mirror of `frontier/next-tasks.ts`'s list, not an import: `contracts.ts`
- * imports no ralph module, so the dashboard can be read without the harness.
+ * takes no harness code, so the dashboard can be read without the harness.
  * `dashboard/adapter.test.ts` fences the two against each other.
  */
 export const TRIAGE_BUCKETS = ["staffing", "routing", "intake", "oversize", "rescue"] as const;
@@ -842,7 +842,7 @@ export interface TriageUnitView {
 /**
  * `RALPH_TRIAGE_MAX_WRITES`'s default, mirrored from `triage/validate.ts`.
  *
- * A mirror because this file imports no ralph module — the same reason the
+ * A mirror because this file takes no harness code — the same reason the
  * bucket list is one. `dashboard/adapter-triage.test.ts` fences the two against
  * the real `triageLimits`.
  */
@@ -1813,8 +1813,8 @@ export const CI_KNOWN_FLAKE_STATES = [
 /**
  * `ciDoctor.retry.perDay`'s default, mirrored from `loop/project-config.ts`'s
  * `RETRY_CEILINGS.perDay` — which is also its ceiling, since the key may be
- * lowered but never raised. A mirror because this file imports no ralph
- * module; `dashboard/contract-parity.test.ts` fences the two.
+ * lowered but never raised. A mirror because this file takes no harness
+ * code; `dashboard/contract-parity.test.ts` fences the two.
  */
 export const CI_RETRY_PER_DAY_DEFAULT = 6;
 

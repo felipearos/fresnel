@@ -9,7 +9,7 @@
  * committed onto the base branch, where the sentinel reads it on its next
  * poll — or, when the project asks for PRs (`configChanges: "pr"`) or that
  * push is refused, opened as a PR that applies once merged (#787). The form's
- * checks are `sentinel-form-model.ts`'s copy of the harness's, so Save is only
+ * checks are the harness's own (`loop/sentinel-rules.ts`), so Save is only
  * offered for rules the save would accept.
  */
 import { useEffect, useState } from "react";

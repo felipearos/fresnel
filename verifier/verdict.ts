@@ -30,8 +30,8 @@
  * verdict with `act: false` and records it in `wouldHaveBeen`.
  */
 
-// One mode vocabulary: the config validator owns it, and a watch records it
-// from there, so the verdict must not hold a second copy that could drift.
+// One mode vocabulary: the config's rule leaf owns it, and a watch records
+// it from there, so the verdict must not hold a second copy that could drift.
 import type { VerifierMode } from "../loop/verifier-rules";
 export type { VerifierMode };
 

@@ -439,7 +439,7 @@ describe("the frontier read", () => {
     });
 
     it("mirrors the harness's bucket list, so a new bucket cannot reach the dashboard as drift", () => {
-      // Same argument as the role list: `contracts.ts` imports no ralph module,
+      // Same argument as the role list: `contracts.ts` takes no harness code,
       // so its copy of the buckets is a mirror and has to be fenced. A bucket
       // added to the intake and not here would read as a contract error.
       expect([...TRIAGE_BUCKETS]).toEqual([...FRONTIER_TRIAGE_BUCKETS]);
@@ -1133,7 +1133,7 @@ describe("the contract guard", () => {
   });
 
   it("mirrors the harness's role list, so a new role cannot reach the dashboard as drift", () => {
-    // `contracts.ts` imports no ralph module by design, so its copy of the
+    // `contracts.ts` takes no harness code by design, so its copy of the
     // role list is a mirror. Adding a role to `roles/roles.ts` and not here would
     // make every loop in it read as a contract error.
     expect([...LOOP_ROLES]).toEqual([...ROLES]);
