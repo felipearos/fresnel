@@ -887,6 +887,9 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // the supervisor records its secrets-scope wait: a file caught mid-save,
     // back before the next probe (#49).
     '    if [ -n "${FAKE_SCOPE_WAIT_RESTORES:-}" ]; then case " $* " in *" secrets-scope-wait "*) cp "$FAKE_SCOPE_WAIT_RESTORES" "$FAKE_GATE_REMOVES" ;; esac; fi',
+    // FAKE_MEMORY_WAIT_ENDS=1 takes the stall away once the supervisor records
+    // that it waits for memory, so the next look finds room.
+    '    if [ -n "${FAKE_MEMORY_WAIT_ENDS:-}" ]; then case " $* " in *" memory-wait "*) echo "full avg10=0.00 avg60=4.20 avg300=50.00 total=1" > "$RALPH_LOOP_PRESSURE_FILE" ;; esac; fi',
     '    exit ${FAKE_RECORD_STATUS:-0} ;;',
     // Likewise: `runners/runner-failure.test.ts` pins what an observation contains,
     // and `runners/delegate.test.ts` pins that a denied runner produces one. What

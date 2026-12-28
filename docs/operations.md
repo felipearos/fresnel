@@ -3353,6 +3353,18 @@ cat "/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value ralphloops.sl
 The loops are held at the limit when `MemoryCurrent` is near `MemoryHigh` and
 the `full` line of `memory.pressure` stays well above 0.
 
+**A new iteration waits while the loops are stalled on memory.** At the limit a
+further session does no work of its own, it only slows the running ones. So
+before the first turn of an iteration, `ralph.sh` reads `full avg60` of the
+slice's `memory.pressure`: the share of the last minute in which every task in
+it waited for memory. At 30% or more the loop says so, records `memory-wait`
+and waits, looking again every 15 to 45 seconds, until the figure falls below
+that or 15 minutes have passed; then the turn runs either way. A later turn of
+an iteration and a resumed iteration never wait, and an operator's stop or pause
+is answered during the wait. `RALPH_MEMORY_HOLD_SECONDS` (900; 0 turns it off),
+`RALPH_MEMORY_HOLD_PERCENT` (30) and `RALPH_MEMORY_HOLD_POLL_SECONDS` (15) in the
+loop's environment change it. A loop outside the slice never waits.
+
 These do not count towards the limit: Docker containers (they belong to the
 Docker daemon), Buildkite builds, eval runs (`evals/eval-runs.ts` gives each a
 scope of its own), a loop on the `nohup setsid` fallback, and a `ralph.sh` run
