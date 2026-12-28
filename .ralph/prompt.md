@@ -79,7 +79,7 @@ says the coder runs `claude-executor-rails-probe.sh` after it.
 CI is GitHub Actions, on GitHub-hosted runners (`.github/workflows/ci.yml`);
 the Buildkite pipeline is a fallback and is not a case. The required check
 `test` is the last job and only repeats the verdict of the others: the failure
-is in the log of `plan`, `typecheck and lint` or `suite <n>/4`. The merge queue
+is in the log of `plan`, `typecheck and lint` or `suite <n>/16`. The merge queue
 is Mergify, and its commands (`@mergifyio queue`, `@mergifyio requeue`) are
 exactly what guardrail 1 forbids you to post.
 
@@ -105,7 +105,7 @@ The failing job maps to one local command, and only this map:
 
 | Actions job | locally, on the failing file only |
 | ----------- | --------------------------------- |
-| `suite <n>/4` | `RALPH_TEST_MAX_WORKERS=3 bun x vitest run <file>` |
+| `suite <n>/16` | `RALPH_TEST_MAX_WORKERS=3 bun x vitest run <file>` |
 | `typecheck and lint` | `bun run typecheck` or `bun run lint`, whichever its log shows failing |
 | `plan`, `test` | nothing: read the job they report on |
 
