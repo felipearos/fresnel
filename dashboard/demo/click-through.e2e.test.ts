@@ -31,17 +31,12 @@
  * the demo's gate, so a CI host without a browser fails rather than passing
  * with no page visited.
  */
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 import { findChromium } from "../e2e-chromium";
-import { bunPath } from "../fixtures";
 import { subprocessSuite } from "../../test-support/test-timeouts";
-import { RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
+import { demoFolder, RENDER_TIMEOUT_MS, rendered, serve, type BuiltDemo } from "./built-demo";
 import { SHOWCASE_ID } from "./page-context";
 import { DEMO_CLOCK_PATH } from "./router";
 import { DEMO_PROJECT_IDS } from "./world";
@@ -174,8 +169,6 @@ function recordUnanswered(): void {
   });
 }
 
-const scratch = mkdtempSync(join(tmpdir(), "ralph-demo-click-"));
-const dist = join(scratch, "dist");
 let demo: BuiltDemo | null = null;
 let origin = "";
 let browser: Browser | null = null;
@@ -298,8 +291,7 @@ describe.runIf(CHROMIUM === null && [process.env.GITHUB_ACTIONS, process.env.BUI
 
 describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
   beforeAll(async () => {
-    execFileSync(bunPath(), [join(import.meta.dirname, "build.ts"), dist], { stdio: "pipe" });
-    demo = await serve(dist);
+    demo = await serve(await demoFolder());
     origin = demo.origin;
     browser = await chromium.launch({ executablePath: CHROMIUM!, headless: true });
     shared = await openSession();
@@ -309,7 +301,6 @@ describe.skipIf(CHROMIUM === null)("the built demo in a browser", () => {
     await shared?.context.close();
     await browser?.close();
     await demo?.close();
-    rmSync(scratch, { recursive: true, force: true });
   });
 
   it("shows the demo banner and every seeded project in the rail", async () => {

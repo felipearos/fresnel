@@ -4628,7 +4628,8 @@ bun x vitest run dashboard/demo/phone/backlog     # one of them
 ```
 
 The phone suite, `demo/phone/` (#863; each file serves the built demo with
-`demo/built-demo.ts`, as the click-through does), opens every main page of the demo's
+`demo/built-demo.ts`, as the click-through does: the first file to need it
+builds it, for the whole test run), opens every main page of the demo's
 `kitchen-sink` project in headless Chromium with touch, at 390 px and then
 360 px, and checks seven rules on each (`demo/phone-audit.ts`):
 
