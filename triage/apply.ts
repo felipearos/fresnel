@@ -458,7 +458,7 @@ async function unlessNoDependencyData(
  * write is appended AFTER the write, so a kill in between leaves a comment with
  * no record of it. GitHub itself is the record in that window.
  */
-export async function alreadyCommented(issue: number, opId: string, context: GhContext): Promise<boolean> {
+async function alreadyCommented(issue: number, opId: string, context: GhContext): Promise<boolean> {
   const read = await run(context, [
     "issue",
     "view",
@@ -472,7 +472,7 @@ export async function alreadyCommented(issue: number, opId: string, context: GhC
 }
 
 /** Whether GitHub shows the label on the issue now. Its label names ignore case. */
-export async function carriesLabel(issue: number, label: string, context: GhContext): Promise<boolean> {
+async function carriesLabel(issue: number, label: string, context: GhContext): Promise<boolean> {
   const read = await run(context, ["issue", "view", String(issue), "--json", "labels", "--jq", ".labels[].name"]);
   return hasLabel(new Set(read.stdout.split("\n").map((name) => name.trim())), label);
 }
@@ -593,7 +593,7 @@ function checked(result: GhRun): GhRun {
  * stays `unknown` with the doubt in its reason. A throttled look is unreadable
  * like any other: "rate limited" would invite a retry of a write that may be there.
  */
-export async function writeOnce<T>(
+async function writeOnce<T>(
   context: GhContext,
   args: string[],
   look: () => Promise<T | false>,
