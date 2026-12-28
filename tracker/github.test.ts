@@ -751,7 +751,8 @@ describe("missingIssueNumber", () => {
  * A GitHub that keeps what is written, for a write whose answer never comes
  * (#1251). `write` says how the next write ends: with its answer, stopped after
  * it landed, stopped before, or refused. `look` is thrown by the next read of
- * comments or of the plain issue list. `indexed` false is the search index not
+ * comments or of the plain issue list, or of the labels once a removal
+ * was sent. `indexed` false is the search index not
  * having caught up.
  */
 function flakyGithub() {
@@ -764,6 +765,8 @@ function flakyGithub() {
   }
   const issues: Stored[] = [];
   const comments: { body: string; createdAt: string }[] = [];
+  /** The labels of the one ticket `issue edit` is asked about. */
+  const labels = new Set<string>();
   const calls: string[][] = [];
   const next = { write: "answers" as "answers" | "lands" | "lost" | "refused", look: null as Error | null, indexed: true };
   const value = (args: string[], name: string): string => args[args.indexOf(name) + 1]!;
@@ -776,6 +779,9 @@ function flakyGithub() {
     if (how === "answers") return answer;
     throw new CommandStoppedError(`gh ${args.slice(0, 2).join(" ")} failed: timed out after 120s; if it was a write, it may have landed`, "");
   };
+
+  const count = (verb: string): number => calls.filter((args) => args.slice(0, 2).join(" ") === verb).length;
+  const labelsView = (): string => JSON.stringify({ labels: [...labels].map((name) => ({ name })) });
 
   const gh: GhCall = async (args) => {
     calls.push(args);
@@ -794,6 +800,14 @@ function flakyGithub() {
         return "";
       });
     }
+    if (verb === "issue edit") {
+      return written(args, () => {
+        for (const label of value(args, "--remove-label").split(",")) labels.delete(label);
+        return "";
+      });
+    }
+    // The read before a removal is not the look, so it leaves `look` for the one after.
+    if (verb === "issue view" && value(args, "--json") === "labels" && count("issue edit") === 0) return labelsView();
     if (verb === "issue list" && args.includes("--search")) {
       const marker = value(args, "--search").replace(" in:body", "");
       return JSON.stringify(next.indexed ? issues.filter((issue) => issue.body.includes(marker)) : []);
@@ -802,12 +816,12 @@ function flakyGithub() {
       const failure = next.look;
       next.look = null;
       if (failure !== null) throw failure;
+      if (verb === "issue view" && value(args, "--json") === "labels") return labelsView();
       return JSON.stringify(verb === "issue view" ? { comments } : [...issues].reverse().slice(0, Number(value(args, "--limit"))));
     }
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
-  const count = (verb: string): number => calls.filter((args) => args.slice(0, 2).join(" ") === verb).length;
-  return { tracker: createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }), issues, comments, calls, next, count };
+  return { tracker: createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh }), issues, comments, labels, calls, next, count };
 }
 
 const rejection = (promise: Promise<unknown>): Promise<unknown> => promise.then(() => expect.fail("it resolved"), (error: unknown) => error);
@@ -915,6 +929,46 @@ describe("a comment that timed out (#1251)", () => {
     github.next.write = "refused";
     expect(await rejection(github.tracker.comment(9, body))).not.toBeInstanceOf(CommandStoppedError);
     expect(github.calls).toHaveLength(1);
+  });
+});
+
+describe("a label removal that timed out (#1261)", () => {
+  /** One ticket that carries a claim and a label no removal here asks for. */
+  const claimed = () => {
+    const github = flakyGithub();
+    for (const label of ["spec", "tessa-wip"]) github.labels.add(label);
+    return github;
+  };
+
+  it("counts as made when the label is gone", async () => {
+    const github = claimed();
+    github.next.write = "lands";
+    await github.tracker.removeLabels(9, ["tessa-wip"]);
+    expect([...github.labels]).toEqual(["spec"]);
+    expect(github.count("issue edit")).toBe(1);
+    expect(github.count("issue view")).toBe(2);
+  });
+
+  it("rejects with the doubt when the label is still there", async () => {
+    const github = claimed();
+    github.next.write = "lost";
+    expectDoubt(await rejection(github.tracker.removeLabels(9, ["tessa-wip"])), "did not find it");
+    expect(github.count("issue edit")).toBe(1);
+  });
+
+  it.each(UNREADABLE)("rejects with the doubt when the look %s", async (_how, failure) => {
+    const github = claimed();
+    Object.assign(github.next, { write: "lands", look: failure });
+    expectDoubt(await rejection(github.tracker.removeLabels(9, ["tessa-wip"])), "could not be read back");
+    expect(github.count("issue edit")).toBe(1);
+  });
+
+  it("does not look after an ordinary failure", async () => {
+    const github = claimed();
+    github.next.write = "refused";
+    expect(await rejection(github.tracker.removeLabels(9, ["tessa-wip"]))).not.toBeInstanceOf(CommandStoppedError);
+    expect(github.count("issue edit")).toBe(1);
+    expect(github.count("issue view")).toBe(1);
   });
 });
 
