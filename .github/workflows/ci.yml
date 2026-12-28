@@ -138,22 +138,30 @@ jobs:
         with:
           bun-version: 1.4.x
 
-      # The Codex stages confine filesystem reads with bubblewrap, and the tests
-      # exercise that sandbox for real. Ubuntu's runners ship without it and
-      # restrict the unprivileged user namespaces `bwrap --unshare-user` needs.
-      # The image's own package lists come first: refreshing them takes 8-25 s.
-      - name: Install bubblewrap
+      # What the tests need of the machine, fetched at once: each is mostly a
+      # download, and one after another they took 14 s, and 30 s on a slow day.
+      #
+      # bubblewrap: the Codex stages confine filesystem reads with it, and the
+      # tests exercise that sandbox for real. Ubuntu's runners ship without it
+      # and restrict the unprivileged user namespaces `bwrap --unshare-user`
+      # needs. The image's own package lists come first: refreshing them takes 8-25 s.
+      #
+      # Chromium: without a browser the dashboard's browser suites skip
+      # themselves, and the demo's fails. No --with-deps: the image carries
+      # Chrome, and so the libraries Chromium needs.
+      #
+      # `wait <pid>` carries each one's exit code: either failing fails the step.
+      - name: Install packages, Chromium and bubblewrap
         run: |
-          sudo apt-get install -yq bubblewrap || { sudo apt-get update -q && sudo apt-get install -yq bubblewrap; }
+          bubblewrap() { sudo apt-get install -yq bubblewrap || { sudo apt-get update -q && sudo apt-get install -yq bubblewrap; }; }
+          bubblewrap >"$RUNNER_TEMP/bubblewrap.log" 2>&1 & apt=$!
+          { bun install --frozen-lockfile && bun x playwright-core install chromium; } & browser=$!
+          status=0
+          wait "$apt" || status=1
+          wait "$browser" || status=1
+          cat "$RUNNER_TEMP/bubblewrap.log"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
-      # Without a browser the dashboard's browser suites skip themselves, and
-      # the demo's fails. No --with-deps: the image carries Chrome, and so the
-      # libraries Chromium needs.
-      - name: Install Chromium
-        run: |
-          bun install --frozen-lockfile
-          bun x playwright-core install chromium
+          exit "$status"
 
       # Affected tests on a branch, everything on main and the merge queue. The
       # script takes the branch from Buildkite's variable; a branch name is
