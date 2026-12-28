@@ -312,14 +312,14 @@ async function main(): Promise<void> {
     ? null
     : ((await gitOrNull(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"], root))?.trim() ?? null);
   const kept = commit === null ? null : await keptCopy(root, commit);
-  const main = commit ?? "origin/main";
+  const pin = commit ?? "origin/main";
   // Unreadable is its own state, not "developing": conflating them told the
   // user their branch edits the tool when the network was simply down.
   const pinnedSource = forcedLocal
     ? null
     : kept !== null
       ? await readFile(join(kept, PAYLOAD), "utf8").catch(() => null)
-      : await gitOrNull(["show", `${main}:${PAYLOAD}`], root);
+      : await gitOrNull(["show", `${pin}:${PAYLOAD}`], root);
 
   const developing =
     pinnedSource === null ? false : isDeveloping(await observe(root, pinnedSource));
@@ -327,7 +327,7 @@ async function main(): Promise<void> {
   const pinned =
     pinnedSource === null || developing || kept !== null
       ? null
-      : await materialise(pinnedSource, (path) => gitOrNull(["show", `${main}:${path}`], root));
+      : await materialise(pinnedSource, (path) => gitOrNull(["show", `${pin}:${path}`], root));
 
   const state: SourceState = {
     forcedLocal,
