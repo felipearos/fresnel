@@ -229,8 +229,10 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
     const env: Env = { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root, [ADAPTER_ENV.project]: checkout, RALPH_PROJECT_ID: config.project };
     // A page is not a run: the dashboard's own RALPH_PLUGINS (left over in its
     // service environment, or inherited from a loop's shell) says nothing about
-    // what the loops run with, and the store's Disconnect guard would read it
-    // as theirs and refuse forever. The checkout's config decides, as for the doctor.
+    // what the loops run with. The list would read it in place of the config's
+    // plugins and call a chosen Slack or Discord not chosen, and the store's
+    // Disconnect guard would refuse forever. The checkout's config decides, as
+    // for the doctor.
     delete env.RALPH_PLUGINS;
     return { checkout, env };
   };
@@ -254,14 +256,7 @@ export function createConnectorsAdapter(config: ConnectorsAdapterConfig): Connec
   };
   return {
     view: async () => {
-      // Found per read, as every other config read of the page does: a main
-      // checkout on a branch without `.ralph/` leaves the config to the
-      // loops' worktrees, and the CLI reads the config under its cwd.
-      const checkout = (config.configCheckout ?? configCheckout)(root);
-      // `RALPH_PROJECT_ID` is load-bearing: the tracker credential and the
-      // Slack settings are filed under the project id, and a checkout's own
-      // guess could name another one.
-      const env: Env = { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root, [ADAPTER_ENV.project]: checkout, RALPH_PROJECT_ID: config.project };
+      const { checkout, env } = where();
       const result = await exec({ command: bunPath, args: [script, ...CONNECTORS_SURFACE.view.args], cwd: checkout, env });
       return parseConnectorsView(result, config.project);
     },
