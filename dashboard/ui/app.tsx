@@ -561,7 +561,8 @@ function LoopCard({ entry, cap }: { entry: DashboardLoop; cap: PullCap | undefin
             <Blobatar
               name={entry.loop}
               className="row-span-2 size-16 self-center"
-              blobatar={{ animate: "always", expression: expressionFor(entry) }}
+              // Still until its card is pointed at (`globals.css`): a page of faces that always move takes about half a core.
+              blobatar={{ animate: "hover", expression: expressionFor(entry) }}
               blobatarRef={gazeRef}
             />
             <CardTitle className="text-lg tracking-tight">
