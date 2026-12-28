@@ -11,17 +11,16 @@
  * the page only carries the token across, on stdin and never in argv (argv
  * is readable by every local user through `ps`).
  *
- * It owns the executor behind `guarded()`, so a timeout, a missing `bun`, a
- * non-zero exit or output of the wrong shape all read as a view with no
- * slots and a problem, or a write's `{ok:false}`, never a throw into the
- * route. Only the contract's fields are copied: anything else the CLI prints
+ * It asks through the harness (`cli-read.ts`), which never rejects, so a
+ * timeout, a missing `bun`, a non-zero exit or output of the wrong shape all
+ * read as a view with no slots and a problem, or a write's `{ok:false}`,
+ * never a throw into the route. Only the contract's fields are copied: anything else the CLI prints
  * (a future field, or something it should never have printed) stays here.
  * A write's message is redacted of the token it carried, whatever the CLI
  * already did, because a vendor error may echo it back.
  */
-import { join, resolve } from "node:path";
-
-import { ADAPTER_ENV, configCheckout, defaultBunPath, isRecord } from "./adapter";
+import { configCheckout, isRecord } from "./adapter";
+import type { Harness, HarnessAnswer, HarnessSurface } from "./cli-read";
 import {
   CONNECTOR_STATES,
   type ConnectorRemoveResult,
@@ -33,34 +32,10 @@ import {
   type ConnectorState,
   type ConnectorsView,
   type ConnectorView,
-  type Env,
 } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./executor";
-
-export const CONNECTORS_SCRIPT = "connectors/connectors.ts";
-export const CONNECTOR_STORE_SCRIPT = "connectors/store.ts";
-
-/**
- * The argv the page runs; the read-only suite pins them. A store verb is
- * followed by the connector id and `--project <id>`, nothing else: the token
- * goes on stdin.
- */
-export const CONNECTORS_SURFACE = {
-  view: { script: CONNECTORS_SCRIPT, args: ["--json"] },
-  test: { script: CONNECTOR_STORE_SCRIPT, args: ["test"] },
-  save: { script: CONNECTOR_STORE_SCRIPT, args: ["save"] },
-  remove: { script: CONNECTOR_STORE_SCRIPT, args: ["remove"] },
-} as const;
 
 /** The flag naming the project whose store a verb acts on. */
 export const CONNECTOR_STORE_PROJECT_FLAG = "--project";
-
-/**
- * The CLI runs `gh`, `doppler`, `op` and Slack's status hook together, each
- * bounded at 10s by the CLI itself; this leaves room for them and bun's
- * start on a loaded host.
- */
-export const CONNECTORS_TIMEOUT_MS = 30_000;
 
 export interface ConnectorsAdapter {
   view(): Promise<ConnectorsView>;
@@ -70,18 +45,17 @@ export interface ConnectorsAdapter {
 }
 
 export interface ConnectorsAdapterConfig {
-  /** The harness checkout `connectors.ts` is run from. */
-  cliDir: string;
+  harness: Harness;
   /** The project's registered checkout. */
   root: string;
-  /** The project's id, named in a view the CLI could not produce. */
+  /** The project's id: its credentials are filed under it, and a view the CLI could not produce names it. */
   project: string;
-  bunPath?: string;
-  env?: Env;
-  exec: Executor;
   /** Which checkout holds the project's config; the page's own lookup unless a test pins it. */
   configCheckout?: (root: string) => string;
 }
+
+/** Ends a sentence that starts with the command; what was printed is never quoted, as it may hold a token. */
+const UNEXPECTED = "printed an unexpected shape";
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 const defined = <T,>(value: T | null): value is T => value !== null;
@@ -132,22 +106,9 @@ function slot(value: unknown, problems: string[]): ConnectorSlotView | null {
   return { id, title: text(value.title) ?? id, several: value.several === true, connectors };
 }
 
-/** Narrow `connectors.ts --json`; anything off-shape is a problem, never a throw. */
-export function parseConnectorsView(result: ExecResult, project: string): ConnectorsView {
-  const failed = (problem: string): ConnectorsView => ({ project, slots: [], problems: [problem] });
-  if (result.status !== 0) {
-    const status = result.status === null ? "did not finish" : `exited ${result.status}`;
-    return failed(`connectors.ts ${status}: ${text(result.stderr) ?? "it said nothing about why"}`);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(result.stdout);
-  } catch {
-    return failed(`connectors.ts did not print JSON: ${result.stdout.trim().slice(0, 200)}`);
-  }
-  if (!isRecord(value) || !Array.isArray(value.slots)) {
-    return failed(`connectors.ts printed an unexpected shape: ${JSON.stringify(value)?.slice(0, 200)}`);
-  }
+/** Narrow `connectors.ts --json`; a report that names no project is left for the adapter to name. */
+function narrowView(value: unknown): Omit<ConnectorsView, "project"> & { project: string | null } {
+  if (!isRecord(value) || !Array.isArray(value.slots)) throw new Error(UNEXPECTED);
   const problems = Array.isArray(value.problems) ? value.problems.map(text).filter(defined) : [];
   // A dropped entry says so: a silently missing row would read as a
   // Connector the project does not have.
@@ -157,49 +118,77 @@ export function parseConnectorsView(result: ExecResult, project: string): Connec
     if (narrowed === null) problems.push(`connectors.ts printed a malformed slot (entry ${index + 1}) and left it out`);
     else slots.push(narrowed);
   }
-  return { project: text(value.project) ?? project, slots, problems };
+  return { project: text(value.project), slots, problems };
 }
 
-type StoreVerb = "test" | "save" | "remove";
-
-/** The token taken out of a message, wherever the CLI or a vendor put it. */
-function redact(message: string, token: string | null): string {
-  return token === null || token === "" ? message : message.split(token).join("<redacted>");
-}
+type Refused = { ok: false; message: string };
 
 /**
- * One JSON line from `connectors/store.ts <verb>`, narrowed to the verb's
- * contract. Exit 0 and 1 both print a report; anything else (exit 64's usage,
- * a run that never finished, output of the wrong shape) is the harness
- * failing, said as `connectors/store.ts <verb>: <reason>`.
+ * One verb of `connectors/store.ts`: its report on success, or the refusal it
+ * prints as `{ok:false}`. A report of another verb is an unexpected shape.
  */
-export function parseStoreResult(verb: "test", result: ExecResult): ConnectorTestResult;
-export function parseStoreResult(verb: "save", result: ExecResult): ConnectorSaveResult;
-export function parseStoreResult(verb: "remove", result: ExecResult): ConnectorRemoveResult;
-export function parseStoreResult(verb: StoreVerb, result: ExecResult): ConnectorTestResult | ConnectorSaveResult | ConnectorRemoveResult {
-  const failed = (reason: string) => ({ ok: false as const, message: `${CONNECTOR_STORE_SCRIPT} ${verb}: ${reason}` });
-  if (result.status !== 0 && result.status !== 1) {
-    const status = result.status === null ? "did not finish" : `exited ${result.status}`;
-    return failed(`${status}: ${text(result.stderr) ?? "it said nothing about why"}`);
-  }
-  const line = result.stdout.trim().split("\n").at(-1) ?? "";
-  let value: unknown;
-  try {
-    value = JSON.parse(line);
-  } catch {
-    return failed(`did not print JSON (exit ${result.status})`);
-  }
-  if (!isRecord(value)) return failed("printed an unexpected shape");
-  if (value.ok === false) return { ok: false, message: text(value.message) ?? "it refused without saying why" };
-  if (verb === "test" && value.ok === true) {
-    return { ok: true, as: text(value.as) ?? "", message: text(value.message) ?? "" };
-  }
-  if (verb === "save" && value.saved === true) {
-    return { saved: true, as: text(value.as) ?? "", configured: value.configured === true, message: text(value.message) ?? "" };
-  }
-  if (verb === "remove" && typeof value.removed === "boolean") return { removed: value.removed };
-  return failed("printed an unexpected shape");
-}
+const narrowStore =
+  <T extends object>(report: (value: Record<string, unknown>) => T | null) =>
+  (value: unknown): T | Refused => {
+    if (!isRecord(value)) throw new Error(UNEXPECTED);
+    if (value.ok === false) return { ok: false, message: text(value.message) ?? "it refused without saying why" };
+    const narrowed = report(value);
+    if (narrowed === null) throw new Error(UNEXPECTED);
+    return narrowed;
+  };
+
+const SURFACE = {
+  // `connectors.ts` runs `gh`, `doppler`, `op` and Slack's status hook
+  // together, each bounded at 10s by the CLI itself; this leaves room for them
+  // and bun's start on a loaded host.
+  timeoutMs: 30_000,
+  // A page is not a run: the dashboard's own RALPH_PLUGINS (left over in its
+  // service environment, or inherited from a loop's shell) says nothing about
+  // what the loops run with. The list would read it in place of the config's
+  // plugins and call a chosen Slack or Discord not chosen, and the store's
+  // Disconnect guard would refuse forever. The checkout's config decides, as
+  // for the doctor.
+  without: ["RALPH_PLUGINS"],
+} as const;
+
+// A refusal is a report too, and the store exits 1 with it.
+const STORE = { ...SURFACE, script: "connectors/store.ts", answersOnFailure: true } as const;
+
+/**
+ * The commands the page runs; the read-only suite pins them. A store verb is
+ * followed by the connector id and `--project <id>`, nothing else: the token
+ * goes on stdin.
+ */
+export const CONNECTORS_SURFACE = {
+  view: { ...SURFACE, script: "connectors/connectors.ts", args: ["--json"], narrow: narrowView },
+  test: {
+    ...STORE,
+    args: ["test"],
+    narrow: narrowStore<ConnectorTestResult>((value) =>
+      value.ok === true ? { ok: true, as: text(value.as) ?? "", message: text(value.message) ?? "" } : null,
+    ),
+  },
+  save: {
+    ...STORE,
+    args: ["save"],
+    narrow: narrowStore<ConnectorSaveResult>((value) =>
+      value.saved === true
+        ? { saved: true, as: text(value.as) ?? "", configured: value.configured === true, message: text(value.message) ?? "" }
+        : null,
+    ),
+  },
+  remove: {
+    ...STORE,
+    args: ["remove"],
+    narrow: narrowStore<ConnectorRemoveResult>((value) => (typeof value.removed === "boolean" ? { removed: value.removed } : null)),
+  },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
+/**
+ * Every text a secret may be printed as: itself, as JSON would escape it, and
+ * line by line, since a reason is one line of what the command printed.
+ */
+const spellings = (secret: string): string[] => [secret, JSON.stringify(secret).slice(1, -1), ...secret.split(/[\r\n]+/).map((line) => line.trim())];
 
 /**
  * Every string in a result (its message, its `as`), redacted of every secret
@@ -207,61 +196,43 @@ export function parseStoreResult(verb: StoreVerb, result: ExecResult): Connector
  * vendor error can echo either.
  */
 function redacted<T extends object>(result: T, request: ConnectorTokenRequest): T {
-  const secrets = [request.token, request.retryToken].filter((secret): secret is string => secret !== undefined && secret !== "");
-  const scrub = (value: string) => secrets.reduce((message, secret) => redact(message, secret), value);
+  const secrets = [request.token, request.retryToken ?? ""]
+    .flatMap(spellings)
+    .filter((secret) => secret !== "")
+    // The longest first: a secret inside another would leave the rest of that one on show.
+    .sort((a, b) => b.length - a.length);
+  const scrub = (value: string) => secrets.reduce((message, secret) => message.split(secret).join("<redacted>"), value);
   return Object.fromEntries(Object.entries(result).map(([key, value]) => [key, typeof value === "string" ? scrub(value) : value])) as T;
 }
 
+/** The token request as the store reads it on stdin: the contract's fields and no other. */
+const stdinOf = ({ token, org, project, host, retryToken, channel, site }: ConnectorTokenRequest): string =>
+  // JSON leaves out a field that is undefined.
+  JSON.stringify({ token, org, project, host, retryToken, channel, site });
+
+const reportOf = <T,>(answer: HarnessAnswer<T>): T | Refused => (answer.ok ? answer.value : { ok: false, message: answer.why });
+
 export function createConnectorsAdapter(config: ConnectorsAdapterConfig): ConnectorsAdapter {
-  const root = resolve(config.root);
-  const bunPath = config.bunPath ?? defaultBunPath();
-  const exec = guarded(config.exec);
-  const script = join(resolve(config.cliDir), CONNECTORS_SCRIPT);
-  const storeScript = join(resolve(config.cliDir), CONNECTOR_STORE_SCRIPT);
+  const { harness, root, project } = config;
   // Found per call, as every other config read of the page does: a main
   // checkout on a branch without `.ralph/` leaves the config to the loops'
-  // worktrees, and the CLIs read the config under their cwd.
-  const where = (): { checkout: string; env: Env } => {
+  // worktrees, and the CLIs read the config under their cwd. The id is
+  // load-bearing: the tracker credential and the Slack settings are filed
+  // under it, and a checkout's own guess could name another one.
+  const at = () => {
     const checkout = (config.configCheckout ?? configCheckout)(root);
-    // `RALPH_PROJECT_ID` is load-bearing: the tracker credential and the
-    // Slack settings are filed under the project id, and a checkout's own
-    // guess could name another one.
-    const env: Env = { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root, [ADAPTER_ENV.project]: checkout, RALPH_PROJECT_ID: config.project };
-    // A page is not a run: the dashboard's own RALPH_PLUGINS (left over in its
-    // service environment, or inherited from a loop's shell) says nothing about
-    // what the loops run with. The list would read it in place of the config's
-    // plugins and call a chosen Slack or Discord not chosen, and the store's
-    // Disconnect guard would refuse forever. The checkout's config decides, as
-    // for the doctor.
-    delete env.RALPH_PLUGINS;
-    return { checkout, env };
+    return harness.at({ root, folder: checkout, config: checkout, id: project });
   };
-  /** One store verb; the request, if any, goes on stdin as one JSON object. */
-  const store = async (verb: StoreVerb, connector: StorableConnectorId, request: ConnectorTokenRequest | null): Promise<ExecResult> => {
-    const { checkout, env } = where();
-    const args = [storeScript, ...CONNECTORS_SURFACE[verb].args, connector, CONNECTOR_STORE_PROJECT_FLAG, config.project];
-    const input =
-      request === null
-        ? undefined
-        : JSON.stringify({
-            token: request.token,
-            ...(request.org === undefined ? {} : { org: request.org }),
-            ...(request.project === undefined ? {} : { project: request.project }),
-            ...(request.host === undefined ? {} : { host: request.host }),
-            ...(request.retryToken === undefined ? {} : { retryToken: request.retryToken }),
-            ...(request.channel === undefined ? {} : { channel: request.channel }),
-            ...(request.site === undefined ? {} : { site: request.site }),
-          });
-    return exec({ command: bunPath, args, cwd: checkout, env, timeoutMs: CONNECTORS_TIMEOUT_MS, ...(input === undefined ? {} : { input }) });
-  };
+  const naming = (connector: StorableConnectorId) => [connector, CONNECTOR_STORE_PROJECT_FLAG, project];
   return {
     view: async () => {
-      const { checkout, env } = where();
-      const result = await exec({ command: bunPath, args: [script, ...CONNECTORS_SURFACE.view.args], cwd: checkout, env });
-      return parseConnectorsView(result, config.project);
+      const answer = await at().ask(CONNECTORS_SURFACE.view);
+      return answer.ok ? { ...answer.value, project: answer.value.project ?? project } : { project, slots: [], problems: [answer.why] };
     },
-    test: async (connector, request) => redacted(parseStoreResult("test", await store("test", connector, request)), request),
-    save: async (connector, request) => redacted(parseStoreResult("save", await store("save", connector, request)), request),
-    remove: async (connector) => parseStoreResult("remove", await store("remove", connector, null)),
+    test: async (connector, request) =>
+      redacted(reportOf(await at().ask(CONNECTORS_SURFACE.test, { args: naming(connector), input: stdinOf(request) })), request),
+    save: async (connector, request) =>
+      redacted(reportOf(await at().ask(CONNECTORS_SURFACE.save, { args: naming(connector), input: stdinOf(request) })), request),
+    remove: async (connector) => reportOf(await at().ask(CONNECTORS_SURFACE.remove, { args: naming(connector) })),
   };
 }

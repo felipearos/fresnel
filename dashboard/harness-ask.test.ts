@@ -88,6 +88,11 @@ describe("the invocation", () => {
     // The caller's environment is copied, not edited.
     expect(env.RALPH_PLUGINS).toBe("x");
   });
+
+  it("adds the surface's own variables over the inherited ones, and the place wins over them", async () => {
+    const invocation = await invoked({ id: "acme" }, { surface: { env: { WAIT: "20", RALPH_PROJECT_ID: "other" } }, env: { A: "1", WAIT: "900" } });
+    expect(invocation).toEqual({ ...base, cwd: "/h", env: { A: "1", WAIT: "20", RALPH_PROJECT_ID: "acme" } });
+  });
 });
 
 describe("an answer", () => {
@@ -177,6 +182,11 @@ Bun v1.4.5 (Linux x64)
     ["a sentence that starts with at", "at least one loop is needed\n", "at least one loop is needed"],
   ])("is %s", async (_name, stderr, why) => {
     expect(await ask(failed(stderr))).toEqual({ ok: false, why, status: 1 });
+  });
+
+  it("knows a script that names itself with its folder, before its usage", async () => {
+    const stderr = "connectors/store: missing --project <id>\nusage: bun connectors/store.ts <test>\n";
+    expect(await ask(failed(stderr, 64), { script: "connectors/store.ts", args: ["test"] })).toEqual({ ok: false, why: "missing --project <id>", status: 64 });
   });
 
   it("names the command and the status when stderr is empty", async () => {
