@@ -3046,6 +3046,10 @@ rule fails, the module is the finding: do not widen the list to pass.
   That list is kept by `issue-list-cache.ts` (#117), so a warm read does not
   run it. It spawns nothing itself: every command above is a declared surface
   run through `cli-read.ts` over the injected executor.
+- `runtime-reads.ts` — a project's last runtime read, kept for a few seconds
+  (#1273): `read` reuses it, `readAfterChange` (the change stream's) waits out
+  a read already on its way and reads afresh, and `forget` is what a write
+  calls, so no read that began before it is served after it.
 - `issue-list-cache.ts` — the open-issue list's cache: served for a TTL, then
   stale while one background read refreshes it, the last good list kept
   through an outage (`failing(key)` says so), and dropped by `invalidate()` on
@@ -4582,9 +4586,10 @@ On the local server:
   removing a project, the folder picker, the repository list, the sources and
   the automations. Everything else is a project's, answered by
   `createProjectHandler`.
-- **The kept runtime read** (`kept`, `readFresh`, `read`, the `forget` on
-  writes) stays in `createProjectHandler`, which hands `read` and `dashboard`
-  to the groups, so no group keeps a snapshot of its own.
+- **The kept runtime read** is `runtime-reads.ts`, one per project.
+  `createProjectHandler` calls its `forget` around every write and hands its
+  `read`, and the `dashboard` built on it, to the groups, so no group keeps a
+  snapshot of its own.
 - **The format**: a write's answer is indented, since the relay hands the
   remote page the local command's answer byte for byte. A read is compact,
   except those `server.ts` names in `READABLE_READS`; the overview
