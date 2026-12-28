@@ -71,7 +71,7 @@ import {
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { currentLoop } from "../frontier/next-tasks";
+import { currentLoop } from "../claims/loop-name";
 import { isPhase, PHASES, type Phase } from "./phase";
 import { readTimeline, type TimelineRead, type TimelineActivity } from "./timeline";
 import { projectRoot } from "./paths";

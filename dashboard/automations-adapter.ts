@@ -12,24 +12,12 @@
  * registered project — so the adapter is global: it runs in the harness
  * checkout and sets no `RALPH_STATE_ROOT`.
  *
- * It owns the executor behind `guarded()`: a timeout, a missing `bun` or an
- * executor that rejects all read as a `problem`, never as a 500.
+ * It asks through the harness (`cli-read.ts`), which never rejects: a timeout,
+ * a missing `bun` or a crash all read as a `problem`, never as a 500.
  */
-import { join, resolve } from "node:path";
-
-import { defaultBunPath, isRecord } from "./adapter";
-import type { AutomationRunView, AutomationSpecView, AutomationView, AutomationsView, Env } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./executor";
-
-/** The command surface: one script, its verbs, each asked for JSON. */
-export const AUTOMATIONS_SURFACE = {
-  list: { script: "automations/automations.ts", args: ["list", "--json"] },
-  save: { script: "automations/automations.ts", args: ["save", "--json"] },
-  remove: { script: "automations/automations.ts", args: ["remove", "--json"] },
-  enable: { script: "automations/automations.ts", args: ["enable", "--json"] },
-  disable: { script: "automations/automations.ts", args: ["disable", "--json"] },
-  run: { script: "automations/automations.ts", args: ["run", "--json"] },
-} as const;
+import { isRecord } from "./adapter";
+import type { Harness, HarnessAnswer, HarnessSurface } from "./cli-read";
+import type { AutomationRunView, AutomationSpecView, AutomationView, AutomationsView } from "./contracts";
 
 /** The flag naming the automation a verb acts on. */
 export const AUTOMATIONS_ID_FLAG = "--id";
@@ -50,11 +38,7 @@ export interface AutomationsAdapter {
 }
 
 export interface AutomationsAdapterConfig {
-  /** The harness checkout `automations.ts` is run from, and its cwd. */
-  cliDir: string;
-  bunPath?: string;
-  env?: Env;
-  exec: Executor;
+  harness: Harness;
 }
 
 const text = (value: unknown): string | null =>
@@ -66,32 +50,10 @@ const EMPTY: Omit<AutomationsView, "problem"> = {
   timer: { active: false, lastTickAt: null, installCommand: AUTOMATIONS_INSTALL_FALLBACK },
 };
 
-/** The first line of stderr, else a sentence naming the verb and its status. */
-function failureOf(verb: string, result: ExecResult): string {
-  const first = text(result.stderr)?.split("\n")[0];
-  if (first !== undefined) return first;
-  const status = result.status === null ? "did not run" : `exited ${result.status}`;
-  return `automations.ts ${verb} ${status} without saying why`;
-}
-
-function parsed(
-  verb: string,
-  result: ExecResult,
-): { ok: true; value: Record<string, unknown> } | { ok: false; problem: string; refused: boolean } {
-  if (result.status !== 0) return { ok: false, problem: failureOf(verb, result), refused: result.status === 2 };
-  let value: unknown;
-  try {
-    value = JSON.parse(result.stdout);
-  } catch {
-    return {
-      ok: false,
-      problem: `automations.ts ${verb} did not print JSON: ${result.stdout.trim().slice(0, 200)}`,
-      refused: false,
-    };
-  }
-  if (!isRecord(value)) return { ok: false, problem: `automations.ts ${verb} printed an unexpected shape`, refused: false };
-  return { ok: true, value };
-}
+const recordOf = (value: unknown): Record<string, unknown> => {
+  if (!isRecord(value)) throw new Error("printed an unexpected shape");
+  return value;
+};
 
 const hasId = (value: unknown): boolean => isRecord(value) && typeof value.id === "string" && value.id !== "";
 
@@ -100,13 +62,9 @@ const hasId = (value: unknown): boolean => isRecord(value) && typeof value.id ==
  * only what the page indexes by — an id, the two arrays, the timer — is
  * checked, so one malformed entry drops out instead of blanking the page.
  */
-export function parseAutomationsList(result: ExecResult): AutomationsView {
-  const answer = parsed("list", result);
-  if (!answer.ok) return { ...EMPTY, problem: answer.problem };
-  const { automations, runs, timer } = answer.value;
-  if (!Array.isArray(automations) || !Array.isArray(runs)) {
-    return { ...EMPTY, problem: "automations.ts list printed no 'automations' or 'runs' list" };
-  }
+function narrowList(value: unknown): AutomationsView {
+  const { automations, runs, timer } = recordOf(value);
+  if (!Array.isArray(automations) || !Array.isArray(runs)) throw new Error("printed no 'automations' or 'runs' list");
   const timerRecord = isRecord(timer) ? timer : {};
   return {
     automations: automations.filter(hasId) as AutomationView[],
@@ -121,43 +79,49 @@ export function parseAutomationsList(result: ExecResult): AutomationsView {
 }
 
 /** Narrow a write that answers `{ <field>: <record with an id> }`. */
-export function parseAutomationWrite<T>(verb: string, field: string, result: ExecResult): AutomationWrite<T> {
-  const answer = parsed(verb, result);
-  if (!answer.ok) return answer;
-  const value = answer.value[field];
-  if (!hasId(value)) return { ok: false, problem: `automations.ts ${verb} printed no '${field}'`, refused: false };
-  return { ok: true, value: value as T };
+const narrowWritten =
+  <T>(field: string) =>
+  (value: unknown): T => {
+    const written = recordOf(value)[field];
+    if (!hasId(written)) throw new Error(`printed no '${field}'`);
+    return written as T;
+  };
+
+function narrowRemoved(value: unknown): true {
+  if (recordOf(value).removed !== true) throw new Error("did not say it removed the automation");
+  return true;
 }
 
-export function parseAutomationRemove(result: ExecResult): AutomationWrite<true> {
-  const answer = parsed("remove", result);
-  if (!answer.ok) return answer;
-  return answer.value.removed === true
-    ? { ok: true, value: true }
-    : { ok: false, problem: "automations.ts remove did not say it removed the automation", refused: false };
-}
+// Every verb touches small files on this host; `run` starts its automation and does not wait for it.
+const SURFACE = { script: "automations/automations.ts", timeoutMs: 30_000 };
+const narrowAutomation = narrowWritten<AutomationView>("automation");
+
+/** The command surface: one script, its verbs, each asked for JSON. */
+export const AUTOMATIONS_SURFACE = {
+  list: { ...SURFACE, args: ["list", "--json"], narrow: narrowList },
+  save: { ...SURFACE, args: ["save", "--json"], narrow: narrowAutomation },
+  remove: { ...SURFACE, args: ["remove", "--json"], narrow: narrowRemoved },
+  enable: { ...SURFACE, args: ["enable", "--json"], narrow: narrowAutomation },
+  disable: { ...SURFACE, args: ["disable", "--json"], narrow: narrowAutomation },
+  run: { ...SURFACE, args: ["run", "--json"], narrow: narrowWritten<AutomationRunView>("run") },
+} satisfies Record<string, HarnessSurface<unknown>>;
+
+const written = <T>(answer: HarnessAnswer<T>): AutomationWrite<T> =>
+  answer.ok ? { ok: true, value: answer.value } : { ok: false, problem: answer.why, refused: answer.status === 2 };
 
 export function createAutomationsAdapter(config: AutomationsAdapterConfig): AutomationsAdapter {
-  const cwd = resolve(config.cliDir);
-  const bunPath = config.bunPath ?? defaultBunPath();
-  const env: Env = { ...process.env, ...config.env };
-  const exec = guarded(config.exec);
-  const run = (verb: keyof typeof AUTOMATIONS_SURFACE, extra: string[] = [], input?: string): Promise<ExecResult> => {
-    const surface = AUTOMATIONS_SURFACE[verb];
-    const args = [join(cwd, surface.script), ...surface.args, ...extra];
-    return exec({ command: bunPath, args, cwd, env, ...(input === undefined ? {} : { input }) });
-  };
+  const at = config.harness.at({});
+  const naming = (id: string) => ({ args: [AUTOMATIONS_ID_FLAG, id] });
   return {
-    list: async () => parseAutomationsList(await run("list")),
+    list: async () => {
+      const answer = await at.ask(AUTOMATIONS_SURFACE.list);
+      return answer.ok ? answer.value : { ...EMPTY, problem: answer.why };
+    },
     // The spec goes on stdin: a prompt is free text, and argv is no place for it.
-    save: async (spec) => parseAutomationWrite<AutomationView>("save", "automation", await run("save", [], JSON.stringify(spec))),
-    remove: async (id) => parseAutomationRemove(await run("remove", [AUTOMATIONS_ID_FLAG, id])),
+    save: async (spec) => written(await at.ask(AUTOMATIONS_SURFACE.save, { input: JSON.stringify(spec) })),
+    remove: async (id) => written(await at.ask(AUTOMATIONS_SURFACE.remove, naming(id))),
     setEnabled: async (id, enabled) =>
-      parseAutomationWrite<AutomationView>(
-        enabled ? "enable" : "disable",
-        "automation",
-        await run(enabled ? "enable" : "disable", [AUTOMATIONS_ID_FLAG, id]),
-      ),
-    runNow: async (id) => parseAutomationWrite<AutomationRunView>("run", "run", await run("run", [AUTOMATIONS_ID_FLAG, id])),
+      written(await at.ask(enabled ? AUTOMATIONS_SURFACE.enable : AUTOMATIONS_SURFACE.disable, naming(id))),
+    runNow: async (id) => written(await at.ask(AUTOMATIONS_SURFACE.run, naming(id))),
   };
 }

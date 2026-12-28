@@ -16,7 +16,6 @@
  */
 import {
   PHASES,
-  SENTINEL_RULE_DEFAULTS,
   type FollowingWatchView,
   type FrontierView,
   type IssueHistoryView,
@@ -32,6 +31,7 @@ import {
   type SentinelRules,
   type TrackerLinkView,
 } from "../contracts";
+import { SENTINEL_RULE_DEFAULTS } from "../../loop/sentinel-rules";
 import type { DemoProjectFacts } from "./world";
 import {
   HISTORY_LIMIT,

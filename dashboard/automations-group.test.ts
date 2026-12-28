@@ -9,7 +9,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { AutomationSpecView } from "./contracts";
-import { createAutomationsAdapter } from "./automations-adapter";
+import { AUTOMATIONS_INSTALL_FALLBACK, createAutomationsAdapter } from "./automations-adapter";
+import { createHarness } from "./cli-read";
 import type { ExecResult, Invocation } from "./executor";
 import { createHandler } from "./server";
 
@@ -30,12 +31,15 @@ const AUTOMATION = { ...SPEC, id: "nightly-loop-stop", createdAt: "x", updatedAt
 function harness(answer: (invocation: Invocation) => ExecResult) {
   const calls: Invocation[] = [];
   const adapter = createAutomationsAdapter({
-    cliDir: "/harness",
-    bunPath: "bun",
-    exec: async (invocation) => {
-      calls.push(invocation);
-      return answer(invocation);
-    },
+    harness: createHarness({
+      cliDir: "/harness",
+      bunPath: "bun",
+      exec: async (invocation) => {
+        calls.push(invocation);
+        return answer(invocation);
+      },
+      env: {},
+    }),
   });
   const handler = createHandler({ projects: () => [], shell: "<html></html>", automations: adapter });
   const send = (method: string, path: string, body?: unknown) =>
@@ -52,17 +56,40 @@ describe("GET /api/automations", () => {
     );
     const response = await send("GET", "/api/automations");
     const body = await response.json();
-    expect(calls[0]).toMatchObject({ command: "bun", args: ["/harness/automations/automations.ts", "list", "--json"], cwd: "/harness" });
+    expect(calls).toEqual([
+      { command: "bun", args: ["/harness/automations/automations.ts", "list", "--json"], cwd: "/harness", env: {}, timeoutMs: 30_000 },
+    ]);
     expect(body.automations.map((entry: { id: string }) => entry.id)).toEqual(["nightly-loop-stop"]);
     expect(body.timer.active).toBe(true);
     expect(body.problem).toBeNull();
   });
 
-  it("answers a CLI that failed as a view with its first stderr line, never a 500", async () => {
-    const { send } = harness(() => ({ status: 1, stdout: "", stderr: "config unreadable\nstack…" }));
+  it("names the install command itself when the CLI does not", async () => {
+    const { send } = harness(() => ok({ automations: [], runs: [] }));
+    expect(await (await send("GET", "/api/automations")).json()).toEqual({
+      automations: [],
+      runs: [],
+      timer: { active: false, lastTickAt: null, installCommand: AUTOMATIONS_INSTALL_FALLBACK },
+      problem: null,
+    });
+  });
+
+  it.each<[string, ExecResult, string]>([
+    [
+      "the CLI's own line, among others",
+      { status: 1, stdout: "", stderr: "reading the config\nautomations: config unreadable\nusage: automations.ts list\n" },
+      "config unreadable",
+    ],
+    ["no answer in time", { status: null, stdout: "", stderr: "" }, "automations.ts list did not finish"],
+    ["an exit without a word", { status: 1, stdout: "", stderr: "" }, "automations.ts list exited 1 without saying why"],
+    ["something other than JSON", { status: 0, stdout: "nope", stderr: "" }, "automations.ts list answered something other than JSON"],
+    ["an array", ok([]), "automations.ts list printed an unexpected shape"],
+    ["a missing list", ok({ automations: [] }), "automations.ts list printed no 'automations' or 'runs' list"],
+  ])("answers %s as an empty view with its problem, never a 500", async (_name, result, problem) => {
+    const { send } = harness(() => result);
     const response = await send("GET", "/api/automations");
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ automations: [], runs: [], problem: "config unreadable" });
+    expect(await response.json()).toMatchObject({ automations: [], runs: [], problem });
   });
 });
 
@@ -77,17 +104,31 @@ describe("the writes", () => {
   });
 
   it("answers the CLI's refusal as a 422 with its sentence", async () => {
-    const { send } = harness(() => ({ status: 2, stdout: "", stderr: "'0 25 * * *': hour 25 is out of range\n" }));
+    const { send } = harness(() => ({ status: 2, stdout: "", stderr: "automations: '0 25 * * *': hour 25 is out of range\n" }));
     const response = await send("POST", "/api/automations", SPEC);
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: "AutomationRefused", message: "'0 25 * * *': hour 25 is out of range" });
   });
 
-  it("answers a fault on the host as a 502, not as the operator's mistake", async () => {
-    const { send } = harness(() => ({ status: 1, stdout: "", stderr: "automations: ENOSPC: no space left on device\n" }));
+  it.each<[string, ExecResult, string]>([
+    ["a fault on the host", { status: 1, stdout: "", stderr: "automations: ENOSPC: no space left on device\n" }, "ENOSPC: no space left on device"],
+    ["no answer in time", { status: null, stdout: "", stderr: "" }, "automations.ts save did not finish"],
+    ["a bad answer", ok({ automation: { name: "no id" } }), "automations.ts save printed no 'automation'"],
+  ])("answers %s as a 502, not as the operator's mistake", async (_name, result, message) => {
+    const { send } = harness(() => result);
     const response = await send("POST", "/api/automations", SPEC);
     expect(response.status).toBe(502);
-    expect((await response.json()).error).toBe("AutomationFailed");
+    expect(await response.json()).toEqual({ error: "AutomationFailed", message });
+  });
+
+  it.each([
+    ["/api/automations/remove", "automations.ts remove did not say it removed the automation"],
+    ["/api/automations/run", "automations.ts run printed no 'run'"],
+  ])("%s fails when the CLI does not say it was done", async (path, message) => {
+    const { send } = harness(() => ok({ removed: "yes" }));
+    const response = await send("POST", path, { id: "a1" });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "AutomationFailed", message });
   });
 
   it.each([
@@ -100,6 +141,7 @@ describe("the writes", () => {
     const response = await send("POST", path, body);
     expect(response.status).toBe(200);
     expect(calls[0]!.args).toEqual(["/harness/automations/automations.ts", ...argv]);
+    expect(calls[0]!.timeoutMs).toBe(30_000);
   });
 
   it("refuses a bad id before any CLI runs", async () => {

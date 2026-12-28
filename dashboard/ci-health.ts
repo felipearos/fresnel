@@ -12,7 +12,7 @@
  * raising, because the next scan rebuilds it and an operator looking at a
  * project whose doctor has never run should see an empty panel, not an error.
  * `readStore` in `ci-doctor/store.ts` makes the same promise; this module
- * cannot call it (nothing under `dashboard/` may import a ralph module) and so
+ * cannot call it (that module is no rule leaf, so house rule 3 keeps it out of `dashboard/`) and so
  * repeats it, one field at a time.
  *
  * The narrowing is deliberately paranoid for a second reason: `readStore`

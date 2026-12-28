@@ -412,6 +412,71 @@ if [ -z "$scope_unavailable" ]; then
   fi
 fi
 
+# The cgroup a process runs in; nothing when it cannot be read.
+# RALPH_PROC_ROOT exists for start.test.ts, whose fake manager moves nothing.
+cgroup_of() {
+  local line
+  while IFS= read -r line; do
+    if [[ "$line" == 0::* ]]; then printf '%s' "${line#0::}"; fi
+  done < <(cat "${RALPH_PROC_ROOT:-/proc}/$1/cgroup" 2>/dev/null)
+}
+
+# The wrapper and everything below it that still sits in the cgroup $1. What
+# sits in another one was put there on purpose, such as an eval run's scope.
+loop_processes_in() {
+  local proc
+  while IFS= read -r proc; do
+    if [ "$(cgroup_of "$proc")" = "$1" ]; then printf '%s\n' "$proc"; fi
+  done < <(ps -eo pid=,ppid= | awk -v root="$wrapper" '
+    { parent[$1] = $2 }
+    END {
+      for (proc in parent) {
+        for (up = proc; up in parent && up > 1; up = parent[up]) {
+          if (up == root) { print proc; break }
+        }
+      }
+    }')
+}
+
+# Moves a loop that started outside the slice into a scope of its own there
+# (#1301). Launched from the dashboard it would otherwise stay in that unit's
+# cgroup and share its much smaller memory limit.
+# Runs in the background after the start has answered, so it can wait out a
+# manager that was too slow for systemd-run. One attempt, and it always ends.
+# Takes the worktree's second unit name: the first may be what systemd-run was
+# refused, or still belong to its request, which the manager has yet to read.
+move_into_slice() {
+  local from now try why asked=1 proc
+  from="$(cgroup_of "$pid")"
+  if ! why="$(timeout -k 1 61 busctl --user --timeout=60 --quiet call \
+      org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+      StartTransientUnit 'ssa(sv)a(sa(sv))' "$SECOND_SCOPE" fail 3 \
+      PIDs au 2 "$wrapper" "$pid" Slice s "$LOOP_SLICE" CollectMode s inactive-or-failed 0 2>&1)"; then
+    asked=""
+    log_line "could not move the loop into ${SECOND_SCOPE}: ${why:-the user manager did not answer}"
+  fi
+  # The call answers before the move is done.
+  for ((try = 0; try < 100; try++)); do
+    now="$(cgroup_of "$pid")"
+    if [ -z "$asked" ] || [ "$now" != "$from" ]; then break; fi
+    sleep 0.1
+  done
+  if [[ "$now" != *"/${LOOP_SLICE}/${SECOND_SCOPE}" ]]; then
+    log_line "the loop runs in cgroup ${now:-(unreadable)}: the limits of that cgroup apply to it"
+    return 0
+  fi
+  # What the supervisor had started by then stayed behind; what it starts from
+  # here on does not. Written to the cgroup itself, because the manager moves a
+  # process into a running scope only when that scope is delegated. Twice, for
+  # what a process still behind started in between; one that has ended is skipped.
+  for ((try = 0; try < 2; try++)); do
+    while IFS= read -r proc; do
+      { printf '%s\n' "$proc" > "${RALPH_CGROUP_ROOT:-/sys/fs/cgroup}${now}/cgroup.procs"; } 2>/dev/null || true
+    done < <(loop_processes_in "$from")
+  done
+  log_line "moved the loop into ${SECOND_SCOPE}; the memory limit of ${LOOP_SLICE} applies to it"
+}
+
 unit_note=""
 if [ -z "$scope_unavailable" ]; then
   log_line "launching in transient unit ${SCOPE}"
@@ -434,10 +499,14 @@ if [ -z "$scope_unavailable" ]; then
       kill "$wrapper" 2>/dev/null || true
     fi
     wait "$wrapper" || status=$?
-    log_line "systemd-run refused or stalled on unit ${SCOPE} (status ${status}); falling back to nohup setsid, no memory limit"
+    log_line "systemd-run refused or stalled on unit ${SCOPE} (status ${status}); falling back to nohup setsid"
     : > "$PID_FILE"
     launch
     await_pid
+    if [ -n "$pid" ]; then
+      # Off this script's lock and output, which the caller waits on.
+      (trap '' HUP; set +e; move_into_slice) 9>&- < /dev/null > /dev/null 2>&1 &
+    fi
   else
     unit_note=" in unit ${SCOPE}"
   fi

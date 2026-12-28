@@ -3308,7 +3308,11 @@ the first 8 hex digits of the SHA-256 of the worktree's real path. It takes that
 name too when a dead supervisor's children cannot be stopped in time. Every start
 looks under both names for a live supervisor of its worktree first. Without
 `systemd-run --user`, when it refuses, or when other worktrees hold both names,
-it falls back to `nohup setsid`; `loop.stdout` says which path it took.
+it falls back to `nohup setsid`; `loop.stdout` says which path it took. After a
+`systemd-run` that refused or stalled, a background step then moves the running
+loop into the `<hash>` scope, waiting up to a minute for a slow user manager
+(#1301); until it has, or if it fails, the loop shares the cgroup it was
+launched from, such as the dashboard's, and that cgroup's memory limit.
 `RALPH_LOOP_SCOPE=off` forces the fallback (the test suite sets it). A reboot is covered by the dashboard's
 reconciler, which restarts every loop that died without choosing to stop and,
 since #6, every loop the shutdown itself stopped: a supervisor's trap records
@@ -3357,14 +3361,28 @@ cat "/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value ralphloops.sl
 The loops are held at the limit when `MemoryCurrent` is near `MemoryHigh` and
 the `full` line of `memory.pressure` stays well above 0.
 
+**A new iteration waits while the loops are stalled on memory.** At the limit a
+further session does no work of its own, it only slows the running ones. So
+before the first turn of an iteration, `ralph.sh` reads `full avg60` of the
+slice's `memory.pressure`: the share of the last minute in which every task in
+it waited for memory. At 30% or more the loop says so, records `memory-wait`
+and waits, looking again every 15 to 45 seconds, until the figure falls below
+that or 15 minutes have passed; then the turn runs either way. A later turn of
+an iteration and a resumed iteration never wait, and an operator's stop or pause
+is answered during the wait. `RALPH_MEMORY_HOLD_SECONDS` (900; 0 turns it off),
+`RALPH_MEMORY_HOLD_PERCENT` (30) and `RALPH_MEMORY_HOLD_POLL_SECONDS` (15) in the
+loop's environment change it. A loop outside the slice never waits.
+
 These do not count towards the limit: Docker containers (they belong to the
 Docker daemon), Buildkite builds, eval runs (`evals/eval-runs.ts` gives each a
-scope of its own), a loop on the `nohup setsid` fallback, and a `ralph.sh` run
+scope of its own), a loop that stayed on the `nohup setsid` fallback, and a `ralph.sh` run
 by hand. Everything else a loop starts does.
 
 A loop always starts, whatever fails here, and `loop.stdout` says what it got:
 `memory limit not confirmed` when the slice could not be set (the loop still
-runs in it), `no memory limit` on the fallback. When `loop/loop-memory.ts` itself
+runs in it), `moved the loop into` a scope after a fallback, `the loop runs in
+cgroup` with its name when that move failed, and `no memory limit` when no user
+manager could be asked. When `loop/loop-memory.ts` itself
 fails or takes too long, an active slice keeps its limits and an inactive one
 gets the defaults. All of
 this adds at most 6 seconds to a start.
@@ -3750,12 +3768,13 @@ gh pr create failed: timed out after 60s; if it was a write, it may have landed;
 ```
 
 The first is a call nothing looked for: a read, or most writes that only set a
-state, such as a label. It is never read as a throttle. No run sends it again by itself
+state, such as a label that is added. It is never read as a throttle. No run sends it again by itself
 but `claims/park-blocked-pr.ts`, which sets a pull request to draft or ready once
 more, because setting a state twice is harmless (#1252).
 A write that would make a second thing is looked for once: a comment, a new
 ticket that carries a marker, a revert's pull request, by its branch, the
-revert's merge and a merge-queue entry; and so is every write of the triager's
+revert's merge and a merge-queue entry. So is a label taken off by itself
+through the tracker (not the one a claim or a hand-off changes), and so is every write of the triager's
 apply, labels and closes included. An alert's comment is not looked for: the
 record says `ambiguous`, and it is not sent again. Found, the write counts as made and the log says nothing of the
 timeout. Otherwise the message ends as in the second line (the look did not
@@ -4434,11 +4453,17 @@ The tool is the one place the rules live:
   neither the added nor the removed ones. A created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
-  reported as unverified. Then the `<loop>-wip` comes off every ticket of the
-  unit (a batch-mate the plan already unlabelled is left alone), every lease
-  the unit's claim wrote is released (`claims/claim-lease.ts release <unit>
-  --unit`, the tickets read from the lease store under this run and loop), and
-  the marker comment lands.
+  reported as unverified. Then the unit is released by `releaseUnit`
+  (`triage/release.ts`), the same on every tracker: the `<loop>-wip` comes off
+  every ticket of the unit, every lease the unit's claim wrote is released
+  (`claims/claim-lease.ts release <unit> --unit`, the tickets read from the
+  lease store under this run and loop), and the marker comment lands. Each
+  ticket's labels are read just before, so a claim already gone is left alone.
+  The marker carries a hash of the unit's body: a body that cannot be read
+  leaves no marker. A label, a lease or a marker that failed is reported as the
+  `problem` of an apply that still exits 0. A failed marker is the exception on
+  Linear, Jira and the local tracker: the apply exits 75 when it was throttled
+  and 1 otherwise, so the plan is run again.
 
 A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed or the labels could not be read,
 3 refused, 6 reverted, 64 usage, 75 rate limited.
@@ -6369,7 +6394,9 @@ harness repo. `loop/observe.ts` keeps what it read in a cache keyed on the
 resolved commit (`records/journal-cache.ts`, under the repo's git common directory in
 `ralph-journal-cache/`), so the dashboard's one observer per worktree reads
 the journal from git once per commit between them. Deleting that directory
-is always safe. The old `journal/loggd/progress.md` is an archive, not the
+is always safe. `journal-read.ts` fetches the ref first, at most once in five
+minutes for all the loops of a clone (`ralph-journal-fetched-<branch>` in the
+same git directory marks the last fetch; deleting it is safe too). The old `journal/loggd/progress.md` is an archive, not the
 active journal.
 
 ### A journal in the project's repository (`journal.branch`)

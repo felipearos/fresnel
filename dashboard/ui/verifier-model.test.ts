@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { VERIFIER_RULE_DEFAULTS } from "../contracts";
+import { VERIFIER_RULE_DEFAULTS, VERIFIER_RULE_KEYS } from "../../loop/verifier-rules";
 import {
   applyVerifierPreset,
   fieldProblems,
   formFromView,
   formProblems,
+  formValues,
   rulesFromForm,
   saveNotice,
   switchRules,
@@ -47,6 +48,23 @@ describe("formFromView", () => {
       follow: { loopPrs: true, humanPrs: false },
       mode: "act",
     });
+  });
+});
+
+describe("formValues", () => {
+  it("has one field for each of the harness's rule keys, and no other", () => {
+    expect(Object.keys(DEFAULT_FORM).sort()).toEqual([...VERIFIER_RULE_KEYS].sort());
+    expect(Object.keys(formValues(DEFAULT_FORM)).sort()).toEqual([...VERIFIER_RULE_KEYS].sort());
+  });
+
+  it("sends a typed non-number as its trimmed text and an empty field as an empty string, which the rules then refuse", () => {
+    const values = formValues({ ...revert({ rateFactor: " five ", minEvents: "" }), windowHours: "a day", checkIns: "1,, six" });
+    expect(values).toMatchObject({ windowHours: "a day", checkIns: [1, "", "six"], revert: { rateFactor: "five", minEvents: "", minUsers: 2 } });
+    expect(formValues(edit({ checkIns: "" })).checkIns).toEqual([]);
+  });
+
+  it("sends the switch as it stands", () => {
+    expect(formValues(edit({ enabled: false })).enabled).toBe(false);
   });
 });
 
@@ -150,6 +168,14 @@ describe("fieldProblems", () => {
   it("points at the field and says it in plain words, with no config path", () => {
     expect(fieldProblems(edit({ checkIns: "1, 48" }))).toEqual({ checkIns: "48 h is past the 24 h watch window." });
     expect(fieldProblems(edit({ checkIns: "6, 6" }))).toEqual({ checkIns: "Each check-in must come after the one before: 6 h follows 6 h." });
+    expect(fieldProblems(edit({ checkIns: "" }))).toEqual({ checkIns: "List at least one hour after the deploy, e.g. 1, 6, 24." });
+    expect(fieldProblems(edit({ checkIns: "1, x, 48" }))).toEqual({ checkIns: "\"x\" isn't a number of hours above 0." });
+    // A refused window is no window to hold a check-in to.
+    expect(fieldProblems(edit({ windowHours: "0" }))).toEqual({ windowHours: "Enter a number of hours above 0." });
+    expect(fieldProblems(revert({ minUsers: "1.5", minEvents: "" }))).toEqual({
+      minEvents: "Enter a whole number, 1 or more.",
+      minUsers: "Enter a whole number, 1 or more.",
+    });
     expect(fieldProblems(revert({ rateFactor: "1" })).rateFactor).toContain("above 1");
     expect(fieldProblems(edit({ follow: { loopPrs: false, humanPrs: false } }))).toEqual({ follow: "Follow loop PRs, human PRs or both." });
     for (const form of cases) for (const text of Object.values(fieldProblems(form))) expect(text).not.toMatch(/verifier\./);

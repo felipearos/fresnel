@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createHarness } from "./cli-read";
 import {
   createEvalsAdapter, EVALS_SET_CHECK_LOCK_WAIT_SECONDS, EVALS_SET_CHECK_RUN_SECONDS, EVALS_SET_WRITE_TIMEOUT_MS, EVALS_SUGGEST_FRESH_MS, EVALS_SUGGEST_TIMEOUT_MS,
-  EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS, EVALS_SUGGEST_WAIT_MS, EVALS_SURFACE, parseEvalImproveOutput, parseEvalInboxOutput, parseEvalInboxWrite, parseEvalOpenPrOutput, parseEvalPatchesOutput, parseEvalProposalsOutput, parseEvalSetOutput, parseEvalsOutput, parseEvalSuggestionsOutput,
+  EVALS_PROPOSAL_OPEN_PR_TIMEOUT_MS, EVALS_SUGGEST_WAIT_MS, narrowEvalImprove, narrowEvalInbox, narrowEvalInboxAdd, narrowEvalInboxDismiss, narrowEvalInboxStart, narrowEvalOpenPr, narrowEvalPatches, narrowEvalProposals, narrowEvals, narrowEvalSet, narrowEvalSuggestions,
 } from "./evals-adapter";
 import type { EvalsAdapter } from "./evals-adapter";
 import {
   COMMAND_PARSERS, parseEvalImprovePropose, parseEvalInboxAdd, parseEvalInboxEntry, parseEvalProposalOpenPr, parseEvalSetAdd, parseEvalSetCalibrate, parseEvalSetCheck, parseEvalSetEdit, parseEvalSetKeep, parseEvalSetRetire, parseEvalStart, parseEvalStop,
 } from "./command-requests";
-import type { Invocation } from "./executor";
+import type { ExecResult, Executor, Invocation } from "./executor";
 import { ROUTE_TABLE } from "./route-table";
 import { createHandler, type ProjectScope } from "./server";
 
@@ -21,18 +22,29 @@ const row = {
   saturation: { saturated: true, passes: 3, window: 3, secret: "x" },
 };
 const NO_FLOOR = { state: "missing", floor: null, drift: null, staleShare: 0.2 };
-const setPrint = (details: boolean) => JSON.stringify({ version: "abc123", details, cases: [row, { id: "broken" }] });
+const setValue = (details: boolean) => ({ version: "abc123", details, cases: [row, { id: "broken" }] });
+const setPrint = (details: boolean) => JSON.stringify(setValue(details));
 const written = (id: string) => ({ status: 0, stdout: JSON.stringify({ sha: "def456", case: { id, notes: "secret" } }), stderr: "" });
+
+/** What a narrow throws on a print it cannot read; `ask` puts the command before it. */
+const UNEXPECTED = "printed an unexpected shape";
+
+/** The adapter over a fake exec, asked through the real harness module. */
+const adapterOver = (exec: Executor, now?: () => number): EvalsAdapter =>
+  createEvalsAdapter({
+    harness: createHarness({ cliDir: "/harness", bunPath: "/usr/bin/bun", exec, env: { PATH: "/usr/bin" } }),
+    root: "/srv/app", project: "app-id", ...(now === undefined ? {} : { now }),
+  });
+
+/** The adapter with every command answering the same. */
+const answering = (result: ExecResult): EvalsAdapter => adapterOver(async () => result);
 
 /** A fake exec for evals-set.ts, answering by its verb. */
 function setAdapter(answers: Partial<Record<string, { status: number | null; stdout: string; stderr: string }>>) {
   const calls: Invocation[] = [];
-  const evals = createEvalsAdapter({
-    cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun",
-    exec: async (invocation) => {
-      calls.push(invocation);
-      return answers[invocation.args[1]!] ?? { status: 1, stdout: "", stderr: "evals-set: not in this test" };
-    },
+  const evals = adapterOver(async (invocation) => {
+    calls.push(invocation);
+    return answers[invocation.args[1]!] ?? { status: 1, stdout: "", stderr: "evals-set: not in this test" };
   });
   return { evals, calls };
 }
@@ -102,19 +114,16 @@ async function expectGetOnly(response: Response, label?: string) {
 
 function adapter(answers: Partial<Record<string, { status: number | null; stdout: string; stderr: string }>>) {
   const calls: Invocation[] = [];
-  const evals = createEvalsAdapter({
-    cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun",
-    exec: async (invocation) => {
-      calls.push(invocation);
-      return answers[invocation.args[1]!] ?? { status: 1, stdout: "", stderr: "experiments: Error: not in this test" };
-    },
+  const evals = adapterOver(async (invocation) => {
+    calls.push(invocation);
+    return answers[invocation.args[1]!] ?? { status: 1, stdout: "", stderr: "experiments: Error: not in this test" };
   });
   return { evals, calls };
 }
 
-describe("parseEvalsOutput", () => {
+describe("narrowEvals", () => {
   it("keeps the runs and the Run screen's defaults, dropping a judge with no runner", () => {
-    const parsed = parseEvalsOutput({ status: 0, stdout: JSON.stringify(view), stderr: "" });
+    const parsed = narrowEvals(view);
     expect(parsed).toMatchObject({ problem: null, lineups: ["sonnet-coder"], history: { trialSeconds: 900, trialTokens: null, trials: 4 } });
     expect(parsed.runs.map((run) => run.id)).toEqual(["eval-1"]);
     expect(parsed.defaults).toEqual({
@@ -133,7 +142,7 @@ describe("parseEvalsOutput", () => {
     };
     const guardrails = (value: unknown) => {
       const runs = [{ id: "eval-1", cases: [], dir: "eval-1", ...(value === undefined ? {} : { guardrails: value }) }];
-      return parseEvalsOutput({ status: 0, stdout: JSON.stringify({ ...view, runs }), stderr: "" }).runs[0]!.guardrails;
+      return narrowEvals({ ...view, runs }).runs[0]!.guardrails;
     };
     expect(guardrails(verdict)).toEqual({
       baseline: "b", proposal: "c",
@@ -160,7 +169,7 @@ describe("parseEvalsOutput", () => {
     };
     const judgeAccuracy = (value: unknown) => {
       const runs = [{ id: "eval-1", cases: [], dir: "eval-1", ...(value === undefined ? {} : { judgeAccuracy: value }) }];
-      return parseEvalsOutput({ status: 0, stdout: JSON.stringify({ ...view, runs }), stderr: "" }).runs[0]!.judgeAccuracy;
+      return narrowEvals({ ...view, runs }).runs[0]!.judgeAccuracy;
     };
     expect(judgeAccuracy(accuracy)).toEqual({ overall: tally(3, 4, 0.75), axes: accuracy.axes, contested: 1 });
     expect(judgeAccuracy(undefined)).toBeNull();
@@ -173,60 +182,64 @@ describe("parseEvalsOutput", () => {
     expect(judgeAccuracy({ ...accuracy, axes: fourAxes })).toBeNull();
     expect(judgeAccuracy({ ...accuracy, axes: { ...accuracy.axes, tests: { agree: 0, total: "0", accuracy: null } } })).toBeNull();
   });
-  it("defaults the noise floor's arms to the harness's three when an older harness never prints them (#859)", () => {
+  it("defaults the noise floor's arms to the harness's three when an older harness never prints them (#859)", async () => {
     const older = { ...view, defaults: { panel: [], trialMinutes: 60, repeats: 1 } };
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(older), stderr: "" }).defaults.noiseFloorArms).toBe(3);
-    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).defaults.noiseFloorArms).toBe(3);
+    expect(narrowEvals(older).defaults.noiseFloorArms).toBe(3);
+    expect((await answering({ status: 1, stdout: "", stderr: "" }).runs()).defaults.noiseFloorArms).toBe(3);
   });
-  it("offers an older harness's two judge runners when it never prints judgeRunners (#8)", () => {
+  it("offers an older harness's two judge runners when it never prints judgeRunners (#8)", async () => {
     const older = { ...view, defaults: { panel: [], trialMinutes: 60, repeats: 1 } };
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(older), stderr: "" }).defaults.judgeRunners).toEqual(["claude", "codex"]);
-    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).defaults.judgeRunners).toEqual(["claude", "codex"]);
+    expect(narrowEvals(older).defaults.judgeRunners).toEqual(["claude", "codex"]);
+    expect((await answering({ status: 1, stdout: "", stderr: "" }).runs()).defaults.judgeRunners).toEqual(["claude", "codex"]);
   });
-  it("reads the roster's clerks as names only, and none when the print lists none", () => {
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(view), stderr: "" }).clerks).toEqual(["clara", "beta-intake"]);
+  it("reads the roster's clerks as names only, and none when the print lists none", async () => {
+    expect(narrowEvals(view).clerks).toEqual(["clara", "beta-intake"]);
     const { clerks: _, ...withoutClerks } = view;
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(withoutClerks), stderr: "" }).clerks).toEqual([]);
-    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).clerks).toEqual([]);
+    expect(narrowEvals(withoutClerks).clerks).toEqual([]);
+    expect((await answering({ status: 1, stdout: "", stderr: "" }).runs()).clerks).toEqual([]);
   });
 
-  it("reads the clerk sample's app repos as strings only, and none when the print lists none (#827)", () => {
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(view), stderr: "" }).clerkRepos).toEqual(["acme/app", "acme/web"]);
+  it("reads the clerk sample's app repos as strings only, and none when the print lists none (#827)", async () => {
+    expect(narrowEvals(view).clerkRepos).toEqual(["acme/app", "acme/web"]);
     const { clerkRepos: _, ...withoutRepos } = view;
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(withoutRepos), stderr: "" }).clerkRepos).toEqual([]);
-    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).clerkRepos).toEqual([]);
+    expect(narrowEvals(withoutRepos).clerkRepos).toEqual([]);
+    expect((await answering({ status: 1, stdout: "", stderr: "" }).runs()).clerkRepos).toEqual([]);
   });
-  it("is a view with a problem, never a throw, on a failed run or an unreadable print", () => {
-    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "experiments: Error: no git\n" }).problem).toBe("no git");
-    expect(parseEvalsOutput({ status: 0, stdout: "{\"version\": 2}", stderr: "" }).problem).toMatch(/unexpected shape/);
-    expect(parseEvalsOutput({ status: null, stdout: "", stderr: "" }).problem).toBe("experiments.ts runs did not run without saying why");
+  it("is an empty view with a problem, never a throw, on a failed run or an unreadable print", async () => {
+    const empty = {
+      runs: [], lineups: [], clerks: [], clerkRepos: [], defaults: { panel: [], trialMinutes: 90, repeats: 2, noiseFloorArms: 3, judgeRunners: ["claude", "codex"] },
+      history: { trialSeconds: null, trialTokens: null, trials: 0 }, relayPatches: false,
+    };
+    expect(await answering({ status: 1, stdout: "", stderr: "experiments: Error: no git\n" }).runs()).toEqual({ ...empty, problem: "no git" });
+    expect(await answering({ status: 0, stdout: "{\"version\": 2}", stderr: "" }).runs()).toEqual({ ...empty, problem: "experiments.ts runs printed an unexpected shape" });
   });
-  it("carries the project's relayPatches opt-in, false unless the harness says exactly true", () => {
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify(view), stderr: "" }).relayPatches).toBe(false);
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify({ ...view, relayPatches: true }), stderr: "" }).relayPatches).toBe(true);
-    expect(parseEvalsOutput({ status: 0, stdout: JSON.stringify({ ...view, relayPatches: "yes" }), stderr: "" }).relayPatches).toBe(false);
-    expect(parseEvalsOutput({ status: 1, stdout: "", stderr: "" }).relayPatches).toBe(false);
+  it("carries the project's relayPatches opt-in, false unless the harness says exactly true", async () => {
+    expect(narrowEvals(view).relayPatches).toBe(false);
+    expect(narrowEvals({ ...view, relayPatches: true }).relayPatches).toBe(true);
+    expect(narrowEvals({ ...view, relayPatches: "yes" }).relayPatches).toBe(false);
+    expect((await answering({ status: 1, stdout: "", stderr: "" }).runs()).relayPatches).toBe(false);
   });
 });
 
-describe("parseEvalPatchesOutput", () => {
-  it("fails closed: a failing or garbled CLI is disabled, with no patch text and a problem", () => {
-    expect(parseEvalPatchesOutput({ status: 1, stdout: "", stderr: "experiments: Error: no git\n" })).toEqual({ enabled: false, patches: [], omitted: 0, problem: "no git" });
-    const garbled = parseEvalPatchesOutput({ status: 0, stdout: "not json", stderr: "" });
-    expect(garbled).toMatchObject({ enabled: false, patches: [], omitted: 0 });
-    expect(garbled.problem).toMatch(/unexpected shape/);
-    expect(parseEvalPatchesOutput({ status: 0, stdout: JSON.stringify({ version: 1, enabled: true, patches: {} }), stderr: "" }).enabled).toBe(false);
+describe("narrowEvalPatches", () => {
+  it("fails closed: a failing or garbled CLI is disabled, with no patch text and a problem", async () => {
+    const closed = { enabled: false, patches: [], omitted: 0 };
+    const patches = (status: number, stdout: string, stderr = "") => answering({ status, stdout, stderr }).patches();
+    expect(await patches(1, "", "experiments: Error: no git\n")).toEqual({ ...closed, problem: "no git" });
+    expect(await patches(0, "not json")).toEqual({ ...closed, problem: "experiments.ts patches answered something other than JSON" });
+    const secret = JSON.stringify({ version: 1, enabled: true, patches: { text: "diff --git a/secret b/secret" } });
+    expect(await patches(0, secret)).toEqual({ ...closed, problem: "experiments.ts patches printed an unexpected shape" });
   });
   it("keeps only well-formed entries, and nothing when the project has not opted in", () => {
-    const stdout = JSON.stringify({ version: 1, enabled: true, patches: [
+    const printed = { version: 1, enabled: true, patches: [
       { run: "eval-1", case: "GH-3", arm: "opus", text: "diff\n", truncated: false },
       { run: "eval-1", case: "GH-3", arm: "x", text: 3, truncated: false },
       { run: "eval-1", case: "GH-4", arm: "opus", text: "d", truncated: "no" },
       { case: "GH-5", arm: "opus", text: "d", truncated: false },
       "eval-1/GH-6/opus",
-    ], omitted: 2 });
-    expect(parseEvalPatchesOutput({ status: 0, stdout, stderr: "" })).toEqual({ enabled: true, patches: [{ run: "eval-1", case: "GH-3", arm: "opus", text: "diff\n", truncated: false }], omitted: 2, problem: null });
-    expect(parseEvalPatchesOutput({ status: 0, stdout: JSON.stringify({ version: 1, enabled: false, patches: [], omitted: 0 }), stderr: "" })).toEqual({ enabled: false, patches: [], omitted: 0, problem: null });
+    ], omitted: 2 };
+    expect(narrowEvalPatches(printed)).toEqual({ enabled: true, patches: [{ run: "eval-1", case: "GH-3", arm: "opus", text: "diff\n", truncated: false }], omitted: 2, problem: null });
+    expect(narrowEvalPatches({ version: 1, enabled: false, patches: [], omitted: 0 })).toEqual({ enabled: false, patches: [], omitted: 0, problem: null });
   });
 });
 
@@ -234,7 +247,7 @@ describe("createEvalsAdapter", () => {
   it("runs the harness's experiments.ts in the project, the plan on stdin", async () => {
     const { evals, calls } = adapter({ start: { status: 0, stdout: "{\"version\":1,\"run\":{\"id\":\"eval-9\",\"dir\":\"/x\"}}", stderr: "" } });
     expect(await evals.start({ source: { kind: "pr", prs: [12] } })).toEqual({ ok: true, id: "eval-9" });
-    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/experiments.ts", ...EVALS_SURFACE.start], cwd: "/srv/app", input: "{\"source\":{\"kind\":\"pr\",\"prs\":[12]}}" });
+    expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/experiments.ts", "start", "--json"], cwd: "/srv/app", input: "{\"source\":{\"kind\":\"pr\",\"prs\":[12]}}" });
     expect(calls[0]!.env.RALPH_PROJECT).toBe("/srv/app");
   });
   it("answers the harness's own refusal", async () => {
@@ -376,7 +389,7 @@ describe("the evals routes through createHandler", () => {
 
 describe("the test set (#856)", () => {
   it("narrows the view field by field: undeclared fields and unknown graders dropped, reason and notes only with details", () => {
-    const detailed = parseEvalSetOutput({ status: 0, stdout: setPrint(true), stderr: "" });
+    const detailed = narrowEvalSet(setValue(true));
     expect(detailed).toEqual({
       version: "abc123", details: true, problem: null, noiseFloor: NO_FLOOR, calibrationSuggestions: [],
       cases: [{
@@ -386,14 +399,14 @@ describe("the test set (#856)", () => {
         reason: "a hard one", notes: "the answer is X",
       }],
     });
-    const summary = parseEvalSetOutput({ status: 0, stdout: setPrint(false), stderr: "" });
+    const summary = narrowEvalSet(setValue(false));
     expect(summary.details).toBe(false);
     expect(Object.keys(summary.cases[0]!)).not.toContain("reason");
     expect(Object.keys(summary.cases[0]!)).not.toContain("notes");
   });
 
   it("carries the noise floor status field by field, and reads one that does not parse as no floor (#859)", () => {
-    const print = (noiseFloor: unknown) => parseEvalSetOutput({ status: 0, stdout: JSON.stringify({ version: "abc123", details: false, cases: [], noiseFloor }), stderr: "" }).noiseFloor;
+    const print = (noiseFloor: unknown) => narrowEvalSet({ version: "abc123", details: false, cases: [], noiseFloor }).noiseFloor;
     const fresh = {
       state: "fresh", floor: { version: "v0", measuredAt: "2026-11-19T10:00:00Z", runId: "eval-floor", spread: { objective: 0.25, judge: null }, secret: "x" },
       drift: { added: 1, retired: 0, share: 0.1 }, staleShare: 0.2, extra: true,
@@ -413,7 +426,7 @@ describe("the test set (#856)", () => {
     const saturationOf = (saturation: unknown) => {
       const { saturation: _, ...bare } = row;
       const printed = saturation === undefined ? bare : { ...bare, saturation };
-      return parseEvalSetOutput({ status: 0, stdout: JSON.stringify({ version: "abc123", details: false, cases: [printed] }), stderr: "" }).cases[0]!.saturation;
+      return narrowEvalSet({ version: "abc123", details: false, cases: [printed] }).cases[0]!.saturation;
     };
     expect(saturationOf({ saturated: false, passes: 1, window: 3 })).toEqual({ saturated: false, passes: 1, window: 3 });
     for (const broken of [undefined, null, "yes", { saturated: "true", passes: 3, window: 3 }, { saturated: true, passes: -1, window: 3 }, { saturated: true, passes: 3 }, { saturated: true, passes: 1.5, window: 3 }]) {
@@ -424,7 +437,7 @@ describe("the test set (#856)", () => {
   describe("calibration verdicts (#876)", () => {
     const verdict = { arms: ["opus", "codex"], axis: "correctness", preferred: "codex", reason: "kept the migration", by: "felipe", at: "2026-11-19T10:00:00Z" };
     const printOf = (details: boolean, over: Record<string, unknown>, top: Record<string, unknown> = {}) =>
-      parseEvalSetOutput({ status: 0, stdout: JSON.stringify({ version: "abc123", details, cases: [{ ...row, ...over }], ...top }), stderr: "" });
+      narrowEvalSet({ version: "abc123", details, cases: [{ ...row, ...over }], ...top });
 
     it("carries the count always and the verdicts only with details, dropping a verdict that does not parse", () => {
       const broken = [
@@ -519,19 +532,18 @@ describe("the test set (#856)", () => {
     });
   });
 
-  it("is an empty view with a problem, never a throw, on a failed run or an unexpected print", () => {
-    expect(parseEvalSetOutput({ status: 1, stdout: "", stderr: "evals-set: Error: no git\n" })).toEqual({ version: null, details: false, cases: [], noiseFloor: NO_FLOOR, calibrationSuggestions: [], problem: "no git" });
-    expect(parseEvalSetOutput({ status: 0, stdout: "{\"version\":\"a\",\"cases\":[]}", stderr: "" }).problem).toMatch(/unexpected shape/);
-    expect(parseEvalSetOutput({ status: 0, stdout: "not json", stderr: "" })).toMatchObject({ version: null, details: false, cases: [] });
-    expect(parseEvalSetOutput({ status: null, stdout: "", stderr: "" }).problem).toBe("evals-set.ts view did not run without saying why");
+  it("is an empty view with a problem, never a throw, on a failed run or an unexpected print", async () => {
+    const empty = { version: null, details: false, cases: [], noiseFloor: NO_FLOOR, calibrationSuggestions: [] };
+    expect(await answering({ status: 1, stdout: "", stderr: "evals-set: Error: no git\n" }).set()).toEqual({ ...empty, problem: "no git" });
+    expect(await answering({ status: 0, stdout: "{\"version\":\"a\",\"cases\":[]}", stderr: "" }).set()).toEqual({ ...empty, problem: "evals-set.ts view printed an unexpected shape" });
   });
 
-  it("runs evals-set.ts in the project with the default timeout for reads and a long one for writes", async () => {
+  it("runs evals-set.ts in the project with a short timeout for reads and a long one for writes", async () => {
     const { evals, calls } = setAdapter({ view: { status: 0, stdout: setPrint(false), stderr: "" }, retire: written("acme-app-12") });
     await evals.set();
     expect(calls[0]).toMatchObject({ command: "/usr/bin/bun", args: ["/harness/evals/evals-set.ts", "view"], cwd: "/srv/app" });
     expect(calls[0]!.env.RALPH_PROJECT).toBe("/srv/app");
-    expect(calls[0]!.timeoutMs).toBeUndefined();
+    expect(calls[0]!.timeoutMs).toBe(60_000);
     expect(await evals.setRetire("acme-app-12")).toEqual({ ok: true, id: "acme-app-12", sha: "def456" });
     expect(calls[1]).toMatchObject({ args: ["/harness/evals/evals-set.ts", "retire", "acme-app-12"], timeoutMs: EVALS_SET_WRITE_TIMEOUT_MS });
     const kept = setAdapter({ keep: written("acme-app-12") });
@@ -579,7 +591,7 @@ describe("the test set (#856)", () => {
     });
     expect(await evals.setAdd({ repo: "acme/app", prs: [12], reason: "r" })).toEqual({ ok: false, why: unmerged });
     expect(await evals.setEdit({ case: "a-1", notes: "x" })).toEqual({ ok: false, why: "edit needs --tag, --no-tags or --notes" });
-    expect((await evals.setRetire("a-1")) as { why: string }).toMatchObject({ ok: false, why: expect.stringMatching(/unexpected shape/) });
+    expect(await evals.setRetire("a-1")).toEqual({ ok: false, why: "evals-set.ts retire printed an unexpected shape" });
     const duplicate = setAdapter({ add: { status: 1, stdout: "", stderr: "evals-set: acme/app#12 is already in case acme-app-12\n" } });
     expect(await duplicate.evals.setAdd({ repo: "acme/app", prs: [12], reason: "r" })).toEqual({ ok: false, why: "acme/app#12 is already in case acme-app-12" });
   });
@@ -700,14 +712,15 @@ describe("the test set's suggestions (#858)", () => {
     // What a harness bug might over-share: the adapter copies only declared fields.
     diff: "diff --git a/x b/x", ticketBody: "the ticket body",
   };
-  const print = JSON.stringify({
+  const value = {
     version: "abc123",
     suggestions: [suggestion, { repo: "acme/app", pr: 13, title: "No url", mergedAt: "2026-11-18T00:00:00Z" }, { title: "no pr" }, "nope"],
     missing: [{ source: "speed", why: "no ledger yet" }, { source: "parks" }],
-  });
+  };
+  const print = JSON.stringify(value);
 
   it("narrows each suggestion field by field, dropping a row without pr, title or url and keeping an unknown signal's text", () => {
-    expect(parseEvalSuggestionsOutput({ status: 0, stdout: print, stderr: "" })).toEqual({
+    expect(narrowEvalSuggestions(value)).toEqual({
       version: "abc123", problem: null,
       suggestions: [{
         repo: "acme/app", pr: 12, title: "Fix the login", url: "https://github.com/acme/app/pull/12", mergedAt: "2026-11-18T00:00:00Z",
@@ -718,11 +731,10 @@ describe("the test set's suggestions (#858)", () => {
     });
   });
 
-  it("is an empty view with a problem, never a throw, on a refusal or an unexpected print", () => {
-    expect(parseEvalSuggestionsOutput({ status: 1, stdout: "", stderr: "evals-set: Error: no git\n" })).toEqual({ version: null, suggestions: [], missing: [], problem: "no git" });
-    expect(parseEvalSuggestionsOutput({ status: 0, stdout: "{\"version\":\"a\"}", stderr: "" }).problem).toMatch(/unexpected shape/);
-    expect(parseEvalSuggestionsOutput({ status: 0, stdout: "not json", stderr: "" })).toMatchObject({ version: null, suggestions: [], missing: [] });
-    expect(parseEvalSuggestionsOutput({ status: null, stdout: "", stderr: "" }).problem).toBe("evals-set.ts suggest did not run without saying why");
+  it("is an empty view with a problem, never a throw, on a refusal or an unexpected print", async () => {
+    const empty = { version: null, suggestions: [], missing: [] };
+    expect(await answering({ status: 1, stdout: "", stderr: "evals-set: Error: no git\n" }).suggestions()).toEqual({ ...empty, problem: "no git" });
+    expect(await answering({ status: 0, stdout: "{\"version\":\"a\"}", stderr: "" }).suggestions()).toEqual({ ...empty, problem: "evals-set.ts suggest printed an unexpected shape" });
   });
 
   it("runs evals-set.ts suggest in the project under its long timeout, and serves it on GET only", async () => {
@@ -745,12 +757,12 @@ describe("the test set's suggestions (#858)", () => {
   function cachedAdapter() {
     let clock = 1_000_000;
     const runs: ((answer: { status: number | null; stdout: string; stderr: string }) => void)[] = [];
-    const evals = createEvalsAdapter({
-      cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun", now: () => clock,
-      exec: (invocation) => invocation.args[1] === "suggest"
+    const evals = adapterOver(
+      (invocation) => invocation.args[1] === "suggest"
         ? new Promise((resolve) => { runs.push(resolve); })
         : Promise.resolve(invocation.args[1] === "add" ? written("acme-app-12") : { status: 1, stdout: "", stderr: "evals-set: not in this test" }),
-    });
+      () => clock,
+    );
     return { evals, runs, tick: (ms: number) => { clock += ms; } };
   }
   const answer = { status: 0, stdout: print, stderr: "" };
@@ -842,45 +854,42 @@ describe("the recommended-runs inbox (#872)", () => {
   /** A fake exec for evals-inbox.ts, answering by its verb. */
   function inboxAdapter(answers: Partial<Record<string, { status: number | null; stdout: string; stderr: string }>>) {
     const calls: Invocation[] = [];
-    const evals = createEvalsAdapter({
-      cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun",
-      exec: async (invocation) => {
-        calls.push(invocation);
-        return answers[invocation.args[1]!] ?? { status: 1, stdout: "", stderr: "evals-inbox: not in this test" };
-      },
+    const evals = adapterOver(async (invocation) => {
+      calls.push(invocation);
+      return answers[invocation.args[1]!] ?? { status: 1, stdout: "", stderr: "evals-inbox: not in this test" };
     });
     return { evals, calls };
   }
 
   it("copies each row field by field: a plan, a diff or a path the CLI printed beside it never comes out", () => {
     const printed = { ...inboxRow, plan: { source: { kind: "pr", prs: [12] } }, diff: "--- a", path: "/srv/app/.ralph/x" };
-    const view = parseEvalInboxOutput(ok({ version: 1, entries: [printed] }));
+    const view = narrowEvalInbox({ version: 1, entries: [printed] });
     expect(view).toEqual({ entries: [narrowed], problem: null });
     expect(JSON.stringify(view)).not.toMatch(/plan|diff|\/srv/);
     // Trials are null when the harness picks the cases at start.
-    expect(parseEvalInboxOutput(ok({ version: 1, entries: [{ ...inboxRow, trials: null }] })).entries[0]!.trials).toBeNull();
+    expect(narrowEvalInbox({ version: 1, entries: [{ ...inboxRow, trials: null }] }).entries[0]!.trials).toBeNull();
   });
 
-  it("drops a malformed row and reads an unexpected print or a failed run as a problem, never a throw", () => {
+  it("drops a malformed row and reads an unexpected print or a failed run as a problem, never a throw", async () => {
     for (const broken of [
       null, "rec-1", { ...inboxRow, id: 3 }, { ...inboxRow, arms: [1] }, { ...inboxRow, repeats: -1 }, { ...inboxRow, trials: "8" },
       { ...inboxRow, recommendedBy: { kind: "robot", name: "x" } }, { ...inboxRow, recommendedBy: null }, { ...inboxRow, reason: undefined },
     ]) {
-      expect(parseEvalInboxOutput(ok({ version: 1, entries: [broken, inboxRow] })).entries, JSON.stringify(broken)).toEqual([narrowed]);
+      expect(narrowEvalInbox({ version: 1, entries: [broken, inboxRow] }).entries, JSON.stringify(broken)).toEqual([narrowed]);
     }
-    expect(parseEvalInboxOutput(ok({ version: 2, entries: [] })).problem).toMatch(/unexpected shape/);
-    expect(parseEvalInboxOutput({ status: 0, stdout: "not json", stderr: "" })).toMatchObject({ entries: [], problem: expect.stringMatching(/unexpected shape/) });
-    expect(parseEvalInboxOutput({ status: 1, stdout: "", stderr: "evals-inbox: the inbox at x is not JSON\n" })).toEqual({ entries: [], problem: "the inbox at x is not JSON" });
-    expect(parseEvalInboxOutput({ status: null, stdout: "", stderr: "" }).problem).toBe("evals-inbox.ts list did not run without saying why");
+    expect(() => narrowEvalInbox({ version: 2, entries: [] })).toThrow(UNEXPECTED);
+    expect(await answering(ok({ version: 2, entries: [] })).inbox()).toEqual({ entries: [], problem: "evals-inbox.ts list printed an unexpected shape" });
+    expect(await answering({ status: 1, stdout: "", stderr: "evals-inbox: the inbox at x is not JSON\n" }).inbox()).toEqual({ entries: [], problem: "the inbox at x is not JSON" });
   });
 
-  it("reads each write's print, and a refusal as its reason with the prefix stripped", () => {
-    expect(parseEvalInboxWrite(ok({ version: 1, entry: { ...inboxRow, plan: {} } }), "add")).toEqual({ ok: true, entry: narrowed });
-    expect(parseEvalInboxWrite(ok({ version: 1, run: { id: "eval-9" }, removed: "rec-1a2b3c4d" }), "start")).toEqual({ ok: true, run: "eval-9", removed: "rec-1a2b3c4d" });
-    expect(parseEvalInboxWrite(ok({ version: 1, removed: "rec-1a2b3c4d" }), "dismiss")).toEqual({ ok: true, removed: "rec-1a2b3c4d" });
-    expect(parseEvalInboxWrite(ok({ version: 1, removed: "rec-1a2b3c4d" }), "start")).toMatchObject({ ok: false, why: expect.stringMatching(/start printed an unexpected shape/) });
-    expect(parseEvalInboxWrite(ok({ version: 1, entry: { id: "rec-1" } }), "add")).toMatchObject({ ok: false });
-    expect(parseEvalInboxWrite({ status: 1, stdout: "", stderr: "evals-inbox: no inbox entry rec-9\n" }, "dismiss")).toEqual({ ok: false, why: "no inbox entry rec-9" });
+  it("reads each write's print, and a refusal as its reason with the prefix stripped", async () => {
+    expect(narrowEvalInboxAdd({ version: 1, entry: { ...inboxRow, plan: {} } })).toEqual({ ok: true, entry: narrowed });
+    expect(narrowEvalInboxStart({ version: 1, run: { id: "eval-9" }, removed: "rec-1a2b3c4d" })).toEqual({ ok: true, run: "eval-9", removed: "rec-1a2b3c4d" });
+    expect(narrowEvalInboxDismiss({ version: 1, removed: "rec-1a2b3c4d" })).toEqual({ ok: true, removed: "rec-1a2b3c4d" });
+    expect(() => narrowEvalInboxStart({ version: 1, removed: "rec-1a2b3c4d" })).toThrow(UNEXPECTED);
+    expect(() => narrowEvalInboxAdd({ version: 1, entry: { id: "rec-1" } })).toThrow(UNEXPECTED);
+    expect(() => narrowEvalInboxDismiss({ version: 2, removed: "rec-1a2b3c4d" })).toThrow(UNEXPECTED);
+    expect(await answering({ status: 1, stdout: "", stderr: "evals-inbox: no inbox entry rec-9\n" }).inboxDismiss("rec-9")).toEqual({ ok: false, why: "no inbox entry rec-9" });
   });
 
   it("lists, adds with the plan on stdin and a default reason, starts and dismisses through evals-inbox.ts", async () => {
@@ -937,31 +946,25 @@ describe("the improver's propose (#873)", () => {
   /** A fake exec for evals-improve.ts, answering every call the same. */
   function improveAdapter(answer: { status: number | null; stdout: string; stderr: string }) {
     const calls: Invocation[] = [];
-    const evals = createEvalsAdapter({
-      cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun",
-      exec: async (invocation) => { calls.push(invocation); return answer; },
-    });
+    const evals = adapterOver(async (invocation) => { calls.push(invocation); return answer; });
     return { evals, calls };
   }
 
-  it("copies a started print field by field, and reads anything else as a refusal", () => {
-    expect(parseEvalImproveOutput(ok({ ok: true, started: true, run: "eval-9", goal: "cost", log: "/srv/app/.ralph/x.log" })))
+  it("copies a started print field by field, and refuses anything else", () => {
+    expect(narrowEvalImprove({ ok: true, started: true, run: "eval-9", goal: "cost", log: "/srv/app/.ralph/x.log" }))
       .toEqual({ ok: true, started: true, run: "eval-9", goal: "cost" });
     for (const printed of [
       { ok: true, started: false, run: "eval-9", goal: "cost" }, { ok: true, started: true, run: 9, goal: "cost" },
       { ok: true, started: true, run: "eval-9", goal: "speed" }, { ok: true, proposal: "p-1" }, null,
     ]) {
-      expect(parseEvalImproveOutput(ok(printed)), JSON.stringify(printed)).toMatchObject({ ok: false, why: expect.stringMatching(/propose printed an unexpected shape/) });
+      expect(() => narrowEvalImprove(printed), JSON.stringify(printed)).toThrow(UNEXPECTED);
     }
-    expect(parseEvalImproveOutput({ status: 0, stdout: "not json", stderr: "" })).toMatchObject({ ok: false });
   });
 
-  it("answers a refusal without the evals-improve prefix, past a usage line", () => {
-    expect(parseEvalImproveOutput({ status: 1, stdout: "", stderr: "evals-improve: run eval-9 has no analysis\n" }))
-      .toEqual({ ok: false, why: "run eval-9 has no analysis" });
-    expect(parseEvalImproveOutput({ status: 64, stdout: "", stderr: "evals-improve: propose needs --run <id>\nusage: evals-improve.ts propose --run <id>\n" }))
-      .toEqual({ ok: false, why: "propose needs --run <id>" });
-    expect(parseEvalImproveOutput({ status: null, stdout: "", stderr: "" })).toEqual({ ok: false, why: "evals-improve.ts propose did not run without saying why" });
+  it("answers a refusal without the evals-improve prefix, past a usage line", async () => {
+    const propose = (status: number, stderr: string) => answering({ status, stdout: "", stderr }).improvePropose({ run: "eval-9", goal: "cost" });
+    expect(await propose(1, "evals-improve: run eval-9 has no analysis\n")).toEqual({ ok: false, why: "run eval-9 has no analysis" });
+    expect(await propose(64, "evals-improve: propose needs --run <id>\nusage: evals-improve.ts propose --run <id>\n")).toEqual({ ok: false, why: "propose needs --run <id>" });
   });
 
   it("runs evals-improve.ts propose detached in the project", async () => {
@@ -1005,10 +1008,7 @@ describe("the improver's proposals (#874)", () => {
   /** A fake exec for evals-proposals.ts, answering every call the same. */
   function proposalsAdapter(answer: { status: number | null; stdout: string; stderr: string }) {
     const calls: Invocation[] = [];
-    const evals = createEvalsAdapter({
-      cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun",
-      exec: async (invocation) => { calls.push(invocation); return answer; },
-    });
+    const evals = adapterOver(async (invocation) => { calls.push(invocation); return answer; });
     return { evals, calls };
   }
 
@@ -1017,37 +1017,34 @@ describe("the improver's proposals (#874)", () => {
       ...proposalRow, content: { "coder.md": "Always rebase" }, overlay: "/srv/app/.git/ralph-experiments/overlay", files: ["coder.md"],
       diff: "diff --git a/coder.md b/coder.md", plan: { arms: ["lean"] },
     };
-    const view = parseEvalProposalsOutput(ok({ version: 1, details: true, proposals: [printed], problems: ["proposal x is not JSON", 3] }));
+    const view = narrowEvalProposals({ version: 1, details: true, proposals: [printed], problems: ["proposal x is not JSON", 3] });
     expect(view).toEqual({ details: true, proposals: [narrowed], problems: ["proposal x is not JSON"], problem: null });
     expect(JSON.stringify(view)).not.toMatch(/diff --git|overlay|rebase/);
     const fresh = { ...proposalRow, status: "proposed", verdict: null, reason: null, runs: { subset: null, full: null } };
-    expect(parseEvalProposalsOutput(ok({ version: 1, details: true, proposals: [fresh], problems: [] })).proposals[0]).toMatchObject({ verdict: null, reason: null, runs: { subset: null, full: null } });
+    expect(narrowEvalProposals({ version: 1, details: true, proposals: [fresh], problems: [] }).proposals[0]).toMatchObject({ verdict: null, reason: null, runs: { subset: null, full: null } });
   });
 
   it("drops rationale and answers on a summary-only print, even one that over-shares", () => {
-    const view = parseEvalProposalsOutput(ok({ version: 1, details: false, proposals: [proposalRow], problems: [] }));
+    const view = narrowEvalProposals({ version: 1, details: false, proposals: [proposalRow], problems: [] });
     expect(view.details).toBe(false);
     expect(view.proposals[0]).not.toHaveProperty("rationale");
     expect(view.proposals[0]).not.toHaveProperty("answers");
     // Details present but no rationale printed: nothing invented.
     const bare = { ...proposalRow, rationale: undefined, answers: undefined };
-    expect(Object.keys(parseEvalProposalsOutput(ok({ version: 1, details: true, proposals: [bare], problems: [] })).proposals[0]!)).not.toContain("rationale");
+    expect(Object.keys(narrowEvalProposals({ version: 1, details: true, proposals: [bare], problems: [] }).proposals[0]!)).not.toContain("rationale");
   });
 
-  it("drops a row whose required field is off, and reads a print it cannot parse as a problem", () => {
+  it("drops a row whose required field is off, and reads a print it cannot parse as a problem", async () => {
     for (const broken of [
       null, "prop-1", { ...proposalRow, id: 3 }, { ...proposalRow, goal: "speed" }, { ...proposalRow, kind: "patch" }, { ...proposalRow, status: "done" },
       { ...proposalRow, verdict: { pass: true, conditions: [{ id: "x" }] } }, { ...proposalRow, verdict: undefined }, { ...proposalRow, reason: 4 },
       { ...proposalRow, runs: { subset: 1, full: null } }, { ...proposalRow, runs: null }, { ...proposalRow, createdAt: undefined },
     ]) {
-      expect(parseEvalProposalsOutput(ok({ version: 1, details: true, proposals: [broken, proposalRow], problems: [] })).proposals, JSON.stringify(broken)).toEqual([narrowed]);
+      expect(narrowEvalProposals({ version: 1, details: true, proposals: [broken, proposalRow], problems: [] }).proposals, JSON.stringify(broken)).toEqual([narrowed]);
     }
-    expect(parseEvalProposalsOutput(ok({ version: 2, proposals: [] })).problem).toMatch(/unexpected shape/);
-    expect(parseEvalProposalsOutput({ status: 0, stdout: "not json", stderr: "" })).toEqual({
-      details: false, proposals: [], problems: [], problem: expect.stringMatching(/evals-proposals.ts list printed an unexpected shape: not json/),
-    });
-    expect(parseEvalProposalsOutput({ status: 1, stdout: "", stderr: "evals-proposals: Error: no experiments here\n" })).toEqual({ details: false, proposals: [], problems: [], problem: "no experiments here" });
-    expect(parseEvalProposalsOutput({ status: null, stdout: "", stderr: "" }).problem).toBe("evals-proposals.ts list did not run without saying why");
+    const empty = { details: false, proposals: [], problems: [] };
+    expect(await answering(ok({ version: 2, proposals: [] })).proposals()).toEqual({ ...empty, problem: "evals-proposals.ts list printed an unexpected shape" });
+    expect(await answering({ status: 1, stdout: "", stderr: "evals-proposals: Error: no experiments here\n" }).proposals()).toEqual({ ...empty, problem: "no experiments here" });
   });
 
   it("keeps a row of each prompt and test-set kind, with its target and suggestion on a details print (#878)", () => {
@@ -1059,7 +1056,7 @@ describe("the improver's proposals (#874)", () => {
       { ...base, id: "p-check", kind: "check", status: "confirmed", target: "add check to c1", suggestion: { kind: "check", case: "c1", test: "x.test.ts" } },
       { ...base, id: "p-retire", kind: "retire-suggestion", status: "suggested", target: "retire c1", suggestion: { kind: "retire-suggestion", case: "c1", reason: "saturated" } },
     ];
-    const view = parseEvalProposalsOutput(ok({ version: 1, details: true, proposals: rows, problems: [] }));
+    const view = narrowEvalProposals({ version: 1, details: true, proposals: rows, problems: [] });
     expect(view.proposals.map((row) => [row.id, row.kind, row.status])).toEqual([
       ["p-judge", "judge-prompt", "passed"], ["p-analyst", "analyst-prompt", "proposed"], ["p-case", "case", "suggested"],
       ["p-check", "check", "confirmed"], ["p-retire", "retire-suggestion", "suggested"],
@@ -1070,7 +1067,7 @@ describe("the improver's proposals (#874)", () => {
     expect(view.proposals[3]!.suggestion).toEqual({ kind: "check", case: "c1", test: "x.test.ts" });
     expect(view.proposals[4]).toMatchObject({ target: "retire c1", suggestion: { kind: "retire-suggestion", case: "c1", reason: "saturated" } });
     // A summary-only print over-sharing a target or a suggestion relays neither.
-    const brief = parseEvalProposalsOutput(ok({ version: 1, details: false, proposals: rows, problems: [] }));
+    const brief = narrowEvalProposals({ version: 1, details: false, proposals: rows, problems: [] });
     expect(brief.proposals).toHaveLength(5);
     for (const row of brief.proposals) {
       expect(row).not.toHaveProperty("target");
@@ -1091,7 +1088,7 @@ describe("the improver's proposals (#874)", () => {
       ["retire-suggestion", { kind: "retire-suggestion", case: 3, reason: "r" }],
       ["retire-suggestion", "retire c1"],
     ] as const) {
-      const [row] = parseEvalProposalsOutput(ok({ version: 1, details: true, proposals: [{ ...base, kind, suggestion }], problems: [] })).proposals;
+      const [row] = narrowEvalProposals({ version: 1, details: true, proposals: [{ ...base, kind, suggestion }], problems: [] }).proposals;
       expect(row, JSON.stringify(suggestion)).toMatchObject({ kind, target: "add case acme/app#7" });
       expect(row, JSON.stringify(suggestion)).not.toHaveProperty("suggestion");
     }
@@ -1116,10 +1113,7 @@ describe("opening a passed proposal's PR (#875)", () => {
   /** A fake exec for evals-proposals.ts, answering every call the same. */
   function openPrAdapter(answered: { status: number | null; stdout: string; stderr: string }) {
     const calls: Invocation[] = [];
-    const evals = createEvalsAdapter({
-      cliDir: "/harness", root: "/srv/app", bunPath: "/usr/bin/bun",
-      exec: async (invocation) => { calls.push(invocation); return answered; },
-    });
+    const evals = adapterOver(async (invocation) => { calls.push(invocation); return answered; });
     return { evals, calls };
   }
 
@@ -1141,19 +1135,17 @@ describe("opening a passed proposal's PR (#875)", () => {
   it("answers a refusal on exit 1 with the CLI's reason, without its prefix, past a usage line", async () => {
     const { evals } = openPrAdapter({ status: 1, stdout: "", stderr: "evals-proposals: proposal prop-1a2b3c4d is failed: only a passed proposal opens a PR\n" });
     expect(await evals.openProposalPr({ proposal: "prop-1a2b3c4d" })).toEqual({ ok: false, why: "proposal prop-1a2b3c4d is failed: only a passed proposal opens a PR" });
-    expect(parseEvalOpenPrOutput({ status: 64, stdout: "", stderr: "evals-proposals: open-pr needs a proposal id\nusage: evals-proposals.ts list\n" }))
-      .toEqual({ ok: false, why: "open-pr needs a proposal id" });
-    expect(parseEvalOpenPrOutput({ status: null, stdout: "", stderr: "" })).toEqual({ ok: false, why: "evals-proposals.ts open-pr did not run without saying why" });
+    const usage = answering({ status: 64, stdout: "", stderr: "evals-proposals: open-pr needs a proposal id\nusage: evals-proposals.ts list\n" });
+    expect(await usage.openProposalPr({ proposal: "" })).toEqual({ ok: false, why: "open-pr needs a proposal id" });
   });
 
-  it("reads a print it cannot parse as a refusal", () => {
+  it("refuses a print it cannot parse", () => {
     for (const bad of [
       { ...printed("opened"), version: 2 }, { ...printed("opened"), kind: "merged" }, { ...printed("opened"), number: "912" }, { ...printed("opened"), number: 0 },
       { ...printed("opened"), url: null }, { ...printed("opened"), proposal: 3 }, { ...printed("opened"), autoMerge: "no" }, null,
     ]) {
-      expect(parseEvalOpenPrOutput(ok(bad)), JSON.stringify(bad)).toMatchObject({ ok: false, why: expect.stringMatching(/open-pr printed an unexpected shape/) });
+      expect(() => narrowEvalOpenPr(bad), JSON.stringify(bad)).toThrow(UNEXPECTED);
     }
-    expect(parseEvalOpenPrOutput({ status: 0, stdout: "not json", stderr: "" })).toMatchObject({ ok: false });
   });
 
   it("serves the route, 200 on a refusal too, and 400s a bad body without calling the CLI", async () => {
@@ -1167,5 +1159,114 @@ describe("opening a passed proposal's PR (#875)", () => {
     expect(await refused.json()).toEqual({ ok: false, why: "no proposal prop-00000000" });
     expect(calls[0]!.args.slice(1)).toEqual(["open-pr", "prop-00000000", "--project", "/srv/app"]);
     expect((await route(evals, "GET", "/api/evals/proposals/open-pr")).status).toBe(405);
+  });
+});
+
+/**
+ * Every command the adapter runs, its argv written out by hand: a flag that
+ * moves or a timeout that slips is a CLI that refuses or a page that gives up
+ * before the harness answers.
+ */
+interface CommandRow {
+  name: string;
+  ask: (evals: EvalsAdapter) => Promise<unknown>;
+  args: string[];
+  timeoutMs: number;
+  /** RALPH_EVALS_SET_LOCK_WAIT, on the evals-set commands only. */
+  lockWait?: string;
+  input?: string;
+}
+const EXPERIMENTS = "/harness/evals/experiments.ts";
+const SET = "/harness/evals/evals-set.ts";
+const INBOX = "/harness/evals/evals-inbox.ts";
+const PROPOSALS = "/harness/evals/evals-proposals.ts";
+const COMMANDS: CommandRow[] = [
+  { name: "runs", ask: (evals) => evals.runs(), args: [EXPERIMENTS, "runs", "--json"], timeoutMs: 60_000 },
+  { name: "start", ask: (evals) => evals.start({ clerk: "clara" }), args: [EXPERIMENTS, "start", "--json"], timeoutMs: 60_000, input: "{\"clerk\":\"clara\"}" },
+  { name: "stop", ask: (evals) => evals.stop("eval-9"), args: [EXPERIMENTS, "stop", "eval-9", "--json"], timeoutMs: 60_000 },
+  { name: "patches", ask: (evals) => evals.patches(), args: [EXPERIMENTS, "patches", "--json"], timeoutMs: 60_000 },
+  { name: "patch", ask: (evals) => evals.patch("eval-9", "GH-34", "opus"), args: [EXPERIMENTS, "patch", "eval-9", "GH-34", "opus"], timeoutMs: 60_000 },
+  { name: "set", ask: (evals) => evals.set(), args: [SET, "view"], timeoutMs: 60_000, lockWait: "120" },
+  { name: "setCase", ask: (evals) => evals.setCase("app-12"), args: [SET, "show", "app-12"], timeoutMs: 60_000, lockWait: "120" },
+  {
+    name: "setAdd", ask: (evals) => evals.setAdd({ repo: "acme/app", prs: [12, 14], reason: "hard", tags: ["auth"], notes: "n" }),
+    args: [SET, "add", "--repo", "acme/app", "--pr", "12", "--pr", "14", "--reason", "hard", "--tag", "auth", "--notes", "n", "--by", "dashboard"],
+    timeoutMs: 240_000, lockWait: "120",
+  },
+  {
+    name: "setEdit", ask: (evals) => evals.setEdit({ case: "app-12", tags: ["auth", "ui"], notes: "n" }),
+    args: [SET, "edit", "app-12", "--tag", "auth", "--tag", "ui", "--notes", "n"], timeoutMs: 240_000, lockWait: "120",
+  },
+  { name: "setRetire", ask: (evals) => evals.setRetire("app-12"), args: [SET, "retire", "app-12"], timeoutMs: 240_000, lockWait: "120" },
+  { name: "setKeep", ask: (evals) => evals.setKeep("app-12"), args: [SET, "keep", "app-12"], timeoutMs: 240_000, lockWait: "120" },
+  {
+    name: "setCheck", ask: (evals) => evals.setCheck({ case: "app-12", test: "a.test.ts" }),
+    args: [SET, "check", "--case", "app-12", "--test", "a.test.ts", "--timeout", "45", "--by", "dashboard"], timeoutMs: 240_000, lockWait: "20",
+  },
+  {
+    name: "setCalibrate", ask: (evals) => evals.setCalibrate({ case: "app-12", arms: ["opus", "codex"], axis: "tests", preferred: "codex", reason: "r" }),
+    args: [SET, "calibrate", "--case", "app-12", "--arm", "opus", "--arm", "codex", "--axis", "tests", "--prefer", "codex", "--reason", "r", "--by", "dashboard"],
+    timeoutMs: 240_000, lockWait: "120",
+  },
+  { name: "suggestions", ask: (evals) => evals.suggestions(), args: [SET, "suggest"], timeoutMs: 120_000, lockWait: "120" },
+  { name: "inbox", ask: (evals) => evals.inbox(), args: [INBOX, "list"], timeoutMs: 60_000 },
+  {
+    name: "inboxAdd", ask: (evals) => evals.inboxAdd({ plan: { clerk: "clara" }, reason: "worth it" }),
+    args: [INBOX, "add", "--reason", "worth it"], timeoutMs: 60_000, input: "{\"clerk\":\"clara\"}",
+  },
+  { name: "inboxStart", ask: (evals) => evals.inboxStart("rec-1"), args: [INBOX, "start", "rec-1"], timeoutMs: 60_000 },
+  { name: "inboxDismiss", ask: (evals) => evals.inboxDismiss("rec-1"), args: [INBOX, "dismiss", "rec-1"], timeoutMs: 60_000 },
+  { name: "proposals", ask: (evals) => evals.proposals(), args: [PROPOSALS, "list", "--project", "/srv/app"], timeoutMs: 60_000 },
+  { name: "openProposalPr", ask: (evals) => evals.openProposalPr({ proposal: "prop-1" }), args: [PROPOSALS, "open-pr", "prop-1", "--project", "/srv/app"], timeoutMs: 240_000 },
+  {
+    name: "improvePropose", ask: (evals) => evals.improvePropose({ run: "eval-9", goal: "cost" }),
+    args: ["/harness/evals/evals-improve.ts", "propose", "--run", "eval-9", "--goal", "cost", "--detach"], timeoutMs: 60_000,
+  },
+];
+
+describe("every command the adapter runs", () => {
+  /** `evals-set.ts add`: how a reason names the command. */
+  const named = (row: CommandRow): string => `${row.args[0]!.split("/").at(-1)} ${row.args[1]}`;
+  /** A read's `problem`, a write's `why`. */
+  const reasonFrom = async (row: CommandRow, result: ExecResult): Promise<unknown> => {
+    const answer = (await row.ask(answering(result))) as { problem?: unknown; why?: unknown };
+    return "problem" in answer ? answer.problem : answer.why;
+  };
+
+  it("names each of the adapter's methods once", () => {
+    expect(COMMANDS.map((row) => row.name).sort()).toEqual(Object.keys(answering({ status: 1, stdout: "", stderr: "" })).sort());
+  });
+
+  it.each(COMMANDS)("runs $name in the project with its own argv, timeout and environment", async (row) => {
+    const calls: Invocation[] = [];
+    await row.ask(adapterOver(async (invocation) => {
+      calls.push(invocation);
+      return { status: 1, stdout: "", stderr: "" };
+    }));
+    // Strict: no RALPH_STATE_ROOT, no lock wait outside evals-set.ts, and no stdin where there is none to give.
+    expect(calls).toStrictEqual([{
+      command: "/usr/bin/bun", args: row.args, cwd: "/srv/app", timeoutMs: row.timeoutMs,
+      env: {
+        PATH: "/usr/bin", RALPH_PROJECT: "/srv/app", RALPH_PROJECT_ID: "app-id",
+        ...(row.lockWait === undefined ? {} : { RALPH_EVALS_SET_LOCK_WAIT: row.lockWait }),
+      },
+      ...(row.input === undefined ? {} : { input: row.input }),
+    }]);
+  });
+
+  // A trial's patch is text: any print is its answer.
+  it.each(COMMANDS.filter((row) => row.name !== "patch"))("answers a print $name cannot read by naming the command, never quoting it", async (row) => {
+    const shape = row.name === "start" ? "printed no run" : UNEXPECTED;
+    expect(await reasonFrom(row, { status: 0, stdout: "{\"secret\":\"held-out\"}", stderr: "" })).toBe(`${named(row)} ${shape}`);
+    expect(await reasonFrom(row, { status: 0, stdout: "held-out, not json", stderr: "" })).toBe(`${named(row)} answered something other than JSON`);
+  });
+
+  it.each(COMMANDS)("says $name did not finish when it was cut off in silence", async (row) => {
+    expect(await reasonFrom(row, { status: null, stdout: "", stderr: "" })).toBe(`${named(row)} did not finish`);
+  });
+
+  it("skips the stack trace after a crash's message", async () => {
+    const stderr = "error: no such run\n      at stopRun (/harness/evals/experiments.ts:10:5)\n\nBun v1.4.0 (Linux x64)\n";
+    expect(await answering({ status: 1, stdout: "", stderr }).stop("eval-9")).toEqual({ stopped: false, why: "error: no such run" });
   });
 });

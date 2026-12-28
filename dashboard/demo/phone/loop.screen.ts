@@ -1,4 +1,4 @@
-/** What the phone suite opens and measures of one loop's page. Its tests: `loop.e2e.test.ts`. */
+/** What the phone suite opens and measures of one loop's page. Its tests: `loop.e2e.test.ts` and `loop-controls.e2e.test.ts`. */
 import { SHOWCASE_ROSTER } from "../showcase";
 import { ofProject, type Opener, press, type Screen } from "./screen";
 

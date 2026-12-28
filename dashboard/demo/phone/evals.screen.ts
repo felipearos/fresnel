@@ -1,4 +1,4 @@
-/** What the phone suite opens and measures of Evals. Its tests: `evals.e2e.test.ts`. */
+/** What the phone suite opens and measures of Evals. Its tests: `evals.e2e.test.ts`, `evals-new-run.e2e.test.ts` and `evals-cases.e2e.test.ts`. */
 import { ofProject, type Opener, press, type Screen } from "./screen";
 
 /** The first case of a finished eval run, once `words` of it are drawn. */

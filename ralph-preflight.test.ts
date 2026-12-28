@@ -545,6 +545,50 @@ describe('the startup preflight', () => {
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(0);
   });
 
+  describe('a new iteration while the loops are stalled on memory', () => {
+    const pressure = (work: ReturnType<typeof scratchWorktree>, full: string) => {
+      const file = join(work.root, '..', 'memory.pressure');
+      // The `some` line is always high: only `full` may decide.
+      writeFileSync(file, `some avg10=99.00 avg60=99.00 avg300=99.00 total=9\nfull avg10=0.00 avg60=${full} avg300=0.00 total=9\n`);
+      return { RALPH_LOOP_PRESSURE_FILE: file, RALPH_MEMORY_HOLD_POLL_SECONDS: '1' };
+    };
+    const waits = (run: ReturnType<typeof runSupervisor>) => run.argv.filter((l) => l.includes('loop-state.ts record --event memory-wait'));
+    const turns = (run: ReturnType<typeof runSupervisor>) => run.argv.filter((l) => l.startsWith('claude run-id='));
+
+    it('waits, and runs its turn once the stall is over', () => {
+      const work = scratchWorktree();
+      const run = runSupervisor(work, ['1'], { ...pressure(work, '62.50'), FAKE_MEMORY_WAIT_ENDS: '1' });
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain('the loops are stalled on memory 62% of the time; a new iteration waits up to 900s');
+      expect(run.stdout).toMatch(/waited \d+s for memory \(now stalled 4% of the time\) — running the turn\./);
+      expect(waits(run)).toHaveLength(1);
+      expect(turns(run)).toHaveLength(1);
+    });
+
+    it('runs its turn anyway when the stall outlasts the wait', () => {
+      const work = scratchWorktree();
+      const run = runSupervisor(work, ['1'], { ...pressure(work, '62.50'), RALPH_MEMORY_HOLD_SECONDS: '1' });
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain('(now stalled 62% of the time) — running the turn.');
+      expect(waits(run)).toHaveLength(1);
+      expect(turns(run)).toHaveLength(1);
+    });
+
+    for (const [what, full, env] of [
+      ['below the threshold', '29.99', {}],
+      ['when the hold is off', '99.00', { RALPH_MEMORY_HOLD_SECONDS: '0' }],
+      ['when the figure cannot be read', 'garbage', {}],
+    ] as const) {
+      it(`does not wait ${what}`, () => {
+        const work = scratchWorktree();
+        const run = runSupervisor(work, ['1'], { ...pressure(work, full), ...env });
+        expect(run.status).toBe(0);
+        expect(waits(run)).toHaveLength(0);
+        expect(turns(run)).toHaveLength(1);
+      });
+    }
+  });
+
   for (const status of ['126', '127', '3']) {
     it(`waits on a preflight that could not run (status ${status}), then runs (#767)`, () => {
       // Not a verdict: an exec failure of the runtime (126 is `bun: Text file

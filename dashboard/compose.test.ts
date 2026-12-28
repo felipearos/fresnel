@@ -115,12 +115,12 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt"), controls: Ex
     timeoutOf.set(recorder.exec, timeoutMs);
     return recorder.exec;
   });
-  /** The timeouts of the executors that ran `script`, one per call. */
+  /** The time limit each call of `script` ran under: the invocation's own, else its executor's. */
   const ranOn = (script: string, where: (invocation: Invocation) => boolean = () => true): (number | undefined)[] =>
     recorders.flatMap((recorder) =>
       recorder.calls
         .filter(({ invocation }) => scriptOf(invocation) === script && where(invocation))
-        .map(() => timeoutOf.get(recorder.exec)),
+        .map(({ invocation }) => invocation.timeoutMs ?? timeoutOf.get(recorder.exec)),
     );
   /** Every invocation of `script`, on whichever executor. */
   const callsOf = (script: string): Invocation[] =>
@@ -321,7 +321,7 @@ describe("composeServer", () => {
     const a = tempDir("a");
     const worktree = tempDir("wt");
     mkdirSync(join(worktree, ".ralph", "logs"), { recursive: true });
-    const { composed, ranOn, recorders, timeoutOf, ralphAdapters } = compose([entry("a", a)], worktree);
+    const { composed, ranOn, callsOf, recorders, timeoutOf, ralphAdapters } = compose([entry("a", a)], worktree);
 
     // Onboarding, built with the server, on the 240s executor: a setup read
     // probes the checkout with `git`, and nothing else has run a command yet.
@@ -367,17 +367,37 @@ describe("composeServer", () => {
     expect(ranOn("plugins/plugin-doctor.ts").length).toBeGreaterThan(0);
     for (const timeout of ranOn("plugins/plugin-doctor.ts")) expect(timeout).toBe(240_000);
 
-    // The sleep reads on its own short executor; Jav and intake on theirs.
+    // The sleep and the ticket reads each carry their own limit; Jav and intake have their executor's.
     await composed.fetch(get("/api/p/a/sleep"));
     await composed.fetch(get("/api/p/a/jav"));
     await composed.fetch(get("/api/p/a/intake"));
+    await composed.fetch(get("/api/p/a/ticket?number=7"));
+    await composed.fetch(get("/api/p/a/ticket/openers"));
     expect(ranOn("loop/project-sleep.ts")).toEqual([20_000]);
+    expect(ranOn("tracker/tracker.ts")).toEqual([30_000]);
+    expect(ranOn("plugins/ticket-openers.ts")).toEqual([160_000]);
     expect(ranOn("models/jav.ts")).toEqual([20_000]);
     expect(ranOn("clerk/clerk-intake.ts")).toEqual([20_000]);
 
     // Filing a learning publishes and opens an issue, so it waits as long as a handback.
     await composed.fetch(post("/api/p/a/learnings/file", { slug: "a-learning", scope: "harness" }));
     expect(ranOn("review/findings.ts")).toEqual([240_000]);
+    await composed.fetch(get("/api/p/a/claude-accounts"));
+    await composed.fetch(get("/api/automations"));
+    await composed.fetch(post("/api/p/a/repos", { action: "cap", max: 3 }));
+    expect(ranOn("runners/claude-account.ts")).toEqual([20_000]);
+    expect(ranOn("automations/automations.ts")).toEqual([30_000]);
+    expect(ranOn("projects/projects.ts")).toEqual([230_000]);
+    await composed.fetch(get("/api/p/a/connectors"));
+    await composed.fetch(get("/api/p/a/evals"));
+    expect(ranOn("connectors/connectors.ts")).toEqual([30_000]);
+    expect(ranOn("evals/experiments.ts")).toEqual([60_000]);
+    // Two harness checkouts: these three run from the harness, the rest from the one the pages read.
+    const ranFrom = (script: string) => callsOf(script).map(({ args }) => args[0]);
+    for (const script of ["runners/claude-account.ts", "connectors/connectors.ts", "evals/experiments.ts"]) expect(ranFrom(script)).toEqual([join(HARNESS, script)]);
+    for (const script of ["plugins/plugin-doctor.ts", "review/findings.ts", "automations/automations.ts", "projects/projects.ts"]) expect(ranFrom(script)).toEqual([join(CLI_DIR, script)]);
+    expect(callsOf("review/findings.ts")[0]!.env.RALPH_JOURNAL_HOME).toBe(CLI_DIR);
+    for (const script of ["connectors/connectors.ts", "evals/experiments.ts"]) expect(callsOf(script)[0]!.env.RALPH_PROJECT_ID).toBe("a");
 
     // The handback runs when a chat's Unblock & resume is confirmed. What the
     // adapters then answer is not this test's subject; whose executor is.
@@ -390,7 +410,7 @@ describe("composeServer", () => {
     // composeServer asks for the 240s executor once per surface; this fake
     // answers each ask with a new one (`main()` shares one, which is fine:
     // an executor holds no state).
-    expect(recorders.filter((recorder) => timeoutOf.get(recorder.exec) === 240_000)).toHaveLength(4);
+    expect(recorders.filter((recorder) => timeoutOf.get(recorder.exec) === 240_000)).toHaveLength(2);
     composed.chats.stopAll();
   });
 

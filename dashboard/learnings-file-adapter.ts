@@ -8,23 +8,40 @@
  * often the button is pressed. This module names that one verb and narrows
  * what it prints.
  *
- * It owns the executor behind `guarded()`, so a timeout, a missing `bun` or an
- * executor that rejects all read as a view with a `problem`, never a 500.
+ * It asks through the harness (`cli-read.ts`), which never rejects, so a
+ * timeout, a missing `bun` or a crash all read as a view with a `problem`,
+ * never a 500.
  *
  * The CLI runs in the project's registered checkout (its config names the
  * project's learnings file) against the harness checkout the page reads the
  * learnings from, named by `RALPH_JOURNAL_HOME` so the two cannot differ.
  */
-import { join, resolve } from "node:path";
+import { isRecord } from "./adapter";
+import type { Harness, HarnessSurface } from "./cli-read";
+import type { LearningFiledView } from "./contracts";
 
-import { defaultBunPath, isRecord } from "./adapter";
-import type { Env, LearningFiledView } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./executor";
+const text = (value: unknown): string | null =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+
+/** Narrow one answer. Only a GitHub address is passed on: the page links to it. */
+function narrowFiled(value: unknown): { slug: string; url: string | null } {
+  if (!isRecord(value) || value.version !== 1 || typeof value.slug !== "string") {
+    throw new Error(`printed an unexpected shape: ${JSON.stringify(value).slice(0, 200)}`);
+  }
+  const url = text(value.url);
+  return { slug: value.slug, url: url !== null && url.startsWith("https://github.com/") ? url : null };
+}
 
 /** The one write: one verb, one entry, one scope. */
 export const LEARNINGS_FILE_SURFACE = {
-  file: { script: "review/findings.ts", args: ["file"] },
-} as const;
+  file: {
+    script: "review/findings.ts",
+    args: ["file"],
+    // It publishes through the journal lock, which another loop may hold, and opens an issue.
+    timeoutMs: 240_000,
+    narrow: narrowFiled,
+  },
+} satisfies Record<string, HarnessSurface<{ slug: string; url: string | null }>>;
 
 export const LEARNINGS_FILE_FLAGS = { scope: "--scope" } as const;
 
@@ -35,52 +52,25 @@ export interface LearningsFileAdapter {
 }
 
 export interface LearningsFileAdapterConfig {
-  /** The harness checkout `review/findings.ts` is run from, and the one whose learnings it edits. */
-  cliDir: string;
-  /** The project's registered checkout: the CLI's cwd. */
+  harness: Harness;
+  /** The project's registered checkout: the CLI's cwd, and no state root. */
   root: string;
-  bunPath?: string;
-  env?: Env;
-  /** Runs the CLI; wrapped in `guarded()`, so a throw reads as a view with a problem. */
-  exec: Executor;
-}
-
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-
-/** The last line the CLI wrote to stderr: `findings: <why>`, without the prefix. */
-const lastLine = (stderr: string): string | null =>
-  text(stderr.trim().split("\n").at(-1)?.replace(/^findings:\s*/, "").replace(/^Error:\s*/, ""));
-
-export function parseLearningsFileOutput(slug: string, result: ExecResult): LearningFiledView {
-  const problem = (why: string): LearningFiledView => ({ slug, url: null, problem: why });
-  if (result.status !== 0) {
-    return problem(lastLine(result.stderr) ?? `findings.ts file ${result.status === null ? "did not run" : `exited ${result.status}`}`);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
-  } catch {
-    return problem(`findings.ts file did not print JSON: ${result.stdout.trim().slice(0, 200)}`);
-  }
-  if (!isRecord(value) || value.version !== 1 || value.slug !== slug) {
-    return problem(`findings.ts file printed an unexpected shape: ${JSON.stringify(value)?.slice(0, 200)}`);
-  }
-  const url = text(value.url);
-  return { slug, url: url !== null && url.startsWith("https://github.com/") ? url : null, problem: null };
+  /** The harness checkout whose learnings the CLI edits: the one the page reads them from. */
+  journal: string;
 }
 
 export function createLearningsFileAdapter(config: LearningsFileAdapterConfig): LearningsFileAdapter {
-  const root = resolve(config.root);
-  const cliDir = resolve(config.cliDir);
-  const bunPath = config.bunPath ?? defaultBunPath();
-  const env: Env = { ...process.env, ...config.env, RALPH_JOURNAL_HOME: cliDir };
-  const exec = guarded(config.exec);
+  const at = config.harness.at({ folder: config.root, journal: config.journal });
   return {
     file: async (slug, scope) => {
-      const { script, args } = LEARNINGS_FILE_SURFACE.file;
-      const argv = [join(cliDir, script), ...args, slug, LEARNINGS_FILE_FLAGS.scope, scope];
-      return parseLearningsFileOutput(slug, await exec({ command: bunPath, args: argv, cwd: root, env }));
+      const answer = await at.ask(LEARNINGS_FILE_SURFACE.file, { args: [slug, LEARNINGS_FILE_FLAGS.scope, scope] });
+      if (!answer.ok) return { slug, url: null, problem: answer.why };
+      // Another entry's ticket must not be shown as this one's.
+      if (answer.value.slug !== slug) {
+        const other = answer.value.slug.slice(0, 200);
+        return { slug, url: null, problem: `findings.ts file printed an unexpected shape: an answer for '${other}'` };
+      }
+      return { slug, url: answer.value.url, problem: null };
     },
   };
 }

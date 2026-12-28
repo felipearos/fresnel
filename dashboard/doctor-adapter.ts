@@ -8,19 +8,17 @@
  * checks or repairs — the checks, their words and their repairs all arrive in
  * the answer.
  *
- * It owns the executor too, behind `guarded()`, so the route asks for one
- * run and reads a view. A timeout or a missing `bun` already resolves as a
- * null status; `guarded()` covers an executor that rejects outright, so that
- * too reads as a failed view with a `problem`, never as a 500.
+ * It asks through the harness (`cli-read.ts`), which never rejects, so the
+ * route asks for one run and reads a view: a timeout or a missing `bun` is a
+ * failed view with a `problem`, never a 500.
  *
  * The doctor runs with `RALPH_PLUGINS` and `RALPH_PROJECT_PLUGINS` removed, so
  * the project's own config and the host's list say which plugins are enabled:
  * a page is not a run, and one started from a loop's shell must not inherit
  * that run's override, nor the list that loop's project had when it started.
  */
-import { join, resolve } from "node:path";
-
-import { ADAPTER_ENV, defaultBunPath, isRecord } from "./adapter";
+import { isRecord } from "./adapter";
+import type { Harness, HarnessSurface } from "./cli-read";
 import { DOCTOR_DISABLE_REPAIR, DOCTOR_HISTORY_KINDS } from "./contracts";
 import type {
   DoctorAction,
@@ -32,19 +30,7 @@ import type {
   DoctorStepResult,
   DoctorStepView,
   DoctorView,
-  Env,
 } from "./contracts";
-import { guarded, type ExecResult, type Executor } from "./control-adapter";
-
-/** The doctor's command surface: one script, and the one repair it carries out itself. */
-export const DOCTOR_SURFACE = {
-  script: "plugins/plugin-doctor.ts",
-  flags: { plugin: "--plugin", repair: "--repair", fixAll: "--fix-all" },
-  /** Cleared, never set: the lists on disk decide, not an inherited run. */
-  clearedEnv: ["RALPH_PLUGINS", "RALPH_PROJECT_PLUGINS"],
-  /** Turns the plugin off for the project, so the page asks for confirmation. */
-  disableRepair: DOCTOR_DISABLE_REPAIR,
-} as const;
 
 export interface DoctorRequest {
   action: DoctorAction;
@@ -58,16 +44,15 @@ export interface DoctorAdapter {
 }
 
 export interface DoctorAdapterConfig {
-  cliDir: string;
+  harness: Harness;
+  /** The loop's worktree: the doctor's folder and its state root. */
   root: string;
-  bunPath?: string;
-  env?: Env;
-  /** Runs the doctor; wrapped in `guarded()`, so a throw reads as a null status and a failed view. */
-  exec: Executor;
 }
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+
+const failed = (problem: string): Omit<DoctorView, "loop"> => ({ plugins: [], steps: [], stopped: null, history: [], problem });
 
 const CHECK_STATUSES: readonly DoctorCheckStatus[] = ["pass", "fail", "skipped"];
 const STEP_RESULTS: readonly DoctorStepResult[] = ["repaired", "failed", "not-repairable"];
@@ -118,20 +103,13 @@ function narrowHistory(value: unknown): DoctorHistoryEntry | null {
 }
 
 /**
- * Narrow the doctor's JSON. Anything unreadable is a `problem` on the view,
- * never a thrown error: a broken doctor must not take the loop page with it.
+ * Narrow the doctor's JSON. A doctor that failed prints its reason as an
+ * `error` in place of a diagnosis, and that is the view's problem.
  */
-export function parseDoctorOutput(loop: string, result: ExecResult): DoctorView {
-  const empty: DoctorView = { loop, plugins: [], steps: [], stopped: null, history: [], problem: null };
-  let value: unknown;
-  try {
-    value = JSON.parse(result.stdout);
-  } catch {
-    return { ...empty, problem: result.stderr.trim() || `the plugin doctor exited ${String(result.status)} without an answer` };
-  }
-  if (!isRecord(value) || value.version !== 1) {
-    return { ...empty, problem: isRecord(value) && text(value.error) !== null ? String(value.error) : "the plugin doctor's answer is not version 1" };
-  }
+function narrowDoctor(value: unknown): Omit<DoctorView, "loop"> {
+  if (!isRecord(value) || value.version !== 1) throw new Error("printed an answer that is not version 1");
+  const error = text(value.error);
+  if (error !== null) return failed(error);
   const plugins: DoctorPluginView[] = (Array.isArray(value.plugins) ? value.plugins : [])
     .filter(isRecord)
     // A plugin without a doctor has no panel: it has nothing to diagnose.
@@ -147,7 +125,6 @@ export function parseDoctorOutput(loop: string, result: ExecResult): DoctorView 
       return [{ plugin, title: text(report.title) ?? plugin, checks: checks as DoctorCheckView[], problem: null }];
     });
   return {
-    loop,
     plugins,
     steps: (Array.isArray(value.steps) ? value.steps : []).map(narrowStep).filter((step): step is DoctorStepView => step !== null),
     stopped: text(value.stopped),
@@ -158,20 +135,33 @@ export function parseDoctorOutput(loop: string, result: ExecResult): DoctorView 
   };
 }
 
+/** The doctor's command surface: one script, and the one repair it carries out itself. */
+export const DOCTOR_SURFACE = {
+  script: "plugins/plugin-doctor.ts",
+  args: [],
+  flags: { plugin: "--plugin", repair: "--repair", fixAll: "--fix-all" },
+  // A Fix all can wait on a runtime starting and several bounded plugin calls;
+  // it stays under `server.ts`'s `idleTimeout`.
+  timeoutMs: 240_000,
+  /** Removed, never set: the lists on disk decide, not an inherited run. */
+  without: ["RALPH_PLUGINS", "RALPH_PROJECT_PLUGINS"],
+  answersOnFailure: true,
+  narrow: narrowDoctor,
+  /** Turns the plugin off for the project, so the page asks for confirmation. */
+  disableRepair: DOCTOR_DISABLE_REPAIR,
+} as const satisfies HarnessSurface<Omit<DoctorView, "loop">> & Record<string, unknown>;
+
 export function createDoctorAdapter(config: DoctorAdapterConfig): DoctorAdapter {
-  const root = resolve(config.root);
-  const bunPath = config.bunPath ?? defaultBunPath();
-  const env: Env = { ...process.env, ...config.env, [ADAPTER_ENV.loopStateRoot]: root };
-  for (const name of DOCTOR_SURFACE.clearedEnv) delete env[name];
+  const at = config.harness.at({ root: config.root });
   const { flags } = DOCTOR_SURFACE;
-  const exec = guarded(config.exec);
   return {
     run: async (loop, request) => {
-      const args = [join(resolve(config.cliDir), DOCTOR_SURFACE.script)];
+      const args: string[] = [];
       if (request.plugin !== null) args.push(flags.plugin, request.plugin);
       if (request.action === "repair") args.push(flags.repair, `${request.check ?? ""}:${request.repair ?? ""}`);
       if (request.action === "fix-all") args.push(flags.fixAll);
-      return parseDoctorOutput(loop, await exec({ command: bunPath, args, cwd: root, env }));
+      const answer = await at.ask(DOCTOR_SURFACE, { args });
+      return { loop, ...(answer.ok ? answer.value : failed(answer.why)) };
     },
   };
 }

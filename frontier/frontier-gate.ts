@@ -71,10 +71,9 @@
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
+import { loopRoster, type LoopName } from "../claims/loop-name";
 import {
   CLAIM_LOCK_TIMEOUT_MS,
-  loopRoster,
-  type LoopName,
   frontierTracker,
   HUMAN_REASONS,
   closableParent,

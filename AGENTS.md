@@ -17,7 +17,8 @@ and commit messages refer to the private repository this public one replaced on
 | Install | `bun install --frozen-lockfile` | Bun >= 1.4 |
 | Typecheck | `bun run typecheck` | root `tsconfig.json` plus `dashboard/ui`, `dashboard/site` and `dashboard/app-worker`, at once and incrementally (`ci/typecheck.sh`) |
 | Lint | `bun run lint` | oxlint; a warning fails it (`--deny-warnings`) |
-| Tests | `bun run test` | vitest, ~200 files, ~2.5 min on an idle host |
+| Tests | `bun run test` | vitest, the whole suite; CI runs it before a merge |
+| Tests a change reaches | `bun run test:changed` | the local gate (`ci/test-changed.sh`); exits 3, untested, when that is everything, or all but the demo's browser suites, and the host is busy |
 | One suite | `bun x vitest run <file>.test.ts` | |
 | Dashboard | `bun dashboard/server.ts` | local, 127.0.0.1:8791 |
 | Landing page | `bun run site:dev` / `bun run site:build` | `dashboard/site/README.md` |
@@ -25,15 +26,16 @@ and commit messages refer to the private repository this public one replaced on
 
 CI is GitHub Actions (`.github/workflows/ci.yml`, required check `test`):
 on GitHub-hosted runners, through `.buildkite/test.sh`: a `plan` job, then
-typecheck with lint and the suite in four shards of about equal time
+typecheck with lint and the suite in sixteen shards of about equal time
 (`test-support/test-shards.ts`), all at once; `test` is the last job and passes
 only when every other did. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
-or everything when a script, prompt or config changes); `main` and the merge
+every suite but the demo's browser ones when a script reaches the change and the
+demo is not built of it, or everything when the suite's configuration changes); `main` and the merge
 queue run the full suite, and `main` skips a tree the queue has just passed
 (`ci/green-run.sh`). The
-loops still run the `test` gate on their own host, so the suite must pass on a
-loaded machine. The Buildkite pipeline
+loops run `bun run test:changed` on their own host, the same selection over
+uncommitted work too, so every test must pass on a loaded machine. The Buildkite pipeline
 (`.buildkite/pipeline.yml`, agent in `ops/buildkite`) is the fallback.
 
 ## Where things live
@@ -67,7 +69,11 @@ folder by what it does; tests sit beside their sources.
   run, `test-support/two-repos-run.ts`) start a real `ralph.sh` in each of two
   repositories, with the tickets in a keyed tracker and in GitHub issues (#924). A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
-  is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
+  is), `project-config.ts`, `gate-rules.ts` (the rule leaf for a project's gates
+  and worktree setup: the config check and the dashboard's Settings form both
+  use it, and it imports nothing, #1267), `verifier-rules.ts`, `sentinel-rules.ts`
+  and `reviewer-rules.ts` (the same for those roles' config blocks: modes, rule
+  keys, defaults and checks, #1268), `preflight.ts`, `phase.ts`, `backoff.ts`,
   `controls.ts` / `control-inbox.ts` (the operator command inbox),
   `gate-runner.ts` (the one blocking wait an intake gate runs on: ask,
   poll, waiting line, control and secret re-read hand-backs, and the wait
@@ -117,7 +123,9 @@ folder by what it does; tests sit beside their sources.
   asked for at most once a minute (`--json` prints whether it is low), and
   `quota-stand-down.ts` whether a loop leaves the frontier unasked because of
   it, for an hour at most (#1003).
-- `claims/` — `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
+- `claims/` — `loop-name.ts` (which loop this is, the project's roster, and the
+  labels made from a loop's name; it never imports the frontier, #1258),
+  `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
   the agent pause a lease drains behind, #90), `claim-race.ts`,
   `resume-holder.ts` (whether another loop holds the ticket Resume work
   would put this loop back on, #281), `loop-turn.ts` (which one of a loop's
@@ -223,8 +231,13 @@ folder by what it does; tests sit beside their sources.
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
-  the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
-  pins that). Every HTTP route is one row of the route registry
+  the CLIs above for everything about loop state, and imports ralph TypeScript only
+  where house rule 3 allows it. `dashboard/read-only.test.ts`
+  pins that with rules over every module it finds in the folders: which may import
+  which harness module, start a process, signal one or write a file, each a closed
+  list with reasons. An import between two of the dashboard's own modules edits
+  nothing there; a rule that fails is a finding, not a list to widen (#1266).
+  Every HTTP route is one row of the route registry
   (`dashboard/route-table.ts`), decided by four adapters: the local server's
   feature groups (`*-group.ts`, put together in `local-world.ts`), the design
   preview, the demo and the hosted function. To add one, follow "The route
@@ -247,6 +260,8 @@ folder by what it does; tests sit beside their sources.
 - `test-support/` — the suite's shared setup: `test-timeouts.ts`
   (`subprocessSuite`), `subprocess-suite-guard.test.ts` (fails, naming the
   file, when a test imports `node:child_process` and never calls it, #774),
+  `module-scan.ts` (what a module imports, starts, signals and writes, read off its
+  syntax tree, for the dashboard's guard, #1266),
   `test-workers.ts`, `test-shards.ts` (which files each
   CI shard runs), the temp-dir and logs guards,
   `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
@@ -307,8 +322,12 @@ exists; the "Rules for changes" below are the day-to-day conventions.
    (#330); a direct `gh issue` call works on one and silently misses the
    others.
 3. **The dashboard only looks.** *Where:* `dashboard/`. It shells out to the
-   CLIs and never imports ralph TypeScript (`dashboard/read-only.test.ts` pins
-   it). *Why:* the operator page must not be able to change loop state behind
+   CLIs for everything about loop state. It imports ralph TypeScript only from
+   the closed list in the read-only test: the lineup editor it serves, the
+   helpers that find the harness and name a project, and rule leaves. A rule
+   leaf is a module that imports nothing and only computes: allowed values,
+   defaults, formats and checks. (The test is `dashboard/read-only.test.ts`.)
+   *Why:* the operator page must not be able to change loop state behind
    the supervisor's back, and a process boundary keeps that true. Its writes
    (sleep, controls, automations) go through a harness CLI that reaches a loop
    only through the doors an operator uses by hand: the inbox, `start.sh`,
@@ -316,7 +335,7 @@ exists; the "Rules for changes" below are the day-to-day conventions.
 4. **Tests survive a loaded host.** *Where:* every `*.test.ts`. A test that
    spawns a process calls `subprocessSuite(...)`; wait on a predicate, never a
    fixed sleep; never raise `testTimeout`; assert a wall-clock figure as a
-   floor, never an exact value. *Why:* each loop's `test` gate runs on the
+   floor, never an exact value. *Why:* each loop's test gate runs on the
    same machine as the other live loops, so a test that only passes on an
    idle host fails every loop's PR at night.
 5. **No client lives in the harness.** *Where:* code, prompts, tests, fixtures

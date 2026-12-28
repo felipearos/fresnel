@@ -19,7 +19,9 @@ import { describe, expect, it } from "vitest";
 
 import { addAgent } from "./agents";
 import { createAgentsAdapter, insideFolder, narrowReviewerRules, narrowSentinelRules } from "./agents-adapter";
-import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, type ReviewerPullRow, type SentinelIssueRow } from "./contracts";
+import type { ReviewerPullRow, SentinelIssueRow } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS } from "../loop/reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS } from "../loop/sentinel-rules";
 import type { ExecResult, Invocation } from "./control-adapter";
 import { createRecordingExecutor, type Answer } from "./recording-executor";
 

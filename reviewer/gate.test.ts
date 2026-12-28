@@ -15,7 +15,8 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { REVIEWER_DEFAULTS, type ReviewerRules } from "../loop/project-config";
+import type { ReviewerRules } from "../loop/project-config";
+import { REVIEWER_RULE_DEFAULTS } from "../loop/reviewer-rules";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
@@ -42,9 +43,9 @@ const T0 = new Date("2026-12-08T12:00:00Z");
 const at = (minutes: number): Date => new Date(T0.getTime() + minutes * 60_000);
 
 const rules = (over: Partial<ReviewerRules> = {}): ReviewerRules => ({
-  ...REVIEWER_DEFAULTS,
-  skipAuthors: [...REVIEWER_DEFAULTS.skipAuthors],
-  skipBranchPrefixes: [...REVIEWER_DEFAULTS.skipBranchPrefixes],
+  ...REVIEWER_RULE_DEFAULTS,
+  skipAuthors: [...REVIEWER_RULE_DEFAULTS.skipAuthors],
+  skipBranchPrefixes: [...REVIEWER_RULE_DEFAULTS.skipBranchPrefixes],
   ...over,
 });
 

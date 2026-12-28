@@ -28,7 +28,10 @@ import {
 } from "./agents";
 import { narrowReviewerRules, parseAgentConfig, pushRefusal } from "./agents-adapter";
 import { editRoleRules } from "../loop/project-config";
-import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, VERIFIER_RULE_DEFAULTS, type RosterPrView } from "./contracts";
+import type { RosterPrView } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS } from "../loop/reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS } from "../loop/sentinel-rules";
+import { VERIFIER_RULE_DEFAULTS } from "../loop/verifier-rules";
 
 describe("what a rules save changes", () => {
   it("compares the sentinel's rules with the base branch's, defaults filled on both sides", () => {

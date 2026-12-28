@@ -864,7 +864,20 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       ]),
 
     addLabels,
-    removeLabels: (number, labels) => removeLabels(number, labels),
+    async removeLabels(number, labels) {
+      // Read outside `writeOnce`: a read that was stopped wrote nothing, so there is no doubt to look into.
+      const carried = await labelsOf(number);
+      await writeOnce<true>(
+        async () => {
+          await removeLabels(number, labels, carried);
+          return true;
+        },
+        async () => {
+          const left = await labelsOf(number);
+          return labels.some((label) => left.includes(label)) ? null : true;
+        },
+      );
+    },
 
     async assign(number, login = options.owner) {
       await gh(onIssue("edit", number, "--add-assignee", login));
