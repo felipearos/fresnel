@@ -15,7 +15,7 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editSentinel, editReviewer, editVerifier, exportLines, mergeHandoffMax, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -1073,69 +1073,6 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   };
   const watchedText = `${JSON.stringify(WATCHED, null, 2)}\n`;
 
-  it("edits the verifier's rules, keeping its production, deploy, Sentry and every other key in place", () => {
-    const edited = editVerifier(watchedText, { windowHours: 24, follow: { loopPrs: true, humanPrs: false }, mode: "act" });
-    const { windowHours: _w, checkIns: _c, mode: _m, ...kept } = WATCHED.verifier;
-    expect(edited).toBe(
-      `${JSON.stringify({ ...WATCHED, verifier: { ...kept, windowHours: 24, follow: { loopPrs: true, humanPrs: false }, mode: "act" } }, null, 2)}\n`,
-    );
-    // `verifier` stays where the file had it, ahead of `journal`.
-    expect(Object.keys(JSON.parse(edited))).toEqual(Object.keys(WATCHED));
-    // The omitted `checkIns` is dropped: absent means the default.
-    expect(JSON.parse(edited).verifier).not.toHaveProperty("checkIns");
-  });
-
-  it("refuses a non-rule key, a non-object, an invalid rule, and a file with no verifier", () => {
-    expect(() => editVerifier(watchedText, { productionUrl: "https://evil.example", mode: "act" })).toThrow("refused 'productionUrl'");
-    expect(() => editVerifier(watchedText, { deploy: {}, sentry: {}, x: 1 })).toThrow("refused 'deploy', 'sentry', 'x'");
-    expect(() => editVerifier(watchedText, [])).toThrow("the verifier rules must be an object");
-    expect(() => editVerifier(watchedText, { follow: { loopPrs: false, humanPrs: false } })).toThrow("'verifier.follow' must follow loop PRs, human PRs or both");
-    // No verifier on the roster: the input is valid, but the rules alone are not a block.
-    expect(() => editVerifier(`${JSON.stringify(LOGGD, null, 2)}\n`, { mode: "act" })).toThrow("'verifier' needs a roster entry with the verifier role");
-    // A rostered verifier without its block: the input itself is refused.
-    const { verifier: _s, ...unblocked } = WATCHED;
-    expect(() => editVerifier(JSON.stringify(unblocked), { mode: "act" })).toThrow("'verifier' is required");
-  });
-
-  it("--set-verifier prints the ref's config with the stdin rules, and refuses bad JSON or an invalid rule", () => {
-    const root = repoAt(WATCHED);
-    const set = (input: string, ...args: string[]) =>
-      spawnSync(bun, [cli, "--set-verifier", ...args], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
-    const rules = { trafficFloor: false, mode: "observe" };
-    const edited = set(JSON.stringify(rules), "--at", "base");
-    expect(edited.status).toBe(0);
-    expect(edited.stdout).toBe(editVerifier(watchedText, rules));
-
-    const garbled = set("{ not json", "--at", "base");
-    expect(garbled.status).toBe(1);
-    expect(garbled.stdout).toBe("");
-    expect(garbled.stderr).toMatch(/^project-config: /);
-
-    const invalid = set(JSON.stringify({ follow: { loopPrs: false, humanPrs: false } }), "--at", "base");
-    expect(invalid.status).toBe(1);
-    expect(invalid.stdout).toBe("");
-    expect(invalid.stderr).toContain("'verifier.follow' must follow loop PRs, human PRs or both");
-
-    expect(run(root, "--set-verifier", "--role", "triager", "--at", "base").status).toBe(2);
-  });
-
-  it("switches the verifier off and on as a rule (#789), and --set-verifier carries it", () => {
-    const off = editVerifier(watchedText, { enabled: false, mode: "report" });
-    expect(JSON.parse(off).verifier.enabled).toBe(false);
-    expect(verifierRules(parseProjectConfig(off))!.enabled).toBe(false);
-    expect(verifierRules(parseProjectConfig(editVerifier(off, { mode: "report" })))!.enabled).toBe(true);
-    expect(() => editVerifier(watchedText, { enabled: 0 })).toThrow("'verifier.enabled' must be true or false; got 0");
-
-    const root = repoAt(WATCHED);
-    const set = spawnSync(bun, [cli, "--set-verifier", "--at", "base"], {
-      encoding: "utf8",
-      input: JSON.stringify({ enabled: false }),
-      env: { ...process.env, RALPH_PROJECT: root },
-    });
-    expect(set.status).toBe(0);
-    expect(set.stdout).toBe(editVerifier(watchedText, { enabled: false }));
-  });
-
   /** `LOGGD` with a sentinel on the roster and its block, ahead of `journal`. */
   const SENTRIED = {
     ...LOGGD,
@@ -1144,36 +1081,6 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     journal,
   };
   const sentriedText = `${JSON.stringify(SENTRIED, null, 2)}\n`;
-
-  it("edits the sentinel's rules, keeping its reporter, language and every other key in place", () => {
-    const edited = editSentinel(sentriedText, { lookbackHours: 6, maxPerDay: 3, mode: "file" });
-    const { lookbackHours: _l, minEvents: _e, ...kept } = SENTRIED.sentinel;
-    expect(edited).toBe(`${JSON.stringify({ ...SENTRIED, sentinel: { ...kept, lookbackHours: 6, maxPerDay: 3, mode: "file" } }, null, 2)}\n`);
-    expect(Object.keys(JSON.parse(edited))).toEqual(Object.keys(SENTRIED));
-    // The omitted `minEvents` is dropped: absent means the default.
-    expect(JSON.parse(edited).sentinel).not.toHaveProperty("minEvents");
-  });
-
-  it("refuses a non-rule key, a non-object, an invalid rule, and a block made of rules alone", () => {
-    expect(() => editSentinel(sentriedText, { reporter: { kind: "sentry", org: "evil", project: "x" } })).toThrow("refused 'reporter'");
-    expect(() => editSentinel(sentriedText, { language: "en", x: 1 })).toThrow("refused 'language', 'x'");
-    expect(() => editSentinel(sentriedText, [])).toThrow("the sentinel rules must be an object");
-    expect(() => editSentinel(sentriedText, { maxPerDay: 0 })).toThrow("'sentinel.maxPerDay' must be a whole number of at least 1; got 0");
-    expect(() => editSentinel(sentriedText, { mode: "loud" })).toThrow("'sentinel.mode' must be 'observe' or 'file'; got \"loud\"");
-    // No sentinel on the roster: the input is valid, but the rules alone are not a block.
-    expect(() => editSentinel(`${JSON.stringify(LOGGD, null, 2)}\n`, { mode: "file" })).toThrow("'sentinel.reporter' must be an object");
-  });
-
-  it("switches the sentinel off and on as a rule (#789): `enabled` is written, refused when not a boolean, and dropped when omitted", () => {
-    const off = editSentinel(sentriedText, { enabled: false, lookbackHours: 12, minEvents: 20 });
-    expect(JSON.parse(off).sentinel).toEqual({ ...SENTRIED.sentinel, enabled: false });
-    expect(sentinelRules(parseProjectConfig(off))!.enabled).toBe(false);
-    // The editors replace every rule key: a save that leaves `enabled` out turns it back on.
-    const on = editSentinel(off, { lookbackHours: 12, minEvents: 20 });
-    expect(JSON.parse(on).sentinel).not.toHaveProperty("enabled");
-    expect(sentinelRules(parseProjectConfig(on))!.enabled).toBe(true);
-    expect(() => editSentinel(sentriedText, { enabled: "no" })).toThrow("'sentinel.enabled' must be true or false; got \"no\"");
-  });
 
   /** `LOGGD` with a reviewer on the roster and a block holding a hand-kept skip list. */
   const REVIEWED = {
@@ -1184,41 +1091,283 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
   };
   const reviewedText = `${JSON.stringify(REVIEWED, null, 2)}\n`;
 
-  it("edits the reviewer's rules, keeping every other key of the file in place", () => {
-    const edited = editReviewer(reviewedText, { mode: "comment", settleMinutes: 10 });
-    expect(edited).toBe(`${JSON.stringify({ ...REVIEWED, reviewer: { mode: "comment", settleMinutes: 10 } }, null, 2)}\n`);
-    // The omitted `maxPerDay` and `skipAuthors` are dropped: absent means the
-    // default, so a caller keeping a file's own skip list sends it.
-    expect(reviewerRules(parseProjectConfig(edited))).toMatchObject({
-      mode: "comment",
-      settleMinutes: 10,
-      maxPerDay: REVIEWER_DEFAULTS.maxPerDay,
-      skipAuthors: REVIEWER_DEFAULTS.skipAuthors,
+  /** What `editRoleRules` must do for one role; every message is spelled out, so a changed word fails. */
+  interface RoleRulesRow {
+    role: "verifier" | "sentinel" | "reviewer";
+    config: object;
+    /** A rule change, and the role's whole block after it, in the order it is written. */
+    change: { rules: object; block: object };
+    /** The rules `change` leaves out, as they then read: their defaults. */
+    dropped: object;
+    /** What the block holds besides its rules. */
+    kept: object;
+    rulesOf: (config: ProjectConfig) => object | null;
+    /** Rules holding a key that is not one, and the whole message. */
+    refused: [rules: object, message: string][];
+    /** What is said of rules that are not an object, up to the value itself. */
+    notAnObject: string;
+    /** Rules that do not validate, and the one problem named. The first also goes through the CLI. */
+    invalid: [rules: object, problem: string][];
+    /** The problems of a file with no such loop and no block, which then gets one from `{ mode: "observe" }` alone. */
+    unrostered: string[];
+    cli: { rules: object; block: object };
+  }
+
+  const ROLE_RULES: RoleRulesRow[] = [
+    {
+      role: "verifier",
+      config: WATCHED,
+      change: {
+        rules: { windowHours: 24, follow: { loopPrs: true, humanPrs: false }, mode: "act" },
+        block: {
+          productionUrl: "https://loggd.app",
+          deploy: { source: "vercel", project: "prj_loggd" },
+          sentry: { org: "loggd", project: "web" },
+          windowHours: 24,
+          follow: { loopPrs: true, humanPrs: false },
+          mode: "act",
+        },
+      },
+      dropped: { checkIns: VERIFIER_DEFAULTS.checkIns },
+      kept: {
+        productionUrl: "https://loggd.app",
+        deploy: { source: "vercel", project: "prj_loggd" },
+        sentry: { org: "loggd", project: "web" },
+      },
+      rulesOf: verifierRules,
+      refused: [
+        [
+          { productionUrl: "https://evil.example", mode: "act" },
+          "the verifier rules may only set enabled, windowHours, checkIns, trafficFloor, revert, follow, mode; refused 'productionUrl'",
+        ],
+        [
+          { deploy: {}, sentry: {}, x: 1 },
+          "the verifier rules may only set enabled, windowHours, checkIns, trafficFloor, revert, follow, mode; refused 'deploy', 'sentry', 'x'",
+        ],
+      ],
+      notAnObject: "the verifier rules must be an object; got ",
+      invalid: [
+        [{ follow: { loopPrs: false, humanPrs: false } }, "'verifier.follow' must follow loop PRs, human PRs or both"],
+        [{ enabled: 0 }, "'verifier.enabled' must be true or false; got 0"],
+        [{ mode: "loud" }, "'verifier.mode' must be 'observe', 'report' or 'act'; got \"loud\""],
+      ],
+      unrostered: [
+        "'verifier' needs a roster entry with the verifier role; no loop in 'loops' has it",
+        "'verifier.productionUrl' must be an absolute http(s) URL such as 'https://loggd.app'; got undefined",
+        "'verifier.deploy' must be an object with a 'source' of 'vercel', 'github-deployments' or 'netlify'; got undefined",
+        "'verifier.sentry' must be an object with 'org' and 'project'; got undefined",
+      ],
+      cli: {
+        rules: { trafficFloor: false, mode: "observe" },
+        block: {
+          productionUrl: "https://loggd.app",
+          deploy: { source: "vercel", project: "prj_loggd" },
+          sentry: { org: "loggd", project: "web" },
+          trafficFloor: false,
+          mode: "observe",
+        },
+      },
+    },
+    {
+      role: "sentinel",
+      config: SENTRIED,
+      change: {
+        rules: { lookbackHours: 6, maxPerDay: 3, mode: "file" },
+        block: {
+          reporter: { kind: "sentry", org: "loggd", project: "web" },
+          language: "es",
+          lookbackHours: 6,
+          maxPerDay: 3,
+          mode: "file",
+        },
+      },
+      dropped: { minEvents: SENTINEL_DEFAULTS.minEvents },
+      kept: { reporter: { kind: "sentry", org: "loggd", project: "web" }, language: "es" },
+      rulesOf: sentinelRules,
+      refused: [
+        [
+          { reporter: { kind: "sentry", org: "evil", project: "x" } },
+          "the sentinel rules may only set enabled, lookbackHours, minEvents, minUsers, maxPerDay, mode; refused 'reporter'",
+        ],
+        [
+          { language: "en", x: 1 },
+          "the sentinel rules may only set enabled, lookbackHours, minEvents, minUsers, maxPerDay, mode; refused 'language', 'x'",
+        ],
+      ],
+      notAnObject: "the sentinel rules must be an object; got ",
+      invalid: [
+        [{ mode: "loud" }, "'sentinel.mode' must be 'observe' or 'file'; got \"loud\""],
+        [{ maxPerDay: 0 }, "'sentinel.maxPerDay' must be a whole number of at least 1; got 0"],
+        [{ enabled: "no" }, "'sentinel.enabled' must be true or false; got \"no\""],
+      ],
+      unrostered: [
+        "'sentinel' needs a roster entry with the sentinel role; no loop in 'loops' has it",
+        "'sentinel.reporter' must be an object with a 'kind' of 'sentry' (an 'org' and a 'project') or 'posthog' (a 'project'); got undefined",
+      ],
+      cli: {
+        rules: { minUsers: 3, mode: "observe" },
+        block: { reporter: { kind: "sentry", org: "loggd", project: "web" }, language: "es", minUsers: 3, mode: "observe" },
+      },
+    },
+    {
+      role: "reviewer",
+      config: REVIEWED,
+      change: { rules: { mode: "comment", settleMinutes: 10 }, block: { mode: "comment", settleMinutes: 10 } },
+      // A caller keeping a file's own skip list sends it.
+      dropped: { maxPerDay: REVIEWER_DEFAULTS.maxPerDay, skipAuthors: REVIEWER_DEFAULTS.skipAuthors },
+      // Every key of the block is a rule: nothing in it to keep, only the rest of the file.
+      kept: {},
+      rulesOf: reviewerRules,
+      refused: [
+        [
+          { skipAuthors: [], x: 1 },
+          "the reviewer rules may only set enabled, mode, settleMinutes, maxPerDay, skipAuthors, skipBranchPrefixes, docsPattern; refused 'x'",
+        ],
+        [
+          { reporter: {}, language: "en" },
+          "the reviewer rules may only set enabled, mode, settleMinutes, maxPerDay, skipAuthors, skipBranchPrefixes, docsPattern; refused 'reporter', 'language'",
+        ],
+      ],
+      notAnObject: "the reviewer rules must be an object; got ",
+      invalid: [
+        [{ mode: "loud" }, "'reviewer.mode' must be 'observe' or 'comment'; got \"loud\""],
+        [{ maxPerDay: 0 }, "'reviewer.maxPerDay' must be a whole number of at least 1; got 0"],
+        [{ enabled: "no" }, "'reviewer.enabled' must be true or false; got \"no\""],
+        [{ docsPattern: "(" }, "'reviewer.docsPattern' must be a regular expression over a changed path; got \"(\""],
+      ],
+      unrostered: ["'reviewer' needs a roster entry with the reviewer role; no loop in 'loops' has it"],
+      cli: { rules: { mode: "comment" }, block: { mode: "comment" } },
+    },
+  ];
+
+  describe.each(ROLE_RULES)("editing the $role's rules", (row) => {
+    const { role, config } = row;
+    const fileText = (value: object): string => `${JSON.stringify(value, null, 2)}\n`;
+    const text = fileText(config);
+    /** The whole message of the refusal: `toThrow` with a string would pass on a part of it. */
+    const refusal = (file: string, rules: unknown, source?: string): string => {
+      try {
+        editRoleRules(file, role, rules, source);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ProjectConfigError);
+        return (error as Error).message;
+      }
+      throw new Error("the edit was not refused");
+    };
+    const invalidFile = (...problems: string[]): string => `.ralph/config.json is invalid:\n  - ${problems.join("\n  - ")}`;
+
+    it("replaces the rules and leaves every key of the file where it was", () => {
+      expect(editRoleRules(text, role, row.change.rules)).toBe(fileText({ ...config, [role]: row.change.block }));
     });
-    const kept = editReviewer(reviewedText, { mode: "comment", skipAuthors: ["renovate[bot]"] });
-    expect(JSON.parse(kept).reviewer).toEqual({ mode: "comment", skipAuthors: ["renovate[bot]"] });
-    // No block yet: the rules alone make one.
+
+    it("drops a rule left out, which then reads as its default", () => {
+      expect(row.rulesOf(parseProjectConfig(text))).not.toMatchObject(row.dropped);
+      const edited = editRoleRules(text, role, row.change.rules);
+      for (const key of Object.keys(row.dropped)) expect(JSON.parse(edited)[role]).not.toHaveProperty(key);
+      expect(row.rulesOf(parseProjectConfig(edited))).toMatchObject({ ...row.change.rules, ...row.dropped });
+    });
+
+    it("keeps the rest of the block and of the file", () => {
+      expect(JSON.parse(editRoleRules(text, role, {}))).toEqual({ ...config, [role]: row.kept });
+    });
+
+    it("refuses every key that is not a rule, by name", () => {
+      for (const [rules, message] of row.refused) expect(refusal(text, rules)).toBe(message);
+      // Named before the result is judged: the invalid rule beside it is not what is reported.
+      const [rules, message] = row.refused[0]!;
+      expect(refusal(text, { ...rules, enabled: "no" })).toBe(message);
+    });
+
+    it("refuses rules that are not an object", () => {
+      expect(refusal(text, [])).toBe(`${row.notAnObject}[]`);
+      expect(refusal(text, null)).toBe(`${row.notAnObject}null`);
+      expect(refusal(text, "a")).toBe(`${row.notAnObject}"a"`);
+    });
+
+    it("refuses a result that does not validate, naming the source it was given", () => {
+      for (const [rules, problem] of row.invalid) expect(refusal(text, rules)).toBe(invalidFile(problem));
+      const [rules, problem] = row.invalid[0]!;
+      expect(refusal(text, rules, "base:x.json")).toBe(`base:x.json is invalid:\n  - ${problem}`);
+    });
+
+    it("refuses an invalid file before it looks at the rules, even ones that would repair it", () => {
+      for (const [broken, problem] of row.invalid) {
+        const file = fileText({ ...config, [role]: { ...row.kept, ...broken } });
+        for (const rules of [{}, [], { x: 1 }]) expect(refusal(file, rules)).toBe(invalidFile(problem));
+      }
+    });
+
+    it("refuses a file with no such loop on its roster: the input is valid, the block made of rules alone is not", () => {
+      expect(refusal(fileText(LOGGD), { mode: "observe" })).toBe(invalidFile(...row.unrostered));
+    });
+
+    it(`--set-${role} prints the ref's config with the stdin rules, and refuses bad JSON or an invalid rule`, () => {
+      const root = repoAt(config);
+      const set = (input: string) =>
+        spawnSync(bun, [cli, `--set-${role}`, "--at", "base"], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
+      const edited = set(JSON.stringify(row.cli.rules));
+      expect(edited.status).toBe(0);
+      expect(edited.stdout).toBe(fileText({ ...config, [role]: row.cli.block }));
+
+      const garbled = set("{ not json");
+      expect(garbled.status).toBe(1);
+      expect(garbled.stdout).toBe("");
+      expect(garbled.stderr).toMatch(/^project-config: /);
+
+      const [rules, problem] = row.invalid[0]!;
+      const invalid = set(JSON.stringify(rules));
+      expect(invalid.status).toBe(1);
+      expect(invalid.stdout).toBe("");
+      expect(invalid.stderr).toBe(`project-config: base:.ralph/config.json is invalid:\n  - ${problem}\n`);
+
+      expect(run(root, `--set-${role}`, "--role", "triager", "--at", "base").status).toBe(2);
+    });
+  });
+
+  it("refuses a rules edit of a file whose rostered verifier has no block: the input itself is invalid", () => {
+    const { verifier: _s, ...unblocked } = WATCHED;
+    expect(() => editRoleRules(JSON.stringify(unblocked), "verifier", { mode: "act" })).toThrow("'verifier' is required");
+  });
+
+  it("switches the verifier off and on as a rule (#789), and --set-verifier carries it", () => {
+    const off = editRoleRules(watchedText, "verifier", { enabled: false, mode: "report" });
+    expect(JSON.parse(off).verifier.enabled).toBe(false);
+    expect(verifierRules(parseProjectConfig(off))!.enabled).toBe(false);
+    expect(verifierRules(parseProjectConfig(editRoleRules(off, "verifier", { mode: "report" })))!.enabled).toBe(true);
+
+    const root = repoAt(WATCHED);
+    const set = spawnSync(bun, [cli, "--set-verifier", "--at", "base"], {
+      encoding: "utf8",
+      input: JSON.stringify({ enabled: false }),
+      env: { ...process.env, RALPH_PROJECT: root },
+    });
+    expect(set.status).toBe(0);
+    expect(set.stdout).toBe(editRoleRules(watchedText, "verifier", { enabled: false }));
+  });
+
+  it("switches the sentinel off and on as a rule (#789): `enabled` is written, and dropped when omitted", () => {
+    const off = editRoleRules(sentriedText, "sentinel", { enabled: false, lookbackHours: 12, minEvents: 20 });
+    expect(JSON.parse(off).sentinel).toEqual({ ...SENTRIED.sentinel, enabled: false });
+    expect(sentinelRules(parseProjectConfig(off))!.enabled).toBe(false);
+    // The edit replaces every rule key: a save that leaves `enabled` out turns it back on.
+    const on = editRoleRules(off, "sentinel", { lookbackHours: 12, minEvents: 20 });
+    expect(JSON.parse(on).sentinel).not.toHaveProperty("enabled");
+    expect(sentinelRules(parseProjectConfig(on))!.enabled).toBe(true);
+  });
+
+  it("makes a reviewer's first block from the rules alone, and keeps a skip list the caller sends", () => {
     const { reviewer: _r, ...unblocked } = REVIEWED;
-    expect(JSON.parse(editReviewer(`${JSON.stringify(unblocked, null, 2)}\n`, { enabled: false })).reviewer).toEqual({ enabled: false });
+    const first = editRoleRules(`${JSON.stringify(unblocked, null, 2)}\n`, "reviewer", { enabled: false });
+    expect(JSON.parse(first).reviewer).toEqual({ enabled: false });
+    const kept = editRoleRules(reviewedText, "reviewer", { mode: "comment", skipAuthors: ["renovate[bot]"] });
+    expect(JSON.parse(kept).reviewer).toEqual({ mode: "comment", skipAuthors: ["renovate[bot]"] });
   });
 
-  it("refuses a non-rule key, a non-object, an invalid rule, and a reviewer block with no reviewer rostered", () => {
-    expect(() => editReviewer(reviewedText, { skipAuthors: [], x: 1 })).toThrow("refused 'x'");
-    expect(() => editReviewer(reviewedText, [])).toThrow("the reviewer rules must be an object");
-    expect(() => editReviewer(reviewedText, { maxPerDay: 0 })).toThrow("'reviewer.maxPerDay' must be a whole number of at least 1; got 0");
-    expect(() => editReviewer(reviewedText, { mode: "loud" })).toThrow("'reviewer.mode' must be 'observe' or 'comment'; got \"loud\"");
-    expect(() => editReviewer(reviewedText, { enabled: "no" })).toThrow("'reviewer.enabled' must be true or false; got \"no\"");
-    expect(() => editReviewer(`${JSON.stringify(LOGGD, null, 2)}\n`, { mode: "comment" })).toThrow("'reviewer' needs a roster entry with the reviewer role");
-  });
-
-  it("edits the skip lists and docs pattern as rules, refusing a pattern that does not compile", () => {
+  it("edits the reviewer's skip lists and docs pattern as rules", () => {
     const rules = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["acme/"], docsPattern: "^notes/" };
-    const edited = editReviewer(reviewedText, rules);
+    const edited = editRoleRules(reviewedText, "reviewer", rules);
     expect(JSON.parse(edited).reviewer).toEqual(rules);
     expect(reviewerRules(parseProjectConfig(edited))).toMatchObject(rules);
-    expect(() => editReviewer(reviewedText, { docsPattern: "(" })).toThrow(
-      `'reviewer.docsPattern' must be a regular expression over a changed path; got "("`,
-    );
   });
 
   it("connects a rostered verifier with no block: writes the connection alone, rules left to their defaults", () => {
@@ -1328,43 +1477,6 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     });
     expect(out.status).toBe(0);
     expect(out.stdout).toBe(connectVerifier(`${JSON.stringify(unblocked, null, 2)}\n`, connection));
-  });
-
-  it("--set-sentinel prints the ref's config with the stdin rules, and refuses bad JSON or an invalid rule", () => {
-    const root = repoAt(SENTRIED);
-    const set = (input: string, ...args: string[]) =>
-      spawnSync(bun, [cli, "--set-sentinel", ...args], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
-    const rules = { minUsers: 3, mode: "observe" };
-    const edited = set(JSON.stringify(rules), "--at", "base");
-    expect(edited.status).toBe(0);
-    expect(edited.stdout).toBe(editSentinel(sentriedText, rules));
-
-    const garbled = set("{ not json", "--at", "base");
-    expect(garbled.status).toBe(1);
-    expect(garbled.stdout).toBe("");
-    expect(garbled.stderr).toMatch(/^project-config: /);
-
-    const invalid = set(JSON.stringify({ mode: "loud" }), "--at", "base");
-    expect(invalid.status).toBe(1);
-    expect(invalid.stdout).toBe("");
-    expect(invalid.stderr).toContain("'sentinel.mode' must be 'observe' or 'file'");
-
-    expect(run(root, "--set-sentinel", "--role", "triager", "--at", "base").status).toBe(2);
-  });
-
-  it("--set-reviewer prints the ref's config with the stdin rules, and refuses an invalid rule", () => {
-    const root = repoAt(REVIEWED);
-    const set = (input: string, ...args: string[]) =>
-      spawnSync(bun, [cli, "--set-reviewer", ...args], { encoding: "utf8", input, env: { ...process.env, RALPH_PROJECT: root } });
-    const rules = { mode: "comment" };
-    const edited = set(JSON.stringify(rules), "--at", "base");
-    expect(edited.status).toBe(0);
-    expect(edited.stdout).toBe(editReviewer(reviewedText, rules));
-
-    const invalid = set(JSON.stringify({ mode: "loud" }), "--at", "base");
-    expect(invalid.status).toBe(1);
-    expect(invalid.stdout).toBe("");
-    expect(invalid.stderr).toContain("'reviewer.mode' must be 'observe' or 'comment'");
   });
 
   const loggdText = `${JSON.stringify(LOGGD, null, 2)}\n`;
