@@ -50,41 +50,35 @@ describe('classifyRateLimit', () => {
     expect(classifyRateLimit(primaryWording, response, 1400)).toEqual({ kind: 'quota', retryAfterSeconds: 600 });
   });
 
-  it('names the secondary-limit text without headers, and flags bare rate-limit text as unspecified', () => {
-    expect(classifyRateLimit('gh: You have exceeded a secondary rate limit (HTTP 403)')).toEqual({
-      kind: 'secondary',
-      retryAfterSeconds: null,
-    });
-    expect(classifyRateLimit('GraphQL: API rate limit exceeded for user ID 1.')).toEqual({
-      kind: 'unspecified',
-      retryAfterSeconds: null,
-    });
-  });
-
-  it('flags the GraphQL "already exceeded" wording as unspecified (PR #656, quota 3440/5000 left)', () => {
-    expect(classifyRateLimit('GraphQL: API rate limit already exceeded for user ID 21047325')).toEqual({
-      kind: 'unspecified',
-      retryAfterSeconds: null,
-    });
-  });
-
-  it('flags "was submitted too quickly", which names no rate limit (#1250)', () => {
-    expect(classifyRateLimit('GraphQL: was submitted too quickly')).toEqual({ kind: 'unspecified', retryAfterSeconds: null });
+  /**
+   * Every message GitHub is known to answer with, and near misses: the one
+   * place that pins the rule, so a new wording is one row here and one phrase
+   * in `RATE_LIMIT_TEXT`.
+   */
+  it.each<[string, RateLimitSignal['kind'] | null]>([
+    ['gh: You have exceeded a secondary rate limit (HTTP 403)', 'secondary'],
+    ['You have triggered an abuse detection mechanism. Please wait a few minutes before you try again.', 'secondary'],
+    ['gh: API rate limit exceeded for user ID 1. (HTTP 403)', 'unspecified'],
+    ['HTTP 403: API rate limit exceeded for user', 'unspecified'],
+    ['GraphQL: API rate limit exceeded for user ID 1.', 'unspecified'],
+    // PR #656, with 3440 of 5000 left.
+    ['GraphQL: API rate limit already exceeded for user ID 1', 'unspecified'],
+    ['{"errors":[{"type":"RATE_LIMITED"}]}', 'unspecified'],
+    // Names no rate limit at all (#1250).
+    ['GraphQL: was submitted too quickly', 'unspecified'],
+    ['gh: Too Many Requests (HTTP 429)', 'unspecified'],
+    ['gh: slow down (HTTP 429)', 'unspecified'],
     // The whole phrase, not a text about something quick.
-    expect(classifyRateLimit('gh: the form was submitted (HTTP 422)')).toBeNull();
-  });
-
-  it('counts a bare 429 as throttling', () => {
-    expect(classifyRateLimit('gh: Too Many Requests (HTTP 429)')?.kind).toBe('unspecified');
-  });
-
-  it('leaves a permission 403, a 404 and a server error alone', () => {
-    expect(classifyRateLimit('gh: Resource not accessible by integration (HTTP 403)')).toBeNull();
-    expect(classifyRateLimit('gh: Must have admin rights to Repository. (HTTP 403)')).toBeNull();
-    expect(classifyRateLimit('gh: Not Found (HTTP 404)')).toBeNull();
-    expect(classifyRateLimit('gh: Server Error (HTTP 500)')).toBeNull();
-    // Mentions a rate limit but says nothing was exceeded: a near miss, not throttling.
-    expect(classifyRateLimit('gh: rate limit settings unavailable (HTTP 403)')).toBeNull();
+    ['gh: the form was submitted (HTTP 422)', null],
+    ['gh: Resource not accessible by integration (HTTP 403)', null],
+    ['gh: Must have admin rights to Repository. (HTTP 403)', null],
+    ['gh: Not Found (HTTP 404)', null],
+    ['gh: Server Error (HTTP 500)', null],
+    // Text that mentions a rate limit and says none was exceeded.
+    ['gh: rate limit settings unavailable (HTTP 403)', null],
+    ['could not resolve the pull request "docs: explain the rate limit"', null],
+  ])('reads %j as %s', (message, kind) => {
+    expect(classifyRateLimit(message)).toEqual(kind === null ? null : { kind, retryAfterSeconds: null });
   });
 });
 
