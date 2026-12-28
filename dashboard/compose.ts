@@ -6,7 +6,8 @@
  * It reads no environment and names no Bun API: `server.ts`'s `main()` parses
  * the environment, builds the shell and the real dependencies, and serves
  * what this returns. Executors come in through `deps.executor`, one per
- * timeout surface, and are only ever handed to an adapter as its `exec:`.
+ * timeout surface, and are only ever handed on as an `exec:`, to an adapter or
+ * to the one `createHarness`, whose surfaces each carry their own time limit.
  * Every adapter that runs a command is built here from its real factory over
  * one of those executors — the project read through `deps.ralphAdapter`, the
  * rest named directly — so a test answers the whole server's commands through
@@ -17,6 +18,7 @@ import type { AgentsDeps, RosterPrCache, RulesPrCache } from "./agents";
 import { createAgentsAdapter } from "./agents-adapter";
 import type { Asset } from "./build";
 import { ChatSessions, createChatRunner } from "./chat";
+import { createHarness } from "./cli-read";
 import { createConnectorChatAdapter, defaultConnectorRoot } from "./connector-chat-adapter";
 import { createHandbackAdapter } from "./chat-handback-adapter";
 import type { HandbackFactory } from "./chat-group";
@@ -112,7 +114,11 @@ export interface ServerDeps {
   reconciling: ReconcileConfig;
   /** The lineup editor's adapter, shared by every project's lineup handler. */
   lineup: Parameters<typeof createLineupHandler>[0]["adapter"];
-  /** One executor per timeout surface; `undefined` is the executor's default. */
+  /**
+   * One executor per timeout surface; `undefined` is the executor's default.
+   * A command asked through the harness runs on the default one, and its
+   * invocation carries its surface's own limit, which wins.
+   */
   executor: (timeoutMs?: number) => Executor;
   /**
    * The project read's factory, a dep of its own because it is the one adapter
@@ -122,8 +128,8 @@ export interface ServerDeps {
   ralphAdapter: typeof createRalphAdapter;
   /**
    * The project sleep's factory, a dep of its own because the design preview
-   * answers the sleep from canned in-memory state. Its exec is the sleep
-   * executor's.
+   * answers the sleep from canned in-memory state. It asks through the
+   * server's one harness.
    */
   projectSleepAdapter: typeof createProjectSleepAdapter;
   /**
@@ -157,6 +163,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   const { config, registry, harness, reconciling, factories } = deps;
   const log = deps.log ?? CONSOLE;
   const defaultExecutor = deps.executor();
+  // One for the server: a surface asked through it carries its own time limit.
+  const harnessCommands = createHarness({ cliDir: harness, bunPath: config.bunPath ?? defaultBunPath(), exec: defaultExecutor });
   const controlAdapterFor = (worktree: string) =>
     createRalphControlAdapter({
       cliDir: config.cliDir,
@@ -240,8 +248,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     interrupt: factories.interrupt({ root: worktree }),
     control: controlAdapterFor(worktree),
   });
-  // The sleep CLI reads or writes one small file in the git common directory.
-  const sleepExecutor = deps.executor(20_000);
+  // The Claude accounts CLI reads and writes small files on this host.
+  const claudeAccountsExecutor = deps.executor(20_000);
   // The connectors CLI waits on `gh`, `doppler` and Slack's status hook, 10s each and run together.
   const connectorsExecutor = deps.executor(CONNECTORS_TIMEOUT_MS);
   // Filing a learning publishes through the journal lock and opens an issue:
@@ -251,10 +259,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   const evalsExecutor = deps.executor(60_000);
   // Jav's and intake's CLIs: 20s is the bound each adapter took by default.
   const cliExecutor = deps.executor(20_000);
-  // The side panel's PR and ticket reads: `gh` and the tracker, on demand.
+  // The side panel's PR reads: `gh`, on demand.
   const pullsExecutor = deps.executor(30_000);
-  // Opening a ticket in another app may fetch and check out a workspace: past the CLI's own 150s.
-  const ticketOpenExecutor = deps.executor(160_000);
   // Each project keeps one adapter (its in-flight read and frontier cache)
   // and one usage source for as long as the registry lists it at the same roots
   // and worktrees folder: the scope's entry is what Add agent builds on, so a
@@ -298,12 +304,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
     // (#729): another project's page hears it move within a second.
     // One marker per repo, so the registered checkout speaks for every
     // worktree and loop of the project.
-    const sleepCli = deps.projectSleepAdapter({
-      cliDir: harness,
-      root: project.path,
-      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-      exec: sleepExecutor,
-    });
+    const sleepCli = deps.projectSleepAdapter({ harness: harnessCommands, root: project.path });
     // The rail's moon reads the sleep with the health, at most every 30s; the
     // marker rarely changes, and every read or write the page makes primes it.
     const sleepStatus = cachedRead(() => sleepCli.status(), HEALTH_TTL_MS);
@@ -368,18 +369,8 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       // The project's repositories (#926), changed through the harness's CLI in the registered checkout.
       projectRepos: projectRepos(project.path),
       // Its ticket tab: one ticket, open or closed, through the project's tracker.
-      tickets: createTicketDetailAdapter({
-        cliDir: harness,
-        bunPath: config.bunPath ?? defaultBunPath(),
-        project: { id: project.id, root: project.path },
-        exec: pullsExecutor,
-      }),
-      ticketOpen: createTicketOpenAdapter({
-        cliDir: harness,
-        root: project.path,
-        ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: ticketOpenExecutor,
-      }),
+      tickets: createTicketDetailAdapter({ harness: harnessCommands, project: { id: project.id, root: project.path } }),
+      ticketOpen: createTicketOpenAdapter({ harness: harnessCommands, root: project.path }),
       sleep: {
         status: () => primed(sleepCli.status(), false),
         sleep: (why: string | null, until: string | null) => primed(sleepCli.sleep(why, until), true),
@@ -391,7 +382,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
         cliDir: harness,
         root: project.path,
         ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
-        exec: sleepExecutor,
+        exec: claudeAccountsExecutor,
       }),
       // Run in the checkout holding the project's config, so the Connectors
       // named are the base branch's, with this host's credentials behind them.

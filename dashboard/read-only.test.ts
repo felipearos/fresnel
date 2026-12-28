@@ -489,7 +489,7 @@ const UNREADABLE: Limit[] = [
 
 /**
  * The modules of `dashboard/` that may hold and call an Executor, by their name
- * there. Each command path's adapter owns its exec (#633–#639); widening this
+ * there. Each command path's adapter owns its exec (#633–#639) or asks through `cli-read.ts`'s harness (#1270); widening this
  * set is a visible decision.
  */
 const isAdapter = (name: string): boolean =>
@@ -2670,7 +2670,7 @@ describe("only adapters call an Executor (#640)", () => {
     // check above is what keeps the port's out.
     expect(code, COMPOSITION).not.toMatch(/\bcreateProcessExecutor\b/);
     // Every executor comes from `deps.executor(...)`, bound once, and is named
-    // after that only as an adapter factory's `exec:`.
+    // after that only as an `exec:`, an adapter factory's or `createHarness`'s.
     const built = [...code.matchAll(/\bconst\s+(\w+)\s*=\s*deps\.executor\s*\(/g)].map((match) => match[1]!);
     expect(built.length, COMPOSITION).toBeGreaterThan(0);
     expect(code.match(/deps\.executor\s*\(/g)!.length, COMPOSITION).toBe(built.length);
