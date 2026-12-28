@@ -2081,6 +2081,12 @@ them, and refuses the writes.
   the feeds hold, and the `loops` and `kinds` among them for the filter bar.
   The panel asks for 15 at a time; a server that leaves `page` out (the demo,
   the remote snapshot) gets filtered and paged on the page itself.
+- `GET /api/notifications/unread` — `{ unread }`, the number of the read above
+  without its feeds, which are about a megabyte. A phone draws it on every page
+  (`ui/unread-alerts.ts`). `unreadIn` (`records.ts`) counts it straight from the
+  records by the feed's own rules, so an alert past a loop's newest 100 is not
+  in it either. The hosted function takes it from the `notifications` snapshot.
+  A page whose server answers it 404 (an older one) reads the feeds instead.
 - `POST /api/notifications/read` — `{ "loop": "ralph", "through": "<ISO time>" }`:
   every alert of that loop at or before `through` is read. The page sends the
   newest unread alert's time, so one raised meanwhile stays unread. The mark is
@@ -3695,7 +3701,7 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `dashboard` (the overview, and the full frontier, full dashboard and
   loop panel reads that project from the same snapshot), `controls` (the
   batched controls read), `control/<loop>`,
-  `notifications` (the project's feed and every loop's), `history/<loop>`,
+  `notifications` (the unread count, the project's feed and every loop's), `history/<loop>`,
   `agents`, and `_/health`, which the stream forwards from the other
   projects' hubs and which refreshes the switcher's health read. The per-loop
   keys follow the roster without reopening the stream (`setReads`). While the
@@ -3715,6 +3721,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   does not reload under the operator. Nothing polls either while the hosted
   session has ended (#860); when it is back, every polling read goes again, and
   any one-shot that was refused.
+- `ui/unread-alerts.ts` — how `useUnreadAlerts` reads the number in a phone's
+  bar: its own small read, the feeds where the server has none, and the last
+  number while neither answers.
 - `ui/loop-control.ts` — how `useLoopControl` reads (#615): every loop card
   picks its loop's row from the project's one `/api/controls` read, so N cards
   cost one request a tick. A 404 there (an older server), or a 503 before it
@@ -4786,7 +4795,7 @@ More**. Alerts is the Notifications page. More opens the sidebar's sheet and
 stands for every page that is not in the bar; the header has no menu button
 there. A tap on the current page goes to its top. In Settings More opens the
 project's pages, and the header's title the sections. Alerts carries the unread
-count, which the sheet shows too, and Agents a dot while a loop awaits an
+count, which the sheet shows too (a read of its own, `/api/notifications/unread`), and Agents a dot while a loop awaits an
 approval, stopped on an error or is blocked (`needsOperator`,
 `ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects has
 the same bar with places of its own (#1028, "All projects on a phone" below).

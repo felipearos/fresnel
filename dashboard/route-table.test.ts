@@ -362,6 +362,10 @@ describe("the projections", () => {
     expect(PROJECTIONS["loop-feed"](notifications, input("rafa"))).toEqual({ found: false });
   });
 
+  it("takes the unread count out of the feeds, and nothing else", () => {
+    expect(PROJECTIONS["unread-alerts"](notifications, input(""))).toEqual({ found: true, body: { unread: 1 } });
+  });
+
   it("leaves the selected project out of the health view", () => {
     expect(healthWithout(health, "a")).toEqual({ selected: "a", projects: [{ project: "b" }] });
     expect(healthWithout(health, null)).toEqual({ selected: null, projects: health.projects });
