@@ -42,7 +42,6 @@ import {
   handOffToCoders,
   issueBodyWithCaseMarker,
   markerKeyOf,
-  issueNumberOf,
   knownIssue,
   readCaseIssue,
   recordFiled,
@@ -67,7 +66,7 @@ import { takeCaseLease } from "./case-lease";
 import { emptyStore, failureSignature, readStore, withStore, type Case } from "./store";
 import { classify, type RawIssue } from "../frontier/next-tasks";
 import { ticketsOf } from "../test-support/census";
-import type { Gh, Ran } from "./gh";
+import { issueNumberOf, type Gh, type Ran } from "./gh";
 
 // The scratch projects this file registers with the fixtures; nothing drains
 // them unless the suite says so (#271).
@@ -464,6 +463,68 @@ describe("fileForCoders", () => {
     expect(
       await fileForCoders({ key: "regression:a > b", title: "t", body: "b" }, { gh, release: fakeRelease() }),
     ).toEqual({ issue: null, created: false, opened: false });
+  });
+});
+
+describe("a create that timed out (#1251)", () => {
+  /**
+   * GitHub with one case's issues in it. The first create times out, having
+   * landed or not; `lookFails` throttles the first look at the recent issues.
+   */
+  const github = (over: { landed: boolean; lookFails?: boolean }) => {
+    const issues: (Row & { createdAt: string })[] = [];
+    let creates = 0;
+    let looks = 0;
+    const gh = fakeGh({
+      fail: (args) => {
+        if (args[1] === "create") {
+          creates += 1;
+          if (creates > 1 || over.landed) {
+            const body = args[args.indexOf("--body") + 1] ?? "";
+            issues.push({ number: 412, state: "OPEN", labels: [{ name: CASE_LABEL }], body, createdAt: new Date().toISOString() });
+          }
+          return creates > 1 ? null : { ok: false, stdout: "", stderr: "gh issue create failed: timed out after 120s", unknown: true };
+        }
+        if (args[1] !== "list") return null;
+        if (!args.includes("--search")) {
+          looks += 1;
+          if (over.lookFails && looks === 1) return { ok: false, stdout: "", stderr: "API rate limit exceeded" };
+        }
+        return json(issues);
+      },
+    });
+    return { gh, creates: () => creates };
+  };
+
+  describe.each([
+    ["ensureCaseIssue", (gh: Gh) => ensureCaseIssue(request, fakeIo({ gh }))],
+    ["fileForCoders", (gh: Gh) => fileForCoders(request, { gh, release: fakeRelease() })],
+  ] as const)("%s", (_name, file) => {
+    it("returns the issue that landed, as created", async () => {
+      const hub = github({ landed: true });
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: true });
+      expect(hub.creates()).toBe(1);
+      const look = hub.gh.calls.at(-1);
+      expect(look).toBe("issue list --state all --limit 30 --json number,body,createdAt");
+    });
+
+    it("rejects when the look failed, and the next run finds the issue by its marker", async () => {
+      const hub = github({ landed: true, lookFails: true });
+      const error: unknown = await file(hub.gh).catch((thrown: unknown) => thrown);
+      expect(String(error)).toContain("could not be read back");
+      expect(isRateLimited(error)).toBe(false);
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: false });
+      expect(hub.creates()).toBe(1);
+    });
+
+    it("rejects when it did not land, and the next run files exactly one", async () => {
+      const hub = github({ landed: false });
+      await expect(file(hub.gh)).rejects.toThrow(/did not find it/);
+      expect(hub.creates()).toBe(1);
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: true });
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: false });
+      expect(hub.creates()).toBe(2);
+    });
   });
 });
 

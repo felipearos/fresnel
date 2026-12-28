@@ -24,6 +24,7 @@ import { projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
 import { gh, type CommandLimits } from "../tracker/command";
 import type { IssueHome } from "../tracker/github";
+import { inDoubt, landedComment, landedIssue, RECENT_ISSUES } from "../tracker/look-back";
 
 /** One command's outcome. Failure is "could not tell", never an exception. */
 export interface Ran {
@@ -98,11 +99,85 @@ export function throttled(message: string, args: readonly string[]): never {
   throw new Error(message === "" ? `gh ${args.join(" ")} failed` : message);
 }
 
-/** A `gh` call whose failure is a fault. Every write, and every read a decision depends on. */
+/**
+ * A `gh` call whose failure is a fault. Every read a decision depends on, and
+ * every write but a comment or a new issue, which `writeComment` and
+ * `createIssue` send because a second one would be a duplicate.
+ */
 export async function write(io: HasGh, args: string[]): Promise<Ran> {
   const ran = await io.gh(args);
   if (ran.ok) return ran;
   throttled(`${ran.stderr}\n${ran.stdout}`.trim(), args);
+}
+
+/**
+ * Sends one write, once. When this side ended it, reads `look` once and lets
+ * `landed` find the write in the answer (null: not there).
+ *
+ * Not there or not readable throws the doubt as a plain Error, even when the
+ * look itself was throttled: a throttle is waited out and retried, and the
+ * retry would send the write again (#1251).
+ */
+async function writeOnce<T>(
+  io: HasGh,
+  args: string[],
+  look: string[],
+  landed: (answer: unknown, since: number) => T | null,
+): Promise<{ ran: Ran } | { found: T }> {
+  // Taken before the write, so whatever it made is never older than this.
+  const since = Date.now();
+  const ran = await io.gh(args);
+  if (ran.ok) return { ran };
+  if (ran.unknown !== true) throttled(`${ran.stderr}\n${ran.stdout}`.trim(), args);
+  let saw: "missing" | "unread" = "unread";
+  try {
+    const read = await io.gh(look);
+    if (read.ok) {
+      const found = landed(JSON.parse(read.stdout), since);
+      if (found !== null) return { found };
+      saw = "missing";
+    }
+  } catch {
+    // An answer that is not the JSON asked for says nothing about the write.
+  }
+  throw new Error(inDoubt(ran.stderr, saw));
+}
+
+/** Comments on an issue or a pull request. A comment that timed out but landed is a success. */
+export async function writeComment(io: HasGh, target: "issue" | "pr", number: number, body: string): Promise<void> {
+  await writeOnce(
+    io,
+    [target, "comment", String(number), "--body", body],
+    [target, "view", String(number), "--json", "comments"],
+    (answer, since) =>
+      landedComment((answer as { comments: { body: string; createdAt?: string }[] }).comments, body, since) ? true : null,
+  );
+}
+
+/** `gh issue create` prints the new issue's URL; the number is its last segment. `triage/apply.ts:366` is the other copy of this parse. */
+export function issueNumberOf(stdout: string): number | null {
+  const match = /\/(\d+)\s*$/.exec(stdout.trim());
+  return match === null ? null : Number(match[1]);
+}
+
+/**
+ * Runs an `issue create` and returns the new issue's number. `marker` is text
+ * only this issue's body carries, which is how one that timed out is found.
+ */
+export async function createIssue(io: HasGh, args: string[], marker: string): Promise<number> {
+  const sent = await writeOnce(
+    io,
+    args,
+    // The plain list, not `--search`: the search index lags a write by seconds
+    // to minutes, and would say a landed issue is missing.
+    ["issue", "list", "--state", "all", "--limit", String(RECENT_ISSUES), "--json", "number,body,createdAt"],
+    (answer, since) =>
+      landedIssue(answer as { number: number; body: string; createdAt?: string }[], marker, since)?.number ?? null,
+  );
+  if ("found" in sent) return sent.found;
+  const number = issueNumberOf(sent.ran.stdout);
+  if (number === null) throw new Error(`could not read the new issue number from ${sent.ran.stdout.trim()}`);
+  return number;
 }
 
 /**

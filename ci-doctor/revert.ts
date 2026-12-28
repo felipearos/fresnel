@@ -66,7 +66,7 @@ import {
 
 import { ticketMark } from "../frontier/relations";
 import type { IssueHome } from "../tracker/github";
-import { ticketHome, tried, write, type Ran } from "./gh";
+import { ticketHome, tried, write, writeComment, type Ran } from "./gh";
 import { readStore, storePathFromGit, withStore, type Case, type CiHealthStore, type Revert } from "./store";
 
 const PREFIX = "revert";
@@ -890,7 +890,7 @@ async function notify(
       continue;
     }
     if (already) continue;
-    await write(io, [target, "comment", String(number), "--body", body]);
+    await writeComment(io, target, number, body);
     wrote = true;
   }
   return { wrote, unreadable };
@@ -938,17 +938,16 @@ export async function failedRound(
       steps: [`round ${rounds}`],
     };
   }
-  await write(io, [
+  await writeComment(
+    io,
     "pr",
-    "comment",
-    String(held.pr),
-    "--body",
+    held.pr,
     [
       `This revert of ${culpritName(request)} has failed its checks ${MAX_REVERT_ROUNDS} times (${why}), so the ci-doctor is closing it rather than trying a third time.`,
       "",
       `The regression is filed for the coders as \`${URGENT_LABEL}\`. Reverting this culprit automatically is not attempted again.`,
     ].join("\n"),
-  ]);
+  );
   await write(io, ["pr", "close", String(held.pr)]);
   // `rounds`, not `held.rounds`: `held` was read before the lock that
   // incremented it, and the spread in `recordRevert` puts `value` last — so
