@@ -34,7 +34,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { OPEN_PULLS_LIMIT, type FrontierRead, type PullRowView, type PullState } from "../contracts";
+import { OPEN_PULLS_LIMIT, type FrontierRead, type PullRowView, type PullState, type TrackerLinkView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -135,8 +135,7 @@ export function usePanelState(project: string): [PanelState, (next: (state: Pane
 
 const TRACKER_WORD = { github: "GitHub Issues", linear: "Linear", jira: "Jira", local: "Tickets" } as const;
 
-export function TrackerIcon({ className }: { className?: string }) {
-  const kind = trackerKind();
+export function TrackerIcon({ kind = trackerKind(), className }: { kind?: TrackerLinkView["kind"]; className?: string }) {
   if (kind === "local") return <Ticket className={className} aria-hidden />;
   return <TrackerMark kind={kind} className={className} />;
 }

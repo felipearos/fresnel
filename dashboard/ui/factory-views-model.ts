@@ -27,7 +27,7 @@ import {
   type ReadOutcome,
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
-import { hrefOn, issueHref } from "./issue-link";
+import { hrefOn, issueHref, pullsNameTickets } from "./issue-link";
 import { pullHref } from "./repositories";
 
 /** An agent with what it is doing spelled out, for the views that write it instead of hovering it. */
@@ -226,8 +226,7 @@ export const askRank = (why: string): number => ASK_ORDER.indexOf(why);
 export function projectActors({ dashboard, frontier }: ProjectRead, nowMs: number): Map<number, TicketActor> {
   const view = frontier?.view ?? null;
   if (dashboard === null || view === null) return new Map();
-  const linked = (dashboard.tracker?.kind ?? "github") === "github";
-  return ticketActors(view, linked ? frontier?.prs : null, dashboard.loops, nowMs, frontier?.tickets);
+  return ticketActors(view, pullsNameTickets(dashboard.tracker) ? frontier?.prs : null, dashboard.loops, nowMs, frontier?.tickets);
 }
 
 /** The group a ticket of the operator's is asked under; null for a held one, which asks nothing. */
@@ -664,7 +663,8 @@ export interface PipelineRow {
  * CODING until it has an open pull request, then in REVIEW (the PR, its CI and
  * the merge) until the PR merges; a merge in the last day is SHIPPED. The
  * agent holding a ticket rides on its chip, so the row reads who is pushing
- * what, and an agent on no ticket sits on the bench.
+ * what, and an agent on no ticket sits on the bench. On a Linear or Jira
+ * project no PR is tied to a ticket, so a claimed one stays in CODING.
  */
 export function pipeline(reads: readonly ProjectRead[], nowMs: number): PipelineRow[] {
   const rows: PipelineRow[] = [];
@@ -677,7 +677,8 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     // From this project's own read: the floor draws every project, and the page's repositories are one's.
     const pullUrl = (pull: PullStatusView) => pullHref(repoUrl, pull.pr, pull.repo, frontier?.repos ?? []);
     const loops = new Map(dashboard.loops.map((loop) => [loop.loop, loop]));
-    const prs = frontier?.prs ?? [];
+    // On Linear or Jira a PR closes GitHub numbers, not these tickets, so no card may take one by its number.
+    const prs = pullsNameTickets(dashboard.tracker) ? (frontier?.prs ?? []) : [];
     const openPr = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
     const columns = Object.fromEntries(STAGE_COLUMNS.map((column) => [column, [] as TicketChip[]])) as Record<StageColumn, TicketChip[]>;
     const actors = projectActors(read, nowMs);

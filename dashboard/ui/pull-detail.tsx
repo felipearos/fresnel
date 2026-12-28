@@ -65,6 +65,7 @@ import type {
   PullStatusView,
   PullThreadView,
   PullVerdict,
+  TrackerLinkView,
 } from "../contracts";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -72,7 +73,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { issueHref, issueRef, trackerKind } from "./issue-link";
+import { hrefOn, kindOn, pageTracker, refOn } from "./issue-link";
 import { OpenTicketIn } from "./open-ticket-in";
 import { RepoChip } from "./label";
 import { whereOf } from "./panel-link";
@@ -308,6 +309,7 @@ export function PullDetailPanel({
   status = null,
   loop = null,
   repoUrl,
+  tracker = pageTracker(),
   linked,
   open,
   alone = false,
@@ -324,6 +326,8 @@ export function PullDetailPanel({
   /** The loop on it now, when the backlog names one. */
   loop?: string | null;
   repoUrl: string | null;
+  /** Its project's tracker; the page's own when absent. Null is GitHub, as in a snapshot that names none. */
+  tracker?: TrackerLinkView | null;
   linked: boolean;
   open: (tab: PanelTab) => void;
   /** Whether it stands on its own, with no list behind it to go back to. */
@@ -365,7 +369,7 @@ export function PullDetailPanel({
       {read.state === "error" && detail === null ? (
         read.status === NOT_RELAYED ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} linked={linked} open={open} />}
+            {(row !== null || status !== null) && <KnownPull row={row} status={status} loop={loop} tracker={tracker} linked={linked} open={open} />}
             <ElsewhereNote what="The description, the comments and the patch are" where="GitHub" href={href} />
           </div>
         ) : (
@@ -375,7 +379,7 @@ export function PullDetailPanel({
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="min-h-0 min-w-0 flex-1 gap-0">
           <PullTabs detail={detail} className="h-9 border-b" />
           <TabsContent value="summary" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-            {detail === null ? <BodySkeleton /> : <Summary detail={detail} linked={linked} open={open} />}
+            {detail === null ? <BodySkeleton /> : <Summary detail={detail} tracker={tracker} linked={linked} open={open} />}
           </TabsContent>
           <TabsContent value="timeline" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             {detail === null ? <BodySkeleton /> : <Timeline detail={detail} />}
@@ -430,12 +434,14 @@ function KnownPull({
   row,
   status,
   loop,
+  tracker,
   linked,
   open,
 }: {
   row: PullRowView | null;
   status: PullStatusView | null;
   loop: string | null;
+  tracker: TrackerLinkView | null;
   linked: boolean;
   open: (tab: PanelTab) => void;
 }) {
@@ -466,7 +472,7 @@ function KnownPull({
         <MetaRow icon={CircleDot} label="Tickets">
           {closes.map((issue) => (
             <Button key={issue} variant="outline" size="sm" className="h-7 px-2 font-mono text-xs" onClick={() => open({ kind: "ticket", number: issue })}>
-              {issueRef(issue)}
+              {refOn(tracker, issue)}
             </Button>
           ))}
         </MetaRow>
@@ -576,7 +582,7 @@ function PullHeader({
 
 /* --------------------------------------------------------------- summary */
 
-function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boolean; open: (tab: PanelTab) => void }) {
+function Summary({ detail, tracker, linked, open }: { detail: PullDetailView; tracker: TrackerLinkView | null; linked: boolean; open: (tab: PanelTab) => void }) {
   const tally = tallyChecks(detail.checks);
   const check = CHECK_LOOK[detail.state];
   const review = detail.review ? REVIEW_LOOK[detail.review] : null;
@@ -645,8 +651,8 @@ function Summary({ detail, linked, open }: { detail: PullDetailView; linked: boo
                   onClick={() => open({ kind: "ticket", number: issue })}
                   className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
-                  <TrackerIcon className="size-3 text-muted-foreground" />
-                  {issueRef(issue)}
+                  <TrackerIcon kind={kindOn(tracker)} className="size-3 text-muted-foreground" />
+                  {refOn(tracker, issue)}
                 </button>
               ))
             )}
@@ -1263,6 +1269,7 @@ export function TicketDetailPanel({
   row,
   doneTitle = null,
   repoUrl,
+  tracker = pageTracker(),
   pulls,
   status,
   open,
@@ -1275,6 +1282,8 @@ export function TicketDetailPanel({
   /** Its title when the backlog's tree holds it as closed, for when the full read is not there to say so. */
   doneTitle?: string | null;
   repoUrl: string | null;
+  /** Its project's tracker; the page's own when absent. Null is GitHub, as in a snapshot that names none. */
+  tracker?: TrackerLinkView | null;
   /** The open PRs, when a PR names the tickets it closes on this tracker (GitHub); null elsewhere. */
   pulls: PullRowView[] | null;
   /** The newest PR the backlog ties to it, open or merged. */
@@ -1285,14 +1294,14 @@ export function TicketDetailPanel({
 }) {
   const { read, refresh } = useTicketDetail(project, number);
   // Only a GitHub tracker's people have GitHub pictures.
-  const onGitHub = trackerKind() === "github";
+  const onGitHub = kindOn(tracker) === "github";
   const now = useNow();
   const detail = read.state === "loading" ? null : read.data;
   const busy = read.state === "loading";
   // Skeletons only while the first read is out; after a failed one the title is the number and the rest says it was not read.
   const pending = read.state === "loading";
-  const href = detail?.url ?? issueHref(repoUrl, number);
-  const title = headerTitle(detail?.title || row?.title || doneTitle, pending, issueRef(number));
+  const href = detail?.url ?? hrefOn(tracker, repoUrl, number);
+  const title = headerTitle(detail?.title || row?.title || doneTitle, pending, refOn(tracker, number));
 
   const linked = useMemo(
     () => linkedPulls({ number, pulls, status, urls: detail?.pullRequests ?? [], repoUrl, repos: repositories() }),
@@ -1304,7 +1313,7 @@ export function TicketDetailPanel({
   const markers = detail === null || comments === null ? 0 : detail.comments.length - comments.length;
   const closed = detail === null ? doneTitle !== null && row === null : detail.state === "closed";
   const notRelayed = read.state === "error" && detail === null && read.status === NOT_RELAYED;
-  const where = whereOf({ kind: "ticket", number });
+  const where = whereOf({ kind: "ticket", number }, kindOn(tracker));
   const look = closed
     ? detail?.closedAs === "canceled"
       ? { icon: CircleMinus, word: "Cancelled", className: "border-border bg-muted text-muted-foreground" }
@@ -1321,8 +1330,8 @@ export function TicketDetailPanel({
         href={href}
         crumb={
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            <TrackerIcon className="size-3" />
-            <span className="font-mono text-foreground">{detail?.ref ?? issueRef(number)}</span>
+            <TrackerIcon kind={kindOn(tracker)} className="size-3" />
+            <span className="font-mono text-foreground">{detail?.ref ?? refOn(tracker, number)}</span>
           </span>
         }
       >
@@ -1330,7 +1339,7 @@ export function TicketDetailPanel({
           <OpenTicketIn
             project={project}
             number={number}
-            ticket={{ ref: detail?.ref ?? issueRef(number), title: detail?.title || row?.title || doneTitle || "", url: href }}
+            ticket={{ ref: detail?.ref ?? refOn(tracker, number), title: detail?.title || row?.title || doneTitle || "", url: href }}
             repoUrl={repoPage(repoUrl, row?.repo)}
           />
         )}
@@ -1365,7 +1374,7 @@ export function TicketDetailPanel({
               className="flex max-w-full items-center gap-1.5 rounded-md text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
               <span className="shrink-0">Under</span>
-              <span className="shrink-0 font-mono">{issueRef(row.spec.number)}</span>
+              <span className="shrink-0 font-mono">{refOn(tracker, row.spec.number)}</span>
               <span className="truncate">{row.spec.title}</span>
             </button>
           )}

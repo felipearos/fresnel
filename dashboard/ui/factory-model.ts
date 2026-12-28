@@ -16,7 +16,7 @@
  */
 import type { DashboardLoop, DashboardOverview, FrontierRead, FrontierTreeNode, LoopRole } from "../contracts";
 import { since } from "./backlog-model";
-import { issueHref } from "./issue-link";
+import { issueHref, pullsNameTickets } from "./issue-link";
 import { pullHref } from "./repositories";
 
 export const CELL_STATES = ["queued", "working", "waiting", "shipped"] as const;
@@ -228,7 +228,9 @@ function coderCells(id: string, dashboard: DashboardOverview, frontier: Frontier
   }
   // Shipped is read from the merged PRs, not the tree: the tree keeps closed
   // tickets only while their spec is open, and a day's merges outlive that.
-  for (const pull of frontier?.prs ?? []) {
+  // On Linear or Jira a PR closes GitHub numbers, which are not these tickets.
+  const prs = pullsNameTickets(dashboard.tracker) ? (frontier?.prs ?? []) : [];
+  for (const pull of prs) {
     if (pull.state !== "merged" || pull.mergedAt === null) continue;
     if (nowMs - Date.parse(pull.mergedAt) > SHIPPED_WINDOW_MS || cells.has(pull.issue)) continue;
     cells.set(pull.issue, {

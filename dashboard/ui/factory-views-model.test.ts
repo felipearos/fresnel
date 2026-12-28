@@ -11,6 +11,7 @@ import type {
   ParkReason,
   PullStatusView,
   StuckReason,
+  TrackerLinkView,
 } from "../contracts";
 import {
   agentLine,
@@ -353,6 +354,58 @@ describe("the pipeline", () => {
     expect(row!.columns.coding[0]!.act).toMatchObject({ who: "loop", name: "ralph", running: true, line: "works on it" });
     expect(row!.columns.queued.map((chip) => chip.act)).toEqual([null, null]);
     expect(row!.columns.shipped[0]!.act).toBeNull();
+  });
+
+  describe("a pull request that closes a number", () => {
+    const prs: PullStatusView[] = [
+      { issue: 12, pr: 120, state: "testing", draft: false, mergedAt: null },
+      { issue: 13, pr: 130, state: "failing", draft: false, mergedAt: null },
+      { issue: 30, pr: 300, state: "testing", draft: false, mergedAt: null },
+      { issue: 9, pr: 90, state: "merged", draft: false, mergedAt: "2026-10-13T10:00:00Z" },
+    ];
+    const rowOn = (tracker: TrackerLinkView | undefined): PipelineRow => {
+      const read = snapshot(
+        [loop("ralph", "coder", { issue: 12 }), loop("medi", "pr-medic", { issue: 30, issueTitle: "tend PR" })],
+        frontier({
+          inFlight: [inFlight(12, "ralph")],
+          tree: roots(node(12, "in-flight"), node(13, "ready"), node(9, "done")),
+        }),
+        prs,
+      );
+      const dashboard = tracker === undefined ? read.dashboard! : { ...read.dashboard!, tracker };
+      return pipeline([{ id: "acme", ...read, dashboard }], NOW)[0]!;
+    };
+    const cards = (chips: readonly TicketChip[]) => chips.map((chip) => [chip.number, chip.pr?.number ?? null]);
+
+    // Its numbers are GitHub's, so ACM-12 is not what PR #120 closes (#1281).
+    const linear: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: null };
+    it("leaves a Linear project's claimed ticket in coding, with no PR", () => {
+      expect(cards(rowOn(linear).columns.coding)).toContainEqual([12, null]);
+    });
+    it("puts no PR on a Linear project's queued ticket", () => {
+      expect(cards(rowOn(linear).columns.queued)).toEqual([[13, null]]);
+    });
+    it("leaves a Linear ticket outside the tree in coding", () => {
+      expect(cards(rowOn(linear).columns.coding)).toContainEqual([30, null]);
+      expect(rowOn(linear).columns.review).toEqual([]);
+    });
+    it("ships nothing on a Linear project", () => {
+      expect(rowOn(linear).columns.shipped).toEqual([]);
+    });
+
+    it.each<[string, TrackerLinkView | undefined]>([
+      ["on GitHub", { kind: "github", prefix: "#", link: null }],
+      ["with no tracker named", undefined],
+    ])("counts for its ticket %s", (_, tracker) => {
+      const { columns } = rowOn(tracker);
+      expect(columns.coding).toEqual([]);
+      expect(cards(columns.review)).toEqual([
+        [12, 120],
+        [30, 300],
+      ]);
+      expect(cards(columns.queued)).toEqual([[13, 130]]);
+      expect(cards(columns.shipped)).toEqual([[9, 90]]);
+    });
   });
 
   it("leaves out a project with no tickets and nothing running", () => {

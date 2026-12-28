@@ -8,6 +8,7 @@ import type {
   FrontierView,
   LoopRole,
   PullStatusView,
+  TrackerLinkView,
 } from "../contracts";
 import { agentState, factoryFloor, type ProjectRead } from "./factory-model";
 
@@ -168,6 +169,21 @@ describe("the factory floor", () => {
       { number: 7, state: "shipped", title: "ticket 7", url: "https://github.com/o/r/pull/70" },
     ]);
     expect(floor.shipped).toBe(1);
+  });
+
+  it.each<[string, TrackerLinkView | undefined, number[]]>([
+    // A PR closes GitHub numbers: ACM-7 is not what PR #70 merged (#1281).
+    ["ships nothing from a merged PR on Linear", { kind: "linear", prefix: "ACM-", link: null }, []],
+    ["ships a merged PR's ticket on GitHub", { kind: "github", prefix: "#", link: null }, [7]],
+    ["ships a merged PR's ticket with no tracker named", undefined, [7]],
+  ])("%s", (_, tracker, shipped) => {
+    const read = snapshot([loop("ralph", "coder")], frontier({ tree: roots(node(7, "done")) }), [
+      { issue: 7, pr: 70, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" },
+    ]);
+    const dashboard = tracker === undefined ? read.dashboard! : { ...read.dashboard!, tracker };
+    const floor = factoryFloor([{ id: "acme", ...read, dashboard }], NOW);
+    expect(floor.lanes[0]!.cells.map((cell) => cell.number)).toEqual(shipped);
+    expect(floor.shipped).toBe(shipped.length);
   });
 
   it("gives the other agent types their own lanes, across projects", () => {
