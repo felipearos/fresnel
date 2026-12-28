@@ -3672,7 +3672,10 @@ export function editRoster(
   return next;
 }
 
-/** The roles whose rules the dashboard edits, each with its rule keys. The next such role is one row here. */
+/**
+ * The roles whose rules the dashboard edits, each with its rule keys. A row gives
+ * the role its `--set-<role>` mode; the usage text in `main` is still by hand.
+ */
 const ROLE_RULE_KEYS = {
   verifier: VERIFIER_RULE_KEYS,
   sentinel: SENTINEL_RULE_KEYS,
