@@ -433,7 +433,7 @@ describe("the projections", () => {
 });
 
 describe("the browser-safe import graph", () => {
-  it("reaches only the contracts, the parser leaf, the overview projection and the lineup's contracts, and no package", () => {
+  it("reaches only the contracts, the parser leaf, the overview projection, the lineup's contracts and the rule leaves, and no package", () => {
     const repo = resolve(import.meta.dirname, "..");
     const seen = new Set<string>();
     const packages = new Set<string>();
@@ -453,6 +453,10 @@ describe("the browser-safe import graph", () => {
       "dashboard/overview.ts",
       "dashboard/route-table.ts",
       "lineup/contracts.ts",
+      // The names of three roles' modes, which the contracts take for their types only (#1268).
+      "loop/reviewer-rules.ts",
+      "loop/sentinel-rules.ts",
+      "loop/verifier-rules.ts",
     ]);
     expect([...packages]).toEqual([]);
   });
