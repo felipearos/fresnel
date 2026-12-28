@@ -1,6 +1,13 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { ALWAYS_RUN, type Change, namedByInTree, namesFile, type ScopeInput, SHELL_BUILD, testScope, withoutMkdir } from "./test-scope";
+
+subprocessSuite("runs git, and the selector with bun");
 
 const change = (path: string, status: Change["status"] = "M"): Change => ({ path, status });
 
@@ -184,5 +191,39 @@ describe("what counts as naming a file", () => {
     expect(namedByInTree("loop/project-config.ts")).toContain(fixture);
     expect(namedByInTree("dashboard/README.md")).not.toContain(fixture);
     expect(namedByInTree("lineup/config.ts")).not.toContain(fixture);
+  });
+});
+
+describe("the work not committed yet", () => {
+  /** Runs `code` with bun in `cwd`, with the selector imported as `scope`, and reads the JSON it prints. */
+  const inTree = (cwd: string, code: string): unknown => {
+    const script = `import * as scope from ${JSON.stringify(join(import.meta.dirname, "test-scope.ts"))}; console.log(JSON.stringify(${code}));`;
+    const out = spawnSync("bun", ["-e", script], { cwd, encoding: "utf8" });
+    expect(out.stderr).toBe("");
+    return JSON.parse(out.stdout);
+  };
+
+  it("counts only with `worktree`: edits, new files, and a deletion", () => {
+    const root = scratchDir("test-scope-");
+    const git = (...args: string[]) => expect(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", ...args], { cwd: root }).status).toBe(0);
+    mkdirSync(join(root, "loop"));
+    for (const name of ["kept", "edited", "gone"]) writeFileSync(join(root, `loop/${name}.ts`), `export const ${name} = 1;\n`);
+    git("init", "-q", "-b", "main");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    writeFileSync(join(root, "loop/edited.ts"), "export const edited = 2;\n");
+    rmSync(join(root, "loop/gone.ts"));
+    writeFileSync(join(root, "loop/fresh.ts"), 'import { edited } from "./edited";\nexport const path = "kept.ts";\n');
+
+    expect(inTree(root, 'scope.changesSince("main")')).toEqual([]);
+    expect(inTree(root, 'scope.changesSince("main", true)')).toEqual([
+      { status: "M", path: "loop/edited.ts" },
+      { status: "D", path: "loop/gone.ts" },
+      { path: "loop/fresh.ts", status: "A" },
+    ]);
+    // The new file is walked too: what it names and what it imports.
+    expect(inTree(root, 'scope.namedByInTree("loop/kept.ts", true)')).toEqual(["loop/fresh.ts"]);
+    expect(inTree(root, 'scope.namedByInTree("loop/kept.ts")')).toEqual([]);
+    expect(inTree(root, 'scope.importGraph(true)("loop/edited.ts")')).toEqual(["loop/fresh.ts"]);
   });
 });
