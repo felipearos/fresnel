@@ -337,6 +337,21 @@ describe("problem and terminal-state pushes", () => {
     expect(Object.keys(f.state().occurrences)).toHaveLength(2);
   });
 
+  it("records a comment that was cut off as ambiguous and never sends it again", () => {
+    const f = fixture("cut-off-comment");
+    writeFileSync(f.gh, `#!/bin/sh\nprintf 'gh %s\\n' "$1 $2" >> ${JSON.stringify(join(f.root, "calls.jsonl"))}\nexec sleep 60\n`);
+    const argv = ["--kind", "gate-failure", "--occurrence", "gate:cut-off", "--subject", "Gate failed", "--body", "the check failed", "--ticket", "722"];
+
+    // Long enough for the footer and the fake to start on a loaded host.
+    expect(f.run(argv, { RALPH_PUSH_TIMEOUT_MS: "3000" }).status).toBe(0);
+    expect(f.run(argv, { RALPH_PUSH_TIMEOUT_MS: "3000" }).status).toBe(0);
+
+    expect(f.calls().filter((line) => line.startsWith("gh "))).toHaveLength(1);
+    // The reservation stays, which is what keeps a later run from commenting again.
+    expect(Object.values(f.state().occurrences)).toMatchObject([{ github: "reserved" }]);
+    expect(f.feed()).toContainEqual(expect.objectContaining({ channel: "github", ok: false, outcome: "ambiguous" }));
+  });
+
   it("recovers a state lock whose owning process has exited", () => {
     const f = fixture("dead-lock");
     const lock = join(f.root, ".ralph", "logs", "push-notifications.json.lock");

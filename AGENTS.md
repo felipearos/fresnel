@@ -135,10 +135,12 @@ folder by what it does; tests sit beside their sources.
   instead of `gh issue`. `tracker/command.ts` is the one way to run `gh` from
   TypeScript: `gh` and `ghSync` always end, and say whether the call worked,
   failed or may have landed, and whether GitHub throttled it (the rule is
-  `frontier/github-rate-limit.ts`); its other runners and `ci-doctor/gh.ts`'s
-  are temporary wrappers, and the modules that still start `gh` themselves move
-  to it in #1253 (#1251, #1252). `tracker/look-back.ts` decides whether a
-  comment or a new ticket that timed out is there after all.
+  `frontier/github-rate-limit.ts`); `ghText` is the same call for a caller that
+  wants the text or a throw. `tracker/one-gh-runner.test.ts` fails, naming the
+  file, when another module starts `gh`; its two exceptions are
+  `loop/preflight.ts` and `frontier/frontier-gate.ts` (#1251, #1253).
+  `tracker/look-back.ts` decides whether a comment, a new ticket or a pull
+  request that timed out is there after all.
   `tracker/closed-census.ts` caches GitHub's
   closed-issue census in git's common directory and refreshes it by delta
   (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
