@@ -28,10 +28,13 @@ import { createHandler, type ProjectScope } from "../server";
 import { subprocessSuite } from "../../test-support/test-timeouts";
 import {
   collect,
+  collectParts,
   KEY_MAX_BYTES,
   pushBatches,
   SNAPSHOT_ROUTES,
+  targetFor,
   type Collected,
+  type CollectResult,
   type Snapshot,
   type SnapshotProblem,
 } from "./collect";
@@ -571,6 +574,156 @@ describe("the bridge's side of the boundary", () => {
         expect(allowed, `${file} imports ${name}`).toBe(true);
       }
     }
+  });
+});
+
+describe("a round handed over in parts", () => {
+  const live = (key: string): boolean => key === "dashboard" || key === "controls" || key.startsWith("control/");
+  const names = (part: CollectResult): string[] => {
+    if (!part.ok) throw new Error(part.detail);
+    return part.snapshots.map((entry) => `${entry.project ?? "_"} ${entry.key}`);
+  };
+  /** A dashboard of `projects`, two loops each, whose answers to the paths in `held` wait for `free`. */
+  function slow(held: readonly string[], projects = ["p"]) {
+    const waiting = new Map<string, () => void>();
+    const asked: string[] = [];
+    const ended: string[] = [];
+    const options = {
+      base: "http://127.0.0.1:8791",
+      home: "/home/nobody",
+      redact: identity,
+      now: () => 0,
+      first: live,
+      partMs: 5,
+      fetch: async (url: string): Promise<Response> => {
+        const { pathname, search } = new URL(url);
+        const path = `${pathname}${search}`;
+        asked.push(path);
+        if (held.includes(path)) await new Promise<void>((resolve) => waiting.set(path, resolve));
+        ended.push(path);
+        if (path === "/api/projects") return Response.json({ projects: projects.map((id) => ({ id })) });
+        return Response.json({ path, loops: [{ loop: "a" }, { loop: "b" }] });
+      },
+    };
+    return { options, asked, ended, free: (path: string): void => waiting.get(path)!() };
+  }
+  const USAGE = "/api/p/p/usage";
+  const sorted = (list: readonly string[]): string[] => [...list].sort();
+  const until = async (done: () => boolean): Promise<void> => {
+    while (!done()) await new Promise((resolve) => setTimeout(resolve, 2));
+  };
+
+  it("reads each route once and hands every key over once, with the bodies one collection gives", async () => {
+    const one = slow([]);
+    const whole = await collect(one.options);
+    if (!whole.ok) throw new Error(whole.detail);
+    const m = slow([USAGE]);
+    const parts: CollectResult[] = [];
+    await collectParts({}, m.options, async (part) => {
+      parts.push(part);
+      if (parts.length === 1) m.free(USAGE);
+      return true;
+    });
+    expect(parts.length).toBeGreaterThanOrEqual(2);
+    expect(sorted(m.asked)).toEqual(sorted(one.asked));
+    const digest = (entries: readonly Collected[]): string[] => sorted(entries.map((entry) => `${entry.project} ${entry.key} ${"body" in entry ? `${entry.hash} ${JSON.stringify(unzip(entry))}` : entry.problem}`));
+    expect(digest(parts.flatMap((part) => (part.ok ? part.snapshots : [])))).toEqual(digest(whole.snapshots));
+  });
+
+  it("asks for the project list and the live keys before anything else, and gives them as the first part", async () => {
+    const health = "/api/projects/health";
+    const last = "/api/p/p/loops/b/control";
+    const m = slow([USAGE, health, last]);
+    const parts: string[][] = [];
+    const round = collectParts({ projects: ["p"] }, { ...m.options, partMs: 60_000 }, async (part) => {
+      parts.push(names(part));
+      return true;
+    });
+    const early = ["/api/projects", "/api/p/p/dashboard", "/api/p/p/controls", "/api/p/p/loops/a/control", last];
+    await until(() => m.ended.length === early.length - 1);
+    // A server that answers one request at a time would make the live keys queue behind the rest.
+    expect(sorted(m.asked)).toEqual(sorted(early));
+    expect(parts).toEqual([]);
+    m.free(last);
+    await until(() => parts.length === 1 && m.asked.includes(USAGE) && m.asked.includes(health));
+    expect(parts[0]).toEqual(expect.arrayContaining(["_ _/projects", "p dashboard", "p controls", "p control/a", "p control/b"]));
+    m.free(USAGE);
+    m.free(health);
+    await round;
+    // Nothing but the last answer opened the second.
+    expect(parts).toHaveLength(2);
+    expect(parts[1]).toEqual(expect.arrayContaining(["_ _/health", "p usage"]));
+  });
+
+  it("asks for the live keys first among named targets too, and for the rest without one that hangs", async () => {
+    const hung = "/api/p/p/dashboard";
+    const m = slow([hung]);
+    const targets = SNAPSHOT_ROUTES.filter((route) => route.scope === "project").map((route) => targetFor(route, "p")).reverse();
+    const seen: string[] = [];
+    await collectParts({ targets }, m.options, async (part) => {
+      seen.push(...names(part));
+      if (seen.length === targets.length - 1) m.free(hung);
+      return true;
+    });
+    expect(sorted(m.asked.slice(0, 2))).toEqual(["/api/p/p/controls", hung]);
+    expect(sorted(seen)).toEqual(sorted(targets.map((target) => `p ${target.key}`)));
+  });
+
+  it("goes on without a live key that hangs, so one project does not hold back the others", async () => {
+    const hung = "/api/p/stuck/dashboard";
+    const m = slow([hung], ["stuck", "p"]);
+    const seen: string[] = [];
+    await collectParts({}, m.options, async (part) => {
+      seen.push(...names(part));
+      if (seen.includes("p usage") && !m.ended.includes(hung)) {
+        expect(seen).not.toContain("stuck dashboard");
+        m.free(hung);
+      }
+      return true;
+    });
+    expect(seen).toEqual(expect.arrayContaining(["p dashboard", "stuck dashboard", "stuck usage"]));
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it("hands a round with no live key over whole", async () => {
+    const m = slow([]);
+    const parts: string[][] = [];
+    const targets = SNAPSHOT_ROUTES.filter((route) => route.scope === "global").map((route) => targetFor(route, null));
+    await collectParts({ targets }, { ...m.options, partMs: 60_000 }, async (part) => parts.push(names(part)) > 0);
+    expect(parts).toEqual([targets.map((target) => `_ ${target.key}`)]);
+  });
+
+  it.each([
+    ["is no longer wanted", async () => false],
+    ["cannot be used", async () => Promise.reject(new Error("boom"))],
+  ] as [string, () => Promise<boolean>][])("gives no part after one that %s, and still ends only with its last read", async (_, answer) => {
+    const m = slow([USAGE]);
+    let parts = 0;
+    let over = false;
+    const round = collectParts({}, m.options, async () => {
+      parts += 1;
+      return answer();
+    })
+      .catch((error: unknown) => expect(String(error)).toContain("boom"))
+      .finally(() => (over = true));
+    await until(() => parts === 1);
+    // Several times the wait between parts.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(over).toBe(false);
+    m.free(USAGE);
+    await round;
+    expect(parts).toBe(1);
+    expect(sorted(m.ended)).toEqual(sorted(m.asked));
+  });
+
+  it("hands over a failed redactor as a part, with none of its bodies", async () => {
+    const m = slow([]);
+    const parts: CollectResult[] = [];
+    await collectParts({}, { ...m.options, redact: async () => Promise.reject(new Error("boom")) }, async (part) => {
+      parts.push(part);
+      return part.ok;
+    });
+    expect(parts).toEqual([{ ok: false, error: "redactor-degraded", detail: "boom" }]);
   });
 });
 
