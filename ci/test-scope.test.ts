@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { ALWAYS_RUN, type Change, namedByInTree, namesFile, type ScopeInput, SHELL_BUILD, testScope, withoutMkdir } from "./test-scope";
+import { ALWAYS_RUN, type Change, DEMO_BROWSER, demoInputs, importGraph, namedByInTree, namesFile, type ScopeInput, SHELL_BUILD, testScope, withoutMkdir } from "./test-scope";
 
 subprocessSuite("runs git, and the selector with bun");
 
@@ -14,11 +14,13 @@ const change = (path: string, status: Change["status"] = "M"): Change => ({ path
 /** A tree given as who names and who imports what; anything not listed is named and imported by nothing. */
 const input = (
   changes: Change[],
-  tree: { named?: Record<string, string[]>; imported?: Record<string, string[]> } = {},
+  tree: { named?: Record<string, string[]>; imported?: Record<string, string[]>; demo?: string[] } = {},
 ): ScopeInput => ({
   changes,
   namedBy: (path) => tree.named?.[path] ?? [],
   importers: (path) => tree.imported?.[path] ?? [],
+  // Part of the demo unless a test says what is: the wider of the two answers.
+  inDemo: (path) => tree.demo?.includes(path) ?? true,
 });
 
 describe("testScope", () => {
@@ -82,6 +84,30 @@ describe("testScope", () => {
     expect(scope).toEqual({ mode: "affected", related: ["dashboard/adapter.ts", "end-to-end.test.ts", ...ALWAYS_RUN] });
   });
 
+  it("leaves out the demo's browser suites when a script reaches a change the demo is not built of", () => {
+    const named = { "loop/phase.ts": ["ralph.sh"] };
+    const most = { mode: "most", reason: "loop/phase.ts is reached by ralph.sh", skip: [...DEMO_BROWSER] };
+    expect(testScope(input([change("loop/phase.ts")], { named, demo: [] }))).toEqual(most);
+    // One changed file of the demo is enough to run them, wherever it stands in the list.
+    for (const changes of [["loop/phase.ts", "records/learnings.ts"], ["records/learnings.ts", "loop/phase.ts"]]) {
+      expect(testScope(input(changes.map((path) => change(path)), { named, demo: ["records/learnings.ts"] }))).toMatchObject({ mode: "full" });
+    }
+  });
+
+  it("still runs everything when a later change configures the suite", () => {
+    const scope = testScope(input([change("loop/phase.ts"), change("bun.lock")], { named: { "loop/phase.ts": ["ralph.sh"] }, demo: [] }));
+    expect(scope).toEqual({ mode: "full", reason: "bun.lock configures the suite" });
+  });
+
+  it("treats the harness's scripts and prompts as reached by it, and CI's own scripts as everything", () => {
+    for (const path of ["ralph.sh", "usage/usage.py", "runners/delegate.sh", "prompts/prompt.md"]) {
+      expect(testScope(input([change(path)], { demo: [] })), path).toMatchObject({ mode: "most" });
+    }
+    for (const path of ["ci/green-run.sh", ".buildkite/test.sh", "test-support/x.sh", "fixtures/loggd/.ralph/coder.md", "models/models.json"]) {
+      expect(testScope(input([change(path)], { demo: [] })), path).toMatchObject({ mode: "full" });
+    }
+  });
+
   it("stops at an import cycle", () => {
     const scope = testScope(input([change("a/x.ts")], { imported: { "a/x.ts": ["a/y.ts"], "a/y.ts": ["a/x.ts"] } }));
     expect(scope).toEqual({ mode: "affected", related: ["a/x.ts", "a/y.ts", ...ALWAYS_RUN] });
@@ -130,7 +156,7 @@ describe("testScope", () => {
   });
 
   it("runs everything for a change outside TypeScript and Markdown", () => {
-    for (const path of ["ralph.sh", "usage/usage.py", "models/models.json", "dashboard/remote/page.css"]) {
+    for (const path of ["ralph.sh", "usage/usage.py", "models/models.json", "dashboard/remote/page.css", "ci/green-run.sh"]) {
       expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full" });
     }
   });
@@ -175,8 +201,19 @@ describe("testScope", () => {
 describe("what counts as naming a file", () => {
   it("is not the end of a longer name", () => {
     expect(namesFile("cpSync(join(HARNESS, 'loop/project-config.ts'))", "config.ts")).toBe(false);
-    expect(namesFile("cpSync(join(HARNESS, 'loop/project-config.ts'), 'lineup/config.ts')", "config.ts")).toBe(true);
+    expect(namesFile("cpSync(join(HARNESS, 'loop/project-config.ts'), 'lineup/config.ts')", "lineup/config.ts")).toBe(true);
     expect(namesFile("config.ts", "config.ts")).toBe(true);
+  });
+
+  it("is not another file of the same name, when the text says which folder it is in", () => {
+    const controls = "dashboard/demo/controls.ts";
+    expect(namesFile("join(HARNESS, 'loop/controls.ts')", controls)).toBe(false);
+    expect(namesFile("join(HERE, '../../loop/controls.ts')", controls)).toBe(false);
+    expect(namesFile("'  *controls.ts)' … 'loop/controls.ts'", controls)).toBe(false);
+    // Any way of writing this one counts, and so does one that does not say.
+    for (const text of ["'dashboard/demo/controls.ts'", "'./demo/controls.ts'", "join(HERE, 'controls.ts')", "`${dir}/controls.ts`", "'  *controls.ts)'", "'loop/controls.ts', 'controls.ts'"]) {
+      expect(namesFile(text, controls), text).toBe(true);
+    }
   });
 
   it("is not a line that makes a directory", () => {
@@ -191,6 +228,15 @@ describe("what counts as naming a file", () => {
     expect(namedByInTree("loop/project-config.ts")).toContain(fixture);
     expect(namedByInTree("dashboard/README.md")).not.toContain(fixture);
     expect(namedByInTree("lineup/config.ts")).not.toContain(fixture);
+    expect(namedByInTree("dashboard/demo/controls.ts")).not.toContain(fixture);
+    expect(namedByInTree("loop/controls.ts")).toContain(fixture);
+  });
+
+  it("knows what the demo is built of in this tree: its folders and what they import, not the supervisor", () => {
+    const { files, imports } = importGraph();
+    const inDemo = demoInputs(files, imports);
+    for (const path of ["dashboard/ui/globals.css", "dashboard/demo/boot.ts", "dashboard/vite-config.ts", "dashboard/contracts.ts", "records/learnings.ts"]) expect(inDemo(path), path).toBe(true);
+    for (const path of ["loop/loop-state.ts", "frontier/next-tasks.ts", "dashboard/server.ts", "claims/claim-lease.ts"]) expect(inDemo(path), path).toBe(false);
   });
 });
 
@@ -224,6 +270,6 @@ describe("the work not committed yet", () => {
     // The new file is walked too: what it names and what it imports.
     expect(inTree(root, 'scope.namedByInTree("loop/kept.ts", true)')).toEqual(["loop/fresh.ts"]);
     expect(inTree(root, 'scope.namedByInTree("loop/kept.ts")')).toEqual([]);
-    expect(inTree(root, 'scope.importGraph(true)("loop/edited.ts")')).toEqual(["loop/fresh.ts"]);
+    expect(inTree(root, 'scope.importGraph(true).importers("loop/edited.ts")')).toEqual(["loop/fresh.ts"]);
   });
 });
