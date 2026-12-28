@@ -77,7 +77,10 @@ import type {
   WorktreeSetupStepConfig,
   WorktreeSetupStepView,
 } from "./contracts";
-import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE, REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
+import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS } from "../loop/reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS } from "../loop/sentinel-rules";
+import { VERIFIER_RULE_DEFAULTS } from "../loop/verifier-rules";
 import {
   LABEL_LIST_LIMIT,
   samePath,

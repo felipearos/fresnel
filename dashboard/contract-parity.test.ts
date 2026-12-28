@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * `dashboard/contracts.ts` is the dashboard's standalone contract surface and
- * imports nothing from the harness, so every enumeration it validates against
- * is a hand-kept copy of the harness's own. A copy that drifts is not a type
+ * takes no code from the harness, so every enumeration it holds is a hand-kept
+ * copy of the harness's own. A copy that drifts is not a type
  * error — it is a runtime throw in front of the operator: `adapter.ts`
  * validates with `oneOf`, which `fail()`s on a value its list does not hold,
  * and `frontier/next-tasks.ts` spreads raw `BlockReason`s straight into
@@ -67,14 +67,6 @@ import {
 } from "../verifier/following";
 import {
   RETRY_CEILINGS,
-  SENTINEL_DEFAULTS as HARNESS_SENTINEL_DEFAULTS,
-  SENTINEL_MODES as HARNESS_SENTINEL_MODES,
-  SENTINEL_RULE_KEYS as HARNESS_SENTINEL_RULE_KEYS,
-  REVIEWER_DEFAULTS as HARNESS_REVIEWER_DEFAULTS,
-  REVIEWER_MODES as HARNESS_REVIEWER_MODES,
-  REVIEWER_RULE_KEYS as HARNESS_REVIEWER_RULE_KEYS,
-  VERIFIER_DEFAULTS as HARNESS_VERIFIER_DEFAULTS,
-  VERIFIER_MODES as HARNESS_VERIFIER_MODES,
 } from "../loop/project-config";
 import { STORABLE_CONNECTORS as HARNESS_STORABLE_CONNECTORS } from "../connectors/store";
 import { NO_VERIFIER as HARNESS_NO_VERIFIER, NOT_CHOSEN_PREFIX as HARNESS_NOT_CHOSEN_PREFIX } from "../connectors/status";
@@ -140,20 +132,12 @@ import {
   INTAKE_ASSIGNEES as CONTRACT_INTAKE_ASSIGNEES,
   INTAKE_PR_STATES as CONTRACT_INTAKE_PR_STATES,
   INTAKE_STAGES as CONTRACT_INTAKE_STAGES,
-  VERIFIER_MODES as CONTRACT_VERIFIER_MODES,
   FOLLOWING_STATES as CONTRACT_FOLLOWING_STATES,
   FOLLOWING_WOULD_BE as CONTRACT_FOLLOWING_WOULD_BE,
   type FollowingView as ContractFollowingView,
-  VERIFIER_RULE_DEFAULTS as CONTRACT_VERIFIER_RULE_DEFAULTS,
-  SENTINEL_MODES as CONTRACT_SENTINEL_MODES,
   STORABLE_CONNECTOR_IDS as CONTRACT_STORABLE_CONNECTOR_IDS,
   NOT_CHOSEN_PREFIX as CONTRACT_NOT_CHOSEN_PREFIX,
   NO_VERIFIER as CONTRACT_NO_VERIFIER,
-  SENTINEL_RULE_KEYS as CONTRACT_SENTINEL_RULE_KEYS,
-  SENTINEL_RULE_DEFAULTS as CONTRACT_SENTINEL_RULE_DEFAULTS,
-  REVIEWER_MODES as CONTRACT_REVIEWER_MODES,
-  REVIEWER_RULE_KEYS as CONTRACT_REVIEWER_RULE_KEYS,
-  REVIEWER_RULE_DEFAULTS as CONTRACT_REVIEWER_RULE_DEFAULTS,
   SENTINEL_ISSUE_STATES as CONTRACT_SENTINEL_ISSUE_STATES,
   REVIEWER_PULL_STATES as CONTRACT_REVIEWER_PULL_STATES,
   type ReviewerPullsView as ContractReviewerPullsView,
@@ -520,17 +504,6 @@ describe("the dashboard's copy of the Following view", () => {
   });
 });
 
-describe("the dashboard's copy of the verifier rules", () => {
-  it("lists exactly the modes project-config.ts does, in the same order", () => {
-    expect([...CONTRACT_VERIFIER_MODES]).toEqual([...HARNESS_VERIFIER_MODES]);
-  });
-
-  it("defaults every rule as VERIFIER_DEFAULTS does, which also names a deploy environment that is no rule", () => {
-    const { environment: _environment, ...harnessRules } = HARNESS_VERIFIER_DEFAULTS;
-    expect(CONTRACT_VERIFIER_RULE_DEFAULTS).toEqual(harnessRules);
-  });
-});
-
 describe("the dashboard's copy of the storable connectors", () => {
   it("names exactly the connectors connectors/store.ts keeps a token for, in the same order", () => {
     // A connector the page offers and the store does not know is a save that
@@ -565,37 +538,6 @@ describe("the setup form's connector cards", () => {
       expect({ id: card.id, slot: card.slot, name: card.name }).toEqual({ id: entry!.id, slot: entry!.slot, name: entry!.name });
       expect(card.slotTitle).toBe(HARNESS_SLOTS.find((slot) => slot.id === card.slot)?.title);
     }
-  });
-});
-
-describe("the dashboard's copy of the sentinel rules", () => {
-  it("lists exactly the modes project-config.ts does, in the same order", () => {
-    expect([...CONTRACT_SENTINEL_MODES]).toEqual([...HARNESS_SENTINEL_MODES]);
-  });
-
-  it("edits exactly the rule keys project-config.ts does", () => {
-    // `--set-sentinel` refuses a key outside SENTINEL_RULE_KEYS, so a key the
-    // form sends and the harness does not know would refuse every Save.
-    expect([...CONTRACT_SENTINEL_RULE_KEYS]).toEqual([...HARNESS_SENTINEL_RULE_KEYS]);
-    expect(Object.keys(CONTRACT_SENTINEL_RULE_DEFAULTS).sort()).toEqual([...HARNESS_SENTINEL_RULE_KEYS].sort());
-  });
-
-  it("defaults every rule as SENTINEL_DEFAULTS does", () => {
-    expect(CONTRACT_SENTINEL_RULE_DEFAULTS).toEqual(HARNESS_SENTINEL_DEFAULTS);
-  });
-});
-
-describe("the dashboard's copy of the reviewer rules", () => {
-  it("knows exactly the modes and rule keys loop/project-config.ts does", () => {
-    expect([...CONTRACT_REVIEWER_MODES]).toEqual([...HARNESS_REVIEWER_MODES]);
-    // `--set-reviewer` refuses a key outside REVIEWER_RULE_KEYS.
-    expect([...CONTRACT_REVIEWER_RULE_KEYS]).toEqual([...HARNESS_REVIEWER_RULE_KEYS]);
-    expect(Object.keys(CONTRACT_REVIEWER_RULE_DEFAULTS).sort()).toEqual([...HARNESS_REVIEWER_RULE_KEYS].sort());
-  });
-
-  it("defaults every rule as REVIEWER_DEFAULTS does", () => {
-    const harness = Object.fromEntries(HARNESS_REVIEWER_RULE_KEYS.map((key) => [key, HARNESS_REVIEWER_DEFAULTS[key]]));
-    expect(CONTRACT_REVIEWER_RULE_DEFAULTS).toEqual(harness);
   });
 });
 

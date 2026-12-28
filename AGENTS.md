@@ -71,7 +71,9 @@ folder by what it does; tests sit beside their sources.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
   is), `project-config.ts`, `gate-rules.ts` (the rule leaf for a project's gates
   and worktree setup: the config check and the dashboard's Settings form both
-  use it, and it imports nothing, #1267), `preflight.ts`, `phase.ts`, `backoff.ts`,
+  use it, and it imports nothing, #1267), `verifier-rules.ts`, `sentinel-rules.ts`
+  and `reviewer-rules.ts` (the same for those roles' config blocks: modes, rule
+  keys, defaults and checks, #1268), `preflight.ts`, `phase.ts`, `backoff.ts`,
   `controls.ts` / `control-inbox.ts` (the operator command inbox),
   `gate-runner.ts` (the one blocking wait an intake gate runs on: ask,
   poll, waiting line, control and secret re-read hand-backs, and the wait

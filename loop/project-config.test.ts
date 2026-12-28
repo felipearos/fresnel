@@ -15,8 +15,11 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, REVIEWER_DEFAULTS, reviewerRules, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, reviewerRules, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
 import { WORKTREE_SETUP_DEFAULT_SECONDS } from "./gate-rules";
+import { REVIEWER_RULE_DEFAULTS } from "./reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS } from "./sentinel-rules";
+import { VERIFIER_RULE_DEFAULTS } from "./verifier-rules";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -1129,7 +1132,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
           mode: "act",
         },
       },
-      dropped: { checkIns: VERIFIER_DEFAULTS.checkIns },
+      dropped: { checkIns: VERIFIER_RULE_DEFAULTS.checkIns },
       kept: {
         productionUrl: "https://loggd.app",
         deploy: { source: "vercel", project: "prj_loggd" },
@@ -1182,7 +1185,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
           mode: "file",
         },
       },
-      dropped: { minEvents: SENTINEL_DEFAULTS.minEvents },
+      dropped: { minEvents: SENTINEL_RULE_DEFAULTS.minEvents },
       kept: { reporter: { kind: "sentry", org: "loggd", project: "web" }, language: "es" },
       rulesOf: sentinelRules,
       refused: [
@@ -1215,7 +1218,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
       config: REVIEWED,
       change: { rules: { mode: "comment", settleMinutes: 10 }, block: { mode: "comment", settleMinutes: 10 } },
       // A caller keeping a file's own skip list sends it.
-      dropped: { maxPerDay: REVIEWER_DEFAULTS.maxPerDay, skipAuthors: REVIEWER_DEFAULTS.skipAuthors },
+      dropped: { maxPerDay: REVIEWER_RULE_DEFAULTS.maxPerDay, skipAuthors: REVIEWER_RULE_DEFAULTS.skipAuthors },
       // Every key of the block is a rule: nothing in it to keep, only the rest of the file.
       kept: {},
       rulesOf: reviewerRules,
@@ -2310,7 +2313,7 @@ describe("the sentinel block", () => {
       mode: "observe",
       language: "en",
     });
-    expect(SENTINEL_DEFAULTS.mode).toBe("observe");
+    expect(SENTINEL_RULE_DEFAULTS.mode).toBe("observe");
     const full = {
       reporter: { kind: "sentry", org: "acme", project: "web", environment: "production" },
       enabled: false,
@@ -2374,7 +2377,7 @@ describe("a verifier's block", () => {
       language: "en",
       mergeCommand: null,
     });
-    expect(VERIFIER_DEFAULTS.mode).toBe("observe");
+    expect(VERIFIER_RULE_DEFAULTS.mode).toBe("observe");
     expect(verifierRules(parseProjectConfig(JSON.stringify(LOGGD)))).toBeNull();
   });
 
@@ -2858,5 +2861,43 @@ describe("the worktree setup steps", () => {
   it("editProject refuses an invalid list with the read's problem", () => {
     expect(() => editProject(loggdText, { worktreeSetup: [INSTALL, ENV] })).toThrow("'worktreeSetup' may take at most 150 s in all");
     expect(() => editProject(loggdText, { worktreeSetup: [{ ...ENV, command: "a\nb" }] })).toThrow("'worktreeSetup[0].command' must be a one-line command");
+  });
+});
+
+/** Each block's rules are checked in a leaf (#1268): this pins where its problems stand among the block's others. */
+describe("the whole list of problems of a role's block with several faults", () => {
+  const listed = (role: string, block: object): string[] => validateProjectConfig({ ...LOGGD, loops: [...LOGGD.loops, { name: "acme", role }], [role]: block });
+
+  it("puts the verifier's rules after its connection and before its language and merge command", () => {
+    expect(
+      listed("verifier", { mergeCommand: [], language: "fr", mode: "loud", windowHours: 0, sentry: 1, deploy: { source: "ftp" }, productionUrl: "x", bogus: 1 }),
+    ).toEqual([
+      "unknown key 'verifier.bogus'",
+      "'verifier.productionUrl' must be an absolute http(s) URL such as 'https://loggd.app'; got \"x\"",
+      "'verifier.deploy.source' must be 'vercel', 'github-deployments' or 'netlify'; got \"ftp\"",
+      "'verifier.sentry' must be an object with 'org' and 'project'; got 1",
+      "'verifier.windowHours' must be a positive number; got 0",
+      "'verifier.mode' must be 'observe', 'report' or 'act'; got \"loud\"",
+      "'verifier.language' must be 'en' or 'es'; got \"fr\"",
+      "'verifier.mergeCommand' must be a non-empty list of non-empty gh arguments such as [\"pr\", \"merge\", \"{pr}\", \"--squash\"]; got []",
+    ]);
+  });
+
+  it("puts the sentinel's rules after its reporter and before its language", () => {
+    expect(listed("sentinel", { language: "fr", mode: "act", enabled: 0, reporter: { kind: "sentry", org: "acme", project: "" }, bogus: 1 })).toEqual([
+      "unknown key 'sentinel.bogus'",
+      "'sentinel.reporter.project' must be a Sentry slug (lowercase letters, digits, '-' or '_'); got \"\"",
+      "'sentinel.enabled' must be true or false; got 0",
+      "'sentinel.mode' must be 'observe' or 'file'; got \"act\"",
+      "'sentinel.language' must be 'en' or 'es'; got \"fr\"",
+    ]);
+  });
+
+  it("puts the reviewer's rules after its unknown keys", () => {
+    expect(listed("reviewer", { docsPattern: "(", maxPerDay: 0, bogus: 1 })).toEqual([
+      "unknown key 'reviewer.bogus'",
+      "'reviewer.maxPerDay' must be a whole number of at least 1; got 0",
+      "'reviewer.docsPattern' must be a regular expression over a changed path; got \"(\"",
+    ]);
   });
 });

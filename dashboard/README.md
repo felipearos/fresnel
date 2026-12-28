@@ -1610,7 +1610,7 @@ them, and refuses the writes.
   one entry per line and the pattern as a regular expression, starts from the
   project's own values so a save that changes only the mode keeps them, and
   refuses a pattern that does not compile in the harness's words
-  (`reviewer-form-parity.test.ts`). Not relayed by the remote dashboard.
+  (`loop/reviewer-rules.ts`). Not relayed by the remote dashboard.
 - `GET /api/sentinel` — the Sentinel panel: `{ rostered, rules, issues,
   problem }`, the checkout's sentinel rules with their defaults filled in and
   `sentinel/issues.ts --json`'s view of the issue store (each issue's state,
@@ -2951,7 +2951,9 @@ harness and project are) for the server and the preview, `loop/project-id.ts` (a
 from its checkout's `.git`) for the registry — the rule the loops key their
 lineup and Jav blocks by, so the two cannot disagree — `records/learnings.ts`
 (the learnings file format), `loop/gate-rules.ts` (a rule leaf: what a project's gates and
-worktree setup may be, for the Settings form and the server), the lineup editor, the landing page's figures
+worktree setup may be, for the Settings form and the server), `loop/verifier-rules.ts`,
+`loop/sentinel-rules.ts` and `loop/reviewer-rules.ts` (the same for a role's rules: its modes,
+keys, defaults and checks), the lineup editor, the landing page's figures
 (`docs/images/data.json`) and what the suites share of `test-support/`. None runs
 loop code.
 
@@ -3588,7 +3590,8 @@ rule fails, the module is the finding: do not widen the list to pass.
   reason, each answered read a JSON success), each `*-pages.test.ts`
   pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
-  Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
+  Bun module or any file outside `dashboard/` but one rule leaf
+  (`loop/sentinel-rules.ts`, #1268), `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
   `click-through.e2e.test.ts` (#106), with `click-through-walk.e2e.test.ts` for
@@ -4008,10 +4011,10 @@ rule fails, the module is the finding: do not widen the list to pass.
   mode, would have been, and each reviewer's run), the mode, and today's
   reviews against `maxPerDay`. Absent with no reviewer loop.
 - `ui/sentinel.tsx`, `ui/sentinel-form-model.ts` — the Sentinel sheet's rules
-  form, over `/api/agents/sentinel`, local only. Its checks are a copy of
-  `project-config`'s `sentinelProblems`, held to it by
-  `sentinel-form-parity.test.ts`; `fieldProblems` says the same verdict per
-  field in plain words, which the sheet shows under the field. The incident
+  form, over `/api/agents/sentinel`, local only. Its checks are the
+  harness's own, from `loop/sentinel-rules.ts` (#1268), as the verifier's and
+  the reviewer's are from theirs; `fieldProblems` says the same verdict per
+  field in plain words (`ui/rule-problems.ts`), which the sheet shows under the field. The incident
   bar is a sensitivity preset (Balanced is the default), with the raw fields
   under Advanced. For the verifier, sentinel and reviewer alike,
   `role-rules-round-trip.test.ts` sends each of the harness's rules from a

@@ -7,7 +7,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { REVIEWER_PULL_STATES, REVIEWER_RULE_DEFAULTS, type ReviewerPanelView, type ReviewerPullRow, type ReviewerRules } from "../contracts";
+import { REVIEWER_PULL_STATES, type ReviewerPanelView, type ReviewerPullRow, type ReviewerRules } from "../contracts";
+import { REVIEWER_RULE_DEFAULTS } from "../../loop/reviewer-rules";
 import { OFF_CARD } from "./rules-save-model";
 import { COMMENT_HEADLINE, OBSERVE_HEADLINE, REVIEWER_STATE_LABELS, reviewerLine, reviewerPanel, shortSha, stateLabel } from "./reviewer-model";
 

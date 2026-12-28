@@ -21,7 +21,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { SentinelMode } from "../loop/project-config";
+import type { SentinelMode } from "../loop/sentinel-rules";
 import { sharedStateDir } from "../projects/project-file";
 import type { Candidate, Evidence, ReporterKind } from "../reporter/types";
 

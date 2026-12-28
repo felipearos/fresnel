@@ -2,14 +2,15 @@
  * The sentinel rules form's state and rules, kept apart from the React so
  * they can be tested without a DOM.
  *
- * `formProblems` is a hand-kept copy of the rule part of `loop/project-config.ts`'s
- * `sentinelProblems`, message for message: the page may not import the
- * harness, and a form that accepts what the proposal route then refuses (or
- * says it differently) is two rules. `sentinel-form-parity.test.ts` runs both
- * over the same cases.
+ * `formProblems` asks the harness's own checks, in the rule leaf
+ * `loop/sentinel-rules.ts`, so a form cannot accept what the save then refuses,
+ * or say it differently. What is the form's own is here: from the typed text
+ * to a value, and each field's problem in plain words.
  */
-import { SENTINEL_MODES, SENTINEL_RULE_DEFAULTS, type ProposeSentinelResult, type SentinelRules, type SentinelRulesView, type SentinelView } from "../contracts";
+import type { ProposeSentinelResult, SentinelRules, SentinelRulesView, SentinelView } from "../contracts";
+import { SENTINEL_RULE_DEFAULTS, sentinelRuleProblems } from "../../loop/sentinel-rules";
 import type { FormFields } from "./form-draft-session";
+import { plainProblems } from "./rule-problems";
 import { changedFields, count, rulesSaveNotice, switchNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
@@ -69,26 +70,8 @@ export function formValues(form: SentinelForm): {
   };
 }
 
-const isPositive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
-
 /** Every reason the harness would refuse these rules, in its words and its order. */
-export function formProblems(form: SentinelForm): string[] {
-  const problems: string[] = [];
-  const values = formValues(form);
-  if (!isPositive(values.lookbackHours)) {
-    problems.push(`'sentinel.lookbackHours' must be a positive number; got ${JSON.stringify(values.lookbackHours)}`);
-  }
-  for (const key of ["minEvents", "minUsers", "maxPerDay"] as const) {
-    const value = values[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-      problems.push(`'sentinel.${key}' must be a whole number of at least 1; got ${JSON.stringify(value)}`);
-    }
-  }
-  if (!(SENTINEL_MODES as readonly string[]).includes(values.mode)) {
-    problems.push(`'sentinel.mode' must be 'observe' or 'file'; got ${JSON.stringify(values.mode)}`);
-  }
-  return problems;
-}
+export const formProblems = (form: SentinelForm): string[] => sentinelRuleProblems(formValues(form));
 
 /** The whole rule object to propose, or null while the form has a problem. */
 export function rulesFromForm(form: SentinelForm): SentinelRules | null {
@@ -113,21 +96,16 @@ export function switchRules(rules: SentinelRulesView | null, enabled: boolean): 
 /** The inputs a problem can point at, so the sheet marks the field itself. */
 export type SentinelField = "lookbackHours" | "minEvents" | "minUsers" | "maxPerDay" | "mode";
 
-/**
- * Each field's problem in plain words, as `verifier-model.ts`'s
- * `fieldProblems`: the same verdict as `formProblems`, said for a person.
- */
-export function fieldProblems(form: SentinelForm): Partial<Record<SentinelField, string>> {
-  const out: Partial<Record<SentinelField, string>> = {};
-  const values = formValues(form);
-  if (!isPositive(values.lookbackHours)) out.lookbackHours = "Enter a number of hours above 0.";
-  for (const key of ["minEvents", "minUsers", "maxPerDay"] as const) {
-    const value = values[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) out[key] = "Enter a whole number, 1 or more.";
-  }
-  if (!(SENTINEL_MODES as readonly string[]).includes(values.mode)) out.mode = "Pick a mode.";
-  return out;
-}
+const FIELD_WORDS: Record<SentinelField, string> = {
+  lookbackHours: "Enter a number of hours above 0.",
+  minEvents: "Enter a whole number, 1 or more.",
+  minUsers: "Enter a whole number, 1 or more.",
+  maxPerDay: "Enter a whole number, 1 or more.",
+  mode: "Pick a mode.",
+};
+
+/** Each field's problem in plain words: the same verdict as `formProblems`, said for a person. */
+export const fieldProblems = (form: SentinelForm): Partial<Record<SentinelField, string>> => plainProblems(formProblems(form), FIELD_WORDS);
 
 /**
  * The incident bar each sensitivity sets: Balanced is the harness's default,

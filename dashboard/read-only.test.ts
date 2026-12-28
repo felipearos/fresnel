@@ -143,6 +143,36 @@ const HARNESS: Limit[] = [
     why: "A rule leaf: what a project's gates and worktree setup may be, so the Settings form, the server and the harness's config check refuse the same values in the same words (#1267). It imports nothing (pinned below), so no loop state sits behind it.",
   },
   {
+    files: ["dashboard/agents-adapter.ts", "dashboard/agents.ts"],
+    may: ["loop/reviewer-rules.ts", "loop/sentinel-rules.ts", "loop/verifier-rules.ts"],
+    why: "Rule leaves: a role's modes, rule keys, defaults and checks, so its form, the server and the harness's config check agree on them (#1268). Each imports nothing (pinned below).",
+  },
+  {
+    files: ["dashboard/ui/verifier.tsx", "dashboard/ui/verifier-model.ts"],
+    may: ["loop/verifier-rules.ts"],
+    why: "The verifier's rule leaf, for its sheet and form: the same defaults and checks as the server's (#1268).",
+  },
+  {
+    files: ["dashboard/ui/sentinel.tsx", "dashboard/ui/sentinel-form-model.ts"],
+    may: ["loop/sentinel-rules.ts"],
+    why: "The sentinel's rule leaf, for its sheet and form: the same defaults and checks as the server's (#1268).",
+  },
+  {
+    files: ["dashboard/ui/reviewer.tsx", "dashboard/ui/reviewer-form-model.ts"],
+    may: ["loop/reviewer-rules.ts"],
+    why: "The reviewer's rule leaf, for its sheet and form: the same defaults and checks as the server's (#1268).",
+  },
+  {
+    files: ["dashboard/demo/crew.ts", "dashboard/demo/settings-pages.ts"],
+    may: ["loop/sentinel-rules.ts"],
+    why: "The demo's sentinel starts from the harness's defaults (#1268).",
+  },
+  {
+    files: ["dashboard/contracts.ts"],
+    may: ["loop/reviewer-rules.ts (types)", "loop/sentinel-rules.ts (types)", "loop/verifier-rules.ts (types)"],
+    why: "The names of each role's modes, for the shapes of the answers that carry one. Types only: this module ships with the hosted function, which takes no harness code.",
+  },
+  {
     files: ["dashboard/projects.ts"],
     may: ["loop/project-id.ts"],
     why: "The rule for a project's id, read from its checkout's `.git` with no subprocess, so a loop and the registry agree on what a project is called.",
@@ -752,6 +782,11 @@ describe("the leaves the dashboard shares with the harness", () => {
     expect(leafImports("loop/gate-rules.ts")).toEqual([]);
   });
 
+  it.each(["loop/verifier-rules.ts", "loop/sentinel-rules.ts", "loop/reviewer-rules.ts"])("pins that %s imports nothing", (leaf) => {
+    // For the same reason as the gates'.
+    expect(leafImports(leaf)).toEqual([]);
+  });
+
   it("pins that the lineup's contracts import nothing", () => {
     // Who may take it for its types only is `HARNESS`'s; one page takes code
     // from it, so the leaf itself must keep importing nothing (#299).
@@ -897,7 +932,11 @@ describe("the remote bridge's surface", () => {
     expect(breaksBridge(MODULES)).toEqual([]);
     // A module the bridge gains is one the checks of this block must name.
     expect(bridgeReach(MODULES).files).toEqual([...REMOTE, "remote/relay.ts"].map((file) => `${DASHBOARD}${file}`).sort());
-    expect(importsOf(source("contracts.ts"))).toEqual([]);
+    // The names of three roles' modes, which the compiler erases (#1268): any
+    // other import here, or one of these for its code, would run in the bridge.
+    const contracts = MODULES.filter(({ file }) => file === "dashboard/contracts.ts");
+    expect(contracts.flatMap(harnessUses)).toEqual(["loop/reviewer-rules.ts (types)", "loop/sentinel-rules.ts (types)", "loop/verifier-rules.ts (types)"]);
+    expect(contracts.flatMap(({ imports }) => imports)).toHaveLength(3);
   });
 
   it.each([
