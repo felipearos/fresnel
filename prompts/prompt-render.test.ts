@@ -511,6 +511,13 @@ describe('review threads under a GitHub throttle (#658)', () => {
     expect(exit75).toContain('<ralph>RETRY_LATER</ralph>');
     expect(exit75).toContain('leaving the claim');
   });
+
+  it('never has a reply sent again when it may be posted already (#1252)', () => {
+    const out = render('prompts/prompt.md', loggdProject()).stdout.replace(/\s+/g, ' ');
+    const exit6 = /Exit 6, or a call cut off[^]*?<\/ralph>/.exec(out)?.[0] ?? '';
+    expect(exit6).toContain('do not send it again');
+    expect(exit6).toContain('<ralph>RETRY_LATER</ralph>');
+  });
 });
 
 describe('rendering for Loggd', () => {

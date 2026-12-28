@@ -4,7 +4,9 @@
  * moment, the way `fixture-replay.ts`'s `fakeBuildkite` answers Buildkite's.
  */
 import type { ActionsJob, ActionsRun } from "../ci/gh-actions-log";
-import type { Gh, GhResult } from "../ci/pr-wait";
+import type { Gh } from "../ci/pr-wait";
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 export interface FakeActions {
   gh: Gh;
@@ -14,8 +16,8 @@ export interface FakeActions {
   setNow(ms: number): void;
 }
 
-const ok = (body: unknown): GhResult => ({ status: 0, stdout: typeof body === "string" ? body : JSON.stringify(body), stderr: "" });
-const notFound = (path: string): GhResult => ({ status: 1, stdout: "", stderr: `gh: Not Found (HTTP 404) ${path}` });
+const ok = (body: unknown): GhRun => ghOk(typeof body === "string" ? body : JSON.stringify(body));
+const notFound = (path: string): GhRun => ghFailed(`gh: Not Found (HTTP 404) ${path}`);
 
 /**
  * A GitHub that knows `runs`, each run's jobs (every attempt's) in

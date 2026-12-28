@@ -42,7 +42,7 @@ export type Gh = (args: string[]) => Promise<Ran>;
  * `gh` from `tracker/command.ts`, with the tickets' repository on a `gh issue`
  * command. Exported because the doctor's CLIs run the same one.
  *
- * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its callers move to `gh` in #1253, then it goes.
  */
 export const ghRunner = async (args: string[], limits: CommandLimits = {}): Promise<Ran> => {
   let onIssues = args;

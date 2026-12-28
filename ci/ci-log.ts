@@ -156,7 +156,7 @@ function readRollup(gh: Gh, pr: string, repo: string | null): unknown {
   ghArgs.push("--json", "statusCheckRollup");
   try {
     const result = gh(ghArgs);
-    if (result.error || result.status !== 0) return undefined;
+    if (result.outcome !== "ok") return undefined;
     const rollup = (JSON.parse(result.stdout) as { statusCheckRollup?: unknown }).statusCheckRollup;
     return Array.isArray(rollup) ? rollup : undefined;
   } catch {

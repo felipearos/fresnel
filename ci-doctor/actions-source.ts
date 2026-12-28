@@ -158,10 +158,7 @@ export function actionsSource(gh: Gh, repo: string, options: ActionsSourceOption
       for (let listPage = 1; listPage <= MAX_RUN_PAGES; listPage += 1) {
         const args = ["api", `${runsPath}?status=completed&created=>=${since}&per_page=${perPage}&page=${listPage}`];
         const result = gh(args);
-        if (result.error || result.status !== 0) {
-          const why = (result.error?.message ?? (result.stderr || result.stdout || `gh exited ${result.status}`)).trim();
-          throw new HelperError(`gh ${args.join(" ")} failed: ${why}`, 2);
-        }
+        if (result.outcome !== "ok") throw new HelperError(`gh ${args.join(" ")} failed: ${result.reason}`, 2);
         let batch: ActionsRun[];
         try {
           const body = JSON.parse(result.stdout) as { workflow_runs?: ActionsRun[] };

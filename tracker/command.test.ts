@@ -60,6 +60,8 @@ const unknown = (reason: string): GhRun => ({
 });
 
 const THROTTLED = "HTTP/2.0 403 Forbidden\nRetry-After: 42\n\n{\"message\":\"no\"}\n";
+/** A GraphQL answer with errors is still a 200, and holds what reviewers wrote. */
+const PARTIAL = 'HTTP/2.0 200 OK\nX-Ratelimit-Remaining: 10\n\n{"data":{"body":"handle the rate limit exceeded case"}}\n';
 const PRETTY = '{\n  "message": "API rate limit exceeded"\n}\n';
 
 /** What the fake does for each first argument. */
@@ -71,6 +73,7 @@ const FAKE: Record<string, string> = {
   unread: "exit 0",
   where: 'pwd -P; echo "$GREETING"',
   throttled: `printf '%s' '${THROTTLED}'; echo 'gh: You have exceeded a secondary rate limit (HTTP 403)' >&2; exit 1`,
+  partial: `printf '%s' '${PARTIAL}'; echo 'gh: Something went wrong' >&2; exit 1`,
   "throttled-stdout": `printf '%s' '${PRETTY}'; exit 1`,
   flood: "exec yes 'API rate limit exceeded'",
   hang: "echo 'API rate limit exceeded'; echo 'API rate limit exceeded' >&2; exec sleep 300",
@@ -93,6 +96,11 @@ const QUICK: Case[] = [
       stdout: THROTTLED,
       throttle: { kind: "secondary", retryAfterSeconds: 42 },
     }),
+  },
+  {
+    name: "a partial answer whose body speaks of a rate limit, which is no throttle",
+    args: ["partial"],
+    expected: failed("gh: Something went wrong", { stdout: PARTIAL }),
   },
   {
     name: "a throttle told only on stdout, still visible in the reason",

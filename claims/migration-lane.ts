@@ -36,11 +36,11 @@
  * --pr, one that has no pull request yet. Exit 0: go, or it cannot be told. 3: wait, with
  * the pull request ahead on stdout as `#n`. 64: usage.
  */
-import { spawnSync } from "node:child_process";
 import { posix } from "node:path";
 
 import { readProjectRepo } from "../loop/backoff";
 import { loadProjectConfig } from "../loop/project-config";
+import { ghSync } from "../tracker/command";
 import { HOLD_LABEL } from "./park-store";
 
 /** `loop/migration-applied.ts`'s `APPLIED_LABEL`; spelled here so the park store's readers do not load the tracker for it. */
@@ -115,11 +115,10 @@ export function migrationsDirOf(cwd: string): string | null {
 }
 
 function gh(args: string[], env: Record<string, string | undefined>, cwd: string): string {
-  const out = spawnSync("gh", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
-  const what = `gh ${args.slice(0, 2).join(" ")}`;
-  if (out.error) throw new Error(`${what}: ${out.error.message}`);
-  if (out.status !== 0) throw new Error(`${what} exited ${out.status ?? out.signal}: ${(out.stderr ?? "").trim()}`);
-  return out.stdout;
+  const { outcome, stdout, reason } = ghSync(args, { cwd, env, timeoutMs: 60_000 });
+  if (outcome === "ok") return stdout;
+  // The reason of a call that was ended names the call already.
+  throw new Error(outcome === "unknown" ? (reason ?? "") : `gh ${args.slice(0, 2).join(" ")} failed: ${reason}`);
 }
 
 function ghList(args: string[], env: Record<string, string | undefined>, cwd: string): Record<string, unknown>[] {

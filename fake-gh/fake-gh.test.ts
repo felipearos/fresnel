@@ -537,7 +537,7 @@ describe("fake gh", () => {
       expect(open.stdout).toContain("P1 feature.txt:3 — Null deref in parse");
       expect(open.stdout).toContain("P3 feature.txt — Name is vague");
       expect(open.stdout).toContain("by revision-claude");
-      const replies = [...open.stdout.matchAll(/reply: (gh api repos\/trial\/sandbox\/pulls\/1\/comments\/\d+\/replies -F body=@<file>)/g)].map((m) => m[1] as string);
+      const replies = [...open.stdout.matchAll(/reply: bun \S+\/review-threads\.ts (reply 1 \d+ --repo trial\/sandbox --body-file <file>)$/gm)].map((m) => m[1] as string);
       expect(replies).toHaveLength(2);
 
       // The badge arrives with its alt text empty, as Claude review comments do; the URL carries the priority.
@@ -545,26 +545,25 @@ describe("fake gh", () => {
       expect(bodies[0]).toBe("![](https://img.shields.io/badge/P1-red?style=flat) **Null deref in parse**");
       expect(bodies).toContain("![](https://img.shields.io/badge/P3-yellow?style=flat) **Name is vague**");
 
-      const reply = (command: string, text: string) => {
-        const file = join(t.root, "reply.md");
-        writeFileSync(file, text);
-        const args = command.replace("@<file>", `@${file}`).split(" ").slice(1);
-        return JSON.parse(ok(t, args));
-      };
-      const created = reply(replies[0] as string, "Fixed in the next push.");
+      // The first through the API itself, for its answer; the second through the printed command.
+      const file = join(t.root, "reply.md");
+      const first = Number(/reply 1 (\d+)/.exec(replies[0] as string)?.[1]);
+      writeFileSync(file, "Fixed in the next push.");
+      const created = JSON.parse(ok(t, ["api", `repos/trial/sandbox/pulls/1/comments/${first}/replies`, "-F", `body=@${file}`]));
       expect(created).toEqual({
         id: expect.any(Number),
         body: "Fixed in the next push.",
         user: { login: "ralph-trial" },
         html_url: expect.stringMatching(/^https:\/\/github\.com\/trial\/sandbox\/pull\/1#discussion_r\d+$/),
-        in_reply_to_id: Number(/comments\/(\d+)\/replies/.exec(replies[0] as string)?.[1]),
+        in_reply_to_id: first,
       });
 
       const one = reviewThreads(t, ["1", "--json"]);
       expect(one.status).toBe(1);
       expect(JSON.parse(one.stdout)).toMatchObject({ pr: 1, repo: "trial/sandbox", self: "ralph-trial", open: [{ priority: "P3", title: "Name is vague", outdated: false }] });
 
-      reply(replies[1] as string, "Renamed.");
+      writeFileSync(file, "Renamed.");
+      expect(reviewThreads(t, (replies[1] as string).replace("<file>", file).split(" "))).toMatchObject({ status: 0, stderr: "" });
       const none = reviewThreads(t, ["1"]);
       expect(none.status).toBe(0);
       expect(none.stdout).toContain("PR #1: no open review threads");
@@ -791,7 +790,7 @@ describe("fake gh", () => {
       const text = reviewThreads(t, ["1"]);
       expect(text.stderr).toBe("");
       expect(text.status).toBe(1);
-      expect(text.stdout).toMatch(/reply: gh api repos\/acme\/widgets\/pulls\/1\/comments\/\d+\/replies/);
+      expect(text.stdout).toMatch(/reply: bun \S+ reply 1 \d+ --repo acme\/widgets /);
       expect(JSON.parse(reviewThreads(t, ["1", "--json"]).stdout).repo).toBe("acme/widgets");
     });
 
