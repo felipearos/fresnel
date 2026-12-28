@@ -82,7 +82,7 @@ export const ALWAYS_RUN = [
  * and the phone suite (#863) measures every page at phone width, one file per
  * screen: they are read from their folder, so a new one is not forgotten here.
  */
-export const SHELL_BUILD: readonly string[] = ["dashboard/demo/build.test.ts", "dashboard/demo/click-through.e2e.test.ts", ...phoneSuites(), "dashboard/remote/vercel-config.test.ts"];
+export const SHELL_BUILD: readonly string[] = ["dashboard/demo/build.test.ts", "dashboard/demo/click-through.e2e.test.ts", "dashboard/demo/click-through-walk.e2e.test.ts", ...phoneSuites(), "dashboard/remote/vercel-config.test.ts"];
 
 /** What a screen declares for the phone suite. `phone/screens.ts` finds these by listing the folder, which no import shows. */
 const PHONE_SCREEN = /^dashboard\/demo\/phone\/.*\.screen\.ts$/;
