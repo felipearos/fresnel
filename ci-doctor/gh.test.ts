@@ -55,9 +55,9 @@ afterAll(() => {
 });
 
 describe("ghRunner", () => {
-  it("resolves with both streams as gh printed them, on success and on failure", async () => {
-    expect(await ghRunner(["ok"])).toEqual({ ok: true, stdout: "out\n", stderr: "note\n" });
-    expect(await ghRunner(["fail"])).toEqual({ ok: false, stdout: "partial\n", stderr: "\nHTTP 502: bad gateway\n" });
+  it("resolves with stdout as gh printed it, and with the reason only on a failure", async () => {
+    expect(await ghRunner(["ok"])).toEqual({ ok: true, stdout: "out\n", stderr: "" });
+    expect(await ghRunner(["fail"])).toEqual({ ok: false, stdout: "partial\n", stderr: "HTTP 502: bad gateway" });
   });
 
   it("ends a write that never answers, once, and not as a throttle", async () => {
@@ -72,6 +72,7 @@ describe("ghRunner", () => {
       ok: false,
       stdout: "",
       stderr: "gh issue create failed: timed out after 5s; if it was a write, it may have landed",
+      unknown: true,
     });
     expect(classifyRateLimit(`${ran.stderr}\n${ran.stdout}`)).toBeNull();
 
@@ -85,7 +86,8 @@ describe("ghRunner", () => {
     process.env.PATH = join(dir, "nowhere");
     try {
       const ran = await ghRunner(["ok"]);
-      expect(ran).toMatchObject({ ok: false, stdout: "", stderr: expect.stringContaining("ENOENT") });
+      expect(ran).toEqual({ ok: false, stdout: "", stderr: expect.stringContaining("ENOENT") });
+      expect(ran).not.toHaveProperty("unknown");
     } finally {
       process.env.PATH = path;
     }

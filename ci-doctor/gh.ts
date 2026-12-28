@@ -20,33 +20,30 @@
  */
 
 import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
-import { boundedRun, isStopped } from "../loop/bounded-run";
 import { projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
-import { COMMAND_TIMEOUT_MS, stoppedMessage, type CommandLimits } from "../tracker/command";
+import { gh, type CommandLimits } from "../tracker/command";
 import type { IssueHome } from "../tracker/github";
 
 /** One command's outcome. Failure is "could not tell", never an exception. */
 export interface Ran {
   ok: boolean;
   stdout: string;
+  /** Why it failed; empty when it did not. */
   stderr: string;
+  /** Set only when this side ended the call: a write may have landed. */
+  unknown?: true;
 }
 
 export type Gh = (args: string[]) => Promise<Ran>;
 
 /**
- * The real `gh`, ended after two minutes when it does not answer (#1250). The
- * 32 MB `boundedRun` lets it print is not generosity: a registry search asks
- * for fifty issue bodies at once.
+ * `gh` from `tracker/command.ts`, with the tickets' repository on a `gh issue`
+ * command. Exported because the doctor's CLIs run the same one.
  *
- * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
- * imports it rather than keeping a copy of its own.
+ * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
  */
-export const ghRunner = async (
-  args: string[],
-  { timeoutMs = COMMAND_TIMEOUT_MS, graceMs }: CommandLimits = {},
-): Promise<Ran> => {
+export const ghRunner = async (args: string[], limits: CommandLimits = {}): Promise<Ran> => {
   let onIssues = args;
   try {
     onIssues = issueArgs(args, projectRoot());
@@ -54,13 +51,8 @@ export const ghRunner = async (
     // Not run at all: it could file or close another repository's issue.
     return { ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
   }
-  const { stdout, stderr, end } = await boundedRun("gh", onIssues, { timeoutMs, graceMs });
-  if (isStopped(end)) {
-    // None of the partial output: `stoppedMessage` says why.
-    return { ok: false, stdout: "", stderr: stoppedMessage("gh", onIssues, end) };
-  }
-  if (end.how === "not-started") return { ok: false, stdout, stderr: end.message };
-  return { ok: end.code === 0, stdout, stderr };
+  const { outcome, stdout, reason } = await gh(onIssues, limits);
+  return { ok: outcome === "ok", stdout, stderr: reason ?? "", ...(outcome === "unknown" ? { unknown: true as const } : {}) };
 };
 
 /**
