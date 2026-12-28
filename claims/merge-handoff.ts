@@ -51,7 +51,8 @@ import { inQueueArgs, methodFromEnv, parseInQueue, DEFAULT_QUEUED_LABEL } from "
 import { isConflicting, judgeCi, parseCheck, relevantChecks, requiredFromBase, type Check, type CiVerdict } from "../ci/pr-wait";
 import { storePathFromGit, withStore } from "../ci-doctor/store";
 import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
-import { READY_LABEL, doneLabelFor, withClaimLock, wipLabelFor } from "../frontier/next-tasks";
+import { doneLabelFor, wipLabelFor } from "./loop-name";
+import { READY_LABEL, withClaimLock } from "../frontier/next-tasks";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { defaultNotify, type Notify } from "../loop/backoff";
 import { snapshot, type LoopReport } from "../loop/loop-state";
@@ -60,6 +61,8 @@ import { loadProjectConfig, mergeHandoffMax, type MergeMethod } from "../loop/pr
 import { medicClaimLockPath, ticketOf } from "../pr-medic/adoption";
 import { newestWait, waitOn, type Wait } from "../pr-medic/waiting";
 import { SLUG } from "../records/learnings";
+import { ghSync, type GhRun } from "../tracker/command";
+import { inDoubt, landedComment } from "../tracker/look-back";
 import { commonStatePath, leaseBlocksClaim, leasePathFromGit, readLeaseStore, releaseUnit, withLeaseStoreLockWaiting, writeLeaseStore } from "./claim-lease";
 import { HOLD_LABEL } from "./park-store";
 
@@ -386,6 +389,7 @@ export function judge(pr: HandedOff, context: JudgeContext): Action {
  * What both commands reach the world through.
  * ----------------------------------------------------------------------- */
 
+/** One finished harness script. */
 export interface Ran {
   status: number;
   stdout: string;
@@ -393,7 +397,7 @@ export interface Ran {
 }
 
 export interface HandoffDeps {
-  gh: (args: string[]) => Ran;
+  gh: (args: string[]) => GhRun;
   /** `bun $RALPH_HOME/<script> <args>`, as `loop` when one is named. */
   harness: (script: string, args: string[], loop?: string) => Ran;
   notify: Notify;
@@ -420,11 +424,12 @@ export interface HandoffDeps {
 /** A call GitHub or the tracker throttled, told apart because the caller ends differently on it. */
 class Throttled extends Error {}
 
-const must = (ran: Ran, what: string): string => {
-  if (ran.status === 0) return ran.stdout;
-  const said = (ran.stderr.trim() || ran.stdout.trim() || `exit ${ran.status}`).split("\n")[0];
-  if (ran.status === RATE_LIMITED_EXIT || classifyRateLimit(`${ran.stderr}\n${ran.stdout}`) !== null) throw new Throttled(`${what}: ${said}`);
-  throw new Error(`${what}: ${said}`);
+const must = (ran: GhRun | Ran, what: string): string => {
+  const isGh = "outcome" in ran;
+  if (isGh ? ran.outcome === "ok" : ran.status === 0) return ran.stdout;
+  const said = (isGh ? (ran.reason ?? "") : ran.stderr.trim() || ran.stdout.trim() || `exit ${ran.status}`).split("\n")[0];
+  const throttled = isGh ? ran.throttle !== null : ran.status === RATE_LIMITED_EXIT || classifyRateLimit(`${ran.stderr}\n${ran.stdout}`) !== null;
+  throw new (throttled ? Throttled : Error)(`${what}: ${said}`);
 };
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -437,8 +442,34 @@ const parseJson = (raw: string, what: string): unknown => {
   }
 };
 
+/**
+ * Comments on a pull request, once. When this side ended the call, the comments
+ * are read once: there is `ok`, and anything else stays `unknown` with the doubt
+ * as its reason. Never a throttle, even when the look was throttled: a throttled
+ * call is made again, and that would say it twice (#1251).
+ */
+export function postComment(deps: Pick<HandoffDeps, "gh" | "nowMs">, pr: number, body: string, repo?: string): GhRun {
+  const on = [String(pr), ...(repo === undefined ? [] : ["--repo", repo])];
+  // Taken before the write, so the comment it made is never older than this.
+  const since = deps.nowMs();
+  const ran = deps.gh(["pr", "comment", ...on, "--body", body]);
+  if (ran.outcome !== "unknown") return ran;
+  let saw: "missing" | "unread" = "unread";
+  try {
+    const read = deps.gh(["pr", "view", ...on, "--json", "comments"]);
+    if (read.outcome === "ok") {
+      const { comments } = JSON.parse(read.stdout) as { comments: { body: string; createdAt?: string }[] };
+      if (landedComment(comments, body, since)) return { outcome: "ok", stdout: "", reason: null, throttle: null };
+      saw = "missing";
+    }
+  } catch {
+    // An answer that is not the JSON asked for says nothing about the comment.
+  }
+  return { ...ran, reason: inDoubt(ran.reason ?? "", saw) };
+}
+
 const comment = (deps: HandoffDeps, pr: number, body: string): void => {
-  must(deps.gh(["pr", "comment", String(pr), "--body", body]), `commenting on #${pr}`);
+  must(postComment(deps, pr, body), `commenting on #${pr}`);
 };
 
 const unlabel = (deps: HandoffDeps, pr: HandedOff, labels: readonly string[], add?: string): void => {
@@ -460,7 +491,7 @@ function queued(deps: HandoffDeps, pr: HandedOff): boolean | null {
   if (deps.method !== "github-queue") return pr.labels.includes(DEFAULT_QUEUED_LABEL);
   if (pr.state !== "OPEN") return false;
   const ran = deps.gh(inQueueArgs(String(pr.number), null));
-  return ran.status === 0 ? parseInQueue(ran.stdout) : null;
+  return ran.outcome === "ok" ? parseInQueue(ran.stdout) : null;
 }
 
 const isClosed = (blocker: Blocker | null): boolean => blocker?.open === false;
@@ -469,7 +500,7 @@ const isClosed = (blocker: Blocker | null): boolean => blocker?.open === false;
 function readBlocker(deps: HandoffDeps, pr: number): Blocker | null {
   const ran = deps.gh(["pr", "view", String(pr), "--json", "state,closedAt"]);
   try {
-    const { state, closedAt } = JSON.parse(ran.status === 0 ? ran.stdout : "null") as { state?: unknown; closedAt?: unknown };
+    const { state, closedAt } = JSON.parse(ran.outcome === "ok" ? ran.stdout : "null") as { state?: unknown; closedAt?: unknown };
     if (state === "OPEN") return { open: true, closedAtMs: 0 };
     if (state !== "CLOSED" && state !== "MERGED") return null;
     const at = Date.parse(String(closedAt));
@@ -530,10 +561,10 @@ function refusal(deps: HandoffDeps, request: HandoffRequest, pr: HandedOff, inQu
 function landedAnyway(deps: HandoffDeps, number: number): boolean {
   const read = deps.gh(["pr", "view", String(number), "--json", "labels"]);
   try {
-    const { labels } = JSON.parse(read.status === 0 ? read.stdout : "null") as { labels: { name?: unknown }[] };
+    const { labels } = JSON.parse(read.outcome === "ok" ? read.stdout : "null") as { labels: { name?: unknown }[] };
     return labels.some((label) => label.name === MERGE_HANDOFF_LABEL);
   } catch {}
-  if (deps.gh(["pr", "edit", String(number), "--remove-label", MERGE_HANDOFF_LABEL]).status === 0) return false;
+  if (deps.gh(["pr", "edit", String(number), "--remove-label", MERGE_HANDOFF_LABEL]).outcome === "ok") return false;
   deps.log(`#${number}: whether ${MERGE_HANDOFF_LABEL} went on could not be read or undone, so this loop lets go of it; its gate offers it again if it did not.`);
   return true;
 }
@@ -698,9 +729,34 @@ async function giveBack(deps: HandoffDeps, pr: HandedOff, reason: string, strip:
   return null;
 }
 
-/** The command that puts a pull request in this project's queue, as the coder's prompt spells it; Mergify has its own for a head it already gave back. */
-const enqueueArgs = (method: MergeMethod, pr: number, again: boolean): string[] =>
-  method === "github-queue" ? ["pr", "merge", String(pr)] : ["pr", "comment", String(pr), "--body", again ? "@mergifyio requeue" : "@mergifyio queue"];
+/**
+ * Puts a pull request in this project's queue, as the coder's prompt spells it;
+ * Mergify has its own command for a head it already gave back. Sent once: when
+ * this side ended the call, the queue is asked whether it has it.
+ */
+function enqueue(deps: HandoffDeps, pr: number, again: boolean): void {
+  const what = `enqueueing #${pr}`;
+  if (deps.method !== "github-queue") {
+    must(postComment(deps, pr, again ? "@mergifyio requeue" : "@mergifyio queue"), what);
+    return;
+  }
+  const ran = deps.gh(["pr", "merge", String(pr)]);
+  if (ran.outcome !== "unknown") {
+    must(ran, what);
+    return;
+  }
+  let saw: "missing" | "unread" = "unread";
+  try {
+    const live = readPr(deps, pr);
+    // The queue may have merged it already, and then it is no longer in it.
+    const there = live === null ? null : live.state === "MERGED" || queued(deps, live);
+    if (there === true) return;
+    if (there === false) saw = "missing";
+  } catch {
+    // Not even a throttled look may read as one: the doubt is about the write.
+  }
+  throw new Error(`${what}: ${inDoubt(ran.reason ?? "", saw)}`);
+}
 
 async function act(deps: HandoffDeps, pr: HandedOff, action: Action): Promise<string> {
   switch (action.do) {
@@ -716,7 +772,7 @@ async function act(deps: HandoffDeps, pr: HandedOff, action: Action): Promise<st
       // The marker first: a queue command that fails is then a dequeue ten
       // minutes on, where the other order could post it on every sweep.
       comment(deps, pr.number, `Back in the merge queue at ${pr.head.slice(0, 12)}${action.again ? ", unchanged: its last try there ran out of time" : ""}.\n\n${mark("enqueued", pr.head)}`);
-      must(deps.gh(enqueueArgs(deps.method, pr.number, action.again === true)), `enqueueing #${pr.number}`);
+      enqueue(deps, pr.number, action.again === true);
       return action.again ? "the queue timed out on it; enqueued once more" : "green again; enqueued";
     case "rescue":
       comment(deps, pr.number, `This pull request needs a pr-medic: ${action.reason}.\n\n${mark("rescue", pr.head)}`);
@@ -808,16 +864,12 @@ export function runningIn(reports: readonly Pick<LoopReport, "state" | "supervis
   return reports.some((report) => report.state === null && report.supervisor === "alive") ? null : false;
 }
 
-const COMMAND_TIMEOUT_MS = 60_000;
+const GH_TIMEOUT_MS = 60_000;
 /** Longer than the journal lock's own wait. */
 const HARNESS_TIMEOUT_MS = 150_000;
 
 export function liveDeps(root: string, env: NodeJS.ProcessEnv): HandoffDeps {
   const config = loadProjectConfig(root);
-  const ran = (command: string, args: string[], environment: NodeJS.ProcessEnv, timeout: number): Ran => {
-    const out = spawnSync(command, args, { cwd: root, env: environment, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
-    return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr || (out.error?.message ?? "") };
-  };
   // A sweep acts for the loop that opened the pull request, never for the run
   // it happens to be in, so what it records must not name that run.
   const actingFor = (loop: string): NodeJS.ProcessEnv => {
@@ -826,8 +878,13 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): HandoffDeps {
     return rest;
   };
   return {
-    gh: (args) => ran("gh", args, env, COMMAND_TIMEOUT_MS),
-    harness: (script, args, loop) => ran(process.execPath, [join(RALPH_HOME, script), ...args], loop === undefined ? env : actingFor(loop), HARNESS_TIMEOUT_MS),
+    gh: (args) => ghSync(args, { cwd: root, env, timeoutMs: GH_TIMEOUT_MS }),
+    harness: (script, args, loop) => {
+      const out = spawnSync(process.execPath, [join(RALPH_HOME, script), ...args], {
+        cwd: root, env: loop === undefined ? env : actingFor(loop), encoding: "utf8", timeout: HARNESS_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024,
+      });
+      return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr || (out.error?.message ?? "") };
+    },
     notify: defaultNotify(env, root),
     nowMs: () => Date.now(),
     log: (line) => console.log(`${PREFIX}: ${line}`),

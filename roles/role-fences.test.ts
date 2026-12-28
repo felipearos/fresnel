@@ -10,15 +10,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { cleanupFixtures, scratchProject } from '../dashboard/fixtures';
 import { provenance } from '../frontier/pull-requests';
+import { currentLoop, loopRoster, loopRosterEntries, stuckLabelOf, wipLabelOf } from '../claims/loop-name';
 import {
   claimObstruction,
   classify,
-  currentLoop,
   loopClaimObstruction,
-  loopRoster,
-  loopRosterEntries,
-  stuckLabelOf,
-  wipLabelOf,
   type LiveIssue,
   type RawIssue,
 } from '../frontier/next-tasks';

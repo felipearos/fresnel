@@ -27,8 +27,11 @@ import {
   type RulesPrCache,
 } from "./agents";
 import { narrowReviewerRules, parseAgentConfig, pushRefusal } from "./agents-adapter";
-import { editReviewer } from "../loop/project-config";
-import { REVIEWER_RULE_DEFAULTS, SENTINEL_RULE_DEFAULTS, VERIFIER_RULE_DEFAULTS, type RosterPrView } from "./contracts";
+import { editRoleRules } from "../loop/project-config";
+import type { RosterPrView } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS } from "../loop/reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS } from "../loop/sentinel-rules";
+import { VERIFIER_RULE_DEFAULTS } from "../loop/verifier-rules";
 
 describe("what a rules save changes", () => {
   it("compares the sentinel's rules with the base branch's, defaults filled on both sides", () => {
@@ -237,7 +240,7 @@ describe("a reviewer rules save", () => {
     const view = narrowReviewerRules(config.reviewer);
     const rules = { ...REVIEWER_RULE_DEFAULTS, ...view, mode: "comment" as const };
     expect(reviewerChanges(view, rules)).toEqual([{ key: "mode", from: "observe", to: "comment" }]);
-    const edited = JSON.parse(editReviewer(`${JSON.stringify(config, null, 2)}\n`, rules)).reviewer;
+    const edited = JSON.parse(editRoleRules(`${JSON.stringify(config, null, 2)}\n`, "reviewer", rules)).reviewer;
     expect(edited).toMatchObject({ ...block, mode: "comment" });
   });
 });

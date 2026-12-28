@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { connectorStatuses, NO_VERIFIER, NOT_CHOSEN_PREFIX, onePasswordAccount, parseDiscordStatus, parseSlackStatus, type ConnectorsDeps, type DiscordStatus, type SlackStatus, type ConnectorsReport, type ConnectorStatus } from "./status";
 import type { ProjectConfig } from "../loop/project-config";
 import type { RunResult, SecretRead } from "../secrets/source";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 const ROOT = "/srv/acme-app";
 const TOKEN = "planted-secret-value-acme-0123456789";
@@ -21,7 +23,7 @@ function config(overrides: Partial<ProjectConfig> = {}): ProjectConfig {
 interface Fakes {
   config?: ProjectConfig | Error;
   secrets?: Record<string, SecretRead>;
-  gh?: RunResult | Error;
+  gh?: GhRun;
   doppler?: RunResult;
   /** One answer for every op command, or one per argv. */
   op?: RunResult | ((argv: string[]) => RunResult);
@@ -79,16 +81,15 @@ function deps(fakes: Fakes = {}): ConnectorsDeps & { calls: string[][]; sourceEn
     },
     run: async (argv) => {
       calls.push(argv);
-      if (argv[0] === "gh") {
-        const gh = fakes.gh ?? ok("acme-bot\n");
-        if (gh instanceof Error) throw gh;
-        return gh;
-      }
       if (argv[0] === "op") {
         if (typeof fakes.op === "function") return fakes.op(argv);
         return fakes.op ?? { code: 1, stdout: "", stderr: "op: not found", timedOut: false };
       }
       return fakes.doppler ?? { code: 1, stdout: "", stderr: "doppler: not found", timedOut: false };
+    },
+    gh: async (args) => {
+      calls.push(["gh", ...args]);
+      return fakes.gh ?? ghOk("acme-bot\n");
     },
     listWorkflows: () => {
       const workflows = fakes.workflows ?? enoent;
@@ -129,14 +130,14 @@ describe("connectorStatuses", () => {
   });
 
   it("reads GitHub issues as unknown, never connected, when the gh login cannot be read", async () => {
-    const report = await connectorStatuses({ root: ROOT }, deps({ gh: { code: null, stdout: "", stderr: "", timedOut: true }, workflows: ["ci.yaml"] }));
+    const report = await connectorStatuses({ root: ROOT }, deps({ gh: ghUnknown("gh api user failed: timed out after 10s"), workflows: ["ci.yaml"] }));
     expect(find(report, "github-issues")).toMatchObject({ state: "unknown", as: null });
     expect(find(report, "github-issues").detail).toContain("login could not be read");
     expect(find(report, "github-actions").state).toBe("unknown");
   });
 
   it("treats a gh that cannot be spawned as an unread login, not a throw", async () => {
-    const report = await connectorStatuses({ root: ROOT }, deps({ gh: new Error("spawn gh ENOENT") }));
+    const report = await connectorStatuses({ root: ROOT }, deps({ gh: ghFailed("spawn gh ENOENT") }));
     expect(find(report, "github-issues")).toMatchObject({ state: "unknown", as: null });
   });
 

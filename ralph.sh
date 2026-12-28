@@ -1715,6 +1715,66 @@ await_secrets_scope() {
   return 0
 }
 
+# Hold a new iteration while the loops of this host are stalled on the memory
+# they share (`ralphloops.slice`, #957). Past that limit a further session does
+# no work of its own: it only makes the running ones slower. The measure is the
+# kernel's own, the share of the last minute in which every task of the slice
+# waited for memory (`full avg60` of its `memory.pressure`).
+#
+# Only an iteration's first turn waits. A session already on a ticket goes on,
+# because finishing is what gives the memory back. The wait is bounded, so a
+# stall the loops did not cause cannot park them, and each wait has a random
+# part, so the held loops do not all start in the same second. Plain bash on
+# purpose: a process per poll is a cost on the host this is there to relieve.
+#
+# Never fatal: a loop outside the slice, a kernel without pressure figures or a
+# file that cannot be read starts its turn as before.
+MEMORY_HOLD_SECONDS="${RALPH_MEMORY_HOLD_SECONDS:-900}"
+[[ "$MEMORY_HOLD_SECONDS" =~ ^[0-9]{1,6}$ ]] || MEMORY_HOLD_SECONDS=900
+MEMORY_HOLD_PERCENT="${RALPH_MEMORY_HOLD_PERCENT:-30}"
+[[ "$MEMORY_HOLD_PERCENT" =~ ^[0-9]{1,3}$ ]] || MEMORY_HOLD_PERCENT=30
+MEMORY_HOLD_POLL="${RALPH_MEMORY_HOLD_POLL_SECONDS:-15}"
+[[ "$MEMORY_HOLD_POLL" =~ ^[1-9][0-9]{0,3}$ ]] || MEMORY_HOLD_POLL=15
+# Prints the whole percent; nothing when there is no figure to read.
+loop_memory_stall() {
+  local file="${RALPH_LOOP_PRESSURE_FILE:-}" line
+  if [ -z "$file" ]; then
+    while IFS= read -r line; do
+      [[ "$line" == 0::*/ralphloops.slice/* ]] || continue
+      line="${line#0::}"
+      file="/sys/fs/cgroup${line%%/ralphloops.slice/*}/ralphloops.slice/memory.pressure"
+    done 2>/dev/null < /proc/self/cgroup
+  fi
+  [ -n "$file" ] && [ -r "$file" ] || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^full\ .*avg60=([0-9]+) ]] && printf '%s' "${BASH_REMATCH[1]}"
+  done 2>/dev/null < "$file"
+  return 0
+}
+await_loop_memory() {
+  [ "$((10#$MEMORY_HOLD_SECONDS))" -gt 0 ] || return 0
+  local stall started="" waited=0
+  while :; do
+    stall="$(loop_memory_stall)"
+    [ -n "$stall" ] && [ "$stall" -ge "$((10#$MEMORY_HOLD_PERCENT))" ] || break
+    if [ -z "$started" ]; then
+      started="$(date +%s)"
+      say "${LOOP_DISPLAY}: the loops are stalled on memory ${stall}% of the time; a new iteration waits up to ${MEMORY_HOLD_SECONDS}s for the running ones."
+      record --event memory-wait --stage iteration \
+        --detail "the loops are stalled on memory ${stall}% of the time; waiting before a new iteration"
+    fi
+    waited=$(( $(date +%s) - started ))
+    [ "$waited" -lt "$((10#$MEMORY_HOLD_SECONDS))" ] || break
+    if ! control_sleep "$(( MEMORY_HOLD_POLL + RANDOM % (MEMORY_HOLD_POLL * 2) ))" && ! CONTROL_IN_ITERATION=1 control_checkpoint; then
+      say "${LOOP_DISPLAY}: stopped by an operator while waiting for memory — ${CONTROL_STOP_WHY}"
+      record --event control-stop --stop "$CONTROL_STOP_KIND" --why "$CONTROL_STOP_WHY"
+      [ "$CONTROL_STOP_KIND" = "failed" ] && exit 1
+      exit 0
+    fi
+  done
+  [ -z "$started" ] || say "${LOOP_DISPLAY}: waited $(( $(date +%s) - started ))s for memory (now stalled ${stall:-0}% of the time) — running the turn."
+}
+
 # One `claude -p` turn, appended to this iteration's log and events. Every
 # session of an iteration goes through here — the first, a sigil recovery, one
 # resumed after a PR wait, a budget handoff — so the shape the long comment in
@@ -4124,6 +4184,8 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     : > "$final"
     say "${LOOP_DISPLAY}: iteration ${i} stopped before ${RESUME_PHASE} on #${ITERATION_TICKET} — the claim is kept for the next run."
   elif [ "$resume_entry" -eq 0 ]; then
+    # A resumed iteration is work in progress, which is never held.
+    [ -n "$RESUME_PHASE" ] || await_loop_memory
     # An iteration secret read now reaches this iteration rather than the next
     # one's (#759); rate-limited inside, like the gate's.
     reread_role_secrets iteration

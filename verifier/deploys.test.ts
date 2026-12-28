@@ -7,6 +7,8 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 import type { Fetch } from "./credentials";
 import {
   DEPLOY_PAGE,
@@ -250,22 +252,22 @@ describe("netlifyLandedDeploy", () => {
 });
 
 describe("ghContains", () => {
-  const gh = (answer: { ok: boolean; stdout: string }): { run: Gh; calls: string[][] } => {
+  const gh = (answer: GhRun): { run: Gh; calls: string[][] } => {
     const calls: string[][] = [];
-    return { run: async (args) => { calls.push(args); return { ...answer, stderr: "" }; }, calls };
+    return { run: async (args) => { calls.push(args); return answer; }, calls };
   };
 
   it("maps the compare status onto true, false and null", async () => {
     for (const [stdout, want] of [["identical\n", true], ["ahead\n", true], ["behind\n", false], ["diverged\n", false]] as const) {
-      const { run, calls } = gh({ ok: true, stdout });
+      const { run, calls } = gh(ghOk(stdout));
       expect(await ghContains(run)("a", "b")).toBe(want);
       expect(calls[0]).toEqual(["api", "repos/{owner}/{repo}/compare/a...b", "--jq", ".status"]);
     }
-    expect(await ghContains(gh({ ok: false, stdout: "" }).run)("a", "b")).toBeNull();
+    expect(await ghContains(gh(ghFailed("HTTP 502")).run)("a", "b")).toBeNull();
   });
 
   it("answers equal shas without a call", async () => {
-    const { run, calls } = gh({ ok: true, stdout: "behind" });
+    const { run, calls } = gh(ghOk("behind"));
     expect(await ghContains(run)("a", "a")).toBe(true);
     expect(calls).toEqual([]);
   });
@@ -277,7 +279,7 @@ describe("githubLandedDeploy", () => {
   const ghDeployment = (id: number, sha: string, at: number, environment = "production") => ({ id, sha, environment, created_at: iso(at) });
   const status = (state: string, at: number, url?: string) => ({ state, created_at: iso(at), ...(url === undefined ? {} : { environment_url: url }) });
 
-  type Answer = { ok: boolean; stdout: string; stderr?: string } | "throw";
+  type Answer = GhRun | "throw";
   /** Serves the deployment list and each deployment's statuses by path, and records every call. */
   function github(list: unknown, statuses: Record<number, unknown> = {}, overrides: Record<string, Answer> = {}): { run: Gh; calls: string[][] } {
     const calls: string[][] = [];
@@ -286,10 +288,10 @@ describe("githubLandedDeploy", () => {
       const path = args[1] ?? "";
       const override = Object.entries(overrides).find(([prefix]) => path.startsWith(prefix))?.[1];
       if (override === "throw") throw new Error("gh exploded\nstack");
-      if (override !== undefined) return { stderr: "", ...override };
+      if (override !== undefined) return override;
       const id = /deployments\/(\d+)\/statuses/.exec(path)?.[1];
       const body = id === undefined ? list : statuses[Number(id)] ?? [];
-      return { ok: true, stdout: typeof body === "string" ? body : JSON.stringify(body), stderr: "" };
+      return ghOk(typeof body === "string" ? body : JSON.stringify(body));
     };
     return { run, calls };
   }
@@ -359,11 +361,11 @@ describe("githubLandedDeploy", () => {
 
   it("is unavailable, never a throw, when anything cannot be read", async () => {
     const cases: Array<[ReturnType<typeof github>, Contains, RegExp]> = [
-      [github([], {}, { "repos/{owner}/{repo}/deployments?": { ok: false, stdout: "", stderr: "HTTP 403: rate limited\nmore" } }), history([]), /^GitHub deployments could not be listed: HTTP 403: rate limited$/],
+      [github([], {}, { "repos/{owner}/{repo}/deployments?": ghFailed("HTTP 403: rate limited\nmore") }), history([]), /^GitHub deployments could not be listed: HTTP 403: rate limited$/],
       [github([], {}, { "repos/{owner}/{repo}/deployments?": "throw" }), history([]), /^GitHub deployments could not be listed: gh exploded$/],
       [github("<html>"), history([]), /GitHub.*not JSON/],
       [github({ deployments: [] }), history([]), /GitHub.*not an array/],
-      [github([ghDeployment(8, "merge", T + MIN)], {}, { "repos/{owner}/{repo}/deployments/8/": { ok: false, stdout: "", stderr: "HTTP 502" } }), history([]), /GitHub statuses of deployment 8 could not be read: HTTP 502/],
+      [github([ghDeployment(8, "merge", T + MIN)], {}, { "repos/{owner}/{repo}/deployments/8/": ghFailed("HTTP 502") }), history([]), /GitHub statuses of deployment 8 could not be read: HTTP 502/],
       [github([ghDeployment(8, "merge", T + MIN)], { 8: "nope" }), history([]), /GitHub.*deployment 8.*not JSON/],
       [github([ghDeployment(8, "later", T + MIN)], { 8: [status("success", T + 2 * MIN)] }), async () => null, /GitHub deployment 8 \(later\) contains merge/],
       [github([ghDeployment(8, "later", T + MIN)], { 8: [status("success", T + 2 * MIN)] }), async () => { throw new Error("git"); }, /GitHub deployment 8/],
@@ -402,8 +404,8 @@ describe("githubLandedDeploy", () => {
     const older = [ghDeployment(7, "merge", T + MIN), ghDeployment(6, "old", T - MIN)];
     const page1 = "repos/{owner}/{repo}/deployments?environment=production&per_page=50";
     const { run, calls } = github([], { 7: [status("success", T + 2 * MIN)] }, {
-      [`${page1}&page=2`]: { ok: true, stdout: JSON.stringify(older) },
-      [page1]: { ok: true, stdout: JSON.stringify(full) },
+      [`${page1}&page=2`]: ghOk(JSON.stringify(older)),
+      [page1]: ghOk(JSON.stringify(full)),
     });
     expect(await githubLandedDeploy(PRODUCTION, run, history([]))("merge", MERGED_AT)).toMatchObject({ kind: "landed", id: "7" });
     expect(calls.filter((args) => /deployments\?/.test(args[1] ?? "")).map((args) => args[1])).toEqual([page1, `${page1}&page=2`]);

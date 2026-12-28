@@ -20,7 +20,7 @@
  * whole panel.
  */
 import { projectRoot } from "../loop/paths";
-import { REVIEWER_MODES, type ReviewerMode } from "../loop/project-config";
+import { REVIEWER_MODES, type ReviewerMode } from "../loop/reviewer-rules";
 import {
   emptyStore,
   loadStore,

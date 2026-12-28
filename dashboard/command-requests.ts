@@ -7,7 +7,7 @@
  * before relaying it, so the two can never disagree about which body is
  * well-formed. The remote function must never import the adapters' graph —
  * no CLI, filesystem or process code may reach a serverless bundle — so this
- * file imports only `./contracts`, which itself imports nothing. The
+ * file imports only `./contracts`, which itself takes only types from elsewhere. The
  * vocabulary below is the dispatch layer's, kept here so both sides read it
  * from the one copy.
  *

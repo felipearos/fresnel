@@ -79,6 +79,7 @@ import type {
   ProjectHealthView,
   DailySpendView,
   RuntimeLoop,
+  RuntimeSnapshot,
   SpendWindows,
   UsageReport,
   Env,
@@ -92,6 +93,7 @@ import type { DoctorFactory } from "./doctor-group";
 import { createGateRunner, type GateRunner } from "./gate-run";
 import type { Emit, Follower } from "./iteration-output";
 import { JavError, type JavAdapter } from "./jav-adapter";
+import { createRuntimeReads } from "./runtime-reads";
 import { createProjectSleepAdapter, type ProjectSleepAdapter } from "./project-sleep-adapter";
 import type { AutomationsAdapter } from "./automations-adapter";
 import type { ClaudeAccountsAdapter } from "./claude-accounts-adapter";
@@ -599,67 +601,11 @@ function createProjectHandler({
   const now = clock ?? (() => ({ nowMs: Date.now() }));
   const readStatus =
     controlStatus ?? (async (): Promise<ControlStatusRead> => ({ kind: "unreadable", why: "no control reader is configured" }));
-  // This handler's adapter read on the wire, if any. The adapter shares one
-  // read between overlapping callers, so the change stream's recompute must
-  // not join one that began before the file event it answers: it would hash
-  // the old state and miss the change.
-  let reading: Promise<unknown> | null = null;
-  type Runtime = Awaited<ReturnType<RalphAdapter["read"]>>;
-  // The last successful read and when it started, on a wall clock of its own:
-  // tests freeze the injected `clock`, which would never close the window. A
-  // failed read is never kept. `generation` moves on every write, so a read
-  // that began before one cannot be kept after it.
-  let kept: { runtime: Runtime; startedMs: number } | null = null;
-  let generation = 0;
-  const forget = (): void => {
-    kept = null;
-    generation += 1;
-    // The adapter keeps the open-issue list for a TTL; a write may have just
-    // moved a label, so it must be read afresh, not served stale.
-    adapter.invalidate?.();
-  };
-  // Where and when each adapter read began. The adapter hands an overlapping
-  // caller the read already on the wire, so a caller's own start says nothing:
-  // a read that began before a write, joined after it, must still carry the
-  // write's old generation and its real start, or it would be kept as fresh.
-  const origins = new WeakMap<Promise<Runtime>, { startedMs: number; generation: number }>();
-  const readFresh = (rejoin = true): Promise<Runtime> => {
-    const pending = adapter.read();
-    let origin = origins.get(pending);
-    if (rejoin && origin !== undefined && origin.generation !== generation) {
-      // The read on the wire began before a write: its claims may show the
-      // labels the write just moved. Wait it out and read once more, rather
-      // than hand a post-write caller the pre-write answer. Once only, so an
-      // adapter that keeps handing back the same promise cannot spin.
-      const again = (): Promise<Runtime> => readFresh(false);
-      return pending.then(again, again);
-    }
-    if (origin === undefined) {
-      origin = { startedMs: performance.now(), generation };
-      origins.set(pending, origin);
-    }
-    const { startedMs, generation: startedIn } = origin;
-    reading = pending;
-    void pending.then(
-      (runtime) => {
-        if (reading === pending) reading = null;
-        // An older read settling late must not replace a newer kept one.
-        if (runtimeReuseMs > 0 && startedIn === generation && (kept === null || kept.startedMs <= startedMs)) {
-          kept = { runtime, startedMs };
-        }
-      },
-      () => {
-        if (reading === pending) reading = null;
-      },
-    );
-    return pending;
-  };
-  const read = (): Promise<Runtime> => {
-    if (kept !== null && performance.now() - kept.startedMs < runtimeReuseMs) return Promise.resolve(kept.runtime);
-    return readFresh();
-  };
+  // The project's runtime reads, on a clock of their own rather than the
+  // injected `clock`: tests freeze that one, which would never close the window.
+  const reads = createRuntimeReads(adapter, { reuseMs: runtimeReuseMs });
   // The kept snapshot is shared across requests: never write into it.
-  const compose = (runtime: Runtime): Dashboard => {
+  const compose = (runtime: RuntimeSnapshot): Dashboard => {
     if (records === undefined) return aggregateDashboard(runtime, now());
     // New loop objects rather than writes into the read: the adapter may hand
     // the same snapshot to the next request.
@@ -677,22 +623,10 @@ function createProjectHandler({
     });
     return aggregateDashboard({ ...runtime, loops }, now());
   };
-  const dashboard = async (): Promise<Dashboard> => compose(await read());
+  const dashboard = async (): Promise<Dashboard> => compose(await reads.read());
 
-  // The stream's recompute: it waits out any read already on the wire (its
-  // failure is that caller's), so its own starts after the change it answers.
-  const freshDashboard = async (): Promise<Dashboard> => {
-    while (reading !== null) {
-      try {
-        await reading;
-      } catch {
-        // The earlier caller reports its own failure.
-      }
-    }
-    // Past the reuse window: it answers a file event, so it reads afresh,
-    // and its result is what the next request reuses.
-    return compose(await readFresh());
-  };
+  // The stream's recompute: it answers a file event, so its read starts after it.
+  const freshDashboard = async (): Promise<Dashboard> => compose(await reads.readAfterChange());
   snapshotSource?.(freshDashboard);
 
   // Fix runs under this project's id, as the lifecycle routes start a loop.
@@ -741,7 +675,7 @@ function createProjectHandler({
     // The project's reads (#354): each group is handed the kept runtime read
     // above, never a copy, so a write's `forget` reaches every one of them.
     dashboard: { dashboard },
-    controlView: { read, status: readStatus, now },
+    controlView: { read: reads.read, status: readStatus, now },
     ...(usage === undefined
       ? {}
       : {
@@ -777,7 +711,7 @@ function createProjectHandler({
     ...(onboarding === undefined || project === undefined ? {} : { onboarding: { onboarding, project } }),
     ...(onboarding === undefined || project === undefined || projectRepos === undefined
       ? {}
-      : { projectRepos: { project, onboarding, repos: projectRepos, changed: forget } }),
+      : { projectRepos: { project, onboarding, repos: projectRepos, changed: reads.forget } }),
   });
   const rowFor = (method: string, pathname: string): RouteRow | undefined =>
     rowsAt(pathname, "project")?.find((entry) => entry.method === method);
@@ -816,11 +750,11 @@ function createProjectHandler({
   // since the write's own route may read (and keep) the state before it acts.
   return async (request: Request): Promise<Response> => {
     if (request.method === "GET") return handle(request);
-    forget();
+    reads.forget();
     try {
       return await handle(request);
     } finally {
-      forget();
+      reads.forget();
     }
   };
 }

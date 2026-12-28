@@ -42,7 +42,6 @@ import {
   handOffToCoders,
   issueBodyWithCaseMarker,
   markerKeyOf,
-  issueNumberOf,
   knownIssue,
   readCaseIssue,
   recordFiled,
@@ -67,7 +66,9 @@ import { takeCaseLease } from "./case-lease";
 import { emptyStore, failureSignature, readStore, withStore, type Case } from "./store";
 import { classify, type RawIssue } from "../frontier/next-tasks";
 import { ticketsOf } from "../test-support/census";
-import type { Gh, Ran } from "./gh";
+import { issueNumberOf, type Gh } from "./gh";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 // The scratch projects this file registers with the fixtures; nothing drains
 // them unless the suite says so (#271).
@@ -77,8 +78,8 @@ const FLAKE = "flake:src/a.test.ts > flaps";
 const T0 = Date.parse("2026-09-30T10:00:00.000Z");
 const living = (): boolean => true;
 
-const ok = (stdout = ""): Ran => ({ ok: true, stdout, stderr: "" });
-const json = (value: unknown): Ran => ok(JSON.stringify(value));
+const ok = (stdout = ""): GhRun => ghOk(stdout);
+const json = (value: unknown): GhRun => ok(JSON.stringify(value));
 
 interface Row {
   number: number;
@@ -95,11 +96,11 @@ const row = (number: number, key: string, labels: string[] = [CASE_LABEL], state
 });
 
 /** A `gh` that records every call and answers the search from `rows`. */
-function fakeGh(over: { rows?: Row[]; view?: Row | null; created?: string; fail?: (args: string[]) => Ran | null } = {}): Gh & {
+function fakeGh(over: { rows?: Row[]; view?: Row | null; created?: string; fail?: (args: string[]) => GhRun | null } = {}): Gh & {
   calls: string[];
 } {
   const calls: string[] = [];
-  const gh = (async (args: string[]): Promise<Ran> => {
+  const gh = (async (args: string[]): Promise<GhRun> => {
     calls.push(args.join(" "));
     const forced = over.fail?.(args);
     if (forced !== null && forced !== undefined) return forced;
@@ -195,7 +196,7 @@ describe("findCaseIssue", () => {
   it("says 'unreadable' rather than 'none' when gh failed or answered nonsense", async () => {
     // The distinction is the whole point: "none" licenses a create, and one
     // 403 would then file a duplicate for a case that already has an issue.
-    const failed = fakeGh({ fail: () => ({ ok: false, stdout: "", stderr: "boom" }) });
+    const failed = fakeGh({ fail: () => ghFailed("boom") });
     expect(await findCaseIssue(FLAKE, { gh: failed })).toBe("unreadable");
     const garbage = fakeGh({ fail: () => ok("not json") });
     expect(await findCaseIssue(FLAKE, { gh: garbage })).toBe("unreadable");
@@ -291,7 +292,7 @@ describe("readCaseIssue", () => {
     // A number the cache remembers that 404s must not wedge the case: the
     // issue may be gone, and "could not tell" would refuse every `ensure`
     // until a human edited the cache.
-    const gh = fakeGh({ fail: (args) => (args[1] === "view" ? { ok: false, stdout: "", stderr: "404" } : null) });
+    const gh = fakeGh({ fail: (args) => (args[1] === "view" ? ghFailed("404") : null) });
     expect(await readCaseIssue(412, FLAKE, { gh })).toBeNull();
   });
 });
@@ -348,7 +349,7 @@ describe("ensureCaseIssue", () => {
   });
 
   it("files nothing when GitHub could not be read", async () => {
-    const gh = fakeGh({ fail: (args) => (args[1] === "list" ? { ok: false, stdout: "", stderr: "403" } : null) });
+    const gh = fakeGh({ fail: (args) => (args[1] === "list" ? ghFailed("403") : null) });
     const claim = fakeClaim();
     expect(await ensureCaseIssue(request, fakeIo({ gh, claim }))).toEqual({
       kind: "unreadable",
@@ -420,14 +421,14 @@ describe("ensureCaseIssue", () => {
   });
 
   it("throws gh's stderr when the create fails", async () => {
-    const gh = fakeGh({ fail: (args) => (args[1] === "create" ? { ok: false, stdout: "", stderr: "no label" } : null) });
+    const gh = fakeGh({ fail: (args) => (args[1] === "create" ? ghFailed("no label") : null) });
     await expect(ensureCaseIssue(request, fakeIo({ gh }))).rejects.toThrow(/no label/);
   });
 
   it("raises a throttle as its own error, so the caller can wait rather than stop", async () => {
     const gh = fakeGh({
       fail: (args) =>
-        args[1] === "create" ? { ok: false, stdout: "", stderr: "API rate limit exceeded (HTTP 403)" } : null,
+        args[1] === "create" ? ghFailed("API rate limit exceeded (HTTP 403)") : null,
     });
     await expect(ensureCaseIssue(request, fakeIo({ gh }))).rejects.toSatisfy(isRateLimited);
   });
@@ -460,10 +461,72 @@ describe("fileForCoders", () => {
   });
 
   it("files nothing when GitHub could not be read", async () => {
-    const gh = fakeGh({ fail: () => ({ ok: false, stdout: "", stderr: "403" }) });
+    const gh = fakeGh({ fail: () => ghFailed("403") });
     expect(
       await fileForCoders({ key: "regression:a > b", title: "t", body: "b" }, { gh, release: fakeRelease() }),
     ).toEqual({ issue: null, created: false, opened: false });
+  });
+});
+
+describe("a create that timed out (#1251)", () => {
+  /**
+   * GitHub with one case's issues in it. The first create times out, having
+   * landed or not; `lookFails` throttles the first look at the recent issues.
+   */
+  const github = (over: { landed: boolean; lookFails?: boolean }) => {
+    const issues: (Row & { createdAt: string })[] = [];
+    let creates = 0;
+    let looks = 0;
+    const gh = fakeGh({
+      fail: (args) => {
+        if (args[1] === "create") {
+          creates += 1;
+          if (creates > 1 || over.landed) {
+            const body = args[args.indexOf("--body") + 1] ?? "";
+            issues.push({ number: 412, state: "OPEN", labels: [{ name: CASE_LABEL }], body, createdAt: new Date().toISOString() });
+          }
+          return creates > 1 ? null : ghUnknown("gh issue create failed: timed out after 120s");
+        }
+        if (args[1] !== "list") return null;
+        if (!args.includes("--search")) {
+          looks += 1;
+          if (over.lookFails && looks === 1) return ghFailed("API rate limit exceeded");
+        }
+        return json(issues);
+      },
+    });
+    return { gh, creates: () => creates };
+  };
+
+  describe.each([
+    ["ensureCaseIssue", (gh: Gh) => ensureCaseIssue(request, fakeIo({ gh }))],
+    ["fileForCoders", (gh: Gh) => fileForCoders(request, { gh, release: fakeRelease() })],
+  ] as const)("%s", (_name, file) => {
+    it("returns the issue that landed, as created", async () => {
+      const hub = github({ landed: true });
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: true });
+      expect(hub.creates()).toBe(1);
+      const look = hub.gh.calls.at(-1);
+      expect(look).toBe("issue list --state all --limit 30 --json number,body,createdAt");
+    });
+
+    it("rejects when the look failed, and the next run finds the issue by its marker", async () => {
+      const hub = github({ landed: true, lookFails: true });
+      const error: unknown = await file(hub.gh).catch((thrown: unknown) => thrown);
+      expect(String(error)).toContain("could not be read back");
+      expect(isRateLimited(error)).toBe(false);
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: false });
+      expect(hub.creates()).toBe(1);
+    });
+
+    it("rejects when it did not land, and the next run files exactly one", async () => {
+      const hub = github({ landed: false });
+      await expect(file(hub.gh)).rejects.toThrow(/did not find it/);
+      expect(hub.creates()).toBe(1);
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: true });
+      expect(await file(hub.gh)).toMatchObject({ issue: 412, created: false });
+      expect(hub.creates()).toBe(2);
+    });
   });
 });
 
@@ -471,7 +534,7 @@ describe("handOffToCoders", () => {
   /** One ordered log, so the order the comments argue for is the order asserted. */
   const logged = (): { gh: Gh & { calls: string[] }; release: CaseIssueIo["release"]; log: string[] } => {
     const log: string[] = [];
-    const gh = (async (args: string[]): Promise<Ran> => {
+    const gh = (async (args: string[]): Promise<GhRun> => {
       log.push(`gh ${args.join(" ")}`);
       return ok();
     }) as Gh & { calls: string[] };
@@ -519,7 +582,7 @@ describe("handOffToCoders", () => {
   });
 
   it("throws rather than reporting a hand-off the edit did not make", async () => {
-    const gh = fakeGh({ fail: (args) => (args[1] === "edit" ? { ok: false, stdout: "", stderr: "404" } : null) });
+    const gh = fakeGh({ fail: (args) => (args[1] === "edit" ? ghFailed("404") : null) });
     const release = fakeRelease();
     await expect(
       handOffToCoders({ issue: 412, loop: "doc", findings: "f", labels: [CASE_LABEL, "doc-wip"] }, { gh, release }),
@@ -868,7 +931,7 @@ describe("the store side", () => {
     it("ensure exits 1, not 3, when GitHub could not be read", async () => {
       const store = storeIo();
       await seed(store, FLAKE, confirmed());
-      const gh = fakeGh({ fail: (args) => (args[1] === "list" ? { ok: false, stdout: "", stderr: "403" } : null) });
+      const gh = fakeGh({ fail: (args) => (args[1] === "list" ? ghFailed("403") : null) });
       const wired = deps(store, fakeIo({ gh }));
       expect(await runEnsure([FLAKE, "--title", "t", "--body", "b"], wired)).toBe(1);
       expect(await caseOf(store, FLAKE)).toMatchObject({ issue: null });

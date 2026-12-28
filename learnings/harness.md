@@ -5,6 +5,14 @@ how learnings are split.
 
 ## Open: fix these
 
+### A loop whose scope start stalls runs under the dashboard's memory limit (2026-12-28)
+<!-- learning: loop-fallback-start-inherits-dashboard-limit -->
+- **Seen:** rico on #1269 (PR #1299), 2026-12-28 04:10Z. The dashboard's reconciler restarted the loop on a loaded host, `systemd-run` did not give a pid in time (status 143) and `start.sh` fell back to `nohup setsid`. Its log says "no memory limit", but the loop inherited `ralph-dashboard.service`'s cgroup (`memory.high` 2 GB, max 4 GB, shared with the dashboard). Node then chose a heap of about 1 GB and `bun run typecheck` ran out of memory twice, with no type error printed. At 05:09:52Z the running loop was in a new scope in `ralphloops.slice`, where Node's heap limit is 4144 MB; what moved it was not found.
+- **Workaround:** when typecheck dies of heap memory, run `cat /proc/self/cgroup`. If it names `ralph-dashboard.service`, the diff is not the cause: run typecheck alone with `NODE_OPTIONS=--max-old-space-size=2048`, and say in the handoff that the loop needs a restart through `start.sh` to get back into `ralphloops.slice`.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1301
+- **Change:** in `start.sh`, after the fallback launch that follows a refused or stalled `systemd-run`, make a bounded attempt to move the new supervisor and its children into a scope in `ralphloops.slice`. If that fails too, keep the loop running and log the cgroup it really runs in, not "no memory limit".
+- **Verify:** a case in `start.test.ts` where the fake `systemd-run` stalls: the loop still starts, the move into `ralphloops.slice` is attempted once within its time budget, and when the move fails the log names the inherited cgroup.
+
 ### A phone PR cut before the test split conflicts once with it (2026-12-26)
 <!-- learning: open-phone-prs-conflict-with-split -->
 - **Seen:** 2026-12-26, PR #1200 (#1155) merged as 2fd1ca88f and removed `dashboard/demo/phone-width.e2e.test.ts`. PRs #1185 and #1209 were open then and still edit that file, so each conflicts with `main`.
@@ -176,6 +184,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -228,6 +238,7 @@ how learnings are split.
 | Phone pull requests knock each other out of the merge queue over one test file | #1200 |
 | Shard 4 of the full suite runs past its time limit | #1200 |
 | The automation editor's phone test sometimes misses the empty cron line | #1215 |
+| Three park-blocked-pr tests fail in a worktree whose loop is outside the default roster | #1354 |
 
 ## Operator notes
 

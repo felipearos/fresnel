@@ -66,7 +66,10 @@ function depsFor(tracker: FakeTracker, overrides: Partial<KeyedApplyDeps> = {}) 
     tracker,
     rules: { scopeLabel: SCOPE, apps: APP_LABELS, loop: LOOP, autoReady: false },
     dryRun: false,
-    releaseLease: (unit) => void released.push(unit),
+    releaseLease: (unit) => {
+      released.push(unit);
+      return { ok: true, stderr: "" };
+    },
     sleep: async () => {},
     spacingMs: 0,
     ...overrides,
@@ -275,6 +278,34 @@ describe("applyKeyedPlan: to-person", () => {
   });
 });
 
+/** Written out in full, hash included: a comment built by the code under test would agree with any change to it. */
+describe("applyKeyedPlan: the comment, byte for byte (#1260)", () => {
+  it.each([
+    [
+      "a propose",
+      proposePlan(),
+      "Triage: brief para un agente, etiquetado agent-proposed.\n\n" +
+        "<!-- ralph:triage attempt=1 outcome=propose body=4437753b28db loop=tria unit=42 op=release-1 labels=slack-intake,acme-backoffice,agent-proposed -->\n" +
+        "<!-- ralph:triage-op id=release-1 -->",
+    ],
+    [
+      "a to-person",
+      toPersonPlan(),
+      "Triage: requiere una persona. Falta saber qué columnas exporta.\n\n" +
+        "<!-- ralph:triage attempt=1 outcome=to-person body=fe95e1a8ca18 loop=tria unit=42 op=release-1 labels=slack-intake,acme-backoffice -->\n" +
+        "<!-- ralph:triage-op id=release-1 -->",
+    ],
+  ])("of %s", async (_name, plan, expected) => {
+    const tracker = fakeWith();
+    const { deps } = depsFor(tracker);
+
+    await applyKeyedPlan(plan, deps);
+
+    expect(issueOf(tracker).comments).toHaveLength(1);
+    expect(issueOf(tracker).comments[0]!.body).toBe(expected);
+  });
+});
+
 describe("applyKeyedPlan: refusals", () => {
   it.each([
     ["already carries an outcome label", { labels: ["slack-intake", SCOPE, "moved-to-jira"] }],
@@ -389,6 +420,46 @@ describe("applyKeyedPlan: tracker failures", () => {
     expect(result.outcome).toBe("applied");
     expect(result.problem).toBe(`could not remove ${LOOP}-wip from AND-42: label gone`);
     expect(issueOf(tracker).comments).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "fails",
+      () => ({ ok: false, stderr: "claim-lease: the lease store was locked; try again\n" }),
+      "claim-lease: the lease store was locked; try again",
+    ],
+    ["fails without saying why", () => ({ ok: false, stderr: "" }), "claim-lease.ts failed"],
+    [
+      "throws",
+      () => {
+        throw new Error("spawn bun ENOENT");
+      },
+      "spawn bun ENOENT",
+    ],
+  ])("reports a lease release that %s, still applied and marked (#1260)", async (_name, releaseLease, reason) => {
+    const tracker = fakeWith();
+    const { deps } = depsFor(tracker, { releaseLease });
+
+    const result = await applyKeyedPlan(toPersonPlan(), deps);
+
+    expect(result.outcome).toBe("applied");
+    expect(result.problem).toBe(`could not release the leases of AND-42's unit: ${reason}`);
+    expect(latestTriageMarker(issueOf(tracker).comments)).toMatchObject({ outcome: "to-person", op: "release-1" });
+  });
+
+  it.each([
+    ["throttled", new FakeThrottle({ kind: "secondary", retryAfterSeconds: 60 }), "rate-limited"],
+    ["refused", new Error("boom"), "failed"],
+  ])("keeps the failed lease release in the report when the marker is then %s (#1260)", async (_name, error, outcome) => {
+    const tracker = fakeWith();
+    tracker.failNext("comment", error);
+    const { deps } = depsFor(tracker, { releaseLease: () => ({ ok: false, stderr: "the store was locked" }) });
+
+    const result = await applyKeyedPlan(toPersonPlan(), deps);
+
+    expect(result.outcome).toBe(outcome);
+    expect(result.problem).toContain(error.message);
+    expect(result.problem).toMatch(/; could not release the leases of AND-42's unit: the store was locked$/);
   });
 
   it("lets a not-connected tracker propagate, for the caller to exit on", async () => {

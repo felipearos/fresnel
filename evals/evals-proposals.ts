@@ -23,7 +23,6 @@
  * `rejudge.lock` beside the verdict fences two re-judges of one proposal. An
  * analyst prompt is not rescored: it fails as not measurable by judge accuracy.
  */
-import { execFile } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -42,6 +41,7 @@ import { relaysPatches } from "./eval-runs";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { loadProjectConfig, type ProjectConfig } from "../loop/project-config";
 import { buildRedactor } from "../runners/runner-failure";
+import { gh } from "../tracker/command";
 import type { Gh } from "../verifier/deploys";
 import { realGit } from "../verifier/revert";
 
@@ -238,12 +238,7 @@ async function rejudgeClaimed(proposal: StoredProposal, project: string, deps: E
 }
 
 /** gh in the harness repo, bounded like `realGit` so a hung call is a failed open rather than a hung page. */
-const harnessGh: Gh = (args) =>
-  new Promise((done) => {
-    execFile("gh", args, { cwd: RALPH_HOME, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-      done({ ok: error === null, stdout: String(stdout), stderr: String(stderr || (error?.message ?? "")) });
-    });
-  });
+const harnessGh: Gh = (args) => gh(args, { cwd: RALPH_HOME });
 
 export function realEvalsProposalsDeps(): EvalsProposalsDeps {
   return {

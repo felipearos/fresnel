@@ -13,7 +13,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { VerifierMode } from "../loop/project-config";
+import type { VerifierMode } from "../loop/verifier-rules";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { AcceptanceResult, DeployedPr, VerdictKind } from "./verdict";
 
@@ -142,6 +142,11 @@ export interface WatchReported {
    * `failed` (the merge command refused) end the watch with the root left closed.
    */
   revertMerge?: "requested" | "proposed" | "merged" | "closed" | "red" | "stale" | "failed";
+  /**
+   * The merge command was cut off and the revert PR was not merged when looked
+   * at: a person is paged, since the merge is not sent again (#1253).
+   */
+  revertMergeDoubt?: true;
   /** Since when Buildkite could not say whether the red revert was only cancelled; absent once it answers. */
   revertUnreadSince?: string | undefined;
 }

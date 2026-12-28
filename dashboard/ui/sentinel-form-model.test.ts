@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { SENTINEL_RULE_DEFAULTS } from "../contracts";
+import { SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS } from "../../loop/sentinel-rules";
 import {
   applySentinelPreset,
   fieldProblems,
   formFromView,
   formProblems,
+  formValues,
   rulesFromForm,
   saveNotice,
   sentinelChangedCount,
@@ -37,6 +38,21 @@ describe("formFromView", () => {
 
   it("keeps the keys the block sets and fills the rest", () => {
     expect(formFromView({ lookbackHours: 6, minUsers: 3, mode: "file" })).toEqual({ ...DEFAULT_FORM, lookbackHours: "6", minUsers: "3", mode: "file" });
+  });
+});
+
+describe("formValues", () => {
+  it("has one field for each of the harness's rule keys, and no other", () => {
+    expect(Object.keys(DEFAULT_FORM).sort()).toEqual([...SENTINEL_RULE_KEYS].sort());
+    expect(Object.keys(formValues(DEFAULT_FORM)).sort()).toEqual([...SENTINEL_RULE_KEYS].sort());
+  });
+
+  it("sends a typed non-number as its trimmed text and an empty field as an empty string, which the rules then refuse", () => {
+    expect(formValues(edit({ lookbackHours: " a day ", minUsers: "" }))).toMatchObject({ lookbackHours: "a day", minUsers: "", minEvents: 10 });
+  });
+
+  it("sends the switch as it stands", () => {
+    expect(formValues(edit({ enabled: false })).enabled).toBe(false);
   });
 });
 

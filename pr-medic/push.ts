@@ -50,11 +50,13 @@ import {
   REFUSED_DIFF_EXIT,
   type DiffGuardConfig,
 } from "../executor-guard/diff-guard";
-import { classifyRateLimit, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
+import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL } from "../frontier/pull-requests";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, type RosterEntry } from "../loop/project-config";
 import type { Role } from "../roles/roles";
+import { ghSync, type GhRun } from "../tracker/command";
+import { failureText } from "../ci-doctor/gh";
 import { nearestConfig } from "../ci-doctor/verify";
 import { liveUnattendedRunner, readUnattended, type Unattended } from "./adoption";
 
@@ -72,7 +74,7 @@ export const TRAILER = "Pr-Medic";
 /** The remote the operator's branch lives on. The loops' checkouts all call it this. */
 const REMOTE = "origin";
 
-/** One finished subprocess. */
+/** One finished `git`. */
 export interface Ran {
   status: number;
   stdout: string;
@@ -83,7 +85,7 @@ export interface Ran {
 export interface PushDeps {
   /** `git` in the medic's checkout. `input` is piped to stdin. */
   git(args: string[], input?: string): Ran;
-  gh(args: string[]): Ran;
+  gh(args: string[]): GhRun;
   read(path: string): string;
   exists(path: string): boolean;
   /** The unattended loops, or null when they could not be read. */
@@ -382,10 +384,10 @@ export function fence(deps: PushDeps, request: FenceRequest): Verdict {
   const expect = resolved.stdout.trim();
 
   const view = deps.gh(["pr", "view", String(request.pr), "--repo", project.repo, "--json", PR_FIELDS]);
-  if (view.status !== 0) {
-    const message = `${view.stderr}\n${view.stdout}`.trim();
-    if (classifyRateLimit(message) !== null) return { exit: RATE_LIMITED_EXIT, lines: [`${PREFIX}: GitHub throttled the re-read: ${message}`] };
-    throw new Error(`gh pr view ${request.pr} failed: ${message || `exit ${view.status}`}`);
+  if (view.outcome !== "ok") {
+    const message = failureText(view);
+    if (view.throttle !== null) return { exit: RATE_LIMITED_EXIT, lines: [`${PREFIX}: GitHub throttled the re-read: ${message}`] };
+    throw new Error(`gh pr view ${request.pr} failed: ${message}`);
   }
   const pr = JSON.parse(view.stdout) as PullRequestView;
 
@@ -465,15 +467,17 @@ export function fence(deps: PushDeps, request: FenceRequest): Verdict {
   };
 }
 
+/** How long one `git` or `gh` may take. */
+const CALL_TIMEOUT_MS = 300_000;
+
 /** The deps as the CLI has them: real git in `cwd`, real gh, real files, the unattended loops of `root`. */
 export function liveDeps(cwd: string, root: string): PushDeps {
-  const run = (command: string, args: string[], input?: string): Ran => {
-    const out = spawnSync(command, args, { cwd, input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 300_000 });
-    return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr ?? (out.error?.message ?? "") };
-  };
   return {
-    git: (args, input) => run("git", args, input),
-    gh: (args) => run("gh", args),
+    git: (args, input) => {
+      const out = spawnSync("git", args, { cwd, input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: CALL_TIMEOUT_MS });
+      return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr ?? (out.error?.message ?? "") };
+    },
+    gh: (args) => ghSync(args, { cwd, timeoutMs: CALL_TIMEOUT_MS }),
     read: (path) => readFileSync(path, "utf8"),
     exists: (path) => existsSync(path),
     unattended: () => readUnattended(liveUnattendedRunner(root)),

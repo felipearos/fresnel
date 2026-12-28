@@ -220,12 +220,13 @@ export type Filed = { kind: "adopted"; number: number } | { kind: "created"; num
  * safe.
  */
 export async function fileTicket(tracker: Tracker, record: IssueRecord, draft: Draft, language: "en" | "es" = "en"): Promise<Filed> {
-  const found = await tracker.findByBodyMarker(searchToken(record.reporter, record.id, cycleOf(record)));
+  const marker = searchToken(record.reporter, record.id, cycleOf(record));
+  const found = await tracker.findByBodyMarker(marker);
   if (found[0] !== undefined) return { kind: "adopted", number: found[0].number };
   const { missing } = await tracker.ensureLabels([SENTINEL_LABEL]);
   if (missing.includes(SENTINEL_LABEL)) {
     throw new Error(`the tracker has no '${SENTINEL_LABEL}' label and could not create it; refusing to file ${record.reporter}:${record.id}`);
   }
-  const created = await tracker.create({ title: draft.title, body: ticketBody(record, draft.body, language), labels: [SENTINEL_LABEL] });
+  const created = await tracker.create({ title: draft.title, body: ticketBody(record, draft.body, language), labels: [SENTINEL_LABEL], marker });
   return { kind: "created", number: created.number };
 }

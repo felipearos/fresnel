@@ -5,24 +5,26 @@ import { RateLimitedError, RATE_LIMITED_EXIT } from "../frontier/github-rate-lim
 import { APPLIED_LABEL, appliedComment, appliedMarker, decide, runMigrationApplied, type PrView } from "./migration-applied";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { TrackerUnavailableError } from "../tracker/types";
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 const TICKET = 432;
 const PR = 437;
 const BLOCK = `needs-migration: draft PR #${PR} ready; apply drizzle/0062_region.sql before merging`;
 
 /** A `gh` that answers `pr view` from `pr` and records every other call, as the ordered `writes` log shared with the tracker. */
-function fakeGh(pr: PrView, writes: string[], options: { labelCreate?: { ok: boolean; stderr: string } } = {}) {
+function fakeGh(pr: PrView, writes: string[], options: { labelCreate?: GhRun } = {}) {
   const calls: string[][] = [];
   const gh: Gh = async (args) => {
     calls.push(args);
     if (args[0] === "pr" && args[1] === "view") {
-      return { ok: true, stdout: JSON.stringify({ state: pr.state, isDraft: pr.isDraft, labels: pr.labels.map((name) => ({ name })) }), stderr: "" };
+      return ghOk(JSON.stringify({ state: pr.state, isDraft: pr.isDraft, labels: pr.labels.map((name) => ({ name })) }));
     }
     writes.push(`gh ${args.slice(0, 3).join(" ")}`);
-    if (args[0] === "label" && args[1] === "create") return { ok: true, stdout: "", stderr: "", ...options.labelCreate };
+    if (args[0] === "label" && args[1] === "create") return options.labelCreate ?? ghOk("");
     if (args[0] === "pr" && args[1] === "edit") pr.labels.push(args[4]!);
     if (args[0] === "pr" && args[1] === "ready") pr.isDraft = false;
-    return { ok: true, stdout: "", stderr: "" };
+    return ghOk("");
   };
   return { gh, calls };
 }
@@ -44,7 +46,7 @@ function world(seed: {
   labels?: string[];
   pr?: Partial<PrView>;
   kind?: "github" | "linear";
-  labelCreate?: { ok: boolean; stderr: string };
+  labelCreate?: GhRun;
 }): World {
   const tracker = createFakeTracker(seed.kind === "linear" ? { kind: "linear", key: "OA" } : {});
   tracker.put({
@@ -118,7 +120,7 @@ describe("migration-applied refusals", () => {
       tracker: () => {
         throw new TrackerUnavailableError("no credential", "not-connected");
       },
-      gh: async () => ({ ok: true, stdout: "", stderr: "" }),
+      gh: async () => ghOk(""),
       out: () => {},
       err: (line) => err.push(line),
     });
@@ -220,13 +222,13 @@ describe("migration-applied writes", () => {
   });
 
   it("tolerates a label that already exists on the repository", async () => {
-    const w = world({ labelCreate: { ok: false, stderr: 'label with name "migration-applied" already exists; use `--force` to update' } });
+    const w = world({ labelCreate: ghFailed('label with name "migration-applied" already exists; use `--force` to update') });
     expect(await w.run()).toBe(0);
     expectApplied(w);
   });
 
   it("fails on any other label create failure, before labelling or readying", async () => {
-    const w = world({ labelCreate: { ok: false, stderr: "HTTP 404: Not Found" } });
+    const w = world({ labelCreate: ghFailed("HTTP 404: Not Found") });
     expect(await w.run()).toBe(1);
     expect(w.calls.some((args) => args[0] === "pr" && args[1] === "ready")).toBe(false);
   });

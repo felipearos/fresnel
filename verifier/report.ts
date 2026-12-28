@@ -434,6 +434,7 @@ async function fileFixTicket(
         title: t.fixTitle(watch.ticketRef, watch.pr, watch.round, wouldRevert),
         body: fixBody(watch, deps, t, wouldRevert, extra, act),
         labels,
+        marker,
       }),
     );
     number = created.number;

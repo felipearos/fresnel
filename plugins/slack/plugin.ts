@@ -48,12 +48,12 @@
  *
  * `plugin.ts status` prints the plugin's own panel line, for `status.sh`.
  */
-import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { legacySlackSettingsPath, readStoredFile, storedTokenPath, writeStored } from "../../connectors/store";
 import { secretSourceFor, type SecretSource, type SecretsRunner } from "../../secrets/source";
 import { currentProjectId } from "../../loop/project-id";
 import { projectRoot } from "../../loop/paths";
+import { ghSync } from "../../tracker/command";
 import { ticketTracker } from "../../tracker/project";
 
 interface Answer {
@@ -279,8 +279,8 @@ export function render(template: string, values: Record<string, string>): string
  * held an alert for a title would be failing the loop's one job for it.
  */
 function prTitle(url: string): string {
-  const read = spawnSync("gh", ["pr", "view", url, "--json", "title", "--jq", ".title"], { encoding: "utf8", timeout: 15_000 });
-  return read.status === 0 ? read.stdout.trim() : "";
+  const read = ghSync(["pr", "view", url, "--json", "title", "--jq", ".title"], { timeoutMs: 15_000 });
+  return read.outcome === "ok" ? read.stdout.trim() : "";
 }
 
 /** `OAI-32` on Jira, `AND-184` on Linear, `#184` on GitHub, `owner/name#184` when that is another repository's (#924). */

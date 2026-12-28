@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { ghFailed, ghOk } from "../test-support/gh-run";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { fileScratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -338,9 +339,7 @@ const fakeGh = (answers: Array<[string, string | Error]>): { gh: Gh; calls: stri
     calls.push(args);
     const joined = args.join(" ");
     const answer = answers.find(([prefix]) => joined.startsWith(prefix))?.[1] ?? new Error(`no fake for ${joined}`);
-    return answer instanceof Error
-      ? { status: 1, stdout: "", stderr: answer.message }
-      : { status: 0, stdout: answer, stderr: "" };
+    return answer instanceof Error ? ghFailed(answer.message) : ghOk(answer);
   };
   return { gh, calls };
 };
@@ -394,11 +393,11 @@ describe("a red check of a superseded GitHub Actions run", () => {
     (args) => {
       const path = args[1] ?? "";
       calls.push(path);
-      const answer = (body: unknown) => ({ status: 0, stdout: JSON.stringify(body), stderr: "" });
+      const answer = (body: unknown) => ghOk(JSON.stringify(body));
       if (path.includes("/jobs?")) return answer({ total_count: jobs.length, jobs });
       if (path.includes("/runs?head_sha=abc&")) return answer({ workflow_runs: runs });
       const one = runs.find((entry) => path === `repos/${REPO}/actions/runs/${entry.id}`);
-      return one ? answer(one) : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+      return one ? answer(one) : ghFailed("gh: Not Found (HTTP 404)");
     };
   const reads = (...polls: Check[][]) => {
     let poll = 0;
@@ -485,7 +484,7 @@ describe("a red check of a superseded GitHub Actions run", () => {
     let lists = 0;
     const answers = actionsGh([live, cancelled]);
     const gh: Gh = (args) =>
-      args[1]!.includes("head_sha=") && ++lists === 2 ? { status: 1, stdout: "", stderr: "gh: HTTP 502" } : answers(args);
+      args[1]!.includes("head_sha=") && ++lists === 2 ? ghFailed("gh: HTTP 502") : answers(args);
     const polls = reads([check(OLD, "fail")], [check(OLD, "fail")], [check(OLD, "fail"), check(NEW, "pass")]);
     expect(await wait(required, polls, undefined, probed(gh))).toMatchObject({ outcome: "green", polls: 3 });
   });
@@ -554,7 +553,7 @@ describe("a red check of a superseded GitHub Actions run", () => {
   });
 
   it("stays red when gh answers nonsense, and asks nothing about another provider's check", async () => {
-    const nonsense: Gh = () => ({ status: 0, stdout: "not json", stderr: "" });
+    const nonsense: Gh = () => ghOk("not json");
     expect((await wait(required, reads([check(OLD, "fail")]), undefined, probed(nonsense))).outcome).toBe("red");
     const gh = vi.fn<Gh>(nonsense);
     expect(await actionsCancelProbe(gh)({ name: "test", state: "fail", url: "https://ci.example/test" })).toBeNull();

@@ -8,38 +8,69 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { createLearningsFileAdapter, parseLearningsFileOutput } from "./learnings-file-adapter";
+import { createHarness } from "./cli-read";
+import { createLearningsFileAdapter } from "./learnings-file-adapter";
 import { parseLearningsFileRequest } from "./learnings-file-group";
-import { createRecordingExecutor } from "./recording-executor";
+import { createRecordingExecutor, type Answer } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
 
 const HARNESS = "/opt/ralph";
+/** The checkout the page reads learnings from: not always the one the CLI is run from. */
+const JOURNAL = "/opt/ralph-journal";
 const ROOT = "/home/dev/loggd";
 const URL = "https://github.com/felipearos/loggd/issues/2901";
 const ok = (body: unknown) => ({ status: 0, stdout: `${JSON.stringify(body)}\n`, stderr: "" });
 
+function adapterOver(answer: Answer) {
+  const recorder = createRecordingExecutor({ fallback: answer });
+  const harness = createHarness({ cliDir: HARNESS, bunPath: "/bin/bun", exec: recorder.exec, env: {} });
+  return { adapter: createLearningsFileAdapter({ harness, root: ROOT, journal: JOURNAL }), calls: recorder.calls };
+}
+
 describe("the learnings-file adapter", () => {
+  const file = (answer: Answer) => adapterOver(answer).adapter.file("ssh-key", "project");
+
   it("runs one verb for one entry in the project's checkout, publishing into the harness it reads", async () => {
-    const recorder = createRecordingExecutor({ fallback: ok({ version: 1, slug: "ssh-key", url: URL }) });
-    const adapter = createLearningsFileAdapter({ cliDir: HARNESS, root: ROOT, bunPath: "/bin/bun", exec: recorder.exec });
+    const { adapter, calls } = adapterOver(ok({ version: 1, slug: "ssh-key", url: URL }));
     expect(await adapter.file("ssh-key", "project")).toEqual({ slug: "ssh-key", url: URL, problem: null });
-    const { invocation } = recorder.calls[0]!;
-    expect(invocation.command).toBe("/bin/bun");
-    expect(invocation.args).toEqual([join(HARNESS, "review/findings.ts"), "file", "ssh-key", "--scope", "project"]);
-    expect(invocation.cwd).toBe(ROOT);
-    expect(invocation.env.RALPH_JOURNAL_HOME).toBe(HARNESS);
+    expect(calls.map(({ invocation }) => invocation)).toEqual([
+      {
+        command: "/bin/bun",
+        args: [join(HARNESS, "review/findings.ts"), "file", "ssh-key", "--scope", "project"],
+        cwd: ROOT,
+        env: { RALPH_JOURNAL_HOME: JOURNAL },
+        timeoutMs: 240_000,
+      },
+    ]);
+    // toEqual ignores an undefined key: the project's checkout is not named as a state root.
+    expect(Object.keys(calls[0]!.invocation.env)).toEqual(["RALPH_JOURNAL_HOME"]);
   });
 
-  it("reads a refusal's last line as the problem, without the CLI's prefix", () => {
-    const refused = { status: 1, stdout: "", stderr: "learning revised: …\nfindings: Error: ssh-key: its Fix already reads \"#2818\"\n" };
-    expect(parseLearningsFileOutput("ssh-key", refused)).toEqual({ slug: "ssh-key", url: null, problem: 'ssh-key: its Fix already reads "#2818"' });
-    expect(parseLearningsFileOutput("ssh-key", { status: null, stdout: "", stderr: "" }).problem).toBe("findings.ts file did not run");
+  it.each<[string, Answer, string]>([
+    [
+      "a refusal's own line, without the CLI's prefix",
+      { status: 1, stdout: "", stderr: 'learning revised: …\nfindings: Error: ssh-key: its Fix already reads "#2818"\nleft the draft\n' },
+      'ssh-key: its Fix already reads "#2818"',
+    ],
+    [
+      "every problem of a config the CLI cannot read",
+      { status: 1, stdout: "", stderr: "findings: ProjectConfigError: config.json is invalid:\n  - 'repo' is missing\n  - 'loops' is empty\n" },
+      "ProjectConfigError: config.json is invalid: 'repo' is missing; 'loops' is empty",
+    ],
+    ["no answer in time", { status: null, stdout: "", stderr: "" }, "findings.ts file did not finish"],
+    ["an exit without a word", { status: 1, stdout: "", stderr: "" }, "findings.ts file exited 1 without saying why"],
+    ["something other than JSON", { status: 0, stdout: "nope", stderr: "" }, "findings.ts file answered something other than JSON"],
+    ["another version", ok({ version: 2, slug: "ssh-key" }), 'findings.ts file printed an unexpected shape: {"version":2,"slug":"ssh-key"}'],
+    ["no slug", ok({ version: 1, url: null }), 'findings.ts file printed an unexpected shape: {"version":1,"url":null}'],
+    ["another entry's answer", ok({ version: 1, slug: "other", url: URL }), "findings.ts file printed an unexpected shape: an answer for 'other'"],
+  ])("reads %s as the problem, with no ticket", async (_name, answer, problem) => {
+    expect(await file(answer)).toEqual({ slug: "ssh-key", url: null, problem });
   });
 
-  it("says queued, not filed, when the publish landed without a ticket, and refuses a foreign shape", () => {
-    expect(parseLearningsFileOutput("ssh-key", ok({ version: 1, slug: "ssh-key", url: null }))).toEqual({ slug: "ssh-key", url: null, problem: null });
-    expect(parseLearningsFileOutput("ssh-key", ok({ version: 1, slug: "other", url: URL })).problem).toMatch(/unexpected shape/);
-    expect(parseLearningsFileOutput("ssh-key", { status: 0, stdout: "nope", stderr: "" }).problem).toMatch(/did not print JSON/);
+  it("says queued, not filed, when the publish landed without a ticket, and passes on only a GitHub address", async () => {
+    const queued = { slug: "ssh-key", url: null, problem: null };
+    expect(await file(ok({ version: 1, slug: "ssh-key", url: null }))).toEqual(queued);
+    expect(await file(ok({ version: 1, slug: "ssh-key", url: "javascript:alert(1)" }))).toEqual(queued);
   });
 });
 

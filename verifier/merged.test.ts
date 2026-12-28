@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RosterEntry, TrackerConfig } from "../loop/project-config";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER, listMerged, qualify, ticketOf, type MergedPr, type QualifyContext } from "./merged";
 
@@ -146,14 +147,10 @@ describe("listMerged", () => {
     const calls: string[][] = [];
     const gh: Gh = async (args) => {
       calls.push(args);
-      return {
-        ok: true,
-        stderr: "",
-        stdout: JSON.stringify([{
-          number: 3, title: "t", body: "b", headRefName: "h", mergeCommit: { oid: "sha" }, mergedAt: "2026-10-29T10:00:00Z",
-          labels: [{ name: "x" }], closingIssuesReferences: [{ number: 4 }],
-        }]),
-      };
+      return ghOk(JSON.stringify([{
+        number: 3, title: "t", body: "b", headRefName: "h", mergeCommit: { oid: "sha" }, mergedAt: "2026-10-29T10:00:00Z",
+        labels: [{ name: "x" }], closingIssuesReferences: [{ number: 4 }],
+      }]));
     };
     expect(await listMerged(gh, "main", new Date("2026-10-28T10:00:00.000Z"))).toEqual({
       ok: true,
@@ -164,7 +161,7 @@ describe("listMerged", () => {
 
   it("counts only a link to the repository the tickets are in, when the project says which (#924)", async () => {
     const linked = (repo: string, number: number) => ({ number, repository: { name: repo, owner: { login: "example-org" } } });
-    const gh: Gh = async () => ({ ok: true, stderr: "", stdout: JSON.stringify([{ number: 3, body: "Closes #184", closingIssuesReferences: [linked("acme-web", 4), linked("acme-api", 5)] }]) });
+    const gh: Gh = async () => ghOk(JSON.stringify([{ number: 3, body: "Closes #184", closingIssuesReferences: [linked("acme-web", 4), linked("acme-api", 5)] }]));
     const closing = async (tracker?: TrackerConfig) => {
       const listed = await listMerged(gh, "main", NOW, tracker);
       return listed.ok ? listed.prs[0]!.closingIssues : null;
@@ -177,8 +174,11 @@ describe("listMerged", () => {
   });
 
   it("reports a failed or unparsable read instead of throwing", async () => {
-    expect(await listMerged(async () => ({ ok: false, stdout: "", stderr: "HTTP 502" }), "main", new Date())).toEqual({ ok: false, why: "gh pr list failed: HTTP 502" });
-    expect(await listMerged(async () => ({ ok: true, stdout: "nope", stderr: "" }), "main", new Date())).toEqual({ ok: false, why: "gh pr list did not answer JSON" });
+    expect(await listMerged(async () => ghFailed("HTTP 502"), "main", new Date())).toEqual({ ok: false, why: "gh pr list failed: HTTP 502" });
+    expect(await listMerged(async () => ghOk("nope"), "main", new Date())).toEqual({ ok: false, why: "gh pr list did not answer JSON" });
+    // The message of a call that was cut off names the call already.
+    const cutOff = "gh pr list failed: timed out after 60s; if it was a write, it may have landed";
+    expect(await listMerged(async () => ghUnknown(cutOff), "main", new Date())).toEqual({ ok: false, why: cutOff });
     expect((await listMerged(async () => { throw new Error("spawn gh ENOENT"); }, "main", new Date())).ok).toBe(false);
   });
 });

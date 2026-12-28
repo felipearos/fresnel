@@ -3,15 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import {
-  parseProjectConfig,
-  REVIEWER_DEFAULTS,
-  REVIEWER_RULE_KEYS,
-  SENTINEL_DEFAULTS,
-  SENTINEL_RULE_KEYS,
-  VERIFIER_DEFAULTS,
-  VERIFIER_RULE_KEYS,
-} from "../loop/project-config";
+import { parseProjectConfig } from "../loop/project-config";
+import { REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS } from "../loop/reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS } from "../loop/sentinel-rules";
+import { VERIFIER_RULE_DEFAULTS, VERIFIER_RULE_KEYS } from "../loop/verifier-rules";
 import { parseAgentConfig, type AgentProjectConfig } from "./agents-adapter";
 import * as reviewerForm from "./ui/reviewer-form-model";
 import * as sentinelForm from "./ui/sentinel-form-model";
@@ -46,7 +41,7 @@ const ROLES: Role[] = [
   {
     role: "verifier",
     keys: VERIFIER_RULE_KEYS,
-    defaults: VERIFIER_DEFAULTS,
+    defaults: VERIFIER_RULE_DEFAULTS,
     required: {
       productionUrl: "https://acme-app.example.com",
       deploy: { source: "vercel", project: "acme-app" },
@@ -70,7 +65,7 @@ const ROLES: Role[] = [
   {
     role: "sentinel",
     keys: SENTINEL_RULE_KEYS,
-    defaults: SENTINEL_DEFAULTS,
+    defaults: SENTINEL_RULE_DEFAULTS,
     required: { reporter: { kind: "sentry", org: "acme-org", project: "acme-web" } },
     samples: { enabled: false, lookbackHours: 6, minEvents: 33, minUsers: 9, maxPerDay: 3, mode: "file" },
     saved: (config) => sentinelForm.formValues(sentinelForm.formFromView(config.sentinel)),
@@ -78,7 +73,7 @@ const ROLES: Role[] = [
   {
     role: "reviewer",
     keys: REVIEWER_RULE_KEYS,
-    defaults: REVIEWER_DEFAULTS,
+    defaults: REVIEWER_RULE_DEFAULTS,
     required: {},
     samples: {
       enabled: false,
@@ -90,8 +85,7 @@ const ROLES: Role[] = [
       skipBranchPrefixes: ["acme-bump/"],
       docsPattern: "^acme-docs/",
     },
-    // Spread because the form names its values with an interface, which is no `Json`.
-    saved: (config) => ({ ...reviewerForm.formValues(reviewerForm.formFromView(config.reviewer)) }),
+    saved: (config) => reviewerForm.formValues(reviewerForm.formFromView(config.reviewer)),
   },
 ];
 

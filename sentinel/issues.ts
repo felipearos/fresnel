@@ -18,7 +18,7 @@
  * one hand-edited record must not blank the whole panel.
  */
 import { projectRoot } from "../loop/paths";
-import { SENTINEL_MODES, type SentinelMode } from "../loop/project-config";
+import { SENTINEL_MODES, type SentinelMode } from "../loop/sentinel-rules";
 import {
   cycleOf,
   emptyStore,

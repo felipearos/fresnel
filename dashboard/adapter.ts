@@ -724,7 +724,7 @@ export function narrowLeases(value: unknown): LeaseView[] {
   });
 }
 
-/** A loop's claim label, as `frontier/next-tasks.ts` writes it. */
+/** A loop's claim label, as `claims/loop-name.ts` spells it. */
 const claimLabelOf = (loop: string): string => `${loop}-wip`;
 
 /**

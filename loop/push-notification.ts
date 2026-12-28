@@ -40,6 +40,7 @@ import { writeJsonAtomically } from "./loop-state";
 import { RALPH_HOME, projectRoot } from "./paths";
 import { ownIssues } from "./project-config";
 import { severalReposKey } from "../projects/project-file";
+import { ghSync } from "../tracker/command";
 import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 
 export const PUSH_STATE_RELATIVE_PATH = ".ralph/logs/push-notifications.json";
@@ -513,16 +514,9 @@ function comment(
   }
   const args = ["issue", "comment", String(ticket), "--body", fullBody];
   assertAllowedPushCommand("github", args);
-  const result = spawnSync("gh", args, {
-    cwd: root,
-    encoding: "utf8",
-    timeout: timeoutMs(),
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  if (result.status === 0) return "posted";
-  return result.error && "code" in result.error && result.error.code === "ETIMEDOUT"
-    ? "ambiguous"
-    : "failed";
+  const { outcome } = ghSync(args, { cwd: root, timeoutMs: timeoutMs() });
+  // A comment that may have landed is recorded as that and never sent again.
+  return outcome === "ok" ? "posted" : outcome === "unknown" ? "ambiguous" : "failed";
 }
 
 interface ClaimInput {

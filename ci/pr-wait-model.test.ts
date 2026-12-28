@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { ghOk } from "../test-support/gh-run";
 import { readSnapshot, wait, type Gh, type Options, type PrSnapshot, type Read } from "./pr-wait";
 
 const snapshot = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({
@@ -178,11 +179,11 @@ describe("a queue signal left over from the previous head (#423)", () => {
       const joined = args.join(" ");
       if (joined.startsWith("api graphql")) {
         const pull = { isInMergeQueue: false, autoMergeRequest: { enabledAt: "2026-12-11T00:00:00Z" } };
-        return { status: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: pull } } }), stderr: "" };
+        return ghOk(JSON.stringify({ data: { repository: { pullRequest: pull } } }));
       }
       const check = { __typename: "CheckRun", name: "Vercel", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: null };
       const view = { state: "OPEN", mergedAt: null, labels: [], headRefOid: "new", statusCheckRollup: [check] };
-      return { status: 0, stdout: JSON.stringify(view), stderr: "" };
+      return ghOk(JSON.stringify(view));
     };
     const result = await wait(
       options({ head: "new", method: "github-queue", required: ["Vercel"] }),
