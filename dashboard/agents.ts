@@ -80,7 +80,6 @@ import type {
 import { CODER_FRONTIER_LABELS, NOTHING_TO_CHANGE, REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, VERIFIER_RULE_DEFAULTS } from "./contracts";
 import {
   LABEL_LIST_LIMIT,
-  SETUP_DEFAULT_TIMEOUT_SECONDS,
   samePath,
   type AgentProjectConfig,
   type AgentsAdapter,
@@ -90,6 +89,7 @@ import {
   type RosterEdit,
   type WorktreeSetupStepEdit,
 } from "./agents-adapter";
+import { gateNameProblems, WORKTREE_SETUP_DEFAULT_SECONDS } from "../loop/gate-rules";
 import type { Crew } from "./crew";
 import { start, type LifecycleDeps } from "./lifecycle";
 
@@ -1860,7 +1860,7 @@ const sameStep = (x: WorktreeSetupStepConfig, y: WorktreeSetupStepConfig): boole
 const compactStep = (step: WorktreeSetupStepConfig): WorktreeSetupStepEdit => ({
   name: step.name,
   command: step.command,
-  ...(step.timeoutSeconds === SETUP_DEFAULT_TIMEOUT_SECONDS ? {} : { timeoutSeconds: step.timeoutSeconds }),
+  ...(step.timeoutSeconds === WORKTREE_SETUP_DEFAULT_SECONDS ? {} : { timeoutSeconds: step.timeoutSeconds }),
   ...(step.installsDependencies ? { installsDependencies: true } : {}),
 });
 
@@ -1872,27 +1872,6 @@ const problemsOf = (why: string): string[] => {
     .filter((line) => line.startsWith(PROBLEM_LINE))
     .map((line) => line.slice(PROBLEM_LINE.length));
   return listed.length > 0 ? listed : [why];
-};
-
-/**
- * The gate-name problems the config's name→command object cannot show: by
- * the time `project-config` sees it, an empty name is a key it may still
- * accept, and a repeated one has already been overwritten.
- */
-export const gateNameProblems = (gates: readonly { name: string }[]): string[] => {
-  const problems: string[] = [];
-  gates.forEach((gate, index) => {
-    if (gate.name.trim() === "") problems.push(`gate name ${index + 1} must not be empty`);
-  });
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const { name } of gates) {
-    if (name.trim() === "") continue;
-    if (seen.has(name)) repeated.add(name);
-    seen.add(name);
-  }
-  for (const name of repeated) problems.push(`gate name '${name}' is listed more than once`);
-  return problems;
 };
 
 /**
@@ -2365,8 +2344,8 @@ export async function rerunWorktreeSetup(deps: AgentsDeps, request: { name: stri
 
 /**
  * A loop's own labels: exactly the triple `loop/preflight.ts`'s `requiredLabels`
- * gives every loop, spelled here because the dashboard imports no ralph
- * TypeScript. Never a prefix match over a role's set: a coder's includes the
+ * gives every loop, spelled here because that module is no rule leaf the
+ * dashboard may import (house rule 3). Never a prefix match over a role's set: a coder's includes the
  * shared `migration-applied`, which an agent named `migration` would match.
  */
 export const ownLabelTriple = (name: string): string[] => [`${name}-wip`, `${name}-blocked`, `${name}-done`];

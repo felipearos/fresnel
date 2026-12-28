@@ -15,7 +15,8 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, WORKTREE_SETUP_MAX_SECONDS, worktreeSetupProblems, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, REVIEWER_DEFAULTS, reviewerRules, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
+import { WORKTREE_SETUP_DEFAULT_SECONDS } from "./gate-rules";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");
@@ -2839,53 +2840,10 @@ describe("the worktree setup steps", () => {
     expect(JSON.parse(JSON.stringify(config)).worktreeSetup).toEqual([INSTALL]);
   });
 
-  it("refuses a value that is not a list of objects", () => {
+  it("refuses a value that is not a list", () => {
     expect(validateProjectConfig({ ...LOGGD, worktreeSetup: { install: "bun install" } })).toEqual([
       "'worktreeSetup' must be an array of steps, each with a 'name' and a 'command'",
     ]);
-    expect(worktreeSetupProblems(["bun install"])).toEqual(["'worktreeSetup[0]' must be an object with a 'name' and a 'command'"]);
-  });
-
-  it("refuses an unknown key, a bad name and a duplicate name", () => {
-    expect(worktreeSetupProblems([{ ...ENV, foo: 1 }])).toEqual(["unknown key 'worktreeSetup[0].foo'"]);
-    expect(worktreeSetupProblems([{ ...ENV, name: "Env File" }])).toEqual([`'worktreeSetup[0].name' must be lowercase kebab-case; got "Env File"`]);
-    expect(worktreeSetupProblems([{ command: "x", timeoutSeconds: 1 }])).toEqual(["'worktreeSetup[0].name' must be lowercase kebab-case; got undefined"]);
-    expect(worktreeSetupProblems([{ ...ENV, timeoutSeconds: 10 }, { ...ENV, timeoutSeconds: 10 }])).toEqual([
-      "'worktreeSetup[1].name' 'env' is a duplicate; every step needs its own name",
-    ]);
-  });
-
-  it("refuses an empty, missing or multi-line command", () => {
-    for (const command of ["", "  ", "a\nb", "a\rb", undefined, 3]) {
-      expect(worktreeSetupProblems([{ name: "env", command }])).toEqual(["'worktreeSetup[0].command' must be a one-line command"]);
-    }
-  });
-
-  it("refuses a limit that is not a whole number of seconds from 1 to 150", () => {
-    for (const timeoutSeconds of [0, 151, 1.5, "60", -1, null]) {
-      expect(worktreeSetupProblems([{ ...ENV, timeoutSeconds }])).toEqual([
-        `'worktreeSetup[0].timeoutSeconds' must be a whole number of seconds from 1 to ${WORKTREE_SETUP_MAX_SECONDS}; got ${JSON.stringify(timeoutSeconds)}`,
-      ]);
-    }
-    expect(worktreeSetupProblems([{ ...ENV, timeoutSeconds: 1 }])).toEqual([]);
-    expect(worktreeSetupProblems([{ ...ENV, timeoutSeconds: 150 }])).toEqual([]);
-  });
-
-  it("refuses an installsDependencies that is not a boolean", () => {
-    expect(worktreeSetupProblems([{ ...ENV, installsDependencies: "yes" }])).toEqual([
-      `'worktreeSetup[0].installsDependencies' must be true or false; got "yes"`,
-    ]);
-  });
-
-  it("refuses steps whose limits, defaults included, sum past what one dashboard request allows", () => {
-    // 120 + the default 120 = 240 > 150.
-    const problems = worktreeSetupProblems([INSTALL, ENV]);
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain("'worktreeSetup' may take at most 150 s in all");
-    expect(problems[0]).toContain("255 s");
-    expect(problems[0]).toContain("these add up to 240 s");
-    expect(worktreeSetupProblems([{ ...INSTALL, timeoutSeconds: 30 }, ENV])).toEqual([]);
-    expect(worktreeSetupProblems([{ ...INSTALL, timeoutSeconds: 31 }, ENV])).toHaveLength(1);
   });
 
   it("editProject writes the list whole, an empty one included", () => {
