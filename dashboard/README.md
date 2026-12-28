@@ -3087,16 +3087,20 @@ rule fails, the module is the finding: do not widen the list to pass.
   failures, the journal) `unavailable`; the PR-status chips, the Following view
   and the learnings files `any`.
   Its `createHarness` asks one harness command and never throws:
-  `harness.at(place).ask(surface, { args, input })` answers `{ ok: true, value }`
+  `harness.at(place).ask(surface, { args, input })` answers `{ ok: true, value, status }`
   or `{ ok: false, why, status }`, where a null `status` means the command never
-  finished. The place gives the working folder and `RALPH_STATE_ROOT`,
-  `RALPH_PROJECT` and `RALPH_PROJECT_ID`; the surface declares the script, its
-  argv, its time limit, its narrow, the variables it must not inherit
+  finished. The place gives the working folder and `RALPH_STATE_ROOT` (or, as
+  `folder`, the working folder alone), `RALPH_PROJECT`, `RALPH_PROJECT_ID` and
+  `RALPH_JOURNAL_HOME`; the surface declares the script, its
+  argv, its time limit, whether it answers in JSON or text, its narrow, the variables it must not inherit
   (`without`) and whether a non-zero exit may still carry an answer
   (`answersOnFailure`). `why` is the last error line that starts
-  with the script's own name, else the last line that says something, stack
+  with the script's own name (with the lines under it when it ends in a colon),
+  else the last line that says something, stack
   traces left out. The ticket tab, Open in and the project's sleep use it
-  (#1270); the composition builds it once.
+  (#1270), and so do filing a learning, a project's repositories, Automations and
+  the Claude accounts (#1271); the composition builds one for the harness checkout
+  and one for the checkout the pages read from.
 - `dispatch.ts` — a **pure layer over the control adapter** (which owns the executor): address the
   command to the loop's observed run, refuse a replaced run rather than
   redirect it, deliver, and read the recorded outcome back. It reimplements no

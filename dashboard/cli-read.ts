@@ -291,35 +291,55 @@ export function createCliReader(config: CliReaderConfig): CliReader {
  * way of finding it.
  */
 export interface HarnessPlace {
-  /** The checkout whose state is read: `RALPH_STATE_ROOT`, and the folder the command runs in. */
+  /** The checkout whose state is read: `RALPH_STATE_ROOT`, and the folder the command runs in unless `folder` names another. */
   root?: string;
+  /**
+   * The folder the command runs in when that is not a state root. It sets no
+   * variable, so a command that is only run somewhere is not also told that
+   * somewhere holds loop state.
+   */
+  folder?: string;
   /** The checkout whose committed config is read: `RALPH_PROJECT`. */
   config?: string;
   /** The project's id: `RALPH_PROJECT_ID`. */
   id?: string;
+  /** The harness checkout whose journal and learnings are read: `RALPH_JOURNAL_HOME`. The command does not run there. */
+  journal?: string;
 }
 
-/** One question a harness script answers in JSON. */
+/** One question a harness script answers, in JSON unless `parse` says otherwise. */
 export interface HarnessSurface<T> {
   /** Relative to the harness checkout. */
   script: string;
   /** Fixed argv; a call's args are appended. */
   args: readonly string[];
   timeoutMs: number;
+  /** "json" (default): stdout is parsed first. "text": narrow gets the raw stdout string. */
+  parse?: "json" | "text";
   /**
-   * Narrows the parsed answer. A throw means an unexpected shape, and its
+   * Narrows the answer. A throw means an unexpected shape, and its
    * message ends a sentence that starts with the command: "printed an
    * unexpected shape".
    */
   narrow: (value: unknown) => T;
   /** Variables the command must not inherit. The place's own are set after these are removed. */
   without?: readonly string[];
-  /** A non-zero exit may still carry an answer in stdout, such as a refusal in JSON. */
+  /**
+   * A non-zero exit may still carry an answer in stdout, such as a refusal in
+   * JSON. Not for a "text" surface: nothing fails to parse there, so whatever
+   * a failed command printed, even nothing, would be read as its answer unless
+   * the narrow throws.
+   */
   answersOnFailure?: boolean;
 }
 
-/** The answer, or one sentence saying why there is none, with the exit status (null: it never reached one). */
-export type HarnessAnswer<T> = { ok: true; value: T } | { ok: false; why: string; status: number | null };
+/**
+ * The answer, or one sentence saying why there is none, with the exit status
+ * (null: it never reached one). An answer carries it too: with
+ * `answersOnFailure` it may come from a command that failed, or was killed
+ * after printing, and only the status tells the caller.
+ */
+export type HarnessAnswer<T> = { ok: true; value: T; status: number | null } | { ok: false; why: string; status: number | null };
 
 export interface HarnessCall {
   /** Appended to the surface's fixed argv. */
@@ -363,17 +383,27 @@ const commandName = (surface: HarnessSurface<unknown>): string => {
  * Why a command failed, as one line. The harness scripts start their own
  * message with their name, so that line wins over progress before it and usage
  * after it; without one, the last line that is not crash noise is the message.
+ * Some scripts print `String(error)` after their name, so the `Error: ` that
+ * adds goes too: it tells the operator nothing. A message that ends in a colon
+ * is a heading, such as "config.json is invalid:", so the indented lines under
+ * it come along.
  */
 const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stderr: string): string => {
   const lines = stderr.split(/\r?\n/);
   const prefix = `${basename(surface.script, extname(surface.script))}:`;
-  const own = lines
-    .filter((line) => line.startsWith(prefix))
-    .map((line) => line.slice(prefix.length).trim())
-    .filter((line) => line !== "")
-    .at(-1);
-  if (own !== undefined) return own;
-  const last = lines.filter((line) => line.trim() !== prefix && !CRASH_NOISE.some((noise) => noise.test(line))).at(-1);
+  const textOf = (line: string): string => line.slice(prefix.length).trim().replace(/^Error:(\s+|$)/, "");
+  // A name with nothing after it is no reason, neither here nor as the last line below.
+  const saysNothing = (line: string): boolean => line.startsWith(prefix) && textOf(line) === "";
+  const at = lines.map((line) => line.startsWith(prefix) && textOf(line) !== "").lastIndexOf(true);
+  if (at !== -1) {
+    const own = textOf(lines[at]!);
+    if (!own.endsWith(":")) return own;
+    const rest = lines.slice(at + 1);
+    const end = rest.findIndex((line) => !/^\s+\S/.test(line) || CRASH_NOISE.some((noise) => noise.test(line)));
+    const under = (end === -1 ? rest : rest.slice(0, end)).map((line) => line.trim().replace(/^- /, ""));
+    return under.length === 0 ? own : `${own} ${under.join("; ")}`;
+  }
+  const last = lines.filter((line) => !saysNothing(line.trim()) && !CRASH_NOISE.some((noise) => noise.test(line))).at(-1);
   if (last !== undefined) return last.trim();
   const command = commandName(surface);
   return status === null ? `${command} did not finish` : `${command} exited ${status} without saying why`;
@@ -385,11 +415,13 @@ const reasonOf = (surface: HarnessSurface<unknown>, status: number | null, stder
  * a narrow whose answer may hold one must not quote it either.
  */
 const answerOf = <T>(surface: HarnessSurface<T>, stdout: string): { ok: true; value: T } | { ok: false; why: string } => {
-  let value: unknown;
-  try {
-    value = JSON.parse(stdout);
-  } catch {
-    return { ok: false, why: `${commandName(surface)} answered something other than JSON` };
+  let value: unknown = stdout;
+  if ((surface.parse ?? "json") === "json") {
+    try {
+      value = JSON.parse(stdout);
+    } catch {
+      return { ok: false, why: `${commandName(surface)} answered something other than JSON` };
+    }
   }
   try {
     return { ok: true, value: surface.narrow(value) };
@@ -411,10 +443,11 @@ export function createHarness(config: { cliDir: string; bunPath: string; exec: E
     if (root !== undefined) env.RALPH_STATE_ROOT = root;
     if (place.config !== undefined) env.RALPH_PROJECT = resolve(place.config);
     if (place.id !== undefined) env.RALPH_PROJECT_ID = place.id;
+    if (place.journal !== undefined) env.RALPH_JOURNAL_HOME = resolve(place.journal);
     const invocation: Invocation = {
       command: config.bunPath,
       args: [join(home, surface.script), ...surface.args, ...(call.args ?? [])],
-      cwd: root ?? home,
+      cwd: place.folder === undefined ? (root ?? home) : resolve(place.folder),
       env,
       timeoutMs: surface.timeoutMs,
     };
@@ -426,13 +459,10 @@ export function createHarness(config: { cliDir: string; bunPath: string; exec: E
     at: (place) => ({
       async ask(surface, call = {}) {
         const { status, stdout, stderr } = await run(invocationOf(place, surface, call));
-        if (status === 0) {
-          const answer = answerOf(surface, stdout);
-          return answer.ok ? answer : { ...answer, status };
-        }
+        if (status === 0) return { ...answerOf(surface, stdout), status };
         if (surface.answersOnFailure === true) {
           const answer = answerOf(surface, stdout);
-          if (answer.ok) return answer;
+          if (answer.ok) return { ...answer, status };
         }
         return { ok: false, why: reasonOf(surface, status, stderr), status };
       },
