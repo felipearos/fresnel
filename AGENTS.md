@@ -75,8 +75,10 @@ folder by what it does; tests sit beside their sources.
   wiring) with `gate-contract.ts`, the shared suite every gate on it passes,
   and `gate-imports.test.ts`, which pins that no gate imports another (the
   triager's wrapping the coder's is the one exception),
-  `probe-run.ts` (one bounded command a gate asks, and a safe one-line reason
-  when it fails, #633),
+  `bounded-run.ts` (one run of a command that always ends, whatever the child
+  does with its signals and pipes; node builtins only, so the tracker can use
+  it, #1250), `probe-run.ts` (one bounded command a gate asks, and a safe
+  one-line reason when it fails, #633),
   `push-fence.ts` (a loop in a project with several repositories pushes only to
   its own: the `origin` check every gate waits on, and the git environment
   `ralph.sh` starts a session with, #919),
@@ -178,7 +180,7 @@ folder by what it does; tests sit beside their sources.
   `loop/gate-runner.ts` (the wait helpers),
   `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
   and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
-  pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
+  pr-medic's gate shares) and the bounded `run` and `gh` in `tracker/command.ts`.
   `pr-medic/open-prs.ts` is the one GraphQL query the medic's gate lists the
   open pull requests with, and the reading of its answer (#1073).
   `pr-medic/put-down.ts` is what `ralph.sh` runs when a medic's backoff budget

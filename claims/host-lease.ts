@@ -641,7 +641,9 @@ export const CI_READ_GH_CALLS = 3;
 type Gh = (args: string[]) => { ok: boolean; out: string };
 
 const ghCli: Gh = (args) => {
-  const out = spawnSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+  // SIGKILL: a gate's poll asks this, and a gh that ignores the default SIGTERM
+  // would hold it past the limit (#1250).
+  const out = spawnSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, killSignal: "SIGKILL" });
   return { ok: out.status === 0, out: out.stdout ?? "" };
 };
 

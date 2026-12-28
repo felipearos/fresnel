@@ -293,8 +293,10 @@ export interface GhResult {
 
 export type Gh = (args: string[]) => GhResult;
 
-export const runGh: Gh = (args) => {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });
+export const runGh = (args: string[], timeoutMs = 30_000): GhResult => {
+  // SIGKILL: with the default SIGTERM, a gh that ignores it is waited for until
+  // it ends by itself, and a gate's poll with it (#1250).
+  const result = spawnSync("gh", args, { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", error: result.error };
 };
 

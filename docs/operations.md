@@ -940,8 +940,10 @@ share lives in a module that is not a gate: `loop/gate-runner.ts` (the wait),
 pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
 (where the plan lives and whose tickets it names; its fences are parsed in
 `frontier/next-tasks.ts`),
+`loop/bounded-run.ts` (one run of a command that always ends),
 `tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
-the reviewer's gates run), `ci-doctor/gh.ts` (the doctor's `gh` runner),
+the reviewer's gates run, and `run`, which the GitHub tracker and the frontier
+use), `ci-doctor/gh.ts` (the doctor's `gh` runner),
 `ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
 `ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
 way as the doctor's).
@@ -3730,6 +3732,19 @@ its limit counts as one that could not be read (`gh timed out after 60s`). When
 the claim run itself fails, the gate logs why and the session claims instead; if
 the run was cut off after it took the ticket, that session finds `<loop>-wip` on
 it and resumes it as this loop's own claim.
+
+The runner of the frontier and the GitHub tracker (`run`), the ci-doctor's,
+which the pr-medic's gate uses too, and the one of `review/review-threads.ts`
+give each call a limit of its own (#1250): two minutes, and four for the two
+reads that page a whole backlog (all closed issues, and a capped project's open
+pull requests). At the limit the command gets SIGTERM and, five seconds later,
+SIGKILL. The call fails with `timed out after 120s; if it was a write, it may
+have landed`. That is never read as a throttle and nothing repeats it by itself;
+a claim that ends this way also ends the look for a ticket, so a loop does not
+take a second one. Other calls keep their own limits: the reads of checks (30
+seconds), of Actions logs (two minutes) and of the host lease (one minute) get
+SIGKILL at once, and the verifier's, the sentinel's and the reviewer's gates
+end a call after one minute with SIGTERM alone.
 
 `review/review-threads.ts`, the merge step's read of a pull request's review
 threads, waits on the same policy for at most 60 seconds and then exits 75.

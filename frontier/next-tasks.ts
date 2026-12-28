@@ -118,7 +118,7 @@ import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReferen
 import { planIdentity } from "./plan";
 import { capText, claimedTickets, countOpen, isFull, readCapPulls, type CapCount, type CapPull } from "./pr-cap";
 import { provenance } from "./pull-requests";
-import { CommandError, run } from "../tracker/command";
+import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, run, type GhCall } from "../tracker/command";
 import {
   classifyDependencyFailure,
   classifyGhFailure,
@@ -520,7 +520,7 @@ const green = (s: string): string => `\x1b[32m${s}\x1b[0m`;
 const yellow = (s: string): string => `\x1b[33m${s}\x1b[0m`;
 
 /** Writes go through here; a write is never retried behind the caller's back. */
-const gh = (args: string[]): Promise<string> => run("gh", args);
+const gh: GhCall = (args, limits) => run("gh", args, limits);
 
 /** One run's patience with GitHub, shared by every read it makes. */
 const retryBudget: RetryBudget = { waitedSeconds: 0 };
@@ -534,8 +534,8 @@ const retryDeps = {
  * run's budget, then fails as `RateLimitedError`, so a caller can say "rate
  * limited, retry later" instead of reporting a broken frontier.
  */
-const readGh = (args: string[]): Promise<string> =>
-  withRateLimitRetry(() => gh(args), classifyGhFailure, retryDeps, retryPolicy(), retryBudget);
+const readGh: GhCall = (args, limits) =>
+  withRateLimitRetry(() => gh(args, limits), classifyGhFailure, retryDeps, retryPolicy(), retryBudget);
 
 /**
  * The project's tracker, as the frontier reads and claims through it
@@ -4032,6 +4032,7 @@ export async function takeOne(
     const probe = dryRun ? unit.tickets.slice(0, 1) : unit.tickets;
     const taken: ClaimedTicket[] = [];
     for (const candidate of probe) {
+      let claiming = false;
       try {
         const live = await io.readLive(candidate.number);
         const obstruction = await loopClaimObstruction(live, io.isOpenPr, {
@@ -4070,6 +4071,7 @@ export async function takeOne(
         // The unit is named by the first ticket actually taken — the one the
         // caller sees as `ticket` — so an obstructed first candidate does not
         // name a unit nobody holds. A unit of one is its own unit.
+        claiming = true;
         if (!dryRun) await io.claim(candidate.number, taken[0]?.number ?? candidate.number);
         taken.push(named(candidate));
       } catch (error) {
@@ -4077,6 +4079,10 @@ export async function takeOne(
         // the same limit, and recording it as an obstruction would report a busy
         // backlog ("every candidate is held") for what is a GitHub wait.
         if (isRateLimited(error)) throw error;
+        // A claim that ran out of time may have landed (#1250). Going on would
+        // leave this loop holding two tickets; the next look finds its own
+        // label on this one, if it is there, and resumes it.
+        if (claiming && error instanceof CommandStoppedError) throw error;
         const message = error instanceof Error ? error.message : String(error);
         obstructed.push({ number: candidate.number, reason: message });
       }
@@ -4851,7 +4857,10 @@ async function readRepoCapPulls(slug: string): Promise<CapPull[]> {
   const github = tracker.kind === "github";
   const fields = `number,isDraft,headRefName,body${github ? ",closingIssuesReferences" : ""}`;
   // Above the census bound: a pull request the cut hid would open a place that is taken.
-  const prs = JSON.parse(await readGh(["pr", "list", "--repo", slug, "--state", "open", "--limit", "1000", "--json", fields])) as
+  const listed = await readGh(["pr", "list", "--repo", slug, "--state", "open", "--limit", "1000", "--json", fields], {
+    timeoutMs: BACKLOG_READ_TIMEOUT_MS,
+  });
+  const prs = JSON.parse(listed) as
     (OpenPullRequestHead & { isDraft: boolean })[];
   const linked = github
     ? linkIssuePullRequests(prs, { issues: tracker.issueRepo ?? slug, pulls: slug }, loopRoster())
@@ -4907,7 +4916,7 @@ const hostClaims: HostClaims = {
 export async function readGithubCensus(
   identity: ProjectIdentity,
   io: {
-    gh(args: string[]): Promise<string>;
+    gh: GhCall;
     nativeBlockers(number: number): Promise<BlockerRef[]>;
     /** Where the closed census is cached; absent, every read is the full one. */
     closedCensus?: ClosedCensusStore;

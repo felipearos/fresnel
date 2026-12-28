@@ -294,6 +294,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The cap on a project's open pull requests (#921), and whose they are.
     'frontier/pr-cap.ts',
     'frontier/pull-requests.ts',
+    // The tracker, copied whole above, runs `gh` and `git` on it (#1250).
+    'loop/bounded-run.ts',
     'loop/backoff.ts',
     // The backoff joins the shared blocker store on a settle (#430).
     'claims/blocker-store.ts',
