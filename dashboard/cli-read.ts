@@ -384,9 +384,9 @@ const commandName = (surface: HarnessSurface<unknown>): string => {
 /**
  * Why a command failed, as one line. The harness scripts start their own
  * message with their name, some with its folder (`connectors/store:`), so that
- * line wins over progress before it and usage after it; without one, the last line that is not crash noise is the message.
- * Some scripts print `String(error)` after their name, so the `Error: ` that
- * adds goes too: it tells the operator nothing. A message that ends in a colon
+ * line wins over progress before it and usage after it; without one, the last
+ * line that is not crash noise is the message. Some scripts print `String(error)`
+ * after their name, so the `Error: ` that adds goes too: it tells the operator nothing. A message that ends in a colon
  * is a heading, such as "config.json is invalid:", so the indented lines under
  * it come along.
  */

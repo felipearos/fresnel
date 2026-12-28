@@ -2573,7 +2573,7 @@ describe("handlers never invoke a write path", () => {
 });
 
 describe("a harness command is asked through the harness (#1244)", () => {
-  // The adapters that still default the bun path or read the error output
+  // The adapters that still handle the bun path or read the error output
   // themselves. A new one asks through `createHarness` (`cli-read.ts`), which
   // does both once; an entry is only for work that is not one command with one
   // answer, or whose raw output the page must not show.
@@ -2586,19 +2586,25 @@ describe("a harness command is asked through the harness (#1244)", () => {
     "connector-chat-adapter.ts": "makes a git worktree, then reads the lineup",
     "control-adapter.ts": "controls a running loop, under the supervisor's lock",
     "harness-version-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
+    "intake-adapter.ts": "two cached reads through the CLI reader, which takes the bun path",
     "jav-adapter.ts": "reads through the CLI reader, whose errors its save shares",
     "lifecycle-adapter.ts": "starts a loop",
     "onboarding-adapter.ts": "sets a project up with git and gh in sequences",
     "push-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
     "reconcile.ts": "restarts loops and lists pull requests with gh",
   };
-  const codeOf = (text: string): string => text.replace(/\/\*[\s\S]*?\*\/|(?<![:"'])\/\/.*$/gm, "");
-  // It names a harness script, or takes what one is started with.
-  const RUNS_HARNESS = /["'`][\w-]+\/[\w-]+\.(?:ts|py|sh)["'`]|\b(?:cliDir|bunPath|defaultBunPath)\b/;
-  const REPEATS = /\bdefaultBunPath\b|\bprocess\.execPath\b|\bBun\.which\b|\bstderr\b/;
-  const repeats = (text: string): boolean => RUNS_HARNESS.test(codeOf(text)) && REPEATS.test(codeOf(text));
+  // Strings are matched first and kept, so a glob or a URL in one cannot open a "comment".
+  const codeOf = (text: string): string =>
+    text.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/.*$/gm, (_match, string?: string) => string ?? "");
+  // Bun is only ever wanted to run a harness script.
+  const TAKES_BUN = /\b(?:bunPath|defaultBunPath|process\.execPath|Bun\.which)\b|command:\s*["'`]bun["'`]/;
+  const NAMES_SCRIPT = /["'`][\w-]+\/[\w-]+\.(?:ts|py|sh)["'`]|\bcliDir\b/;
+  const repeats = (text: string): boolean => {
+    const code = codeOf(text);
+    return TAKES_BUN.test(code) || (NAMES_SCRIPT.test(code) && /\bstderr\b/.test(code));
+  };
 
-  it("lets only these adapters default the bun path or read the error output", () => {
+  it("lets only these adapters handle the bun path or read the error output", () => {
     const adapters = readdirSync(HERE).filter((name) => name.endsWith(".ts") && !/\.(test|d)\.ts$/.test(name) && isAdapter(name));
     // Exact both ways: an entry for an adapter that has moved must go.
     expect(adapters.filter((name) => repeats(source(name))).sort()).toEqual(Object.keys(BY_ITSELF).sort());
@@ -2607,6 +2613,10 @@ describe("a harness command is asked through the harness (#1244)", () => {
 
   it.each([
     ["defaults the bun path", 'const bun = config.bunPath ?? defaultBunPath();\nexec({ command: bun, args: ["loop/new.ts"] });'],
+    ["defaults it to a name", 'const bun = config.bunPath ?? "bun";\nexec({ command: bun, args: [join(config.cliDir, "loop/new.ts")] });'],
+    ["is handed the bun path and reads only stdout", 'const { status, stdout } = await config.exec({ command: config.bunPath, args: [join(config.cliDir, "loop/new.ts")] });'],
+    ["names bun itself", 'const { stdout } = await exec({ command: "bun", args: [script] });'],
+    ["hides behind a glob in a string", 'const GLOB = "src/**";\nexec({ command: config.bunPath });\n/* a comment */'],
     ["takes this process's bun", 'exec({ command: process.execPath, args: [join(home, "loop/new.ts")] });'],
     ["reads the error output", 'const why = result.stderr.trim(); // of "loop/new.ts"\nconst SCRIPT = "loop/new.ts";'],
     ["takes the error output apart", 'const { status, stderr } = await exec(invocationOf("usage/new.py"));'],

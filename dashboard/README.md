@@ -4678,7 +4678,7 @@ root, imports only `createProcessExecutor` of the port and calls it in one
 place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
 given once, and names it after that only as an `exec:`, an adapter factory's or
-`createHarness`'s. An adapter that runs harness commands and still defaults the
+`createHarness`'s. An adapter that runs harness commands and still handles the
 bun path or reads their error output itself is on that suite's closed list with
 its reason (`BY_ITSELF`, #1272); a new one asks through `createHarness`. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.

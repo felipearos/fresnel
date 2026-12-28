@@ -14,8 +14,9 @@
  * It asks through the harness (`cli-read.ts`), which never rejects, so a
  * timeout, a missing `bun`, a non-zero exit or output of the wrong shape all
  * read as a view with no slots and a problem, or a write's `{ok:false}`,
- * never a throw into the route. Only the contract's fields are copied: anything else the CLI prints
- * (a future field, or something it should never have printed) stays here.
+ * never a throw into the route. Only the contract's fields are copied:
+ * anything else the CLI prints (a future field, or something it should never
+ * have printed) stays here.
  * A write's message is redacted of the token it carried, whatever the CLI
  * already did, because a vendor error may echo it back.
  */

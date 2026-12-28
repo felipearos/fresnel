@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createHarness } from "./cli-read";
 import { createConnectorsAdapter } from "./connectors-adapter";
-import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type ConnectorTestResult, type Env, type RuntimeSnapshot } from "./contracts";
+import { coderRoster, NOT_CHOSEN_PREFIX, type ConnectorsView, type Env, type RuntimeSnapshot } from "./contracts";
 import type { Answer } from "./recording-executor";
 import { createRecordingExecutor } from "./recording-executor";
 import { createHandler, type ProjectScope } from "./server";
@@ -332,17 +332,19 @@ describe("POST /api/connectors/{test,save,remove}", () => {
 
   it.each([
     ["a usage exit", { status: 64, stdout: "", stderr: "connectors/store: missing --project <id>\nusage: bun connectors/store.ts <test|save|remove>\n" }, "missing --project <id>"],
-    ["a silent failure", { status: 1, stdout: "", stderr: "" }, "store.ts test exited 1 without saying why"],
-    ["a run that never finished", { status: null, stdout: "", stderr: "" }, "store.ts test did not finish"],
-    ["garbage on stdout", ok("not json"), "store.ts test answered something other than JSON"],
-    ["JSON of the wrong shape", ok({ saved: true }), "store.ts test printed an unexpected shape"],
+    ["a silent failure", { status: 1, stdout: "", stderr: "" }, "store.ts <verb> exited 1 without saying why"],
+    ["a crash that says why", { status: 1, stdout: "", stderr: "error: EACCES: permission denied\n      at main (/h/connectors/store.ts:1:1)\n" }, "error: EACCES: permission denied"],
+    ["a run that never finished", { status: null, stdout: "", stderr: "" }, "store.ts <verb> did not finish"],
+    ["garbage on stdout", ok("not json"), "store.ts <verb> answered something other than JSON"],
+    ["JSON of the wrong shape", ok({ other: true }), "store.ts <verb> printed an unexpected shape"],
     ["an executor that rejects", { throw: new Error("spawn bun ENOENT") }, "spawn bun ENOENT"],
   ] as const)("answers %s with ok:false and the reason", async (_name, answer, message) => {
     const { handler } = serve(answer as Answer);
-    const response = await handler(post("test", { connector: "sentry", token: TOKEN }));
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as ConnectorTestResult;
-    expect(body).toEqual({ ok: false, message });
+    for (const verb of ["test", "save", "remove"]) {
+      const response = await handler(post(verb, { connector: "sentry", token: TOKEN }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: false, message: message.replace("<verb>", verb) });
+    }
   });
 
   // Every way a command can answer, each printing the token everywhere it can.

@@ -337,13 +337,13 @@ export function narrowEvals(value: unknown): EvalsView {
 }
 
 /** The run `start` launched: its id. */
-export function narrowEvalStart(value: unknown): EvalStartResult {
+function narrowEvalStart(value: unknown): EvalStartResult {
   const started = isRecord(value) && isRecord(value.run) ? value.run.id : null;
   if (typeof started !== "string") throw new Error("printed no run");
   return { ok: true, id: started };
 }
 
-export function narrowEvalStop(value: unknown): EvalStopResult {
+function narrowEvalStop(value: unknown): EvalStopResult {
   if (!isRecord(value) || typeof value.stopped !== "boolean") throw unexpected();
   return { stopped: value.stopped, why: typeof value.why === "string" ? value.why : null };
 }
@@ -498,7 +498,7 @@ export function narrowEvalSet(value: unknown): EvalSetView {
 }
 
 /** One case's curation, for the edit form; the rest of the case the CLI printed is left behind. */
-export function narrowEvalSetCase(value: unknown): EvalSetCaseDetail {
+function narrowEvalSetCase(value: unknown): EvalSetCaseDetail {
   const found = isRecord(value) && isRecord(value.case) ? value.case : null;
   const tags = strings(found?.tags);
   if (found === null || typeof found.id !== "string" || tags === null || typeof found.reason !== "string" || typeof found.notes !== "string") throw unexpected();
@@ -711,7 +711,7 @@ export function narrowEvalImprove(value: unknown): EvalImproveResult {
  * calibrate print the case itself; check prints only its id, beside the two
  * outcomes the page does not need.
  */
-export function narrowEvalSetWrite(value: unknown): EvalSetWriteResult {
+function narrowEvalSetWrite(value: unknown): EvalSetWriteResult {
   const id = !isRecord(value) ? null : isRecord(value.case) ? value.case.id : value.case;
   if (!isRecord(value) || typeof value.sha !== "string" || typeof id !== "string") throw unexpected();
   return { ok: true, id, sha: value.sha };

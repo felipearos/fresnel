@@ -370,8 +370,6 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       // the entry the button names is the one the publisher edits.
       learningsFile: deps.learningsFileAdapter({ harness: readHarnessCommands, root: project.path, journal: config.cliDir }),
       // The registered checkout: its experiment logs hold the project's runs.
-      // The registry id, as the loops stamp it: the suggestions filter the
-      // speed ledger by it and look up a keyed tracker's credential under it.
       evals: createEvalsAdapter({ harness: harnessCommands, root: project.path, project: project.id }),
     };
     scopes.set(key, scope);
