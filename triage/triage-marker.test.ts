@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { stuckLabelFor } from '../frontier/next-tasks';
+import { stuckLabelFor } from '../claims/loop-name';
 import {
   BLOCKED_SUFFIX,
   MAX_UNBLOCKS,

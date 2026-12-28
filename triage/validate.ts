@@ -13,7 +13,8 @@
  * tested without a network.
  */
 import { latestBlockReason, rescuableBlock, withoutEmphasis, type IssueComment } from "../claims/block-reason";
-import { READY_LABEL, SPEC_LABEL, URGENT_LABEL, stuckLabelFor, type Ticket } from "../frontier/next-tasks";
+import { stuckLabelFor } from "../claims/loop-name";
+import { READY_LABEL, SPEC_LABEL, URGENT_LABEL, type Ticket } from "../frontier/next-tasks";
 import { sectionIfPresent } from "../prompts/sections";
 import type { PlanFences } from "../frontier/next-tasks";
 import type { ProjectIdentity } from "../frontier/relations";

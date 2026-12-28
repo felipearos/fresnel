@@ -21,7 +21,7 @@ import {
   type LeaseClock,
   type LeaseStore,
 } from "./claim-lease";
-import { loopRoster } from "../frontier/next-tasks";
+import { loopRoster } from "./loop-name";
 import { ticketMark } from "../frontier/relations";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig } from "../loop/project-config";

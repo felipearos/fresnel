@@ -78,7 +78,7 @@ import { existsSync, readFileSync, readdirSync, readlinkSync, realpathSync, stat
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { currentLoop } from "../frontier/next-tasks";
+import { currentLoop } from "../claims/loop-name";
 import { STAGES, STOP_KINDS, writeJsonAtomically, type Stage, type StopKind } from "../loop/loop-state";
 import { CONFIG_RELATIVE_PATH, RALPH_HOME, projectRoot } from "../loop/paths";
 import { PLUGIN_NAME, loadProjectConfig } from "../loop/project-config";

@@ -191,7 +191,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 
-import { currentLoop } from "../frontier/next-tasks";
+import { currentLoop } from "../claims/loop-name";
 import { leasePathFromGit, readLeaseStore, reclaimClaim, reclaimVerdict } from "../claims/claim-lease";
 import {
   readInbox,
