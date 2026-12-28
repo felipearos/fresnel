@@ -18,7 +18,9 @@ of declared surfaces — `COMMAND_SURFACE` (`adapter.ts`), `JAV_SURFACE`
 (`jav-adapter.ts`), `INTAKE_SURFACE` (`intake-adapter.ts`) and
 `PULL_DETAIL_SURFACE` (`pull-detail-adapter.ts`, the side panel's PR tab) and
 `TICKET_DETAIL_SURFACE` (`ticket-detail-adapter.ts`, its ticket tab) — pinned argv by
-argv in `read-only.test.ts`, so a new surface fails the test by name. The
+argv in `read-only.test.ts`, so a new surface fails the test by name. The same
+test reads every module of the dashboard against a few
+[rules](#what-the-guard-reads). The
 runtime reads are `loop-state status --json`, `observe --json`, `claim-lease
 status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts list
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
@@ -2942,11 +2944,46 @@ shape (a `timeline` version other than 1, a malformed observation) is a 500.
 ## Architecture
 
 The GUI is extractable from day one. It speaks to the Ralph runtime **across a
-process/JSON boundary**, never by importing ralph TypeScript. Two pure helpers
-are the exceptions, pinned by `read-only.test.ts`: `../paths` (where the
-harness and project are) for the server, and `../project-id` (a project's id
+process/JSON boundary**, never by importing ralph TypeScript. The exceptions are
+the `HARNESS` list of `read-only.test.ts`, each with its reason: `loop/paths.ts` (where the
+harness and project are) for the server and the preview, `loop/project-id.ts` (a project's id
 from its checkout's `.git`) for the registry — the rule the loops key their
-lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
+lineup and Jav blocks by, so the two cannot disagree — `records/learnings.ts`
+(the learnings file format), the lineup editor, the landing page's figures
+(`docs/images/data.json`) and what the suites share of `test-support/`. None runs
+loop code.
+
+### What the guard reads
+
+`read-only.test.ts` finds every module under `dashboard/` and `api/` that is not
+a test, developer tools and the site included, and reads each one's syntax tree
+(`test-support/module-scan.ts`). A new module is covered on the day it is added.
+Each rule is a closed list, with a reason per entry, that must match the modules
+exactly: a use nobody listed fails, and so does an entry nobody uses.
+
+| List | Says which modules may |
+| --- | --- |
+| `HARNESS` | import which harness module, and whether for its types only |
+| `PROCESSES` | start a process: `node:child_process`, Bun's `spawn` and `$`, a worker, `bun:ffi`, a Playwright browser |
+| `SIGNALS` | signal one: `process.kill`, or a child's own `.kill` |
+| `WRITES` | write a file: any `node:fs` name not known to only read, `Bun.write`, `Bun.file`, SQLite |
+| `UNREADABLE` | import a module whose name is worked out at run time, or hand `require` on |
+| `PACKAGES` | take code from which package or builtin, by the part of the dashboard it is in |
+
+A member of `Bun` the scan does not know to be harmless counts as starting and as
+writing, and so does the global object handed on whole.
+
+`SHIPS` follows the imports from the hosted function
+(`api/index.ts`, `remote/handler.ts`) and from `route-table.ts`, and fails on an
+adapter, the executor, harness code, or a module that starts, signals, writes or
+imports a name worked out at run time. The bridge's modules are followed the same
+way and take only `contracts.ts` and `route-table.ts` from outside `remote/`, and
+nothing the page reaches from `ui/main.tsx` may import a Node or Bun builtin.
+
+An import between two of the dashboard's own modules edits nothing here. When a
+rule fails, the module is the finding: do not widen the list to pass.
+
+### The modules
 
 - `contracts.ts` — the dashboard's own typed view models, and nothing else.
 - `adapter.ts` — **the only read-only code that names ralph commands, flags,
@@ -4345,7 +4382,7 @@ killed with `kill -9`.
 - `lifecycle.ts`'s `resumeWork` — start again over an interrupted run's work:
   refused over a live or unseen supervisor and over an unconfirmed stop, then
   `start.sh` with the resume flag, answering with the checkout report.
-- `interrupt-adapter.ts` — the only module that may signal a process: reads
+- `interrupt-adapter.ts` — the only module that may signal a loop: reads
   the pid file, runs the five checks against `/proc`, signals a process group,
   reads what is left of it, and appends the audit file. It imports only
   `node:fs`, `node:path` and the contracts.
@@ -4481,9 +4518,9 @@ refusals carry a reason.
 3. Decide it in the preview (`preview.ts`) and in the demo (a handler in one
    of the maps `demo/decisions.ts` spreads, or a refusal). The hosted function
    needs a handler only for a remote-only row.
-4. Pin any new command line, and a new module's imports, in
-   `read-only.test.ts`, which also lists the paths that must stay local-only
-   or relayed.
+4. Pin any new command line in `read-only.test.ts`, which also lists the paths
+   that must stay local-only or relayed. A new module needs no entry there
+   unless it breaks one of [the guard's rules](#what-the-guard-reads).
 5. If the route brings a new state of the page, add an example to the demo's
    `kitchen-sink` project (`demo/showcase.ts`).
 
