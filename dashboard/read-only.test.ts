@@ -73,6 +73,7 @@ import { RELAY_ROUTES } from "./remote/relay";
 import { LOCAL_ONLY_ROUTES, ROUTE_TABLE, SNAPSHOT_ROUTES } from "./route-table";
 import { COMMAND_ROUTES } from "./ui/command-model";
 import { createHandler } from "./server";
+import { SHELL_BUILD_COMMAND } from "./shell-build";
 
 const HERE = __dirname;
 const source = (name: string): string => readFileSync(join(HERE, name), "utf8");
@@ -245,6 +246,7 @@ const ALLOWED: Record<string, string[]> = {
     "./route-table",
     "./routes",
     "./settings-group",
+    "./shell-build",
     "./snapshot-stream",
     "./usage",
     "./usage-group",
@@ -322,6 +324,10 @@ const ALLOWED: Record<string, string[]> = {
   // given, the remote dashboard's static output; the server only ever calls
   // the in-memory `buildShell`. Vite builds it with the config next door.
   "build.ts": ["node:fs/promises", "node:path", "vite", "./app-install", "./vite-config"],
+  // The server's way to that build: it starts one process, the script below it,
+  // which bundles the shell and gives it back on stdout ("the shell's build process").
+  "shell-build.ts": ["node:child_process", "node:crypto", "node:fs", "node:path", "./build"],
+  "shell-build-child.ts": ["node:fs", "./build", "./shell-build"],
   // The installed app's manifest, icons and head tags (#857), and its service
   // worker (#858): it reads the committed icons and the worker's source, hashes
   // the build for its id, and loads Vite only inside a build.
@@ -1183,7 +1189,7 @@ describe("the adapter's command surface is read-only", () => {
     expect(COMMAND_SURFACE.runnerFailure.args).toEqual(["status", "--json"]);
   });
 
-  it("gives the server and the shell build no subprocess surface at all", () => {
+  it("gives the server and the bundling itself no subprocess surface at all", () => {
     expect(source("server.ts")).not.toMatch(/child_process|execFile|spawn/);
     expect(source("build.ts")).not.toMatch(/child_process|execFile|spawn/);
   });
@@ -1939,6 +1945,29 @@ describe("the shell polls without overlapping", () => {
     const factory = readFileSync(join(HERE, "ui", "factory.tsx"), "utf8");
     expect(factory).not.toContain("fetch(");
     expect(factory).not.toContain("setTimeout(");
+  });
+});
+
+describe("the shell's build process", () => {
+  const text = source("shell-build.ts");
+
+  it("is one script beside the server, with no argument, and the only thing the module starts", () => {
+    expect(SHELL_BUILD_COMMAND).toEqual({ script: "shell-build-child.ts", args: [] });
+    expect(text.match(/\bspawn\(/g)).toEqual(["spawn("]);
+    expect(text).not.toMatch(/execFile|exec\(|fork\(/);
+  });
+
+  it("signals only the child it started", () => {
+    // When it gives up on it, and when it has the whole answer.
+    expect(text.match(/\S*\bkill\([^)]*\)/g)).toEqual(['child.kill("SIGKILL")', 'child.kill("SIGKILL")']);
+    expect(text).not.toMatch(/process\.kill|pkill/);
+  });
+
+  it("writes no file on either side, and the child starts nothing", () => {
+    for (const name of ["shell-build.ts", "shell-build-child.ts"]) {
+      expect(source(name), name).not.toMatch(/writeFile|appendFile|createWriteStream|writeShell|mkdir|mkdtemp|rename|unlink|rmSync|Bun\.write/);
+    }
+    expect(source("shell-build-child.ts")).not.toMatch(/child_process|execFile|spawn/);
   });
 });
 

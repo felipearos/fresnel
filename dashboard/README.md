@@ -3184,7 +3184,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   `build.ts` bundles it with
   Vite (config in `vite-config.ts`: React and Tailwind plugins, the `@/`
   alias) once at server start and keeps the artifacts in memory; nothing
-  is checked in or written to disk. Assets are emitted at the top level with
+  is checked in or written to disk. The server does this in a process of its
+  own (`shell-build.ts`, below). Assets are emitted at the top level with
   content-hashed names and absolute links, so a nested deep link resolves
   them and the server can cache them as immutable. The exceptions are the
   files of `app-install.ts` (the manifest, the icons, the head tags that link
@@ -3195,6 +3196,22 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   inherit it. The UI reads `contracts.ts` types only; the
   write routes' answers and the control view are mirrored there as wire types,
   and each route checks what it serializes against them with `satisfies`.
+- `shell-build.ts` + `shell-build-child.ts` — how the server gets that shell.
+  Vite and its bundler never give their memory back, so a server that builds
+  in its own process holds about 500 MB more for as long as it runs.
+  `buildShellApart` starts `shell-build-child.ts`, which builds the shell, writes
+  it to its stdout behind a SHA-256 of the whole answer, and exits; no file is
+  written. An answer that is cut short or changed does not match its digest and is
+  not used. The dashboard comes up without the child too: when it cannot start,
+  fails, is killed, gives a bad answer or hangs, the server logs `the process
+  that builds the page … building it in the server instead` and builds as it did
+  before, with the memory that costs until the next restart. A child is given
+  up when it uses no CPU for 8 seconds, when it has used 20 seconds of CPU and
+  is still busy after 20 seconds (a build takes 5 to 9 of CPU), or when it is
+  not done after 60 seconds. A slow host alone is not a reason,
+  since a second build would only take longer. The child ends when its stdin does, which is when the server
+  ends, however it was stopped. The preview, the static builds and the demo
+  build in their own process: they rebuild on a change, or exit when done.
 - `iteration-output.ts` — the loop page's **Raw log** row: follows a
   worktree's newest iteration log and pipes whole lines through the
   harness's redactor, the one process it runs (without `--done`, so it writes
