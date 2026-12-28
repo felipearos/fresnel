@@ -382,10 +382,10 @@ function fakeSystemd(root: string): { runLog: string; ctlLog: string; busLog: st
       `  late) [ "$(wc -l < ${JSON.stringify(busLog)})" -gt 1 ] || exit 124 ;;`,
       "esac",
       'sleep "${FAKE_BUSCTL_DELAY:-0}"',
-      '[[ "$*" =~ StartTransientUnit\\ [^\\ ]+\\ ([^\\ ]+)\\ fail\\ 3\\ PIDs\\ au\\ 2\\ ([0-9]+)\\ ([0-9]+)\\ Slice\\ s\\ ([^\\ ]+) ]] || exit 0',
-      'for pid in "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"; do',
+      '[[ "$*" =~ StartTransientUnit\\ [^\\ ]+\\ ([^\\ ]+)\\ fail\\ 3\\ PIDs\\ au\\ [12]\\ ([0-9\\ ]+)\\ Slice\\ s\\ ([^\\ ]+) ]] || exit 0',
+      "for pid in ${BASH_REMATCH[2]}; do",
       `  mkdir -p ${JSON.stringify(procRoot)}/"$pid"`,
-      `  echo "0::/\${BASH_REMATCH[4]}/\${BASH_REMATCH[1]}" > ${JSON.stringify(procRoot)}/"$pid"/cgroup`,
+      `  echo "0::/\${BASH_REMATCH[3]}/\${BASH_REMATCH[1]}" > ${JSON.stringify(procRoot)}/"$pid"/cgroup`,
       "done",
       "",
     ].join("\n"),
@@ -897,6 +897,46 @@ describe("a stalled user manager", () => {
     awaitMoverGone(work.home);
     expect(readFileSync(work.busLog, "utf8")).toBe("");
     expect(loopLog(work.root)).not.toContain("the loop into");
+  });
+
+  // On a loaded host the background step can get to the loop's start time only
+  // after the loop is gone; its pids may by then be other programs'.
+  it("moves nothing when the loop ended before the move first looked at it", () => {
+    const work = stalledStarter();
+    const late = join(work.root, "late");
+    writeFileSync(late, "");
+    writeFileSync(
+      join(work.root, "bin", "cat"),
+      ["#!/usr/bin/env bash", `if [[ "$1" == /proc/*/stat ]]; then while [ -e ${JSON.stringify(late)} ]; do sleep 0.02; done; fi`, 'exec /usr/bin/env -S PATH=/usr/bin:/bin cat "$@"', ""].join("\n"),
+    );
+    chmodSync(join(work.root, "bin", "cat"), 0o755);
+    expect(start(work.root, work.env).status).toBe(0);
+    const pid = publishedPid(work.root);
+    process.kill(pid, "SIGTERM");
+    while (existsSync(`/proc/${pid}`)) execFileSync("sleep", ["0.02"]);
+    rmSync(late);
+    work.thaw();
+    awaitMoverGone(work.home);
+    expect(readFileSync(work.busLog, "utf8")).toBe("");
+    expect(loopLog(work.root)).not.toContain("the loop into");
+  });
+
+  it("moves the supervisor alone when its wrapper was killed", () => {
+    const work = stalledStarter();
+    expect(start(work.root, work.env).status).toBe(0);
+    const pid = publishedPid(work.root);
+    // The start is over, so a waiting systemctl is the move's: it knows both processes by now.
+    const deadline = Date.now() + 10_000;
+    while (spawnSync("pgrep", ["-f", `${join(work.root, "bin", "systemctl")} --user show-environment`]).status !== 0) {
+      if (Date.now() > deadline) throw new Error("the move never asked for the manager");
+      execFileSync("sleep", ["0.02"]);
+    }
+    const wrapper = parentOf(pid);
+    process.kill(wrapper, "SIGKILL");
+    while (parentOf(pid) === wrapper) execFileSync("sleep", ["0.02"]);
+    work.thaw();
+    expect(awaitLoopLog(work.root, "moved the loop")).toContain(`moved the loop into ${work.scope}`);
+    expect(readFileSync(work.busLog, "utf8")).toContain(` PIDs au 1 ${pid} Slice s ralphloops.slice `);
   });
 
   it("still has the loop moved when the start is killed before the pid is published", async () => {

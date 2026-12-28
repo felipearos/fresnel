@@ -450,13 +450,13 @@ cgroup_of() {
   done < <(cat "${RALPH_PROC_ROOT:-/proc}/$1/cgroup" 2>/dev/null)
 }
 
-# The wrapper and everything below it that still sits in the cgroup $1. What
+# The process $2 and everything below it that still sits in the cgroup $1. What
 # sits in another one was put there on purpose, such as an eval run's scope.
 loop_processes_in() {
   local proc
   while IFS= read -r proc; do
     if [ "$(cgroup_of "$proc")" = "$1" ]; then printf '%s\n' "$proc"; fi
-  done < <(ps -eo pid=,ppid= | awk -v root="$wrapper" '
+  done < <(ps -eo pid=,ppid= | awk -v root="$2" '
     { parent[$1] = $2 }
     END {
       for (proc in parent) {
@@ -467,15 +467,23 @@ loop_processes_in() {
     }')
 }
 
-# When a process started, in clock ticks since the boot: with its pid, which
-# process it is, however long ago the pid was read.
-started_at() {
+# The parent of a process, and when it started, in clock ticks since the boot:
+# with the pid, the start says which process it is. Both empty once it is gone.
+read_process() {
   local stat
   stat="$(cat "/proc/$1/stat" 2>/dev/null)"
-  # After the name, which is in brackets and can hold spaces, the 20th field.
+  # The fields after the name, which is in brackets and can hold spaces.
   # shellcheck disable=SC2086
   set -- ${stat##*) }
-  printf '%s' "${20:-}"
+  parent="${2:-}"
+  started="${20:-}"
+}
+# Whether the process with pid $1 is still the one that started at $2. Never for
+# an empty $2: that process was gone before it was read.
+same_process() {
+  local parent started
+  read_process "$1"
+  [ -n "$2" ] && [ "$started" = "$2" ]
 }
 
 # Moves a loop that started outside the slice into a scope of its own there
@@ -489,12 +497,19 @@ started_at() {
 # Takes the worktree's second unit name: the first may be what systemd-run was
 # refused, or still belong to its request, which the manager has yet to read.
 move_into_slice() {
-  local from now try born why status proc pause=1 until="${RALPH_MOVE_WAIT_SECONDS:-900}"
+  local from now try why status proc parent started wrapper_born born root pids pause=1 until="${RALPH_MOVE_WAIT_SECONDS:-900}"
   [[ "$until" =~ ^[0-9]{1,5}$ ]] || until=900
   until=$((SECONDS + until))
   await_pid 600
   [ -n "$pid" ] || return 0
-  born="$(started_at "$pid")"
+  # Which processes these are, before any wait: the loop can end at any time,
+  # even before this, and its pids then go to other programs, which the manager
+  # would move just the same. A supervisor is its wrapper's child.
+  read_process "$wrapper"
+  wrapper_born="$started"
+  read_process "$pid"
+  born="$started"
+  if [ -z "$born" ] || [ "$parent" != "$wrapper" ]; then return 0; fi
   from="$(cgroup_of "$pid")"
   while :; do
     status=124
@@ -504,12 +519,19 @@ move_into_slice() {
         added_ms=$((6000 * wait_factor))
         limit_loop_memory
       fi
-      [ "$(started_at "$pid")" = "$born" ] || return 0
+      same_process "$pid" "$born" || return 0
+      # A wrapper killed on its own leaves its supervisor running.
+      root="$wrapper"
+      pids=("$wrapper" "$pid")
+      if ! same_process "$wrapper" "$wrapper_born"; then
+        root="$pid"
+        pids=("$pid")
+      fi
       status=0
       why="$(timeout -k 1 60 busctl --user --timeout=90 --quiet call \
         org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
         StartTransientUnit 'ssa(sv)a(sa(sv))' "$SECOND_SCOPE" fail 3 \
-        PIDs au 2 "$wrapper" "$pid" Slice s "$LOOP_SLICE" CollectMode s inactive-or-failed 0 2>&1)" || status=$?
+        PIDs au "${#pids[@]}" "${pids[@]}" Slice s "$LOOP_SLICE" CollectMode s inactive-or-failed 0 2>&1)" || status=$?
     fi
     # The call answers before the move is done.
     for ((try = 0; try < 100; try++)); do
@@ -517,7 +539,7 @@ move_into_slice() {
       if [ "$status" -ne 0 ] || [ "$now" != "$from" ]; then break; fi
       sleep 0.1
     done
-    [ "$(started_at "$pid")" = "$born" ] || return 0
+    same_process "$pid" "$born" || return 0
     case "$status" in
       124 | 137) why="the user manager did not answer" ;;
       *) break ;;
@@ -538,7 +560,7 @@ move_into_slice() {
   for ((try = 0; try < 2; try++)); do
     while IFS= read -r proc; do
       { printf '%s\n' "$proc" > "${RALPH_CGROUP_ROOT:-/sys/fs/cgroup}${now}/cgroup.procs"; } 2>/dev/null || true
-    done < <(loop_processes_in "$from")
+    done < <(loop_processes_in "$from" "$root")
   done
   log_line "moved the loop into ${SECOND_SCOPE}; the memory limit of ${LOOP_SLICE} applies to it"
 }
