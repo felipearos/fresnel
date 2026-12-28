@@ -188,20 +188,29 @@ const git = (...args: string[]): string => {
   return out.stdout;
 };
 
-/** `git diff --name-status` between `base` and HEAD, renames kept as R. */
-export function changesSince(base: string): Change[] {
-  return git("diff", "--name-status", "--find-renames", `${base}...HEAD`)
+/** The files git has not been told about yet and does not ignore. */
+const untracked = (): string[] => git("ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean);
+
+/**
+ * `git diff --name-status` between `base` and HEAD, renames kept as R. With
+ * `worktree`, up to the files as they are now: a gate runs before the commit,
+ * so uncommitted edits count, and a file git does not know yet is an added one.
+ */
+export function changesSince(base: string, worktree = false): Change[] {
+  const range = worktree ? git("merge-base", base, "HEAD").trim() : `${base}...HEAD`;
+  const changes = git("diff", "--name-status", "--find-renames", range)
     .split("\n")
     .filter(Boolean)
-    .map((line) => {
+    .map((line): Change => {
       const [status, ...paths] = line.split("\t");
       return { status: status![0] as Change["status"], path: paths[paths.length - 1]! };
     });
+  return worktree ? [...changes, ...untracked().map((path): Change => ({ path, status: "A" }))] : changes;
 }
 
-/** Tracked files (journal and learnings aside) whose text contains any of `needles`. */
-function grepTree(needles: string[]): string[] {
-  const out = spawnSync("git", ["grep", "-l", "-F", ...needles.flatMap((n) => ["-e", n]), "--", ".", ":!journal", ":!learnings"], {
+/** Tracked files (journal and learnings aside) whose text contains any of `needles`; with `worktree`, untracked ones too. */
+function grepTree(needles: string[], worktree: boolean): string[] {
+  const out = spawnSync("git", ["grep", "-l", "-F", ...(worktree ? ["--untracked"] : []), ...needles.flatMap((n) => ["-e", n]), "--", ".", ":!journal", ":!learnings"], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -243,11 +252,11 @@ export function namesFile(code: string, name: string): boolean {
  * copies single files in, and counting those lines sent nearly every change to
  * the full suite.
  */
-export function namedByInTree(path: string): string[] {
+export function namedByInTree(path: string, worktree = false): string[] {
   const name = basename(path);
   const dirs: string[] = [];
   for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) dirs.push(`'${dir}'`, `"${dir}"`);
-  return grepTree([name, ...dirs]).filter((file) => {
+  return grepTree([name, ...dirs], worktree).filter((file) => {
     if (file === path) return false;
     const text = readFileSync(file, "utf8");
     if (/\.(sh|py)$/.test(file)) return text.includes(path) || (dirname(file) === dirname(path) && text.includes(name));
@@ -260,10 +269,13 @@ export function namedByInTree(path: string): string[] {
   });
 }
 
-/** The reverse of the repo's relative imports and re-exports, over every tracked TypeScript file. */
-export function importGraph(): (path: string) => string[] {
+/** The reverse of the repo's relative imports and re-exports, over every tracked TypeScript file; with `worktree`, untracked ones too. */
+export function importGraph(worktree = false): (path: string) => string[] {
   const reverse = new Map<string, string[]>();
-  const files = git("ls-files", "*.ts", "*.tsx").split("\n").filter(Boolean);
+  // A tracked file deleted but not committed is still listed, and cannot be read.
+  const files = git("ls-files", ...(worktree ? ["--cached", "--others", "--exclude-standard"] : []), "*.ts", "*.tsx")
+    .split("\n")
+    .filter((file) => file !== "" && (!worktree || existsSync(file)));
   const resolve = (from: string, spec: string): string | null => {
     if (!spec.startsWith(".")) return null;
     const base = normalize(join(dirname(from), spec));
@@ -283,15 +295,22 @@ export function importGraph(): (path: string) => string[] {
 }
 
 /**
- * `bun ci/test-scope.ts <base>`: prints `full` and the reason, or `affected`
- * and one path per line to hand to `vitest related`.
+ * `bun ci/test-scope.ts [--worktree] <base>`: prints `full` and the reason, or
+ * `affected` and one path per line to hand to `vitest related`. `--worktree`
+ * counts what is not committed yet (`ci/test-changed.sh`).
  */
 if (import.meta.main) {
-  const base = process.argv[2];
+  const args = process.argv.slice(2);
+  const worktree = args[0] === "--worktree";
+  const base = args[worktree ? 1 : 0];
   if (!base) {
-    console.error("usage: bun ci/test-scope.ts <base-commit>");
+    console.error("usage: bun ci/test-scope.ts [--worktree] <base-commit>");
     process.exit(2);
   }
-  const scope = testScope({ changes: changesSince(base), namedBy: namedByInTree, importers: importGraph() });
+  const scope = testScope({
+    changes: changesSince(base, worktree),
+    namedBy: (path) => namedByInTree(path, worktree),
+    importers: importGraph(worktree),
+  });
   console.log(scope.mode === "full" ? `full\n${scope.reason}` : ["affected", ...scope.related].join("\n"));
 }
