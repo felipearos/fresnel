@@ -3,7 +3,7 @@
  * may need Node or Bun. This walks the router's import graph as a bundler
  * would see it — type-only imports erased by the transformer Vite bundles the
  * demo with — and names the chain of files that reaches any Node or Bun module,
- * or any file outside `dashboard/` (house rule 3: the dashboard imports no
+ * or any file outside `dashboard/` (house rule 3: the demo router imports no
  * ralph code).
  *
  * The walks overlap, and transpiling is most of their cost, so each file is

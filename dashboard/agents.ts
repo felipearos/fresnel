@@ -2344,8 +2344,8 @@ export async function rerunWorktreeSetup(deps: AgentsDeps, request: { name: stri
 
 /**
  * A loop's own labels: exactly the triple `loop/preflight.ts`'s `requiredLabels`
- * gives every loop, spelled here because the dashboard imports no ralph
- * TypeScript. Never a prefix match over a role's set: a coder's includes the
+ * gives every loop, spelled here because that module is no rule leaf the
+ * dashboard may import (house rule 3). Never a prefix match over a role's set: a coder's includes the
  * shared `migration-applied`, which an agent named `migration` would match.
  */
 export const ownLabelTriple = (name: string): string[] => [`${name}-wip`, `${name}-blocked`, `${name}-done`];
