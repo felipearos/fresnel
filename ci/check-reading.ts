@@ -15,10 +15,9 @@
  * caller. No function here throws: a read that fails answers `ok: false`, and
  * a probe that fails leaves a red check red.
  */
-import { spawnSync } from "node:child_process";
-
 import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { loadProjectConfig, parseProjectConfig, readProjectConfigAt } from "../loop/project-config";
+import { ghSync, type GhRun } from "../tracker/command";
 import type { CancelProbe, CancelledBuild } from "./ci-cancelled";
 
 export type CheckState = "pass" | "fail" | "pending" | "skip";
@@ -285,33 +284,20 @@ export async function judgeChecks(
   return { ...settled, verdict: "running", cancelled };
 }
 
-export interface GhResult {
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  error?: Error;
-}
+export type Gh = (args: string[]) => GhRun;
 
-export type Gh = (args: string[]) => GhResult;
+export const runGh = (args: string[], timeoutMs = 30_000): GhRun => ghSync(args, { timeoutMs });
 
-export const runGh = (args: string[], timeoutMs = 30_000): GhResult => {
-  // SIGKILL: with the default SIGTERM, a gh that ignores it is waited for until
-  // it ends by itself, and a gate's poll with it (#1250).
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" });
-  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", error: result.error };
+/** stdout of a successful gh call, or why it failed and whether GitHub throttled it. */
+export const callGh = (
+  gh: Gh,
+  args: string[],
+): { ok: true; stdout: string } | { ok: false; error: string; throttle: GhRun["throttle"] } => {
+  const { outcome, stdout, reason, throttle } = gh(args);
+  return outcome === "ok" ? { ok: true, stdout } : { ok: false, error: reason ?? "", throttle };
 };
 
-/** stdout of a successful gh call, or why it failed. */
-export const callGh = (gh: Gh, args: string[]): { ok: true; stdout: string } | { ok: false; error: string } => {
-  const result = gh(args);
-  if (result.error) return { ok: false, error: result.error.message };
-  if (result.status !== 0) {
-    return { ok: false, error: (result.stderr || result.stdout || `gh exited ${result.status}`).trim() };
-  }
-  return { ok: true, stdout: result.stdout };
-};
-
-/** Whether GitHub throttled the call, by the one rule every reader shares (#1251). */
+/** Whether a failure's text is a throttle, for a caller without the run itself, whose `throttle` says so (#1251). */
 export const isRateLimited = (error: string): boolean => classifyRateLimit(error) !== null;
 
 const json = (raw: string): Record<string, unknown> | null => {
@@ -416,9 +402,9 @@ export function readCommitChecks(ref: string, repo: string | null, gh: Gh = runG
     return { ok: false, error: "the commit ref is not valid text" };
   }
   const runs = callGh(gh, ["api", `${commit}/check-runs?per_page=100`]);
-  if (!runs.ok) return runs;
+  if (!runs.ok) return { ok: false, error: runs.error };
   const status = callGh(gh, ["api", `${commit}/status?per_page=100`]);
-  if (!status.ok) return status;
+  if (!status.ok) return { ok: false, error: status.error };
   const read = parseCommitChecks(runs.stdout, status.stdout);
   return read === null ? { ok: false, error: UNPARSEABLE_COMMIT } : { ok: true, read };
 }
@@ -463,7 +449,7 @@ export function readPullRequest(pr: string, repo: string | null, gh: Gh = runGh)
   if (repo !== null) args.push("--repo", repo);
   const got = callGh(gh, args);
   if (!got.ok) {
-    if (!isRateLimited(got.error)) return got;
+    if (got.throttle === null) return { ok: false, error: got.error };
     const rest = readRestSnapshot(pr, repo, gh);
     if (rest.ok) return rest;
     const resetAt = graphqlResetAt(gh);

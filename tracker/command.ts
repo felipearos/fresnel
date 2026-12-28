@@ -5,7 +5,7 @@
  *
  * The other runners here (`run`, `boundedGh`, `boundedTrackerGh`) and the
  * doctor's `ghRunner` are thin wrappers that keep older callers' shapes until
- * those move over (#1252, #1253).
+ * those move over (#1253).
  *
  * It must not reach the frontier, which imports it: `command.test.ts` pins that.
  */
@@ -69,7 +69,7 @@ export interface GhOptions extends CommandLimits {
 
 /** What one `gh` call came to. */
 export interface GhRun {
-  /** `unknown`: this side ended the call, so a write may have landed and must not be repeated. */
+  /** `unknown`: this side ended the call, so a write may have landed. Repeat it only when it sets a state. */
   outcome: "ok" | "failed" | "unknown";
   /** As printed; empty when `unknown`. */
   stdout: string;
@@ -116,7 +116,13 @@ function readRun(bin: string, args: readonly string[], { stdout, stderr, end }: 
     return { outcome: "unknown", stdout: "", reason: stoppedMessage(bin, args, end), throttle: null };
   }
   if (end.how === "exited" && end.code === 0) return { outcome: "ok", stdout, reason: null, throttle: null };
-  const response = stdout === "" ? null : parseIncluded(stdout);
+  const printed = stdout === "" ? null : parseIncluded(stdout);
+  // GitHub's reason is on stderr. The body is read for one only when stderr has
+  // none, or when the headers show a refusal: the body of a partial GraphQL
+  // answer (HTTP 200) or of a job log holds other people's words, which may
+  // speak of a rate limit without there being one (#1252).
+  const bodyIsReason = stderr.trim() === "" || (printed?.status ?? 0) >= 400;
+  const response = printed === null || bodyIsReason ? printed : { ...printed, body: "" };
   const throttle = classifyRateLimit(stderr, response);
   const shown = throttle === null ? "" : throttleLine(response?.body ?? "");
   return { outcome: "failed", stdout, reason: stderr.trim() || shown || silentReason(end), throttle };
@@ -142,7 +148,7 @@ export const ghSync = (args: string[], options: GhOptions = {}): GhRun =>
  * One binary, one convention: the failing command in the message, so a caller
  * reading a stack knows which invocation produced it. It rejects on a failure.
  *
- * Temporary: its `gh` callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its `gh` callers move to `gh` in #1253, then it goes.
  */
 export async function run(bin: string, args: string[], limits: CommandLimits = {}): Promise<string> {
   const { outcome, stdout, reason } = await execute(bin, args, limits);
@@ -159,7 +165,7 @@ const firstLine = (text: string): string => text.split("\n").find((line) => line
  * runner, with the stdout its rate-limit classifier reads, and takes stdin
  * when given (the reviewer posts its review body through it).
  *
- * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its callers move to `gh` in #1253, then it goes.
  */
 export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], input?: string) => Promise<string> {
   return async (args, input) => {
@@ -177,6 +183,6 @@ export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], in
  * `boundedGh` as a tracker's `gh`. Not `boundedGh` itself: its second argument
  * is stdin, where a tracker passes the limit one call asks for.
  *
- * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
+ * Temporary: its callers move to `gh` in #1253, then it goes.
  */
 export const boundedTrackerGh = (root: string): GhCall => (args, limits) => boundedGh(root, limits?.timeoutMs)(args);

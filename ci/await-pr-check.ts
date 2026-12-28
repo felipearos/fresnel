@@ -26,6 +26,8 @@
  */
 import { spawnSync } from "node:child_process";
 
+import { ghSync, type GhRun } from "../tracker/command";
+
 export type Mode = "ci" | "merge";
 
 export interface BranchPr {
@@ -112,13 +114,12 @@ export const parseBranchPrs = (raw: string): BranchPr[] | null => {
 // and a hung gh must not become a hung loop.
 const SPAWN_TIMEOUT_MS = 20_000;
 
-const run = (command: string, args: string[]) => {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
-  return {
-    ok: !result.error && result.status === 0,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
+const gh = (args: string[]): GhRun => ghSync(args, { timeoutMs: SPAWN_TIMEOUT_MS });
+
+/** The branch checked out. An unread one is "", which only costs the refusal its real number. */
+const currentBranch = (): string => {
+  const result = spawnSync("git", ["branch", "--show-current"], { encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+  return !result.error && result.status === 0 ? result.stdout.trim() : "";
 };
 
 // The project's repository, as pr-wait.ts reads it: gh's default repo for the
@@ -129,8 +130,8 @@ const repoArgs = (): string[] => {
 };
 
 const viewPr = (pr: number): PrView => {
-  const result = run("gh", ["pr", "view", String(pr), ...repoArgs(), "--json", "number"]);
-  if (result.ok) {
+  const result = gh(["pr", "view", String(pr), ...repoArgs(), "--json", "number"]);
+  if (result.outcome === "ok") {
     try {
       const parsed = JSON.parse(result.stdout) as { number?: unknown };
       return parsed.number === pr ? "found" : "unreadable";
@@ -140,7 +141,7 @@ const viewPr = (pr: number): PrView => {
   }
   // Only gh's own words prove the number is no PR; any other failure (auth,
   // network, rate limit) is a read that did not happen.
-  return /Could not resolve to a PullRequest/i.test(result.stderr) ? "not-found" : "unreadable";
+  return /Could not resolve to a PullRequest/i.test(result.reason ?? "") ? "not-found" : "unreadable";
 };
 
 const main = (argv: string[]): number => {
@@ -164,19 +165,15 @@ const main = (argv: string[]): number => {
       console.error(`await-pr-check: ignoring argument ${flag}.`);
     }
   }
-  if (branch === undefined) {
-    const current = run("git", ["branch", "--show-current"]);
-    // An unread branch only costs the refusal its real number.
-    branch = current.ok ? current.stdout.trim() : "";
-  }
+  if (branch === undefined) branch = currentBranch();
   // The base branch is no ticket's branch: its "PRs" are whatever heads share
   // its name (a fork's `main`), never the one to name. Judged like no branch.
   if (branch && branch === process.env.RALPH_BASE_BRANCH?.trim()) branch = "";
   const pr = Number(prArg);
   const resolved = branch;
   const branchPrs = (): BranchPr[] | null => {
-    const listed = run("gh", ["pr", "list", ...repoArgs(), "--head", resolved, "--state", "all", "--json", "number,state"]);
-    const prs = listed.ok ? parseBranchPrs(listed.stdout) : null;
+    const listed = gh(["pr", "list", ...repoArgs(), "--head", resolved, "--state", "all", "--json", "number,state"]);
+    const prs = listed.outcome === "ok" ? parseBranchPrs(listed.stdout) : null;
     if (prs === null) console.error(`await-pr-check: could not read the PRs of ${resolved}.`);
     return prs;
   };

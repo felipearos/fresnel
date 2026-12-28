@@ -17,6 +17,7 @@ import { deps as doctorDeps, scanOnce } from "../ci-doctor/gate";
 import { projectCi, retryDepsFrom, retryWiring } from "../ci-doctor/retry-wiring";
 import { main as scanMain } from "../ci-doctor/scan";
 import { main as leaseMain } from "../claims/host-lease";
+import { ghOk } from "../test-support/gh-run";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { fileScratchDir, scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -153,7 +154,7 @@ function actionsRunRead(env: NodeJS.ProcessEnv): number {
         : id === undefined
           ? { jobs: [], total_count: 0 }
           : { id: Number(id), status: "completed", conclusion: "failure" };
-    return { status: 0, stdout: JSON.stringify(body), stderr: "" };
+    return ghOk(JSON.stringify(body));
   };
   const { json } = readActionsLog(parseArgs(["--pr", "7"]) as Options, env, gh);
   return (json as { run: { id: number } }).run.id;

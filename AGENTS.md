@@ -137,7 +137,7 @@ folder by what it does; tests sit beside their sources.
   failed or may have landed, and whether GitHub throttled it (the rule is
   `frontier/github-rate-limit.ts`); its other runners and `ci-doctor/gh.ts`'s
   are temporary wrappers, and the modules that still start `gh` themselves move
-  to it in #1252 and #1253 (#1251). `tracker/look-back.ts` decides whether a
+  to it in #1253 (#1251, #1252). `tracker/look-back.ts` decides whether a
   comment or a new ticket that timed out is there after all.
   `tracker/closed-census.ts` caches GitHub's
   closed-issue census in git's common directory and refreshes it by delta
@@ -255,6 +255,7 @@ folder by what it does; tests sit beside their sources.
   suites); `two-repos.ts` (a project of two repositories, on disk, #917); `stalling-server.ts` (a local server that never finishes an answer);
   `push-service.ts` (a fake push service, and a browser that decrypts what it
   gets);
+  `gh-run.ts` (the shared `gh` runner's answers, for a fake `gh`, #1252);
   `fake-issues.ts` (the GitHub issues of several repositories, behind `gh`, #924);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `fixtures/mirror-check.ts` — the daily comparison of `fixtures/loggd/.ralph`

@@ -177,8 +177,8 @@ describe("the other readers", () => {
   it("the synchronous ones a poll reaches are ended although gh ignores SIGTERM", () => {
     for (const read of [runGh, runGhForLogs]) {
       const result = read(["api", "x"], LIMIT);
-      expect(result.status).toBeNull();
-      expect((result.error as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
+      expect(result.outcome).toBe("unknown");
+      expect(result.reason).toContain("timed out after 2s");
     }
     for (const pid of starts()) expect(() => process.kill(pid, 0)).toThrow();
   });
