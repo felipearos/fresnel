@@ -68,6 +68,12 @@ describe('classifyRateLimit', () => {
     });
   });
 
+  it('flags "was submitted too quickly", which names no rate limit (#1250)', () => {
+    expect(classifyRateLimit('GraphQL: was submitted too quickly')).toEqual({ kind: 'unspecified', retryAfterSeconds: null });
+    // The whole phrase, not a text about something quick.
+    expect(classifyRateLimit('gh: the form was submitted (HTTP 422)')).toBeNull();
+  });
+
   it('counts a bare 429 as throttling', () => {
     expect(classifyRateLimit('gh: Too Many Requests (HTTP 429)')?.kind).toBe('unspecified');
   });

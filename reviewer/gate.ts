@@ -54,7 +54,7 @@ import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig, type ReviewerRules } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
 import { roleDescriptor } from "../roles/roles";
-import { boundedGh } from "../tracker/command";
+import { boundedGh, boundedTrackerGh } from "../tracker/command";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
 import {
@@ -537,7 +537,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
  */
 function filingOf(root: string, env: NodeJS.ProcessEnv, config: ProjectConfig): NonNullable<PollDeps["filing"]> {
   try {
-    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedGh(root) } }), repoLabels: ownRepoLabels(root, env) };
+    return { tracker: createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedTrackerGh(root) } }), repoLabels: ownRepoLabels(root, env) };
   } catch (error) {
     return { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };
   }

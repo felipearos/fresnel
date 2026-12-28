@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ClosedCensusStore } from "./closed-census";
-import { CommandError } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, type GhCall } from "./command";
 import { trackerContract, type Seed } from "./contract";
 import { createGithubTracker, missingIssueNumber, OPEN_ISSUE_CENSUS_LIMIT, readForeignIssueStates, readOpenIssuesWithBlockers } from "./github";
 import { foreignRefKey } from "./types";
@@ -299,6 +299,19 @@ trackerContract("github (emulated gh, warm closed-census cache)", {
 
 describe("github tracker", () => {
   const seed: Seed = { self: "felipe", labels: ["ralph-wip"], issues: [{ number: 9, title: "Nine" }] };
+
+  it("gives the read of the whole closed backlog longer than one call gets (#1250)", async () => {
+    const limits: Parameters<GhCall>[1][] = [];
+    const gh: GhCall = async (_args, limit) => {
+      limits.push(limit);
+      return "[]";
+    };
+    const tracker = createGithubTracker({ repo: REPO, owner: "felipe", gh, read: gh });
+    await tracker.closedIssues();
+    await tracker.comments(9).catch(() => {});
+    expect(limits).toEqual([{ timeoutMs: BACKLOG_READ_TIMEOUT_MS }, undefined]);
+    expect(BACKLOG_READ_TIMEOUT_MS).toBeGreaterThan(COMMAND_TIMEOUT_MS);
+  });
 
   it("reads an issue's label edits from its events, oldest first, and nothing else", async () => {
     const calls: string[][] = [];

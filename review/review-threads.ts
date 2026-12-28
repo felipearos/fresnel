@@ -38,7 +38,6 @@
  * hourly quota from a burst limit and say when it resets. Exit 75 then names
  * the spent quota and that time, so nobody has to guess how long to wait (#939).
  */
-import { spawnSync } from "node:child_process";
 import {
   classifyRateLimit,
   isRateLimited,
@@ -50,6 +49,8 @@ import {
   type RetryBudget,
   type RetryDeps,
 } from "../frontier/github-rate-limit";
+import { boundedRun } from "../loop/bounded-run";
+import { COMMAND_TIMEOUT_MS, stoppedMessage, type CommandLimits } from "../tracker/command";
 
 export interface ThreadComment {
   author: string | null;
@@ -218,13 +219,13 @@ class GhError extends Error {
   }
 }
 
-function gh(args: string[]): string {
-  const run = spawnSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  if (run.status !== 0) {
-    // stdout stays out of the message: it is a whole response, not a reason.
-    throw new GhError(`gh ${args[0]} failed: ${(run.stderr || run.error?.message || "").trim()}`, run.stdout ?? "");
-  }
-  return run.stdout;
+/** One `gh` read, ended after two minutes when it does not answer (#1250). Exported for its test. */
+export async function gh(args: string[], { timeoutMs = COMMAND_TIMEOUT_MS, graceMs }: CommandLimits = {}): Promise<string> {
+  const { stdout, stderr, end } = await boundedRun("gh", args, { timeoutMs, graceMs });
+  if (end.how === "timed-out" || end.how === "printed-too-much") throw new GhError(stoppedMessage("gh", args, end), "");
+  if (end.how === "exited" && end.code === 0) return stdout;
+  // stdout stays out of the message: it is a whole response, not a reason.
+  throw new GhError(`gh ${args[0]} failed: ${(stderr || (end.how === "not-started" ? end.message : "")).trim()}`, stdout);
 }
 
 const retryDeps: RetryDeps = {
@@ -284,7 +285,7 @@ function ghPatiently(args: string[], patience: Patience): Promise<string> {
   const policy = retryPolicy(process.env);
   const capped = { ...policy, budgetSeconds: Math.min(policy.budgetSeconds, MAX_WAIT_SECONDS) };
   return withRateLimitRetry(
-    async () => gh(args),
+    () => gh(args),
     (error) => classifyGhFailure(error, patience),
     retryDeps,
     capped,

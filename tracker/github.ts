@@ -20,7 +20,7 @@ import {
   type RetryBudget,
 } from "../frontier/github-rate-limit";
 import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
-import { CommandError, run } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, CommandError, run, type CommandLimits, type GhCall } from "./command";
 import {
   TrackerIssueNotFoundError,
   wipLabelsOn,
@@ -353,9 +353,9 @@ export interface GithubTrackerOptions {
    */
   pullsIn?: string;
   /** Writes. Never retried behind the caller's back. */
-  gh?: (args: string[]) => Promise<string>;
+  gh?: GhCall;
   /** Reads. Defaults to `gh` with the frontier's rate-limit retry and budget. */
-  read?: (args: string[]) => Promise<string>;
+  read?: GhCall;
   /**
    * Where `closedIssues` keeps its last answer, so a read only asks for what
    * changed since (#115). Absent, every call is the full read, as before.
@@ -364,13 +364,13 @@ export interface GithubTrackerOptions {
 }
 
 /** `gh` with the rate-limit retry every frontier read gets, sharing one budget per adapter. */
-function retryingRead(gh: (args: string[]) => Promise<string>): (args: string[]) => Promise<string> {
+function retryingRead(gh: GhCall): GhCall {
   const budget: RetryBudget = { waitedSeconds: 0 };
   const deps = {
     sleep: (seconds: number): Promise<void> => new Promise((done) => setTimeout(done, seconds * 1000)),
     random: Math.random,
   };
-  return (args) => withRateLimitRetry(() => gh(args), classifyGhFailure, deps, retryPolicy(), budget);
+  return (args, limits) => withRateLimitRetry(() => gh(args, limits), classifyGhFailure, deps, retryPolicy(), budget);
 }
 
 /**
@@ -396,12 +396,12 @@ export function missingIssueNumber(message: string): number | null {
  * unrelated failure (a 502, a throttle on a write) into "no issue".
  */
 function namingMissingIssues(
-  call: (args: string[]) => Promise<string>,
+  call: GhCall,
   repo: string,
-): (args: string[]) => Promise<string> {
-  return async (args) => {
+): GhCall {
+  return async (args, limits) => {
     try {
-      return await call(args);
+      return await call(args, limits);
     } catch (error) {
       const target = args[0] === "issue" && /^[1-9][0-9]*$/.test(args[2] ?? "") ? Number(args[2]) : null;
       if (target === null) throw error;
@@ -604,12 +604,12 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   const pinned = options.pinned ?? true;
   const repoFlag = pinned ? ["--repo", repo] : [];
   const apiRepo = pinned ? repo : "{owner}/{repo}";
-  const rawGh = options.gh ?? ((args: string[]) => run("gh", args));
+  const rawGh = options.gh ?? ((args, limits) => run("gh", args, limits));
   // The retry wraps the raw gh, and the missing-issue translation wraps the
   // retry: classifying after the retry keeps a throttle a throttle.
   const gh = namingMissingIssues(rawGh, repo);
   const read = namingMissingIssues(options.read ?? retryingRead(rawGh), repo);
-  const readJson = async <T>(args: string[]): Promise<T> => JSON.parse(await read(args)) as T;
+  const readJson = async <T>(args: string[], limits?: CommandLimits): Promise<T> => JSON.parse(await read(args, limits)) as T;
   const onIssue = (verb: string, number: number, ...rest: string[]): string[] => [
     "issue",
     verb,
@@ -717,7 +717,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
           String(CLOSED_ISSUE_CENSUS_LIMIT),
           "--json",
           "number,title,body",
-        ]);
+        ], { timeoutMs: BACKLOG_READ_TIMEOUT_MS });
       const store = options.closedCensus;
       if (store === undefined) return full();
       return syncClosedIssues({

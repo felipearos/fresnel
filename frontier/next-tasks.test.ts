@@ -4635,6 +4635,9 @@ describe('reclaiming an expired lease', () => {
         '  console.log(JSON.stringify(open ? Object.keys(all).map((k) => ({ number: Number(k), title: `ticket ${k}`, body: bodyOf(k), ...shape(k) })) : []));',
         '} else if (noun === "pr" && verb === "list") {',
         '  console.log("[]");',
+        '} else if (noun === "api" && process.env.FAKE_GH_THROTTLE === "too-quickly") {',
+        '  console.error("GraphQL: was submitted too quickly");',
+        '  process.exit(1);',
         '} else if (noun === "api" && process.env.FAKE_GH_THROTTLE) {',
         '  // GitHub\'s answer on 2026-09-28: a 403 worded like the primary limit, with quota left.',
         '  console.log("HTTP/2.0 403 Forbidden\\nX-Ratelimit-Remaining: 4999\\n\\n{\\"message\\":\\"API rate limit exceeded for user ID 1.\\"}");',
@@ -4821,6 +4824,16 @@ describe('reclaiming an expired lease', () => {
     expect(pick).toMatchObject({ ticket: null, claimed: false, obstructed: [], rateLimited: true });
     expect(pick.error).toContain('GitHub rate limit (secondary)');
     expect(pick.retryAfterSeconds).toBeGreaterThan(0);
+  });
+
+  it('--take-one reports "was submitted too quickly" the same way, which its gate backs off on (#1250)', () => {
+    const f = fixture({ 7: { labels: ['ready-for-agent'], assignees: [] } });
+    const out = f.run(['--take-one', '--dry-run'], 'ralph', {
+      FAKE_GH_THROTTLE: 'too-quickly',
+      RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS: '0',
+    });
+    expect(out.status).toBe(75);
+    expect(JSON.parse(out.stdout)).toMatchObject({ ticket: null, claimed: false, rateLimited: true });
   });
 
   it('--take-one costs a fixed handful of gh calls however many tickets are open', () => {

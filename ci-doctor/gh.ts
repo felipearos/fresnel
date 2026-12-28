@@ -19,11 +19,11 @@
  *   with `tried()` instead and decides for itself.
  */
 
-import { execFile } from "node:child_process";
-
 import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
+import { boundedRun } from "../loop/bounded-run";
 import { projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
+import { COMMAND_TIMEOUT_MS, stoppedMessage, type CommandLimits } from "../tracker/command";
 import type { IssueHome } from "../tracker/github";
 
 /** One command's outcome. Failure is "could not tell", never an exception. */
@@ -36,25 +36,31 @@ export interface Ran {
 export type Gh = (args: string[]) => Promise<Ran>;
 
 /**
- * The real `gh`. The 32 MB buffer is not generosity: a registry search asks
+ * The real `gh`, ended after two minutes when it does not answer (#1250). The
+ * 32 MB `boundedRun` lets it print is not generosity: a registry search asks
  * for fifty issue bodies at once.
  *
  * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
  * imports it rather than keeping a third copy of these six lines.
  */
-export const ghRunner: Gh = (args) => {
+export const ghRunner = async (
+  args: string[],
+  { timeoutMs = COMMAND_TIMEOUT_MS, graceMs }: CommandLimits = {},
+): Promise<Ran> => {
   let onIssues = args;
   try {
     onIssues = issueArgs(args, projectRoot());
   } catch (error) {
     // Not run at all: it could file or close another repository's issue.
-    return Promise.resolve({ ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
+    return { ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
   }
-  return new Promise<Ran>((resolve) => {
-    execFile("gh", onIssues, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-      resolve({ ok: error === null, stdout, stderr });
-    });
-  });
+  const { stdout, stderr, end } = await boundedRun("gh", onIssues, { timeoutMs, graceMs });
+  if (end.how === "timed-out" || end.how === "printed-too-much") {
+    // None of the partial output: `stoppedMessage` says why.
+    return { ok: false, stdout: "", stderr: stoppedMessage("gh", onIssues, end) };
+  }
+  if (end.how === "not-started") return { ok: false, stdout, stderr: end.message };
+  return { ok: end.code === 0, stdout, stderr };
 };
 
 /**
