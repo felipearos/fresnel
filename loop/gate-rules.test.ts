@@ -31,7 +31,7 @@ const GATES_VALID: GateValues = {
     { name: "test", command: "bun run test" },
     { name: "type-check2", command: "bun run typecheck" },
   ],
-  requiredChecks: ["buildkite/loggd", "vercel"],
+  requiredChecks: ["buildkite/acme-app", "vercel"],
   refuseFiles: [".env.local", "secrets/"],
 };
 const oneGate = (name: string, command: string): GateValues => ({ ...GATES_VALID, gates: [{ name, command }] });
