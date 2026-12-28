@@ -1,4 +1,4 @@
-/** What the phone suite opens and measures of a project's Agents page. Its tests: `agents.e2e.test.ts`. */
+/** What the phone suite opens and measures of a project's Agents page. Its tests: `agents.e2e.test.ts` and `agents-support.e2e.test.ts`. */
 import { fromMenu, ofProject, press, type Screen } from "./screen";
 
 const screen: Screen = {

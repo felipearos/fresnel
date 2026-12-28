@@ -3,12 +3,13 @@
  *
  * CI splits the suite over jobs (.github/workflows/ci.yml). Vitest's own split
  * gives every shard the same number of files, in an order set by a hash of their
- * paths; but 74 of the 750 files are nearly all of the suite's time, so
+ * paths; but 80 of the 750 files are nearly all of the suite's time, so
  * where those land decides how long the longest job takes. This splits by time: the
  * heaviest file first, each to the shard with the least so far.
  *
  * The seconds are what a file took on GitHub's 4-core runner (the mean of nine
- * full runs on 2026-12-26 and 27). They need not be exact, and a file missing here
+ * full runs on 2026-12-26 and 27; for the parts of the click-through, Evals, a loop, Agents and the frame,
+ * that figure shared out by the time of their tests). They need not be exact, and a file missing here
  * counts as one second: a stale figure makes a shard longer, never drops a
  * test. Refresh them when one shard is regularly minutes behind the others, and
  * leave out a plugin's suites: the core names no plugin
@@ -18,33 +19,40 @@ import { relative } from "node:path";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 export const SECONDS: Readonly<Record<string, number>> = {
-  // 245 s, counted twice: it draws two pages at once in Chromium and so takes
-  // two of the runner's cores while the other files take one.
-  "dashboard/demo/click-through.e2e.test.ts": 490,
-  "dashboard/demo/phone/evals.e2e.test.ts": 277,
-  "dashboard/demo/phone/loop.e2e.test.ts": 242,
-  "dashboard/demo/phone/agents.e2e.test.ts": 238,
-  "dashboard/demo/phone/frame.e2e.test.ts": 202,
+  // The two halves of the click-through took 245 s, and are counted twice: each
+  // draws two pages at once in Chromium and so takes two of the runner's cores
+  // while the other files take one.
+  "dashboard/demo/click-through.e2e.test.ts": 270,
+  "dashboard/demo/click-through-walk.e2e.test.ts": 220,
   "dashboard/demo/phone/factory.e2e.test.ts": 198,
   "dashboard/demo/phone/backlog.e2e.test.ts": 179,
   "dashboard/demo/phone/tickets.e2e.test.ts": 178,
   "dashboard/demo/phone/intake.e2e.test.ts": 159,
   "dashboard/remote/remote-ui.e2e.test.ts": 151,
+  "dashboard/demo/phone/agents.e2e.test.ts": 150,
   "ralph-gate.test.ts": 150,
   "dashboard/demo/phone/usage.e2e.test.ts": 145,
+  "dashboard/demo/phone/loop.e2e.test.ts": 144,
+  "dashboard/demo/phone/evals.e2e.test.ts": 139,
   "dashboard/demo/phone/notifications.e2e.test.ts": 131,
   "dashboard/demo/phone/gallery.e2e.test.ts": 130,
   "ralph-identity.test.ts": 126,
+  "dashboard/demo/phone/frame-bars.e2e.test.ts": 109,
   "ralph-orchestrator.test.ts": 109,
   "dashboard/demo/phone/factory-automations.e2e.test.ts": 105,
   "ralph-gate-verdict.test.ts": 104,
+  "dashboard/demo/phone/loop-controls.e2e.test.ts": 98,
+  "dashboard/demo/phone/frame.e2e.test.ts": 93,
   "dashboard/demo/phone/learnings.e2e.test.ts": 89,
+  "dashboard/demo/phone/agents-support.e2e.test.ts": 88,
   "dashboard/demo/phone/ci.e2e.test.ts": 84,
   "dashboard/demo/phone/ownership.e2e.test.ts": 83,
+  "dashboard/demo/phone/evals-cases.e2e.test.ts": 82,
   "ralph-preflight.test.ts": 81,
   "end-to-end.test.ts": 77,
   "ralph-phases.test.ts": 68,
   "runners/delegate.test.ts": 57,
+  "dashboard/demo/phone/evals-new-run.e2e.test.ts": 56,
   "ralph-usage.test.ts": 56,
   "dashboard/push-alerts.e2e.test.ts": 54,
   "dashboard/agents-http.test.ts": 53,
