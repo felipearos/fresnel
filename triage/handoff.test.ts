@@ -345,7 +345,7 @@ describe("a to-person decision, applied and then moved (#397)", () => {
         tracker,
         rules: { scopeLabel: SCOPE, apps: APP_LABELS, loop: "tria", autoReady: false },
         dryRun: false,
-        releaseLease: () => {},
+        releaseLease: () => ({ ok: true, stderr: "" }),
         sleep: async () => {},
         spacingMs: 0,
       },
