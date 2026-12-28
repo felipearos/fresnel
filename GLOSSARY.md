@@ -33,7 +33,7 @@ _Avoid_: lock, lease
 **Loop labels**:
 The three tracker labels made from a loop's name: `<loop>-wip` while it holds a
 ticket, `<loop>-blocked` when it is stuck on one, `<loop>-done` once its work
-is merged or handed to a person to merge.
+is merged, or handed to the merge queue or to a person to merge.
 _Avoid_: status labels, claim tags
 
 ## Connectors

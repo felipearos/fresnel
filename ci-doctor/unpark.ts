@@ -56,9 +56,6 @@ import { readFileSync } from "node:fs";
 import { blockReasonOf, type BlockKind, type IssueComment } from "../claims/block-reason";
 import { provenance } from "../frontier/pull-requests";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
-// `frontier/next-tasks` is already in this module's static graph — `provenance`
-// comes from `frontier/pull-requests.ts`, which imports it — so there is no cycle to
-// dodge here and no reason to keep a second copy of the label.
 import { stuckLabelFor } from "../claims/loop-name";
 import { projectRoot } from "../loop/paths";
 
