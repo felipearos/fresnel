@@ -227,8 +227,11 @@ folder by what it does; tests sit beside their sources.
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
-  the CLIs above and never imports ralph TypeScript (`dashboard/read-only.test.ts`
-  pins that). Every HTTP route is one row of the route registry
+  the CLIs above and never imports ralph TypeScript. `dashboard/read-only.test.ts`
+  pins that with rules over every module it finds in the folders: which may import
+  which harness module, start a process, signal one or write a file, each a closed
+  list with reasons. An import between two of the dashboard's own modules edits
+  nothing there; a rule that fails is a finding, not a list to widen (#1266). Every HTTP route is one row of the route registry
   (`dashboard/route-table.ts`), decided by four adapters: the local server's
   feature groups (`*-group.ts`, put together in `local-world.ts`), the design
   preview, the demo and the hosted function. To add one, follow "The route
@@ -251,6 +254,8 @@ folder by what it does; tests sit beside their sources.
 - `test-support/` — the suite's shared setup: `test-timeouts.ts`
   (`subprocessSuite`), `subprocess-suite-guard.test.ts` (fails, naming the
   file, when a test imports `node:child_process` and never calls it, #774),
+  `module-scan.ts` (what a module imports, starts, signals and writes, read off its
+  syntax tree, for the dashboard's guard, #1266),
   `test-workers.ts`, `test-shards.ts` (which files each
   CI shard runs), the temp-dir and logs guards,
   `test-ralph-fixture.ts` (the scratch worktree the `ralph-*.test.ts` suites
