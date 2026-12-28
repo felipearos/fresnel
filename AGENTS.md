@@ -69,7 +69,9 @@ folder by what it does; tests sit beside their sources.
   run, `test-support/two-repos-run.ts`) start a real `ralph.sh` in each of two
   repositories, with the tickets in a keyed tracker and in GitHub issues (#924). A checkout with no marker is a project of its own and reads neither file.
 - `loop/` — the supervisor's TypeScript half: `paths.ts` (where `RALPH_HOME`
-  is), `project-config.ts`, `preflight.ts`, `phase.ts`, `backoff.ts`,
+  is), `project-config.ts`, `gate-rules.ts` (the rule leaf for a project's gates
+  and worktree setup: the config check and the dashboard's Settings form both
+  use it, and it imports nothing, #1267), `preflight.ts`, `phase.ts`, `backoff.ts`,
   `controls.ts` / `control-inbox.ts` (the operator command inbox),
   `gate-runner.ts` (the one blocking wait an intake gate runs on: ask,
   poll, waiting line, control and secret re-read hand-backs, and the wait
@@ -227,7 +229,8 @@ folder by what it does; tests sit beside their sources.
   removed by the Add connector modal; `secrets/read.ts` hands them to the
   loops when the secrets manager has no entry.
 - `dashboard/` — the local operator page (Bun HTTP + React). It shells out to
-  the CLIs above and never imports ralph TypeScript. `dashboard/read-only.test.ts`
+  the CLIs above for everything about loop state, and imports ralph TypeScript only
+  where house rule 3 allows it. `dashboard/read-only.test.ts`
   pins that with rules over every module it finds in the folders: which may import
   which harness module, start a process, signal one or write a file, each a closed
   list with reasons. An import between two of the dashboard's own modules edits
@@ -317,8 +320,11 @@ exists; the "Rules for changes" below are the day-to-day conventions.
    (#330); a direct `gh issue` call works on one and silently misses the
    others.
 3. **The dashboard only looks.** *Where:* `dashboard/`. It shells out to the
-   CLIs and never imports ralph TypeScript (`dashboard/read-only.test.ts` pins
-   it). *Why:* the operator page must not be able to change loop state behind
+   CLIs for everything about loop state. It imports ralph TypeScript only from
+   the closed list in the read-only test: the lineup editor it serves, the
+   helpers that find the harness and name a project, and rule leaves. A rule
+   leaf is a module that imports nothing and only computes: allowed values,
+   defaults, formats and checks. (The test is `dashboard/read-only.test.ts`.) *Why:* the operator page must not be able to change loop state behind
    the supervisor's back, and a process boundary keeps that true. Its writes
    (sleep, controls, automations) go through a harness CLI that reaches a loop
    only through the doors an operator uses by hand: the inbox, `start.sh`,

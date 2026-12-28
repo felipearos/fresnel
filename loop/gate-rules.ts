@@ -36,15 +36,15 @@ export const gateVar = (name: string): string => `RALPH_GATE_${name.toUpperCase(
  * The keys that decide what a hand-off must pass (#692): the local gate
  * commands, the CI checks required green, and the files whose presence
  * refuses startup. The Settings page's Gates form edits exactly these, and
- * `settings-form-parity.test.ts` fails when the schema gains a key nobody
- * has classified, so a new gate-related key cannot silently miss the form.
+ * `dashboard/settings-form-parity.test.ts` fails when the form does not send
+ * one of them, so a new gate-related key cannot silently miss the form.
  */
 export const GATE_EDIT_KEYS: readonly string[] = ["gates", "requiredChecks", "refuseFiles"];
 
 /**
  * The steps a new agent worktree runs after `git worktree add`. Kept out of
  * `GATE_EDIT_KEYS`: they decide how a checkout is prepared, not what a
- * hand-off must pass, and that list is pinned to the Gates form.
+ * hand-off must pass.
  */
 export const WORKTREE_SETUP_EDIT_KEYS: readonly string[] = ["worktreeSetup"];
 

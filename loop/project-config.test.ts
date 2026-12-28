@@ -15,7 +15,8 @@ import { globToRegExp } from "../executor-guard/diff-guard";
 import { improverAutoMerge } from "../evals/eval-improver";
 import { DEFAULT_SUGGESTION_WEIGHTS } from "../evals/evals-suggest";
 import { APPS } from "../clerk/plan";
-import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, REVIEWER_DEFAULTS, reviewerRules, WORKTREE_SETUP_DEFAULT_SECONDS, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
+import { clerkAppLabels, CLERK_DEFAULTS, CODE_CONTEXT_MAIN_REF, clerkCodeContext, EVAL_SUGGESTION_WEIGHT_KEYS, CLERK_JIRA_DEFAULTS, KPI_REPORT_DEFAULTS, PR_MEDIC_DEFAULTS, SENTINEL_DEFAULTS, VERIFIER_DEFAULTS, clerkConfigWarnings, clerkJira, clerkRules, connectSentinel, connectVerifier, disconnectSentinel, editConnectors, editProject, editRoster, editRoleRules, exportLines, mergeHandoffMax, ProjectConfigError, REVIEWER_DEFAULTS, reviewerRules, loopsProblems, parseProjectConfig, segmentGlob, sentinelRules, verifierRules, triageRules, validateProjectConfig, type ProjectConfig } from "./project-config";
+import { WORKTREE_SETUP_DEFAULT_SECONDS } from "./gate-rules";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
 subprocessSuite("runs project-config through bash, bun and git");

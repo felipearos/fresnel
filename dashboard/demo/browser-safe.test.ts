@@ -74,7 +74,7 @@ async function walk(entry: string): Promise<Walk> {
       if (specifier.startsWith(".")) {
         const target = resolveRelative(file, specifier);
         if (target === null) offences.push(`${here.join(" -> ")} -> ${specifier} (unresolved)`);
-        // House rule 3: the dashboard never imports ralph TypeScript from outside it.
+        // The demo router takes nothing from outside the dashboard, not even a rule leaf (house rule 3): it has needed none.
         else if (!relative(ROOT, target).startsWith(`dashboard/`)) offences.push(`${here.join(" -> ")} -> ${relative(ROOT, target)} (outside dashboard/)`);
         else await visit(target, here);
       } else if (isServerOnly(specifier)) {

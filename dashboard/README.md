@@ -64,7 +64,7 @@ delete an agent's worktree and open the roster PR that follows, and unregister
 a project; the Settings rows (`settings-group.ts`) propose config PRs, run the
 config's gates, and set and clean up the worktrees folder. They share the same extraction
 boundary: nothing
-above the adapters imports ralph TypeScript. The server binds `127.0.0.1`, is
+above the adapters imports ralph TypeScript, but for the `HARNESS` list under Architecture. The server binds `127.0.0.1`, is
 never deployed, and has no imports from `src/`. It answers only to loopback,
 `*.ts.net` and the names in `RALPH_DASHBOARD_HOSTS`, and refuses a write whose
 `Sec-Fetch-Site` or `Origin` says another origin sent it — the page has no
@@ -2944,12 +2944,14 @@ shape (a `timeline` version other than 1, a malformed observation) is a 500.
 ## Architecture
 
 The GUI is extractable from day one. It speaks to the Ralph runtime **across a
-process/JSON boundary**, never by importing ralph TypeScript. The exceptions are
+process/JSON boundary** for everything about loop state. What it may import of ralph's
+TypeScript (house rule 3 in `AGENTS.md`) is
 the `HARNESS` list of `read-only.test.ts`, each with its reason: `loop/paths.ts` (where the
 harness and project are) for the server and the preview, `loop/project-id.ts` (a project's id
 from its checkout's `.git`) for the registry — the rule the loops key their
 lineup and Jav blocks by, so the two cannot disagree — `records/learnings.ts`
-(the learnings file format), the lineup editor, the landing page's figures
+(the learnings file format), `loop/gate-rules.ts` (a rule leaf: what a project's gates and
+worktree setup may be, for the Settings form and the server), the lineup editor, the landing page's figures
 (`docs/images/data.json`) and what the suites share of `test-support/`. None runs
 loop code.
 
@@ -4082,8 +4084,10 @@ rule fails, the module is the finding: do not widen the list to pass.
   #694); the answer (the PR link, a refusal) stays until dismissed. Changed
   and new rows are tinted. Gate and step names are kebab-cased as they are
   typed, and each problem shows on the field it is about, in plain words
-  (`fieldProblems`) mapped from the server's own, which `settings-form-model.ts`
-  keeps as a copy of `project-config`'s checks, held to it by
+  (`fieldProblems`) mapped from the server's own. For gates and worktree
+  setup those come from `loop/gate-rules.ts`, the rules `project-config` itself
+  checks with (#1267); for the display name and base branch `settings-form-model.ts`
+  keeps a copy of `project-config`'s checks, held to it by
   `settings-form-parity.test.ts`. A new required check nothing has reported
   still warns when the PR opens. Every change applies once the PR merges
   and the loops restart.

@@ -108,15 +108,6 @@ import { currentProjectId } from "./project-id";
 import { DEFAULT_ROLE, ROLES, isRole, roleDescriptor, type Role } from "../roles/roles";
 import type { AppLabels } from "../triage/intake";
 
-export {
-  GATE_EDIT_KEYS,
-  RESERVED_GATE_NAMES,
-  WORKTREE_SETUP_DEFAULT_SECONDS,
-  WORKTREE_SETUP_EDIT_KEYS,
-  WORKTREE_SETUP_MAX_SECONDS,
-  worktreeSetupProblems,
-} from "./gate-rules";
-
 export interface ProjectConfig {
   /** `owner/name` on GitHub. */
   repo: string;

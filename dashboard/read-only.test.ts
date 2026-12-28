@@ -138,6 +138,11 @@ const HARNESS: Limit[] = [
     why: "The learnings file format, parsed by the same leaf the loop's reader and the journal publisher use, so the dashboard cannot disagree with them about what an open entry is. It imports nothing (pinned below), so no loop code or state sits behind it.",
   },
   {
+    files: ["dashboard/agents-adapter.ts", "dashboard/agents.ts", "dashboard/ui/settings-form-model.ts"],
+    may: ["loop/gate-rules.ts"],
+    why: "A rule leaf: what a project's gates and worktree setup may be, so the Settings form, the server and the harness's config check refuse the same values in the same words (#1267). It imports nothing (pinned below), so no loop state sits behind it.",
+  },
+  {
     files: ["dashboard/projects.ts"],
     may: ["loop/project-id.ts"],
     why: "The rule for a project's id, read from its checkout's `.git` with no subprocess, so a loop and the registry agree on what a project is called.",
@@ -739,6 +744,12 @@ describe("the leaves the dashboard shares with the harness", () => {
     // added to this one later would hand the dashboard the whole harness
     // module graph with the rule still green. This is that assertion.
     expect(leafImports("records/learnings.ts")).toEqual([]);
+  });
+
+  it("pins that the gate and worktree setup rules import nothing", () => {
+    // A rule leaf (house rule 3), and the page takes it into the browser: an
+    // import added to it would open the harness to the dashboard unseen.
+    expect(leafImports("loop/gate-rules.ts")).toEqual([]);
   });
 
   it("pins that the lineup's contracts import nothing", () => {
