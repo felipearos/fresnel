@@ -6394,7 +6394,9 @@ harness repo. `loop/observe.ts` keeps what it read in a cache keyed on the
 resolved commit (`records/journal-cache.ts`, under the repo's git common directory in
 `ralph-journal-cache/`), so the dashboard's one observer per worktree reads
 the journal from git once per commit between them. Deleting that directory
-is always safe. The old `journal/loggd/progress.md` is an archive, not the
+is always safe. `journal-read.ts` fetches the ref first, at most once in five
+minutes for all the loops of a clone (`ralph-journal-fetched-<branch>` in the
+same git directory marks the last fetch; deleting it is safe too). The old `journal/loggd/progress.md` is an archive, not the
 active journal.
 
 ### A journal in the project's repository (`journal.branch`)
