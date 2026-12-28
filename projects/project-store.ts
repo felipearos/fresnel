@@ -26,7 +26,7 @@ import { CONFIG_RELATIVE_PATH } from "../loop/paths";
 import { addressProblem, originSlug } from "../loop/push-fence";
 import { registeredProject } from "../push/choices";
 import { DEFAULT_ROLE, type Role } from "../roles/roles";
-import { boundedGh } from "../tracker/command";
+import { ghText } from "../tracker/command";
 import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
 import {
@@ -62,7 +62,7 @@ export const realWorld = (env: Env = process.env): StoreWorld => ({
   scan: scanSupervisors,
   tracker: (config, projectId) => createTracker(config, { projectId, env }),
   pulls: async (root, slug) =>
-    JSON.parse(await boundedGh(root)(["pr", "list", "--repo", slug, "--state", "open", "--limit", "500", "--json", "number,body"])) as { number: number; body: string | null }[],
+    JSON.parse(await ghText({ cwd: root, timeoutMs: 60_000 })(["pr", "list", "--repo", slug, "--state", "open", "--limit", "500", "--json", "number,body"])) as { number: number; body: string | null }[],
 });
 
 /** One write. `does` says it in the imperative, for the dry run and the log. */

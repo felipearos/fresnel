@@ -8,6 +8,7 @@
  */
 import { ticketMark } from "../frontier/relations";
 import type { RosterEntry, VerifierRules, TrackerConfig } from "../loop/project-config";
+import { ghProblem, type GhRun } from "../tracker/command";
 import { linkedIn, type LinkedNumber } from "../tracker/github";
 import type { Gh } from "./deploys";
 
@@ -158,13 +159,13 @@ export async function listMerged(gh: Gh, base: string, since: Date, tracker: Tra
   // In a project of several repositories, only the links to its tickets' own (#924).
   const issueRepo = tracker.kind === "github" ? tracker.repo : undefined;
   const search = `merged:>=${since.toISOString().replace(/\.\d+Z$/, "Z")} sort:updated-desc`;
-  let ran: Awaited<ReturnType<Gh>>;
+  let ran: GhRun;
   try {
     ran = await gh(["pr", "list", "--state", "merged", "--base", base, "--search", search, "--limit", String(MERGED_PAGE), "--json", FIELDS]);
   } catch (error) {
     return { ok: false, why: `gh pr list failed: ${firstLine((error as Error)?.message ?? String(error))}` };
   }
-  if (!ran.ok) return { ok: false, why: `gh pr list failed: ${firstLine(ran.stderr.trim()) || "no output"}` };
+  if (ran.outcome !== "ok") return { ok: false, why: firstLine(ghProblem(["pr", "list"], ran)) };
   let rows: unknown;
   try {
     rows = JSON.parse(ran.stdout);

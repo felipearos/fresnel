@@ -16,10 +16,12 @@ import { join } from "node:path";
 import { judgeChecks, parseSnapshot } from "../ci/check-reading";
 import type { CancelledBuild } from "../ci/ci-cancelled";
 import type { CancelReader } from "../ci/ci-queue-probe";
+import { ghProblem, type GhRun } from "../tracker/command";
+import { inDoubt, landedPull } from "../tracker/look-back";
 import type { Gh } from "./deploys";
 import { VERIFIER_REVERT_MARKER } from "./merged";
 
-/** One git command's outcome, the shape of {@link Gh}. */
+/** One git command's outcome. */
 export type Git = (args: string[], cwd: string) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
 
 /** The real runner: bounded, so a hung fetch or push is a failed step rather than a hung gate. */
@@ -50,9 +52,12 @@ export function isRevert(pr: { title: string; body: string }): boolean {
 const failed = (what: string, result: { stderr: string; stdout: string }): Error =>
   new Error(`${what} failed: ${(result.stderr || result.stdout).trim()}`);
 
+/** `named` is what the message calls the call: its first two args and what it was about. */
+const ghFailed = (named: [string, string, string], run: GhRun): Error => new Error(ghProblem(named, run));
+
 export async function readPr(gh: Gh, pr: number): Promise<{ title: string; body: string }> {
   const result = await gh(["pr", "view", String(pr), "--json", "title,body"]);
-  if (!result.ok) throw failed(`gh pr view ${pr}`, result);
+  if (result.outcome !== "ok") throw ghFailed(["pr", "view", String(pr)], result);
   const parsed = JSON.parse(result.stdout) as { title?: unknown; body?: unknown };
   if (typeof parsed.title !== "string") throw new Error(`gh pr view ${pr} answered no title`);
   return { title: parsed.title, body: typeof parsed.body === "string" ? parsed.body : "" };
@@ -63,7 +68,7 @@ export async function existingRevertPr(
   pr: number,
 ): Promise<{ number: number; state: "OPEN" | "CLOSED" | "MERGED"; url: string } | null> {
   const result = await gh(["pr", "list", "--head", revertBranch(pr), "--state", "all", "--json", "number,state,url"]);
-  if (!result.ok) throw failed(`gh pr list --head ${revertBranch(pr)}`, result);
+  if (result.outcome !== "ok") throw ghFailed(["pr", "list", `--head ${revertBranch(pr)}`], result);
   const found = JSON.parse(result.stdout) as { number: number; state: "OPEN" | "CLOSED" | "MERGED"; url: string }[];
   // gh lists newest first, and the newest is the attempt that counts.
   const first = found[0];
@@ -137,6 +142,26 @@ export async function pushRevert(
   }
 }
 
+/**
+ * The pull request a `pr create` that was cut off may have opened. Read once,
+ * and never sent again: a second create could open a second pull request.
+ */
+async function landedRevertPr(gh: Gh, branch: string, since: number, sent: GhRun): Promise<{ number: number; url: string }> {
+  let saw: "missing" | "unread" = "unread";
+  try {
+    const read = await gh(["pr", "list", "--head", branch, "--state", "all", "--json", "number,url,createdAt"]);
+    if (read.outcome === "ok") {
+      const found = landedPull(JSON.parse(read.stdout) as { number: number; url: string; createdAt?: string }[], since);
+      if (found !== null) return { number: found.number, url: found.url };
+      saw = "missing";
+    }
+  } catch {
+    // An answer that is not the JSON asked for says nothing about the write.
+  }
+  throw new Error(inDoubt(sent.reason ?? "", saw));
+}
+
+/** Opens the pull request. One that was opened although its `gh` call was cut off is a success. */
 export async function openRevertPr(
   gh: Gh,
   pr: { base: string; branch: string; title: string; body: string },
@@ -146,8 +171,11 @@ export async function openRevertPr(
   try {
     const bodyFile = join(dir, "body.md");
     writeFileSync(bodyFile, pr.body);
+    // Taken before the write, so the pull request it makes is never older than this.
+    const since = Date.now();
     const result = await gh(["pr", "create", "--base", pr.base, "--head", pr.branch, "--title", pr.title, "--body-file", bodyFile]);
-    if (!result.ok) throw failed(`gh pr create --head ${pr.branch}`, result);
+    if (result.outcome === "unknown") return await landedRevertPr(gh, pr.branch, since, result);
+    if (result.outcome === "failed") throw ghFailed(["pr", "create", `--head ${pr.branch}`], result);
     // gh prints the new PR's URL last.
     const url = /(https:\/\/\S+\/pull\/(\d+))\s*$/.exec(result.stdout.trim());
     if (url === null) throw new Error(`gh pr create printed no PR URL: ${result.stdout.trim().slice(0, 200)}`);
@@ -171,7 +199,7 @@ export type RevertPrStatus = {
 /** Without `probe`, a cancelled build cannot be told from a failed one and reads as red. */
 export async function revertPrStatus(gh: Gh, pr: number, required: string[], probe?: CancelReader): Promise<RevertPrStatus> {
   const result = await gh(["pr", "view", String(pr), "--json", "state,mergedAt,labels,headRefOid,statusCheckRollup,mergeable,mergeStateStatus"]);
-  if (!result.ok) throw failed(`gh pr view ${pr}`, result);
+  if (result.outcome !== "ok") throw ghFailed(["pr", "view", String(pr)], result);
   const snapshot = parseSnapshot(result.stdout);
   if (snapshot === null) throw new Error(`gh pr view ${pr} answered unparseable output: ${result.stdout.trim().slice(0, 200)}`);
   const { mergeable, mergeStateStatus } = JSON.parse(result.stdout) as { mergeable?: unknown; mergeStateStatus?: unknown };

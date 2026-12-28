@@ -4,7 +4,7 @@
  * pr-medic's gate makes the same retry and must be wired the same way, and one
  * role's gate must not import another's (#314).
  */
-import { ghRunner } from "./gh";
+import { ticketsGh } from "./gh";
 import { storePathFromGit } from "./store";
 import { Buildkite, pipelineFromChecks, resolveOrg, retryTokenFrom, tokenFrom } from "../ci/bk-log";
 import { requiredFromBase } from "../ci/check-reading";
@@ -166,8 +166,8 @@ function actionsRetryDeps(root: string, project: ReturnType<typeof projectCi>): 
     now: () => Date.now(),
     // A failed POST rejects with gh's own words, so retry.ts reports a `fault`.
     put: async (path) => {
-      const ran = await ghRunner(["api", "-X", "POST", path]);
-      if (!ran.ok) throw new Error((ran.stderr || ran.stdout || "gh api failed").trim());
+      const ran = await ticketsGh(["api", "-X", "POST", path]);
+      if (ran.outcome !== "ok") throw new Error((ran.reason || ran.stdout || "gh api failed").trim());
     },
     readCi: () => readCi(repo, baseBranch, required),
     hostLeaseBusy: () => leaseInUse(readHostLeaseStore(hostLeaseStorePath(root)), Date.now()),

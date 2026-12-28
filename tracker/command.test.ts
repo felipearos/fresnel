@@ -1,10 +1,8 @@
 /**
  * `gh` and `ghSync`, the one way to run `gh` (#1251): one table of fakes, both
- * forms. Then the wrappers older callers still use: `run`, the runner of the
- * GitHub adapter and the frontier, which always ends (#1250) and whose ended
- * call never reads as a throttle, and the `gh` the verifier's, the sentinel's
- * and the reviewer's gates share (#314): what it rejects with is what those
- * gates print, and stdin is how the reviewer posts its review body.
+ * forms. Then `ghText`, the same call as text or a throw, for the GitHub adapter
+ * and what builds on it: what it rejects with is what the gates print, and
+ * stdin is how the reviewer posts its review body.
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,13 +13,11 @@ import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { boundedRun } from "../loop/bounded-run";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import {
-  boundedGh,
-  boundedTrackerGh,
   CommandError,
   CommandStoppedError,
   gh,
   ghSync,
-  run,
+  ghText,
   stoppedMessage,
   type GhOptions,
   type GhRun,
@@ -243,89 +239,32 @@ describe("what tracker/command.ts loads", () => {
   });
 });
 
-describe("boundedGh", () => {
+describe("ghText", () => {
   let dir = "";
-  let path = "";
 
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "bounded-gh-"));
-    // Echoes stdin on `echo`; on `fail`, prints partial stdout and a stderr
-    // that opens with a blank line, then exits 1.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "gh-text-")));
+    // `fail` opens stderr with a blank line, as gh does for some refusals.
     writeFileSync(
       join(dir, "gh"),
-      ["#!/usr/bin/env bash", 'if [ "$1" = echo ]; then cat; exit 0; fi', 'if [ "$1" = hang ]; then echo partial; exec sleep 300; fi', 'printf "partial"', 'printf "\\nHTTP 502: bad gateway\\nmore detail\\n" >&2', "exit 1", ""].join("\n"),
+      [
+        "#!/usr/bin/env bash",
+        'case "$1" in',
+        "  echo) cat ;;",
+        "  where) pwd ;;",
+        "  fail) printf partial; printf '\\nHTTP 502: bad gateway\\nmore detail\\n' >&2; exit 1 ;;",
+        "  silent) exit 3 ;;",
+        "  hang) echo 'API rate limit exceeded'; exec sleep 300 ;;",
+        "esac",
+        "",
+      ].join("\n"),
     );
     chmodSync(join(dir, "gh"), 0o755);
-    path = process.env.PATH ?? "";
-    process.env.PATH = `${dir}:${path}`;
-  });
-
-  afterAll(() => {
-    process.env.PATH = path;
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("hands stdin to gh and resolves with its stdout", async () => {
-    await expect(boundedGh(dir)(["echo"], "the review body")).resolves.toBe("the review body");
-  });
-
-  it("takes a tracker's limit as a limit, never as stdin", async () => {
-    await expect(boundedTrackerGh(dir)(["echo"], { timeoutMs: 20_000 })).resolves.toBe("");
-    await expect(boundedTrackerGh(dir)(["echo"])).resolves.toBe("");
-  });
-
-  it("names the first three args and gh's first non-blank stderr line, keeping stdout", async () => {
-    const failure = await boundedGh(dir)(["fail", "create", "--title", "t", "--body", "line one\nline two"]).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(CommandError);
-    expect((failure as CommandError).message).toBe("gh fail create --title failed: HTTP 502: bad gateway");
-    expect((failure as CommandError).stdout).toBe("partial");
-  });
-
-  it("rejects as stopped, without the output, when it ended the call", async () => {
-    const failure = await boundedGh(dir, REACHED)(["hang", "create", "--body", "API rate limit exceeded"]).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(CommandStoppedError);
-    expect(failure).toMatchObject({
-      message: "gh hang create failed: timed out after 5s; if it was a write, it may have landed",
-      stdout: "",
-    });
-  });
-});
-
-describe("run", () => {
-  let dir = "";
-
-  const pidsOf = (bin: string): number[] => {
-    const file = join(dir, `${bin}.starts`);
-    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
-  };
-
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "run-"));
-    for (const bin of ["gh", "git"]) {
-      writeFileSync(
-        join(dir, bin),
-        [
-          "#!/usr/bin/env bash",
-          'case "$1" in',
-          "  ok) echo out; echo note >&2; exit 0 ;;",
-          "  fail) printf partial; echo 'HTTP 502: bad gateway' >&2; exit 1 ;;",
-          "  silent) exit 3 ;;",
-          "esac",
-          "trap '' TERM",
-          `echo $$ >> "${dir}/${bin}.starts"`,
-          "echo 'API rate limit exceeded'; echo 'API rate limit exceeded' >&2",
-          "while :; do sleep 0.05; done",
-          "",
-        ].join("\n"),
-      );
-      chmodSync(join(dir, bin), 0o755);
-    }
     vi.stubEnv("PATH", `${dir}:${process.env.PATH ?? ""}`);
   });
 
   afterAll(() => {
     vi.unstubAllEnvs();
-    killAll([...pidsOf("gh"), ...pidsOf("git")]);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -335,44 +274,26 @@ describe("run", () => {
     return failure as CommandError;
   };
 
-  it("resolves with stdout alone", async () => {
-    await expect(run("gh", ["ok"])).resolves.toBe("out\n");
+  it("runs where it is told, hands stdin over and resolves with stdout alone", async () => {
+    await expect(ghText({ cwd: dir })(["where"])).resolves.toBe(`${dir}\n`);
+    await expect(ghText({ input: "the review body" })(["echo"])).resolves.toBe("the review body");
+    await expect(ghText()(["echo"])).resolves.toBe("");
   });
 
-  it("names the whole command and its stderr when it fails, keeping stdout", async () => {
-    const failure = await failureOf(run("gh", ["fail", "list", "--state", "open"]));
-    expect(failure.message).toBe("gh fail list --state open failed: HTTP 502: bad gateway");
+  it("names the first three args and gh's reason, keeping stdout", async () => {
+    const failure = await failureOf(ghText()(["fail", "create", "--title", "t", "--body", "line one\nline two"]));
+    expect(failure.message).toBe("gh fail create --title failed: HTTP 502: bad gateway\nmore detail");
     expect(failure.stdout).toBe("partial");
-    expect((await failureOf(run("gh", ["silent"]))).message).toBe("gh silent failed: exited with status 3");
+    expect(failure).not.toBeInstanceOf(CommandStoppedError);
+    expect((await failureOf(ghText()(["silent"]))).message).toBe("gh silent failed: exited with status 3");
   });
 
-  it("rejects, and does not throw, when there is no such binary", async () => {
-    const call = run(join(dir, "no-such-tool"), ["ok"]);
-    expect((await failureOf(call)).message).toContain("ENOENT");
-  });
-
-  // The two wait out their limit together, so the file stays quick.
-  it("ends a gh write and a git call that never answer, once each, and not as a throttle", async () => {
-    const limits = { timeoutMs: REACHED, graceMs: 200 };
-    const started = Date.now();
-    const [write, fetch] = await Promise.all([
-      failureOf(run("gh", ["issue", "create", "--body", "API rate limit exceeded"], limits)),
-      failureOf(run("git", ["fetch", "origin", "main"], limits)),
-    ]);
-    // Timers may fire a millisecond early against the wall clock.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(REACHED + 190);
-    expect(write.message).toBe("gh issue create failed: timed out after 5s; if it was a write, it may have landed");
-    expect(fetch.message).toBe("git fetch origin failed: timed out after 5s; if it was a write, it may have landed");
-    for (const failure of [write, fetch]) {
-      expect(failure).toBeInstanceOf(CommandStoppedError);
-      expect(failure.stdout).toBe("");
-      expect(classifyRateLimit(failure.message)).toBeNull();
-    }
-    for (const bin of ["gh", "git"]) {
-      const pids = pidsOf(bin);
-      expect(pids).toHaveLength(1);
-      await vi.waitFor(() => expect(() => process.kill(pids[0]!, 0)).toThrow(), 20_000);
-    }
+  it("rejects as stopped, and never as a throttle, when the limit one call asked for ended it", async () => {
+    const failure = await failureOf(ghText({ timeoutMs: 240_000 })(["hang", "create", "--body", "API rate limit exceeded"], { timeoutMs: REACHED, graceMs: 200 }));
+    expect(failure).toBeInstanceOf(CommandStoppedError);
+    expect(failure.message).toBe("gh hang create failed: timed out after 5s; if it was a write, it may have landed");
+    expect(failure.stdout).toBe("");
+    expect(classifyRateLimit(failure.message)).toBeNull();
   });
 
   it("words output over the cap the same way", () => {

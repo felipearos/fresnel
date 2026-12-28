@@ -4,13 +4,15 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { EXIT, allowedLabelsFor, frontierVerdict, parseFlags, release, writeSpacingMs } from "./triage-apply";
-import type { ApplyIo, GhResult } from "./apply";
+import { EXIT, allowedLabelsFor, commentReader, frontierVerdict, parseFlags, release, writeSpacingMs } from "./triage-apply";
+import type { ApplyIo } from "./apply";
 import {
   UNBLOCK_MARKER_OP,
   formatTriageMarker,
@@ -180,7 +182,8 @@ describe("allowedLabelsFor", () => {
 });
 
 describe("frontierVerdict", () => {
-  const result = (over: Partial<GhResult> = {}): GhResult => ({ ok: false, stdout: "", stderr: "", ...over });
+  type Result = Parameters<typeof frontierVerdict>[0];
+  const result = (over: Partial<Result> = {}): Result => ({ ok: false, stdout: "", stderr: "", ...over });
 
   it("reads a clean run as the backlog being readable", () => {
     expect(frontierVerdict(result({ ok: true }))).toBe("reads");
@@ -203,7 +206,7 @@ describe("frontierVerdict", () => {
 
 describe("release", () => {
   const plan = { unit: 12, loop: "tessa", attempt: 2, outcome: "routed" as const, ops: [] };
-  const harness = (answers: (args: string[]) => GhResult) => {
+  const harness = (answers: (args: string[]) => GhRun) => {
     const calls: string[][] = [];
     const sleeps: number[] = [];
     const deps: ApplyIo = {
@@ -218,7 +221,7 @@ describe("release", () => {
     };
     return { calls, sleeps, deps };
   };
-  const ok = (stdout = ""): GhResult => ({ ok: true, stdout, stderr: "" });
+  const ok = (stdout = ""): GhRun => ghOk(stdout);
   // Never the real CLI: it would release this checkout's own leases under the
   // RALPH_RUN_ID the suite inherits.
   const released: number[] = [];
@@ -262,7 +265,7 @@ describe("release", () => {
 
   it("reports a failed claim removal rather than swallowing it", async () => {
     const { deps } = harness((args) =>
-      args[1] === "edit" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok(""),
+      args[1] === "edit" ? ghFailed("HTTP 500") : ok(""),
     );
     const problems = await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 0, [], leasesReleased);
     expect(problems[0]).toContain("could not remove tessa-wip");
@@ -280,7 +283,7 @@ describe("release", () => {
       ops: [{ op: "remove-label" as const, opId: "r1", issue: 14, label: "tessa-wip" }],
     };
     const { calls, sleeps, deps } = harness((args) =>
-      args[1] === "edit" && args[2] === "15" ? { ok: false, stdout: "", stderr: "HTTP 500" } : ok(""),
+      args[1] === "edit" && args[2] === "15" ? ghFailed("HTTP 500") : ok(""),
     );
     const problems = await release(batchPlan, { labels: new Set(["tessa-wip"]) }, deps, 7, [
       { number: 13, labels: new Set(["tessa-wip"]) },
@@ -313,6 +316,58 @@ describe("release", () => {
     const { deps } = harness(() => ok(""));
     const problems = await release(plan, null, deps, 0, [], () => ({ ok: false, stderr: "claim-lease: the lease store was locked; try again\n" }));
     expect(problems).toEqual(["could not release the leases of #12's unit: claim-lease: the lease store was locked; try again"]);
+  });
+
+  it.each([
+    ["says nothing when the marker is there", "<!-- ralph:triage-op id=release-2 -->", []],
+    [
+      "reports the doubt when it is not",
+      "",
+      ["could not leave the triage marker on #12: timed out; looked again and did not find it"],
+    ],
+  ])("looks once for a marker comment this side ended, and %s (#1253)", async (_, after, expected) => {
+    let sent = 0;
+    const { deps } = harness((args) => {
+      if (args[1] !== "comment") return ok(args[4] === "comments" && sent > 0 ? after : "");
+      sent += 1;
+      return ghUnknown("timed out");
+    });
+    expect(await release(plan, null, deps, 0, [], leasesReleased)).toEqual(expected);
+    expect(sent).toBe(1);
+  });
+
+  it.each([
+    ["is gone", "spec\n", []],
+    ["is still there", "tessa-wip\n", ["could not remove tessa-wip from #12: timed out; looked again and did not find it"]],
+  ])("asks for the labels after a claim removal this side ended: the claim %s (#1253)", async (_, labels, expected) => {
+    const { calls, deps } = harness((args) =>
+      args[1] === "edit" ? ghUnknown("timed out") : ok(args[4] === "labels" ? labels : ""),
+    );
+    expect(await release(plan, { labels: new Set(["tessa-wip"]) }, deps, 0, [], leasesReleased)).toEqual(expected);
+    expect(calls.filter((args) => args[1] === "edit")).toHaveLength(1);
+  });
+});
+
+describe("commentReader", () => {
+  afterEach(() => void vi.unstubAllEnvs());
+
+  it("reads a ticket with more than 1 MB of comments (#1253)", () => {
+    const bin = mkdtempSync(join(fakeBinDir, "long-thread-"));
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!/bin/sh",
+        `printf '{"comments":[{"createdAt":"2026-09-30T00:00:00Z","body":"'`,
+        "head -c 1500000 /dev/zero | tr '\\0' x",
+        `printf '"},{"createdAt":"2026-10-01T00:00:00Z","body":"the last one"}]}'`,
+        "",
+      ].join("\n"),
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+
+    const comments = commentReader(12);
+    expect(comments?.map((comment) => comment.body.length)).toEqual([1_500_000, "the last one".length]);
   });
 });
 

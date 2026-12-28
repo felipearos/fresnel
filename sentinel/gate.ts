@@ -63,7 +63,7 @@ import { createPostHogReporter } from "../reporter/posthog";
 import { createSentryReporter } from "../reporter/sentry";
 import { roleDescriptor } from "../roles/roles";
 import type { Candidate, Reporter } from "../reporter/types";
-import { boundedTrackerGh, CommandStoppedError } from "../tracker/command";
+import { CommandStoppedError, GATE_CALL_TIMEOUT_MS, ghText } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { POSTHOG_API_ENV, POSTHOG_TOKEN_ENV, SENTRY_API_ENV, SENTRY_TOKEN_ENV } from "./credentials";
 import { fileTicket, recurrenceComment, searchToken, templatedDraft } from "./file";
@@ -773,7 +773,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
     // file mode files nothing, every poll. GitHub's adapter gets a bounded
     // `gh`, so a hung call fails rather than hangs. Observe mode builds one
     // too, to read a filed ticket's state for recurrences; it never writes.
-    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedTrackerGh(root) } });
+    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: ghText({ cwd: root, timeoutMs: GATE_CALL_TIMEOUT_MS }) } });
     filing = { tracker, push: (input) => push(root, input) };
   } catch (error) {
     filing = { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };

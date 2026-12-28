@@ -42,7 +42,7 @@
  */
 
 import { blockReasonOf, latestBlockReason, type IssueComment } from "../claims/block-reason";
-import { ghRunner, throttled, write, type Gh } from "../ci-doctor/gh";
+import { failureText, throttled, ticketsGh, write, type Gh } from "../ci-doctor/gh";
 import { isRateLimited, RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { projectRoot } from "./paths";
 import { loadProjectConfig } from "./project-config";
@@ -152,7 +152,7 @@ export interface Io {
 export async function readPr(pr: number, io: Pick<Io, "gh">): Promise<PrView> {
   const args = ["pr", "view", String(pr), "--json", "state,isDraft,labels"];
   const ran = await io.gh(args);
-  if (!ran.ok) throttled(`could not read PR #${pr}: ${`${ran.stderr}\n${ran.stdout}`.trim()}`, args);
+  if (ran.outcome !== "ok") throttled(`could not read PR #${pr}: ${failureText(ran)}`, args);
   let parsed: { state?: unknown; isDraft?: unknown; labels?: unknown };
   try {
     parsed = JSON.parse(ran.stdout || "{}") as typeof parsed;
@@ -178,8 +178,8 @@ async function ensureRepoLabel(io: Pick<Io, "gh">): Promise<void> {
   const { description, color } = CREATED_LABELS[APPLIED_LABEL]!;
   const args = ["label", "create", APPLIED_LABEL, "--description", description, "--color", color];
   const ran = await io.gh(args);
-  if (ran.ok) return;
-  const message = `${ran.stderr}\n${ran.stdout}`.trim();
+  if (ran.outcome === "ok") return;
+  const message = failureText(ran);
   if (/already exists/i.test(message)) return;
   throttled(message, args);
 }
@@ -282,7 +282,7 @@ async function main(): Promise<number> {
   const root = process.cwd();
   return runMigrationApplied(process.argv.slice(2), {
     tracker: () => createTracker(loadProjectConfig(root), { projectId: currentProjectId(root) }),
-    gh: ghRunner,
+    gh: ticketsGh,
     out: (line) => console.log(line),
     err: (line) => console.error(line),
   });

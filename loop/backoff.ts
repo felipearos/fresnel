@@ -82,7 +82,7 @@ import { identity } from "../claims/host-lease";
 import { RALPH_HOME } from "./paths";
 import { readCommitChecks, readPullRequest, type Check, type Gh } from "../ci/check-reading";
 import { readSnapshot, type PrSnapshot } from "../ci/pr-wait";
-import { ghSync } from "../tracker/command";
+import { ghProblem, ghSync } from "../tracker/command";
 
 /** Beside the rest of the loop's bookkeeping, and gitignored with it. */
 export const STATE_RELATIVE_PATH = ".ralph/logs/backoff.json";
@@ -681,7 +681,10 @@ const spawnText = (
 
 /** One bounded `gh api` read as an object; throws on any failure. Exported for park-probe.ts (#775). */
 export const ghJson = (path: string, env: Record<string, string | undefined>, cwd: string): Record<string, unknown> => {
-  const parsed: unknown = JSON.parse(spawnText(`gh api ${path}`, "gh", ["api", path], env, cwd));
+  const args = ["api", path];
+  const run = ghSync(args, { cwd, env, timeoutMs: SPAWN_TIMEOUT_MS });
+  if (run.outcome !== "ok") throw new Error(ghProblem(args, run));
+  const parsed: unknown = JSON.parse(run.stdout);
   if (typeof parsed !== "object" || parsed === null) throw new Error(`gh api ${path} printed no object`);
   return parsed as Record<string, unknown>;
 };

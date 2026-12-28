@@ -20,6 +20,9 @@ const writtenAt = (item: { createdAt?: string }): number => Date.parse(item.crea
 
 const isRecent = (item: { createdAt?: string }, since: number): boolean => writtenAt(item) >= since - CLOCK_SKEW_MS;
 
+const newestSince = <T extends { createdAt?: string }>(items: readonly T[], since: number): T | null =>
+  items.filter((item) => isRecent(item, since)).sort((a, b) => writtenAt(b) - writtenAt(a))[0] ?? null;
+
 /** GitHub may hand a body back with other line ends and without its outer whitespace. */
 const folded = (body: string): string => body.replaceAll("\r\n", "\n").trim();
 
@@ -31,9 +34,11 @@ export function landedComment(comments: readonly { body: string; createdAt?: str
 
 /** The newest issue written since `since` (epoch ms, taken before the write) whose body carries `marker`, or null. */
 export function landedIssue<T extends { body: string; createdAt?: string }>(issues: readonly T[], marker: string, since: number): T | null {
-  const landed = issues.filter((issue) => isRecent(issue, since) && issue.body.includes(marker));
-  return landed.sort((a, b) => writtenAt(b) - writtenAt(a))[0] ?? null;
+  return newestSince(issues.filter((issue) => issue.body.includes(marker)), since);
 }
+
+/** The newest of one branch's pull requests opened since `since` (epoch ms, taken before the write), or null. */
+export const landedPull = <T extends { createdAt?: string }>(pulls: readonly T[], since: number): T | null => newestSince(pulls, since);
 
 /**
  * The stopped call's message plus what the look found. A failed look is not

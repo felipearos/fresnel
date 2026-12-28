@@ -26,10 +26,12 @@ import {
   type Incident,
   type PollDeps,
 } from "./gate";
-import type { Gh, Ran } from "./gh";
+import type { Gh } from "./gh";
 import { unparkMarker } from "./unpark-marker";
 import { GH_CALLS_PER_HOUR, readStore, withStore, type BuildRecord, type Case, type CiHealthStore } from "./store";
 import { DEFAULT_CLASSIFY, classify, mergeCases } from "./classify";
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 process.env.RALPH_PROJECT = join(__dirname, "..", "fixtures", "loggd");
 
@@ -49,7 +51,7 @@ function storeFile(): string {
   return join(dir, "ralph", "ci-health.json");
 }
 
-const ok = (value: unknown): Ran => ({ ok: true, stdout: JSON.stringify(value), stderr: "" });
+const ok = (value: unknown): GhRun => ghOk(JSON.stringify(value));
 
 const flake = (over: Partial<Case> = {}): Case => ({
   kind: "flake",
@@ -69,10 +71,10 @@ function fakeGh(over: {
   registry?: unknown;
   search?: unknown;
   comments?: Record<number, unknown>;
-  fail?: (args: string[]) => Ran | null;
+  fail?: (args: string[]) => GhRun | null;
 } = {}): Gh & { calls: string[] } {
   const calls: string[] = [];
-  const gh = (async (args: string[]): Promise<Ran> => {
+  const gh = (async (args: string[]): Promise<GhRun> => {
     calls.push(args.join(" "));
     const forced = over.fail?.(args);
     if (forced !== null && forced !== undefined) return forced;
@@ -109,7 +111,7 @@ function wire(
 }
 
 describe("a poll that could not read (#634)", () => {
-  const down: Ran = { ok: false, stdout: "", stderr: "error connecting to api.github.com" };
+  const down: GhRun = ghFailed("error connecting to api.github.com");
 
   it("says so of the CI scan, and of no scan that had nothing configured to read", async () => {
     const path = storeFile();
@@ -136,7 +138,7 @@ describe("a poll that could not read (#634)", () => {
     broken = true;
     const blind = await next(1);
     expect(blind.verdict.why).not.toContain("could not be read");
-    expect(blind.verdict.unread).toEqual({ source: "GitHub", detail: down.stderr });
+    expect(blind.verdict.unread).toEqual({ source: "GitHub", detail: down.reason });
     broken = false;
     expect((await next(1)).verdict.unread).toBeUndefined();
     // Nothing is due, and the last reads answered.
@@ -152,14 +154,14 @@ describe("a poll that could not read (#634)", () => {
     for (let tick = 0; tick < GH_CALLS_PER_HOUR; tick++) cached = (await poll(wire(path, gh), cached)).cached;
     const { verdict, calls } = await poll(wire(path, gh), cached);
     expect(calls).toBe(0);
-    expect(verdict.unread).toEqual({ source: "GitHub", detail: down.stderr });
+    expect(verdict.unread).toEqual({ source: "GitHub", detail: down.reason });
     // A restarted gate remembers neither answer nor failure, and must not read as one that answered.
     expect((await poll(wire(path, gh), noCache())).verdict.unread).toBe("not-asked");
   });
 
   it("calls a throttle a throttle, and repeats none it did not meet again", async () => {
     const path = storeFile();
-    const gh = fakeGh({ fail: () => ({ ok: false, stdout: "", stderr: "API rate limit exceeded" }) });
+    const gh = fakeGh({ fail: () => ghFailed("API rate limit exceeded") });
     const first = await poll(wire(path, gh), noCache());
     expect(first.verdict.unread).toMatchObject({ source: "GitHub", throttled: { retryAfterSeconds: null } });
     let { cached } = first;
@@ -230,7 +232,7 @@ describe("the GitHub budget, over an idle hour", () => {
   it("does not stamp a cadence it could not read, so one throttle blinds it for one poll", async () => {
     const path = storeFile();
     const failing = fakeGh({
-      fail: (args) => (args.includes("--label") ? { ok: false, stdout: "", stderr: "API rate limit exceeded" } : null),
+      fail: (args) => (args.includes("--label") ? ghFailed("API rate limit exceeded") : null),
     });
     await poll(wire(path, failing), noCache());
     // The registry read failed, so its mark was never set: the next poll may
@@ -262,7 +264,7 @@ describe("a throttled read", () => {
     const gh = fakeGh({
       fail: (args) =>
         args[0] === "issue" && args.includes("--label")
-          ? { ok: false, stdout: "", stderr: "API rate limit exceeded for user ID 1" }
+          ? ghFailed("API rate limit exceeded for user ID 1")
           : null,
       prs: [],
     });
@@ -276,7 +278,7 @@ describe("a throttled read", () => {
   it("is reported as a throttle once the reads that did answer leave no case", async () => {
     const path = storeFile();
     const gh = fakeGh({
-      fail: (args) => (args[1] === "view" ? { ok: false, stdout: "", stderr: "You have exceeded a secondary rate limit" } : null),
+      fail: (args) => (args[1] === "view" ? ghFailed("You have exceeded a secondary rate limit") : null),
       search: [{ number: 1557, labels: [{ name: "rafa-blocked" }] }],
     });
     const { verdict } = await poll(wire(path, gh), noCache());
@@ -501,7 +503,7 @@ describe("a parked coder ticket", () => {
 
   it("writes no parked count at all on a poll whose search could not run (#163)", async () => {
     const path = storeFile();
-    const gh = fakeGh({ fail: (args) => (args.includes("--search") ? { ok: false, stdout: "", stderr: "boom" } : null) });
+    const gh = fakeGh({ fail: (args) => (args.includes("--search") ? ghFailed("boom") : null) });
     await poll(wire(path, gh), noCache());
     expect(readStore(path).metrics).toEqual({});
   });
@@ -590,8 +592,8 @@ describe("a coder ticket parked a second time (#640)", () => {
     number: 5000 + at,
     labels: [{ name: "rafa-blocked" }],
   }));
-  const failedSearch = (args: string[]): Ran | null =>
-    args.includes("--search") ? { ok: false, stdout: "", stderr: "HTTP 502" } : null;
+  const failedSearch = (args: string[]): GhRun | null =>
+    args.includes("--search") ? ghFailed("HTTP 502") : null;
   it.each([
     ["failed", { fail: failedSearch }, 16 * 60_000],
     ["was not due", { search: [] }, 60_000],

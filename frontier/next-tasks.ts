@@ -94,6 +94,7 @@ import { DEFAULT_UNBLOCK_DAYS, hasCurrentTriage, rescueBar, triageGaveUp, triage
 import { isUntriagedReport } from "../triage/intake";
 import { configuredParkStorePath, listStore, type ListedPark } from "../claims/park-store";
 import { isRoutingExempt, javLabelsFor, javPath, readJav, routeByDifficulty, type JavConfig } from "../models/jav";
+import { boundedRun, isStopped, stoppedReason } from "../loop/bounded-run";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, ownIssues, projectProblem } from "../loop/project-config";
 import { membershipOf, sharedStateDir } from "../projects/project-file";
@@ -118,7 +119,7 @@ import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReferen
 import { planIdentity } from "./plan";
 import { capText, claimedTickets, countOpen, isFull, readCapPulls, type CapCount, type CapPull } from "./pr-cap";
 import { provenance } from "./pull-requests";
-import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, run, type GhCall } from "../tracker/command";
+import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, ghText, type GhCall } from "../tracker/command";
 import {
   classifyDependencyFailure,
   classifyGhFailure,
@@ -520,7 +521,7 @@ const green = (s: string): string => `\x1b[32m${s}\x1b[0m`;
 const yellow = (s: string): string => `\x1b[33m${s}\x1b[0m`;
 
 /** Writes go through here; a write is never retried behind the caller's back. */
-const gh: GhCall = (args, limits) => run("gh", args, limits);
+const gh: GhCall = ghText();
 
 /** One run's patience with GitHub, shared by every read it makes. */
 const retryBudget: RetryBudget = { waitedSeconds: 0 };
@@ -601,8 +602,13 @@ export function useFrontierTracker(
 /** `gh api` with `--include`, so a throttled answer carries its headers. Returns the body. */
 const readGhApi = async (args: string[]): Promise<string> =>
   parseIncluded(await readGh(["api", "--include", ...args])).body;
-/** Only ever asked for paths, never for anything that writes. */
-const git = (args: string[]): Promise<string> => run("git", args);
+/** Bounded like a `gh` call, so a hung git cannot hold a gate. Only ever asked to read, never for anything that writes. */
+const git = async (args: string[]): Promise<string> => {
+  const { stdout, stderr, end } = await boundedRun("git", args, { timeoutMs: COMMAND_TIMEOUT_MS, maxBytes: 64 * 1024 * 1024 });
+  if (end.how === "exited" && end.code === 0) return stdout;
+  const how = isStopped(end) ? stoppedReason(end) : end.how === "not-started" ? end.message : `exited with ${end.code ?? end.signal}`;
+  throw new Error(`git ${args.join(" ")} failed: ${(isStopped(end) ? "" : stderr.trim()) || how}`);
+};
 
 /** Run `fn` over `items` with bounded concurrency, preserving input order. */
 async function pooled<T, R>(
@@ -1586,7 +1592,7 @@ export async function readProjectPlanFences(root: string = projectRoot()): Promi
     // what refuses it.
   }
   try {
-    const shown = await run("git", ["-C", root, "show", `origin/${baseBranch}:${plan}`]);
+    const shown = await git(["-C", root, "show", `origin/${baseBranch}:${plan}`]);
     if (shown.trim() !== "") return parsePlanFences(shown, identity);
   } catch {
     // No ref or no repo: fall through to the checkout.
@@ -5159,7 +5165,7 @@ async function readProjectBranchClaims(openTickets: ReadonlySet<number>): Promis
   try {
     const root = projectRoot();
     return await readBranchClaims({
-      git: (args) => run("git", ["-C", root, ...args]),
+      git: (args) => git(["-C", root, ...args]),
       base: `origin/${resolveBaseBranch(root)}`,
       roster: loopRoster(),
       nowMs: Date.now(),

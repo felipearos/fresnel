@@ -10,6 +10,7 @@
  * the gate treats as "look again next poll", never as a stopped loop.
  */
 import type { VerifierRules } from "../loop/project-config";
+import type { GhRun } from "../tracker/command";
 import { CALL_TIMEOUT_MS, type Fetch } from "./credentials";
 
 export type LandedDeploy =
@@ -26,7 +27,7 @@ export type DeploySourceReader = (mergeCommit: string, mergedAt: string) => Prom
 export type Contains = (ancestor: string, descendant: string) => Promise<boolean | null>;
 
 /** One gh command's outcome, the shape ci-doctor's gate uses. */
-export type Gh = (args: string[]) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+export type Gh = (args: string[]) => Promise<GhRun>;
 
 /** How many recent production deploys one read looks through. */
 export const DEPLOY_PAGE = 50;
@@ -293,13 +294,13 @@ const nonEmpty = (value: unknown): string | null => (typeof value === "string" &
 
 /** Runs one `gh api` read and parses its JSON; a string is the reason it could not. */
 async function ghJson(gh: Gh, path: string, failed: string, what: string): Promise<{ body: unknown } | string> {
-  let ran: Awaited<ReturnType<Gh>>;
+  let ran: GhRun;
   try {
     ran = await gh(["api", path]);
   } catch (error) {
     return `${failed}: ${firstLine((error as Error)?.message ?? String(error))}`;
   }
-  if (!ran.ok) return `${failed}: ${firstLine(ran.stderr)}`;
+  if (ran.outcome !== "ok") return `${failed}: ${firstLine(ran.reason ?? "")}`;
   try {
     return { body: JSON.parse(ran.stdout) };
   } catch (error) {
@@ -375,13 +376,13 @@ export function githubLandedDeploy(
 export function ghContains(gh: Gh): Contains {
   return async (ancestor, descendant) => {
     if (ancestor === descendant) return true;
-    let ran: Awaited<ReturnType<Gh>>;
+    let ran: GhRun;
     try {
       ran = await gh(["api", `repos/{owner}/{repo}/compare/${ancestor}...${descendant}`, "--jq", ".status"]);
     } catch {
       return null;
     }
-    if (!ran.ok) return null;
+    if (ran.outcome !== "ok") return null;
     const status = ran.stdout.trim();
     if (status === "identical" || status === "ahead") return true;
     if (status === "behind" || status === "diverged") return false;

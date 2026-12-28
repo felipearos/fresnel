@@ -15,11 +15,11 @@
  * newest PRs of each repo, matched here, are fewer calls and also see the
  * branch.
  */
-import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { withoutCode } from "../prompts/markdown-code";
+import { gh, ghProblem } from "../tracker/command";
 
 /** At most one refresh this often: a PR's state does not need to be fresher than the canvas. */
 export const PULLS_REFRESH_MS = 15 * 60_000;
@@ -100,13 +100,11 @@ export function pullsNaming(pulls: readonly PullRef[], keys: readonly string[]):
 /** Run `gh` with `args`, its stdout or a throw; the default spawns it, time-boxed. */
 export type GhRunner = (args: string[]) => Promise<string>;
 
-export const spawnGh: GhRunner = (args) =>
-  new Promise((resolve, reject) => {
-    execFile("gh", args, { encoding: "utf8", timeout: GH_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error !== null) reject(new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${(stderr || error.message).trim().split("\n")[0]}`));
-      else resolve(stdout);
-    });
-  });
+export const spawnGh: GhRunner = async (args) => {
+  const run = await gh(args, { timeoutMs: GH_TIMEOUT_MS });
+  if (run.outcome === "ok") return run.stdout;
+  throw new Error(ghProblem(args.slice(0, 2), run).split("\n")[0]);
+};
 
 interface PullsCache {
   v: 1;
@@ -161,10 +159,10 @@ export async function readPulls(options: { cachePath: string; repos: readonly st
   const kept = sameRepos ? cache.pulls : [];
   const triedAt = new Date(nowMs).toISOString();
   try {
-    const gh = options.gh ?? spawnGh;
+    const read = options.gh ?? spawnGh;
     const pulls: PullRef[] = [];
     for (const repo of repos) {
-      const out = await gh(["pr", "list", "--repo", repo, "--state", "all", "--limit", String(PULLS_PER_REPO), "--json", GH_FIELDS]);
+      const out = await read(["pr", "list", "--repo", repo, "--state", "all", "--limit", String(PULLS_PER_REPO), "--json", GH_FIELDS]);
       pulls.push(...pullRefs(repo, JSON.parse(out)));
     }
     writeCache(cachePath, { v: 1, triedAt, repos: [...repos], pulls });

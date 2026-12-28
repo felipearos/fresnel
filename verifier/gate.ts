@@ -40,7 +40,6 @@
  *   verifier/gate.ts <poll-seconds>  wait until a check-in is due, then exit 0
  *   verifier/gate.ts --once          one poll; 0 work, 1 none
  */
-import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { buildkiteCancelReader } from "../ci/ci-queue-probe";
@@ -62,7 +61,7 @@ import {
   type TrackerConfig,
 } from "../loop/project-config";
 import { roleDescriptor } from "../roles/roles";
-import { boundedTrackerGh } from "../tracker/command";
+import { GATE_CALL_TIMEOUT_MS, gh as runGh, ghText } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { credentialPath, parseEnvFile } from "../review/ui-shots";
 import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "./credentials";
@@ -524,7 +523,7 @@ async function gather(
 
 async function deployedPr(gh: Gh, number: number): Promise<DeployedPr | { why: string }> {
   const ran = await gh(["pr", "view", String(number), "--json", "files", "--jq", ".files[].path"]);
-  if (!ran.ok) return { why: `could not read PR #${number}'s changed files: ${firstLine(ran.stderr.trim()) || "gh pr view failed"}` };
+  if (ran.outcome !== "ok") return { why: `could not read PR #${number}'s changed files: ${firstLine(ran.reason ?? "")}` };
   const files = ran.stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "");
   return { number, files, routes: routesFromFiles(files) };
 }
@@ -572,13 +571,8 @@ export function answerOf(verdict: Verdict): PollAnswer {
 }
 
 /** The real `gh`, run in the project, bounded so a hung call is a failed read rather than a hung gate. */
-export function ghIn(root: string, timeoutMs = 60_000): Gh {
-  return (args) =>
-    new Promise((resolve) => {
-      execFile("gh", args, { cwd: root, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-        resolve({ ok: error === null, stdout: String(stdout), stderr: String(stderr || (error?.message ?? "")) });
-      });
-    });
+export function ghIn(root: string, timeoutMs = GATE_CALL_TIMEOUT_MS): Gh {
+  return (args) => runGh(args, { cwd: root, timeoutMs });
 }
 
 /** Overridable so a spawned gate test can answer for Vercel locally. */
@@ -652,7 +646,7 @@ function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: Projec
     // An unconnected Linear or Jira is not a wire failure: observe needs no
     // tracker at all, and report mode says why it wrote nothing, every poll.
     // GitHub's adapter gets a bounded `gh`, so a hung call fails rather than hangs.
-    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedTrackerGh(root) } });
+    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: ghText({ cwd: root, timeoutMs: GATE_CALL_TIMEOUT_MS }) } });
     reporter = { tracker, push: (input) => push(root, input) };
   } catch (error) {
     reporter = { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };

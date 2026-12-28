@@ -64,6 +64,7 @@ import { migrationsDirOf, readLaneAhead } from "./migration-lane";
 import { RALPH_HOME } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
+import { ghProblem, ghSync } from "../tracker/command";
 import { createTracker } from "../tracker/index";
 
 export type ParkVerdict = "woke" | "waiting" | "error";
@@ -530,7 +531,12 @@ function run(what: string, command: string, args: string[], env: Record<string, 
 /** `gh pr ready`, `tracker.ts label remove` and `loop/push-notification.ts`, each bounded; a non-zero exit throws. */
 export function defaultParkWriter(env: Record<string, string | undefined>, cwd: string, repo: string | null): ParkWriter {
   return {
-    prReady: (pr) => run(`gh pr ready ${pr}`, "gh", ["pr", "ready", String(pr), ...(repo === null ? [] : ["-R", repo])], env, cwd),
+    prReady: (pr) => {
+      const args = ["pr", "ready", String(pr), ...(repo === null ? [] : ["-R", repo])];
+      // It only sets a state, so a call that was cut off is safe to send again on the next sweep.
+      const sent = ghSync(args, { cwd, env, timeoutMs: WRITE_TIMEOUT_MS });
+      if (sent.outcome !== "ok") throw new Error(ghProblem(args, sent));
+    },
     removeLabel: (ticket, label) =>
       run(`tracker.ts label remove ${ticket}`, process.execPath, [join(RALPH_HOME, "tracker/tracker.ts"), "label", "remove", String(ticket), label], env, cwd),
     notify: defaultNotify(env, cwd),

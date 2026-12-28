@@ -37,7 +37,9 @@ import {
   type Ran,
 } from "./push";
 import type { Unattended } from "./adoption";
+import { RATE_LIMITED_EXIT } from "../frontier/github-rate-limit";
 import { medicPushes } from "./gate";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import { fixtureGitEnv } from "../test-support/test-git-env";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -204,9 +206,9 @@ function deps(
       const out = spawnSync("git", args, { cwd: w.medic, input, encoding: "utf8", env: GIT_ENV });
       return { status: out.status ?? 1, stdout: out.stdout ?? "", stderr: out.stderr ?? "" };
     },
-    gh(args): Ran {
+    gh(args) {
       ghCalls.push(args);
-      const answer = { status: 0, stdout: JSON.stringify(pr), stderr: "" };
+      const answer = ghOk(JSON.stringify(pr));
       afterRead();
       return answer;
     },
@@ -242,6 +244,16 @@ describe("an eligible push", () => {
     expect(d.ghCalls).toEqual([["pr", "view", "2197", "--repo", "felipearos/loggd", "--json", expect.stringContaining("headRefOid")]]);
     // An operator's branch never asks which loops are unattended.
     expect(d.unattendedReads()).toBe(0);
+  });
+
+  it("pushes nothing on a re-read that failed: 75 for a throttle only, a throw for the rest", () => {
+    const w = world();
+    w.commit(w.medic, { "src/util.ts": "export const id = 1;\n" }, signed("fix: it"));
+    const asked = (gh: PushDeps["gh"]) => () => fence({ ...deps(w, view(w)), gh }, { pr: 2197, expect: w.sha, loop: LOOP, project: fenceProject(w.medic) });
+    expect(asked(() => ghFailed("API rate limit exceeded"))().exit).toBe(RATE_LIMITED_EXIT);
+    expect(asked(() => ghFailed("HTTP 502"))).toThrow("gh pr view 2197 failed: HTTP 502");
+    expect(asked(() => ghUnknown("timed out"))).toThrow("gh pr view 2197 failed: timed out");
+    expect(w.remoteHead()).toBe(w.sha);
   });
 
   it("lands on an unattended loop's branch the medic adopted (#425)", () => {
