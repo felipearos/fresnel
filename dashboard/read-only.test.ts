@@ -184,7 +184,16 @@ const HARNESS: Limit[] = [
     why: "The landing page's figures are the README cards' snapshot: data, not code.",
   },
   { files: ["dashboard/fixtures.ts"], may: ["test-support/test-tmp.ts"], why: "Test infrastructure: how a suite removes its scratch directory." },
-  { files: ["dashboard/demo/phone/suite.ts"], may: ["test-support/test-timeouts.ts"], why: "Test infrastructure: the phone suite's time limits." },
+  {
+    files: ["dashboard/demo/click-session.ts", "dashboard/demo/phone/suite.ts"],
+    may: ["test-support/test-timeouts.ts"],
+    why: "Test infrastructure: the browser suites' time limits.",
+  },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["test-support/test-tmp.ts"],
+    why: "Test infrastructure: how it knows the temp root of a test run, where the suites share one build of the demo.",
+  },
 ];
 
 /**
@@ -235,9 +244,14 @@ const PROCESSES: Limit[] = [
   },
   { files: ["dashboard/e2e-chromium.ts"], may: ["playwright-core"], why: "Test infrastructure: the browser the e2e suites drive." },
   {
-    files: ["dashboard/demo/phone/suite.ts"],
-    may: ["node:child_process", "playwright-core"],
-    why: "Test infrastructure: builds the demo and opens it at phone width.",
+    files: ["dashboard/demo/click-session.ts", "dashboard/demo/phone/suite.ts"],
+    may: ["playwright-core"],
+    why: "Test infrastructure: open the built demo in a browser.",
+  },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["node:child_process"],
+    why: "Test infrastructure: builds the demo with `bun`, once per test run.",
   },
   { files: ["dashboard/fixtures.ts"], may: ["node:child_process"], why: "Test infrastructure: finds `bun` and `git`, and makes scratch repositories." },
 ];
@@ -259,6 +273,11 @@ const SIGNALS: Limit[] = [
   { files: ["dashboard/remote/scrub.ts"], may: [".kill"], why: "Ends a redactor that ran past its time." },
   { files: ["dashboard/dev.ts", "dashboard/remote/preview.ts"], may: [".kill"], why: "Developer tools: end the preview they started." },
   { files: ["dashboard/fixtures.ts"], may: ["process.kill"], why: "Test infrastructure: ends what a test left running." },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["process.kill"],
+    why: "Test infrastructure: signal 0, which ends nothing, to ask whether the test file that is building the demo is still there.",
+  },
 ];
 
 /**
@@ -344,7 +363,11 @@ const WRITES: Limit[] = [
     may: ["mkdirSync", "mkdtempSync", "rmSync"],
     why: "Developer tool: the pictures it takes, and a scratch directory for them.",
   },
-  { files: ["dashboard/demo/phone/suite.ts"], may: ["mkdtempSync", "rmSync"], why: "Test infrastructure: the scratch directory the demo is built in." },
+  {
+    files: ["dashboard/demo/shared-build.ts"],
+    may: ["mkdirSync", "mkdtempSync", "writeFileSync"],
+    why: "Test infrastructure: the demo's build in the test run's temp root, and the marks that say who builds it and how it went.",
+  },
   { files: ["dashboard/adapter-script.ts"], may: ["mkdirSync", "writeFileSync"], why: "Test infrastructure: the scripted world's worktrees." },
   {
     files: ["dashboard/fixtures.ts"],
