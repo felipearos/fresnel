@@ -51,11 +51,14 @@ describe("the invocation", () => {
     ["a root", { root: "/w/../p" }, "/p", { RALPH_STATE_ROOT: "/p" }],
     ["a config", { config: "/w/../p" }, "/h", { RALPH_PROJECT: "/p" }],
     ["an id", { id: "acme" }, "/h", { RALPH_PROJECT_ID: "acme" }],
+    ["a folder", { folder: "/w/../f" }, "/f", {}],
+    ["a folder and a root", { folder: "/f", root: "/p" }, "/f", { RALPH_STATE_ROOT: "/p" }],
+    ["a journal", { journal: "/w/../j" }, "/h", { RALPH_JOURNAL_HOME: "/j" }],
     [
-      "all three",
-      { root: "/p", config: "/c", id: "acme" },
-      "/p",
-      { RALPH_STATE_ROOT: "/p", RALPH_PROJECT: "/c", RALPH_PROJECT_ID: "acme" },
+      "everything",
+      { root: "/p", folder: "/f", config: "/c", id: "acme", journal: "/j" },
+      "/f",
+      { RALPH_STATE_ROOT: "/p", RALPH_PROJECT: "/c", RALPH_PROJECT_ID: "acme", RALPH_JOURNAL_HOME: "/j" },
     ],
   ])("for a place that names %s", async (_name, place, cwd, env) => {
     const invocation = await invoked(place);
@@ -89,13 +92,29 @@ describe("the invocation", () => {
 
 describe("an answer", () => {
   it("is the narrowed value", async () => {
-    expect(await ask(AWAKE)).toEqual({ ok: true, value: { asleep: false } });
+    expect(await ask(AWAKE)).toEqual({ ok: true, value: { asleep: false }, status: 0 });
   });
 
   it("is read from a non-zero exit only when the surface answers on failure", async () => {
     const refusal = failed("project-sleep: refused", 3, '{"asleep":true}');
-    expect(await ask(refusal, { answersOnFailure: true })).toEqual({ ok: true, value: { asleep: true } });
+    expect(await ask(refusal, { answersOnFailure: true })).toEqual({ ok: true, value: { asleep: true }, status: 3 });
     expect(await ask(refusal)).toEqual({ ok: false, why: "refused", status: 3 });
+  });
+
+  it("says when its command was killed after printing it", async () => {
+    const killed = failed("", null, '{"asleep":true}');
+    expect(await ask(killed, { answersOnFailure: true })).toEqual({ ok: true, value: { asleep: true }, status: null });
+  });
+
+  it.each(["# Not JSON\n", '{"asleep":true}\n', ""])("of a text surface is narrowed from the raw stdout %j", async (stdout) => {
+    const seen: unknown[] = [];
+    const narrow = (value: unknown): Sleep => {
+      seen.push(value);
+      return { asleep: true };
+    };
+    const answer = await ask({ status: 0, stdout, stderr: "" }, { parse: "text", narrow });
+    expect(answer).toEqual({ ok: true, value: { asleep: true }, status: 0 });
+    expect(seen).toEqual([stdout]);
   });
 
   it.each(["", "not json", '{"other":1}'])("falls to the reason when a failure's stdout is %j", async (stdout) => {
@@ -144,6 +163,10 @@ Bun v1.4.5 (Linux x64)
     ["the script's own line after progress", "reading\nproject-sleep: no such project\n", "no such project"],
     ["the last of the script's own lines", "project-sleep: reading\nproject-sleep: no such project\n", "no such project"],
     ["another line when nothing follows the name", "no such project\nproject-sleep: \n", "no such project"],
+    ["the script's own line without the `Error: ` of a printed error", "project-sleep: Error: no such project\n", "no such project"],
+    ["the script's own line with only one `Error: ` removed", "project-sleep: Error: Error: boom\n", "Error: boom"],
+    ["the script's own earlier line when only `Error: ` follows the name", "project-sleep: refused\nproject-sleep: Error: \n", "refused"],
+    ["another line when only `Error: ` follows the name", "no such project\nproject-sleep: Error: \n", "no such project"],
     ["the last line after progress", "reading\n  no such project  \n\n", "no such project"],
     ["the message of a crash", CRASH, "ENOENT: no such file or directory, open '/nope'"],
     ["a thrown error's line as it is", "1 | throw x\n    ^\nerror: boom here\n      at /tmp/a.ts:1:7\n\nBun v1.4.5 (Linux x64)\n", "error: boom here"],
