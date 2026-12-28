@@ -228,6 +228,7 @@ const ALLOWED: Record<string, string[]> = {
     "./learnings-file-adapter",
     "./lifecycle-group",
     "./local-world",
+    "./not-modified",
     "./onboarding",
     "./onboarding-group",
     "./project-sleep-adapter",
@@ -328,6 +329,8 @@ const ALLOWED: Record<string, string[]> = {
   "app-install.ts": ["node:crypto", "node:fs/promises", "node:url", "vite"],
   // Response compression (#69): node's zlib and nothing else, no loop state.
   "compression.ts": ["node:util", "node:zlib"],
+  "not-modified.ts": ["node:crypto", "./read-times"],
+  "read-times.ts": [],
   // That Vite config: the UI root, its plugins and the `@/` alias, nothing of ralph's.
   "vite-config.ts": ["node:url", "@tailwindcss/vite", "@vitejs/plugin-react", "vite", "./app-install"],
   // The ci-doctor's CI health: one JSON cache read off the checkout's own

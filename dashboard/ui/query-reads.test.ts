@@ -1553,3 +1553,224 @@ describe("the polled reads on the Query layer (#733)", () => {
     });
   });
 });
+
+describe("an unchanged answer (a 304)", () => {
+  const TAG = 'W/"one"';
+  const T0 = "2026-12-28T10:00:00.000Z";
+  const T1 = "2026-12-28T10:00:05.000Z";
+  const body = { generatedAt: T0, loops: [{ loop: "acme", readAt: T0 }] };
+  const tagged = (data: unknown, tag = TAG) => json(data, { headers: { etag: tag } });
+  const unchanged = (times: string | null = `${T1}*2`, tag = TAG) =>
+    new Response(null, { status: 304, headers: { etag: tag, ...(times === null ? {} : { "x-ralph-read-times": times }) } });
+  const sent = (call: Call): string | undefined => (call.init.headers as Record<string, string>)["if-none-match"];
+
+  /** A store whose server gives tags, with `body` read and on screen. */
+  async function shown(intervalMs: number | null = 5_000) {
+    const clock = fakeClock();
+    const net = fakeFetch();
+    const store = createQueryReads({ fetch: net.fetch, clock: clock.clock, tags: true });
+    let heard = 0;
+    store.subscribe("/api/a", intervalMs, () => heard++);
+    net.call(0).answer(tagged(body));
+    await flush();
+    return { clock, net, store, heard: () => heard };
+  }
+
+  it("keeps the same read on screen, while its check time moves and is heard", async () => {
+    const { clock, net, store, heard } = await shown();
+    expect(sent(net.call(0))).toBe('W/"none"');
+    expect(net.call(0).init.cache).toBe("no-store");
+    const read = store.get("/api/a");
+    clock.advance(5_000);
+    expect(sent(net.call(1))).toBe(TAG);
+    expect(net.call(1).init.cache).toBe("no-store");
+    const before = heard();
+    net.call(1).answer(unchanged());
+    await flush();
+    expect(store.get("/api/a")).toBe(read);
+    expect(store.checkedAt("/api/a")).toBe(START + 5_000);
+    expect(heard()).toBe(before + 1);
+    expect(clock.pending()).toEqual([5_000]);
+  });
+
+  it("hands the read out again with the latest times within a minute, so ages never stand still", async () => {
+    const { clock, net, store } = await shown();
+    const read = store.get("/api/a");
+    while (clock.clock.now() < START + 60_000) {
+      expect(store.get("/api/a")).toBe(read);
+      clock.advance(clock.pending()[0]!);
+      net.call(net.calls.length - 1).answer(unchanged());
+      await flush();
+    }
+    expect(clock.clock.now()).toBe(START + 60_000);
+    expect(store.get("/api/a")).toEqual({
+      state: "ready",
+      data: { generatedAt: T1, loops: [{ loop: "acme", readAt: T1 }] },
+      at: new Date(START + 60_000),
+      snapshotAt: null,
+    });
+    // The body that was on screen was not written to.
+    expect(read).toMatchObject({ data: body });
+  });
+
+  it("hands out the other kept reads in the same tick, so they cost one redraw a minute between them", async () => {
+    const { clock, net, store } = await shown();
+    clock.advance(2_000);
+    const drawn: number[] = [];
+    let last = store.get("/api/b");
+    store.subscribe("/api/b", 5_000, () => {
+      if (store.get("/api/b") !== last) drawn.push(clock.clock.now());
+      last = store.get("/api/b");
+    });
+    net.call(1).answer(tagged(body));
+    await flush();
+    let a = store.get("/api/a");
+    const drawnA: number[] = [];
+    for (let answered = 2; clock.clock.now() < START + 150_000; ) {
+      clock.advance(1_000);
+      for (; answered < net.calls.length; answered++) {
+        net.call(answered).answer(unchanged());
+        await flush();
+      }
+      if (store.get("/api/a") !== a) drawnA.push(clock.clock.now());
+      a = store.get("/api/a");
+    }
+    expect(drawnA).toEqual([START + 60_000, START + 120_000]);
+    // Its own first answer, then never on a minute of its own.
+    expect(drawn).toEqual([START + 2_000, ...drawnA]);
+  });
+
+  it("cuts the stream's slow poll short for a read that an event found unchanged", async () => {
+    const { clock, net, store } = await shown();
+    store.livePoll("/api/a", 60_000);
+    clock.advance(40_000);
+    store.refresh("/api/a", "stream");
+    const read = store.get("/api/a");
+    net.call(1).answer(unchanged());
+    await flush();
+    expect(store.get("/api/a")).toBe(read);
+    expect(clock.pending()).toEqual([20_000]);
+  });
+
+  it("hands out a new read for a refresh the page asked for, one queued behind a read included", async () => {
+    const { clock, net, store } = await shown();
+    const first = store.get("/api/a");
+    store.refresh("/api/a");
+    net.call(1).answer(unchanged());
+    await flush();
+    const second = store.get("/api/a");
+    expect(second).not.toBe(first);
+    expect(second).toMatchObject({ state: "ready", data: { generatedAt: T1 } });
+    clock.advance(5_000);
+    store.refresh("/api/a");
+    net.call(2).answer(unchanged());
+    await flush();
+    const third = store.get("/api/a");
+    net.call(3).answer(unchanged());
+    await flush();
+    const fourth = store.get("/api/a");
+    expect(fourth).not.toBe(third);
+    clock.advance(5_000);
+    net.call(4).answer(unchanged());
+    await flush();
+    expect(store.get("/api/a")).toBe(fourth);
+  });
+
+  it("shows a failed read at once, with the time of the last check, and ends it on a 304", async () => {
+    const { clock, net, store } = await shown();
+    clock.advance(5_000);
+    net.call(1).answer(unchanged());
+    await flush();
+    clock.advance(5_000);
+    net.call(2).fail(new Error("connection refused"));
+    await flush();
+    expect(store.get("/api/a")).toMatchObject({ state: "error", message: "connection refused", data: { generatedAt: T1 }, at: new Date(START + 5_000) });
+    expect(store.checkedAt("/api/a")).toBe(START + 5_000);
+    clock.advance(5_000);
+    expect(sent(net.call(3))).toBe(TAG);
+    net.call(3).answer(unchanged());
+    await flush();
+    expect(store.get("/api/a")).toMatchObject({ state: "ready", at: new Date(START + 15_000) });
+  });
+
+  it("remembers no tag of an answer cut off in the middle, and keeps the one it holds in full", async () => {
+    const cut = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"loops":['));
+            controller.error(new Error("connection reset"));
+          },
+        }),
+        { status: 200, headers: { etag: 'W/"two"' } },
+      );
+    const { clock, net, store } = await shown();
+    clock.advance(5_000);
+    net.call(1).answer(cut());
+    await flush();
+    expect(store.get("/api/a")).toMatchObject({ state: "error", data: body });
+    clock.advance(5_000);
+    expect(sent(net.call(2))).toBe(TAG);
+
+    const fresh = fakeFetch();
+    const other = fakeClock();
+    const empty = createQueryReads({ fetch: fresh.fetch, clock: other.clock, tags: true });
+    empty.subscribe("/api/a", 5_000, () => {});
+    fresh.call(0).answer(cut());
+    await flush();
+    other.advance(5_000);
+    expect(sent(fresh.call(1))).toBe('W/"none"');
+  });
+
+  it.each([
+    ["no times", () => unchanged(null)],
+    ["times that do not fit", () => unchanged(T1)],
+    ["broken times", () => unchanged("*,*")],
+    ["another tag", () => unchanged(`${T1}*2`, 'W/"other"')],
+  ])("asks once more in full after a 304 it cannot use: %s", async (_name, answer) => {
+    const { clock, net, store } = await shown();
+    clock.advance(5_000);
+    net.call(1).answer(answer());
+    await flush();
+    expect(net.calls).toHaveLength(3);
+    expect(sent(net.call(2))).toBeUndefined();
+    net.call(2).answer(json({ n: 2 }));
+    await flush();
+    expect(store.get("/api/a")).toMatchObject({ state: "ready", data: { n: 2 } });
+    expect(clock.pending()).toEqual([5_000]);
+  });
+
+  it("reports a server that answers 304 to everything, and polls on", async () => {
+    const { clock, net, store } = await shown();
+    clock.advance(5_000);
+    net.call(1).answer(unchanged(null));
+    await flush();
+    net.call(2).answer(unchanged(null));
+    await flush();
+    expect(store.get("/api/a")).toMatchObject({ state: "error", status: 304, data: body });
+    expect(clock.pending()).toEqual([5_000]);
+  });
+
+  it("asks a one-shot read in full, so a form gets the answer itself", async () => {
+    const { net, store } = await shown(null);
+    store.refresh("/api/a");
+    expect(sent(net.call(1))).toBe('W/"none"');
+  });
+
+  it("works with a server that gives no tag, and sends none where tags are off", async () => {
+    const { clock, net } = await shown();
+    clock.advance(5_000);
+    net.call(1).answer(json({ n: 2 }));
+    await flush();
+    clock.advance(5_000);
+    expect(sent(net.call(2))).toBe('W/"none"');
+
+    const remote = setup();
+    remote.store.subscribe("/api/a", 5_000, () => {});
+    remote.net.call(0).answer(tagged(body));
+    await flush();
+    remote.clock.advance(5_000);
+    expect(remote.net.calls).toHaveLength(2);
+    for (const call of remote.net.calls) expect(sent(call)).toBeUndefined();
+  });
+});

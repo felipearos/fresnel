@@ -120,6 +120,7 @@ import { createProjectRegistry, ProjectRegistryError, projectsFile, type Registe
 import type { PullsOf } from "./pull-detail-group";
 import { projectFileOf } from "./repositories";
 import { localWorld, type LocalContext } from "./local-world";
+import { taggedRead } from "./not-modified";
 import type { AccountRead, OwnSpend, UsageBarRead } from "./usage-group";
 import { dispatchRoute, matchRoute, routeIdOf, type RouteDispatch, type RouteId, type RouteRow, type RouteWorld } from "./route-table";
 import {
@@ -513,7 +514,9 @@ function rowsAt(pathname: string, scope: "global" | "project"): readonly RouteRo
 
 /**
  * A world's answer to a request (#350), or null when it serves no row at the
- * path, which the caller then answers as any path nothing serves.
+ * path, which the caller then answers as any path nothing serves. `projectId`
+ * keeps one project's tag from naming another's equal answer: the path here
+ * has lost its project.
  */
 async function answerFromRegistry(
   world: RouteWorld<LocalContext>,
@@ -521,6 +524,7 @@ async function answerFromRegistry(
   request: Request,
   pathname: string,
   search: URLSearchParams,
+  projectId = "",
 ): Promise<Response | null> {
   const rows = rowsAt(pathname, scope);
   // A malformed segment names nothing a write could act on, so a write there
@@ -529,7 +533,7 @@ async function answerFromRegistry(
   const dispatched = await dispatchRoute(world, { method: request.method, unscopedPath: pathname, scope, search, context: { request } });
   if (dispatched.kind === "not-found") return null;
   if (dispatched.kind === "raw") return dispatched.response;
-  return responseOf(dispatched, rows?.find((row) => row.method === request.method));
+  return responseOf(dispatched, rows?.find((row) => row.method === request.method), request, `${scope} ${projectId} ${pathname}?${search}`);
 }
 
 /**
@@ -538,17 +542,27 @@ async function answerFromRegistry(
  * A write answers in the readable format: the relay hands the remote page the
  * local command's answer byte for byte, and its tests compare the two. A read
  * is compact unless `READABLE_READS` names it. `row` is the one that
- * answered; the dispatcher's own 405 has none.
+ * answered; the dispatcher's own 405 has none. A good read is a 304 for a page
+ * that holds it already (`not-modified.ts`); every check of the request, and
+ * the read itself, has run by then.
  */
-function responseOf({ status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>, row: RouteRow | undefined): Response {
+function responseOf(
+  { status, headers, body }: Extract<RouteDispatch, { kind: "answer" }>,
+  row: RouteRow | undefined,
+  request: Request,
+  tagScope: string,
+): Response {
   const readableRead = row !== undefined && READABLE_READS.has(routeIdOf(row));
   // These reads' `null` is their JSON answer (the frontier's, when there is none), not an empty body.
   if ((body === null && !readableRead) || body instanceof ReadableStream) return new Response(body as ReadableStream<Uint8Array> | null, { status, headers });
   if (typeof body === "string") return new Response(body, { status, headers });
   const readable = readableRead || row?.method !== "GET";
-  return new Response(readable ? JSON.stringify(body, null, 2) : JSON.stringify(body), {
+  const text = readable ? JSON.stringify(body, null, 2) : JSON.stringify(body);
+  const tagged = status === 200 && row?.method === "GET" ? taggedRead(request, tagScope, text) : null;
+  if (tagged?.held === true) return new Response(null, { status: 304, headers: { "cache-control": "no-store", ...headers, ...tagged.headers } });
+  return new Response(text, {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers, ...tagged?.headers },
   });
 }
 
@@ -797,7 +811,7 @@ function createProjectHandler({
       // does not serve) goes to the editor before the registry, so it answers
       // its own 404 or 405 rather than the dispatcher's.
       if (lineup !== undefined && isLineupPath(pathname) && rowFor(request.method, pathname) === undefined) return lineup(request);
-      const answered = await answerFromRegistry(world, "project", request, pathname, search);
+      const answered = await answerFromRegistry(world, "project", request, pathname, search, projectId);
       if (answered !== null) return answered;
       return notServed(request.method);
     } catch (error) {

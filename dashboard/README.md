@@ -3149,6 +3149,17 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the control view or the control route, serialize. No projection logic, no
   subprocess. Its `main()` only reads the environment, builds the shell and
   the real dependencies, serves, and schedules the reconcile pass.
+- `not-modified.ts`, `read-times.ts` — the 304 of a read the page already holds.
+  A request that sends `If-None-Match` gets a weak `ETag` over the answer's
+  content and its project, path and query. `generatedAt` and `readAt` move on
+  every read, so they are left out of the tag, and a 304 carries the new ones in
+  `x-ralph-read-times`, from which the page writes them into the body it holds.
+  A header that does not fit that body makes the page ask again in full. A
+  request with no `If-None-Match` (the bridge, `curl`, an older page) is answered
+  as before, with no tag and no hash taken. Errors, writes, streams and text
+  answers are never tagged, and the `Host` check runs first. Answers stay
+  `no-store`: the browser must not keep the operator's data on disk, so the page
+  keeps the tag in its own memory. The hosted function gives no tag.
 - `compose.ts` — `composeServer(deps)`, the server's wiring (#624): every
   adapter, the per-project scopes, and the guarded reconcile,
   migration-watchdog and harness-watchdog passes. Its deps are the config, the registry, the shell,
@@ -3705,6 +3716,14 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   the reason in its tooltip.
   A stream the browser gave up on is reopened with a backoff, and a reopen
   refreshes once for the changes it missed.
+  An answer the server says is unchanged (a 304, local page only) leaves the
+  same read object on screen, so nothing is drawn again for it. After a minute
+  (`RESHOW_MS`) it is handed out anew with its latest times, together with every
+  other read kept so, so an idle page's ages keep moving for a few redraws a
+  minute, and a refresh the page itself asked for always is, since a
+  form waits for the read after its save. `checkedAt(url)` (`useCheckedAt`) moves
+  on every read, and is what the header's "Updated" time shows. A failed read
+  shows at once, as before. A one-shot read is always asked in full.
   A hidden tab polls nothing (#725): the store takes the page's visibility
   (`document.visibilityState`), arms no poll timer while hidden, and the
   stream is closed then too, so a forgotten tab spawns no adapter reads all

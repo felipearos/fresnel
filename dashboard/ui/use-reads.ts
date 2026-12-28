@@ -194,6 +194,8 @@ function browserReadDeps(): ReadStoreDeps {
     },
     // A background tab stops polling and catches up when shown (#725).
     visibility: pageVisibility,
+    // The hosted function has its own version checks and answers no tag.
+    tags: !isRemote(),
     ...(session === null ? {} : { session }),
   };
 }
@@ -286,6 +288,18 @@ function useReadBusyOn(store: () => ReadStore, target: ReadTarget<unknown> | nul
   const intervalMs = target?.intervalMs ?? null;
   const binding = useMemo(() => bindRead<unknown>(store, url, intervalMs), [store, url, intervalMs]);
   return useSyncExternalStore(binding.subscribe, binding.getInFlight, idleSnapshot);
+}
+
+/**
+ * When the target was last read or confirmed unchanged, in ms; null before its
+ * first answer. Its own hook, not part of `useRead`: it moves at every poll,
+ * and only what says "Updated" should be drawn again for that.
+ */
+export function useCheckedAt(target: ReadTarget<unknown>): number | null {
+  const store = useQueryStore();
+  const { url, intervalMs } = target;
+  const binding = useMemo(() => bindRead<unknown>(store, url, intervalMs), [store, url, intervalMs]);
+  return useSyncExternalStore(binding.subscribe, () => store().checkedAt(url), () => null);
 }
 
 /** The project on screen, as `api()` reads it. */

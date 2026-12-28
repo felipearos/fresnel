@@ -132,11 +132,12 @@ import type { Read } from "./query-reads";
 import { OldDataLine, PageFrame, PageHelpButton, PageProse, useOldData } from "./page-frame";
 import { oldDataOf, oldest } from "./page-frame-model";
 import { ReadNote } from "./read-note";
-import { POLL_MS } from "./reads";
+import { dashboardRead, POLL_MS } from "./reads";
 import { dataOf, fullListView, recentRows, recentTotal } from "./full-lists-model";
 import { loopPageView, overviewView, rowRead, type OverviewProblem } from "./overview-view-model";
 import {
   useBridgeStatus,
+  useCheckedAt,
   useDashboard,
   useFrontier,
   useFullDashboard,
@@ -461,8 +462,11 @@ type Feed<T> = Read<T>;
  * over a minute old says so. A failed read that keeps its data also says when
  * that data is from.
  */
-function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
-  const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
+function FeedStamp<T>({ project, feed, setup = null, live }: { project: string; feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
+  // Asked beside the feed: an unchanged answer keeps the feed's object, and this alone moves.
+  const checkedAt = useCheckedAt(dashboardRead(project));
+  const stamp =
+    feed.state === "ready" ? snapshotStamp(checkedAt === null ? feed.at : new Date(checkedAt), feed.snapshotAt ?? null, Date.now()) : null;
   const tf = useTimeFormat();
   // Locally a fresh read on a live stream needs no clock: "Live" says it, and
   // the time waits in the tooltip. A remote snapshot (one carrying its push
@@ -2971,7 +2975,7 @@ function ProjectApp({
               {screen.page !== "factory" && !settingsMode && (
                 <div className="ml-auto flex items-center gap-1">
                   <div className="mr-2 hidden items-center gap-2 sm:flex">
-                    <FeedStamp feed={feed} setup={stamp} live={liveStatus} />
+                    <FeedStamp project={project} feed={feed} setup={stamp} live={liveStatus} />
                   </div>
                   <PageHelpButton after={REFRESH_NOTE} />
                   {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
