@@ -324,7 +324,8 @@ exists; the "Rules for changes" below are the day-to-day conventions.
    the closed list in the read-only test: the lineup editor it serves, the
    helpers that find the harness and name a project, and rule leaves. A rule
    leaf is a module that imports nothing and only computes: allowed values,
-   defaults, formats and checks. (The test is `dashboard/read-only.test.ts`.) *Why:* the operator page must not be able to change loop state behind
+   defaults, formats and checks. (The test is `dashboard/read-only.test.ts`.)
+   *Why:* the operator page must not be able to change loop state behind
    the supervisor's back, and a process boundary keeps that true. Its writes
    (sleep, controls, automations) go through a harness CLI that reaches a loop
    only through the doors an operator uses by hand: the inbox, `start.sh`,
