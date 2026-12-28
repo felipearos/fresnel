@@ -36,6 +36,7 @@ import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
 import { createIssueListCache, type IssueListLimits } from "./issue-list-cache";
+import { perLoopReads, type PerLoopCache } from "./per-loop-cache";
 import { harnessOf } from "./records";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
 import {
@@ -2438,7 +2439,6 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * project root instead of a worktree: they are read from a git ref, so
    * their stamp is the files that ref lives in.
    */
-  type PerLoopCache<T> = Map<string, { stamp: string; value: Promise<T | null>; at: number; ttlMs: number | undefined }>;
   const usageCache: PerLoopCache<UsageView> = new Map();
   const timelineCache: PerLoopCache<TimelineView> = new Map();
   const runnerFailureCache: PerLoopCache<RunnerFailuresView> = new Map();
@@ -2446,43 +2446,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const journalCache: PerLoopCache<JournalEntryView[]> = new Map();
   /** `complete`: nothing in the read came back null, so nothing in it can be a failed git. */
   const learningsCache: PerLoopCache<{ learnings: LearningsRead; complete: boolean }> = new Map();
-  /**
-   * `ttlMs`, when given, also expires an entry that old on the adapter's
-   * clock; a clock that stepped back expires it too. As a function it reads
-   * the bound (undefined: none) off the value once that arrives; until then
-   * the read in flight is shared. `keep`, when given,
-   * drops a read it refuses once it arrives, as a null read is dropped.
-   */
-  const cachedPerLoop = <T>(
-    cache: PerLoopCache<T>,
-    path: string,
-    stamp: string,
-    read: () => Promise<T | null>,
-    ttlMs?: number | ((value: T) => number | undefined),
-    keep: (value: T) => boolean = () => true,
-  ): Promise<T | null> => {
-    const key = resolve(path);
-    const cached = cache.get(key);
-    const at = now();
-    if (
-      cached !== undefined &&
-      cached.stamp === stamp &&
-      (cached.ttlMs === undefined || (at >= cached.at && at - cached.at < cached.ttlMs))
-    ) {
-      return cached.value;
-    }
-    const value = read();
-    const entry = { stamp, value, at, ttlMs: typeof ttlMs === "function" ? undefined : ttlMs };
-    cache.set(key, entry);
-    const forget = (): void => {
-      if (cache.get(key) === entry) cache.delete(key);
-    };
-    value.then((result) => {
-      if (result === null || !keep(result)) forget();
-      else if (typeof ttlMs === "function") entry.ttlMs = ttlMs(result);
-    }, forget);
-    return value;
-  };
+  const cachedPerLoop = perLoopReads(now);
 
   let uncachedReads = 0;
   /**

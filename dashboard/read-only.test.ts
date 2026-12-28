@@ -159,10 +159,13 @@ const ALLOWED: Record<string, string[]> = {
     "./executor",
     "./issue-list-cache",
     "./learnings",
+    "./per-loop-cache",
     "./records",
     "./repositories",
     "./ticket-trails",
   ],
+  // One read per loop, kept on a stamp its caller takes: a clock and promises, no file, no process.
+  "per-loop-cache.ts": ["node:path"],
   // A project's repositories (#925): the host's project file and the clone's
   // marker, read with `node:fs` alone, and one backlog out of several.
   "repositories.ts": ["node:fs", "node:os", "node:path", "./contracts"],
@@ -194,6 +197,9 @@ const ALLOWED: Record<string, string[]> = {
   // The write-side sibling: it owns the control inbox and the durable records
   // dispatch reads, and can still reach no ralph TypeScript module.
   "control-adapter.ts": ["node:fs", "node:path", "./adapter", "./command-requests", "./contracts", "./executor"],
+  // The control records, each kept while the files behind it are unchanged: it
+  // stats them, reads none, and the CLI is still asked through the adapter.
+  "control-status-cache.ts": ["node:fs", "node:path", "./control-adapter", "./per-loop-cache"],
   "dispatch.ts": ["node:crypto", "./command-requests", "./contracts", "./control-adapter"],
   // `../loop/paths` only resolves the harness and project directories; it runs no
   // loop code and holds no state, so it does not cross the process boundary.
@@ -268,6 +274,7 @@ const ALLOWED: Record<string, string[]> = {
     "./connector-chat-adapter",
     "./control-adapter",
     "./control-group",
+    "./control-status-cache",
     "./control-view",
     "./doctor-adapter",
     "./doctor-group",
@@ -2461,8 +2468,8 @@ describe("only adapters call an Executor (#640)", () => {
 
   it("lets the composition hand each executor it is given to an adapter as `exec:`, and nothing else", () => {
     const text = source(COMPOSITION);
-    // The port for its type alone; the control adapter for a type and its factory.
-    expect(execImportsOf(text).sort(), COMPOSITION).toEqual(["ControlStatusRead", "Executor", "createRalphControlAdapter"]);
+    // The port for its type alone; the control adapter for its factory.
+    expect(execImportsOf(text).sort(), COMPOSITION).toEqual(["Executor", "createRalphControlAdapter"]);
     expect(
       portImportsOf(text).filter((clause) => /\bExecutor\b/.test(clause)),
       COMPOSITION,
