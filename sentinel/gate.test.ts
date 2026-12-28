@@ -26,6 +26,7 @@ import { NOW, hoursAgo, seedEvents, seedIssue, seedOf, type ReporterSeed, type S
 import { sentryEmulator } from "../reporter/sentry-emulator";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
+import { CommandStoppedError } from "../tracker/command";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import { SENTINEL_LABEL } from "./file";
 import {
@@ -1314,6 +1315,25 @@ describe("sentinel/gate file mode (#682)", () => {
       expect(recurrence.comments).toEqual([]);
 
       expect((await poll(deps)).why).toContain("commented 1");
+      expect(commentsOn(deps.tracker, number)).toHaveLength(1);
+    });
+
+    it("takes a comment that may have landed for made, today and tomorrow, until the events double again (#1251)", async () => {
+      const seed = seedOf([fresh("3702")]);
+      const deps = fileDeps(seed);
+      const number = await fileIt(deps, "sentry:3702");
+      setEvents(seed, 24);
+      deps.tracker.failNext("comment", new CommandStoppedError("gh issue comment failed: timed out after 60s; it could not be read back", ""));
+
+      expect((await poll(deps)).why).toContain("recurrence check failed for 1: gh issue comment failed: timed out");
+      expect((await poll(deps)).why).not.toContain("commented");
+      expect(commentsOn(deps.tracker, number)).toEqual([]);
+
+      const tomorrow = fileDeps(seed, { tracker: deps.tracker, storePath: deps.storePath, now: new Date(NOW.getTime() + 20 * 3_600_000) });
+      expect((await poll(tomorrow)).why).not.toContain("commented");
+      expect(commentsOn(deps.tracker, number)).toEqual([]);
+      setEvents(seed, 48);
+      expect((await poll(tomorrow)).why).toContain("commented 1");
       expect(commentsOn(deps.tracker, number)).toHaveLength(1);
     });
   });

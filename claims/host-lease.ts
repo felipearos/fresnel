@@ -80,9 +80,10 @@ import { dirname, join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
 import { controlSliceSeconds, outcomeLine } from "../loop/gate-runner";
-import { parseCheck, readCommitChecks, requiredFromBase, type Check } from "../ci/check-reading";
+import { parseCheck, readCommitChecks, requiredFromBase, type Check, type Gh } from "../ci/check-reading";
 import { projectRoot } from "../loop/paths";
 import { sharedStateDir } from "../projects/project-file";
+import { ghSync } from "../tracker/command";
 import { buildkiteFence, fenceConfigFrom, pauseMinutes, type Fence, type FenceHold } from "./buildkite-fence";
 
 export const HOST_LEASE_VERSION = 1 as const;
@@ -638,12 +639,7 @@ export interface CiRead {
  */
 export const CI_READ_GH_CALLS = 3;
 
-type Gh = (args: string[]) => { ok: boolean; out: string };
-
-const ghCli: Gh = (args) => {
-  const out = spawnSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
-  return { ok: out.status === 0, out: out.stdout ?? "" };
-};
+const ghCli: Gh = (args) => ghSync(args, { timeoutMs: 60_000 });
 
 /** `gh pr list` returns at most this many checks per PR, unlike `gh pr view`, and does not say when it left some out. */
 const PR_LIST_CHECKS = 100;
@@ -655,9 +651,9 @@ const UNREADABLE_PULLS: CiRead = { busy: true, detail: "unreadable pull request 
 /** The open pull requests, or the busy answer a list that cannot be read stands for. */
 function listOpenPulls(repo: string, fields: string, gh: Gh): OpenPull[] | CiRead {
   const prs = gh(["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", fields]);
-  if (!prs.ok) return { busy: true, detail: "could not list open pull requests", unread: true };
+  if (prs.outcome !== "ok") return { busy: true, detail: "could not list open pull requests", unread: true };
   let list: unknown;
-  try { list = JSON.parse(prs.out); } catch { return UNREADABLE_PULLS; }
+  try { list = JSON.parse(prs.stdout); } catch { return UNREADABLE_PULLS; }
   return Array.isArray(list) ? list as OpenPull[] : UNREADABLE_PULLS;
 }
 
@@ -690,10 +686,7 @@ export function readCi(repo: string, base: string, required: readonly string[], 
       if (check.state === "pending" && counts(check.name)) pending.push(`#${pr?.number} ${check.name}`);
     }
   }
-  const onBase = readCommitChecks(base, repo, (args) => {
-    const got = gh(args);
-    return { status: got.ok ? 0 : 1, stdout: got.out, stderr: "" };
-  });
+  const onBase = readCommitChecks(base, repo, gh);
   if (!onBase.ok) return { busy: true, detail: `could not read ${base}'s checks` };
   if (onBase.read.partial === true) return { busy: true, detail: `GitHub showed only part of ${base}'s checks` };
   for (const check of onBase.read.checks) {

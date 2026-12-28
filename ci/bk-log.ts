@@ -74,7 +74,6 @@
  * could not be asked about the token (either check: no answer, a 429, a 5xx;
  * a 401 stays 2).
  */
-import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -84,6 +83,7 @@ import { projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { requiredFromBase } from "./check-reading";
 import { CHECK_UNREACHABLE_EXIT, isOutageStatus, isSendable, UNSENDABLE } from "../secrets/check-exit";
+import { ghSync } from "../tracker/command";
 import { parseCheck } from "./pr-wait";
 
 export const API = "https://api.buildkite.com/v2";
@@ -844,13 +844,11 @@ function prBuildUrl(pr: string, env: NodeJS.ProcessEnv, pipeline: string | null)
   const args = ["pr", "view", pr, "--json", "statusCheckRollup"];
   const repo = projectRepo(env);
   if (repo) args.push("--repo", repo);
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });
-  if (result.error || result.status !== 0) {
-    throw new HelperError(`gh pr view ${pr} failed: ${(result.stderr || result.error?.message || "").trim()}`, 2);
-  }
+  const { outcome, stdout, reason } = ghSync(args, { timeoutMs: 30_000 });
+  if (outcome !== "ok") throw new HelperError(`gh pr view ${pr} failed: ${reason}`, 2);
   let rollup: unknown;
   try {
-    rollup = (JSON.parse(result.stdout) as { statusCheckRollup?: unknown }).statusCheckRollup;
+    rollup = (JSON.parse(stdout) as { statusCheckRollup?: unknown }).statusCheckRollup;
   } catch {
     throw new HelperError(`gh pr view ${pr}: unparseable output`, 2);
   }

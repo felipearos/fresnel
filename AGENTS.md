@@ -25,7 +25,7 @@ and commit messages refer to the private repository this public one replaced on
 
 CI is GitHub Actions (`.github/workflows/ci.yml`, required check `test`):
 on GitHub-hosted runners, through `.buildkite/test.sh`: a `plan` job, then
-typecheck with lint and the suite in four shards of about equal time
+typecheck with lint and the suite in sixteen shards of about equal time
 (`test-support/test-shards.ts`), all at once; `test` is the last job and passes
 only when every other did. A branch runs only the tests its change can reach
 (`ci/test-scope.ts`: `vitest related` plus tests that name a changed file,
@@ -75,8 +75,10 @@ folder by what it does; tests sit beside their sources.
   wiring) with `gate-contract.ts`, the shared suite every gate on it passes,
   and `gate-imports.test.ts`, which pins that no gate imports another (the
   triager's wrapping the coder's is the one exception),
-  `probe-run.ts` (one bounded command a gate asks, and a safe one-line reason
-  when it fails, #633),
+  `bounded-run.ts` (one run of a command that always ends, whatever the child
+  does with its signals and pipes; node builtins only, so the tracker can use
+  it, #1250), `probe-run.ts` (one bounded command a gate asks, and a safe
+  one-line reason when it fails, #633),
   `push-fence.ts` (a loop in a project with several repositories pushes only to
   its own: the `origin` check every gate waits on, and the git environment
   `ralph.sh` starts a session with, #919),
@@ -130,7 +132,16 @@ folder by what it does; tests sit beside their sources.
 - `tracker/` — the `Tracker` interface every issue read and write goes through
   (GitHub today; Linear and Jira per #330), its in-memory fake and shared
   contract suite, and `tracker/tracker.ts`, the CLI bash and the prompts call
-  instead of `gh issue`. `tracker/closed-census.ts` caches GitHub's
+  instead of `gh issue`. `tracker/command.ts` is the one way to run `gh` from
+  TypeScript: `gh` and `ghSync` always end, and say whether the call worked,
+  failed or may have landed, and whether GitHub throttled it (the rule is
+  `frontier/github-rate-limit.ts`); `ghText` is the same call for a caller that
+  wants the text or a throw. `tracker/one-gh-runner.test.ts` fails, naming the
+  file, when another module starts `gh`; its two exceptions are
+  `loop/preflight.ts` and `frontier/frontier-gate.ts` (#1251, #1253).
+  `tracker/look-back.ts` decides whether a comment, a new ticket or a pull
+  request that timed out is there after all.
+  `tracker/closed-census.ts` caches GitHub's
   closed-issue census in git's common directory and refreshes it by delta
   (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
 - `ci/` — `ci-log.ts` reads a red check's log: routes to `bk-log.ts`
@@ -176,9 +187,9 @@ folder by what it does; tests sit beside their sources.
   source module imports the coder's gate (`loop/gate-imports.test.ts` pins it, #314,
   #326): what two roles share sits in a module that is not a gate, such as
   `loop/gate-runner.ts` (the wait helpers),
-  `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
-  and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
-  pr-medic's gate shares) and the bounded `gh` in `tracker/command.ts`.
+  `ci-doctor/gh.ts` (the doctor's `gh` calls and its ticket writes),
+  `ci-doctor/wait-policy.ts` and `ci-doctor/retry-wiring.ts` (the jittered wait
+  and the CI retry the pr-medic's gate shares) and `tracker/command.ts`.
   `pr-medic/open-prs.ts` is the one GraphQL query the medic's gate lists the
   open pull requests with, and the reading of its answer (#1073).
   `pr-medic/put-down.ts` is what `ralph.sh` runs when a medic's backoff budget
@@ -246,6 +257,7 @@ folder by what it does; tests sit beside their sources.
   suites); `two-repos.ts` (a project of two repositories, on disk, #917); `stalling-server.ts` (a local server that never finishes an answer);
   `push-service.ts` (a fake push service, and a browser that decrypts what it
   gets);
+  `gh-run.ts` (the shared `gh` runner's answers, for a fake `gh`, #1252);
   `fake-issues.ts` (the GitHub issues of several repositories, behind `gh`, #924);
   `fake-gh/` is the fake `gh`, `fixtures/` the mirrored project fixtures.
 - `fixtures/mirror-check.ts` — the daily comparison of `fixtures/loggd/.ralph`

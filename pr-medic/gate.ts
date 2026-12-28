@@ -85,9 +85,10 @@ import type { CancelProbe } from "../ci/ci-cancelled";
 import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { MERGE_HANDOFF_LABEL, MERGE_RESCUE_LABEL, WAITS_ON_PR_LABEL } from "../frontier/pull-requests";
 import { roleDescriptor } from "../roles/roles";
+import type { GhRun } from "../tracker/command";
 import { retryDepsFrom } from "../ci-doctor/retry-wiring";
 import { jittered, throttleWaitSeconds } from "../ci-doctor/wait-policy";
-import { ghRunner, type Gh, type Ran } from "../ci-doctor/gh";
+import { ticketsGh, type Gh } from "../ci-doctor/gh";
 import { affordable, due, ledgerAt, ledgerOf, remaining, spend, type Cadence } from "../ci-doctor/gh-budget";
 import { headRetried, retryHead, type HeadRetryResult, type HeadTarget } from "../ci-doctor/retry";
 import { readStore, storePathFromGit, withStore, type CiHealthStore, type GhLedger, type MedicWait } from "../ci-doctor/store";
@@ -487,16 +488,14 @@ export interface ClaimAdoption {
   requires?: string;
 }
 
-const parsed = <T>(ran: Ran): T | null => {
-  if (!ran.ok) return null;
+const parsed = <T>(ran: GhRun): T | null => {
+  if (ran.outcome !== "ok") return null;
   try {
     return JSON.parse(ran.stdout) as T;
   } catch {
     return null;
   }
 };
-
-const throttledRan = (ran: Ran): boolean => !ran.ok && classifyRateLimit(ran.stderr || ran.stdout) !== null;
 
 /**
  * Claim one PR for `loop`: re-read, write `<loop>-wip`, read back.
@@ -544,10 +543,10 @@ export async function claimPr(
   const label = `${loop}-wip`;
   const others = (labels: readonly string[]): string[] =>
     medics.filter((medic) => medic !== loop && (labels.includes(`${medic}-wip`) || labels.includes(`${medic}-blocked`)));
-  const unread = (ran: Ran, what: string): ClaimOutcome => ({
+  const unread = (ran: GhRun, what: string): ClaimOutcome => ({
     outcome: "unread",
-    why: `${what} failed${ran.stderr.trim() === "" ? "" : `: ${ran.stderr.trim().split("\n")[0]}`}`,
-    ...(throttledRan(ran) ? { rateLimited: true } : {}),
+    why: `${what} failed${ran.reason === null ? "" : `: ${ran.reason.trim().split("\n")[0]}`}`,
+    ...(ran.throttle !== null ? { rateLimited: true } : {}),
   });
 
   return withLock(async () => {
@@ -588,11 +587,11 @@ export async function claimPr(
     }
     if (!liveLabels.includes(label)) {
       const wrote = await gh(["pr", "edit", n, "--add-label", label, ...(waits ? ["--remove-label", WAITS_ON_PR_LABEL] : [])]);
-      if (!wrote.ok) {
+      if (wrote.outcome !== "ok") {
         // `gh` sends the two labels as two writes, so the removal may have
         // landed alone, and at the push cap the pull request would never be
         // offered again. A claim that landed after all is resumed either way.
-        if (waits && !throttledRan(wrote)) await gh(["pr", "edit", n, "--add-label", WAITS_ON_PR_LABEL]);
+        if (waits && wrote.throttle === null) await gh(["pr", "edit", n, "--add-label", WAITS_ON_PR_LABEL]);
         adopt?.release();
         return unread(wrote, `adding ${label}`);
       }
@@ -733,7 +732,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   const next: Cached = { prs: cached.prs, known: { ...cached.known }, ...(cached.failed === undefined ? {} : { failed: cached.failed }) };
 
   /** One charged call; a cadence read with an answer in hand waits for its interval. */
-  const ask = async (args: string[], cadence?: Cadence, cold = false): Promise<Ran | null> => {
+  const ask = async (args: string[], cadence?: Cadence, cold = false): Promise<GhRun | null> => {
     if (!affordable(ledger, 1, now)) return null;
     if (cadence !== undefined && !cold && !due(ledger, cadence, now)) return null;
     ledger = spend(ledger, 1, now);
@@ -741,13 +740,13 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     const answer = await deps.gh(args);
     // GraphQL reports a refusal, a throttle included, in the body: such an
     // answer is a failed run even when `gh` said it was not.
-    const errors = answer.ok ? answerErrors(answer.stdout) : null;
-    const ran: Ran = errors === null ? answer : { ok: false, stdout: answer.stdout, stderr: errors };
-    if (!ran.ok) {
-      const signal = classifyRateLimit(ran.stderr || ran.stdout);
-      if (signal !== null) {
+    const errors = answer.outcome === "ok" ? answerErrors(answer.stdout) : null;
+    const ran: GhRun =
+      errors === null ? answer : { outcome: "failed", stdout: answer.stdout, reason: errors, throttle: classifyRateLimit(errors) };
+    if (ran.outcome !== "ok") {
+      if (ran.throttle !== null) {
         rateLimited = true;
-        retryAfterSeconds = signal.retryAfterSeconds ?? retryAfterSeconds;
+        retryAfterSeconds = ran.throttle.retryAfterSeconds ?? retryAfterSeconds;
       }
       return ran;
     }
@@ -814,13 +813,17 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
   const listed = await ask(openPrsArgs(), OPERATOR_PRS, cached.prs === null);
   let relisted = false;
   if (listed !== null) {
-    const prs = listed.ok ? parseOpenPrs(listed.stdout) : null;
+    const prs = listed.outcome === "ok" ? parseOpenPrs(listed.stdout) : null;
     if (prs !== null) {
       next.prs = prs;
       relisted = true;
       delete next.failed;
     } else {
-      next.failed = unreadOf("GitHub", listed.ok ? "the answer was not a list" : listed.stderr || listed.stdout);
+      next.failed = unreadOf(
+        "GitHub",
+        listed.outcome === "ok" ? "the answer was not a list" : listed.reason || listed.stdout,
+        listed.throttle ?? undefined,
+      );
     }
   }
   // A throttled poll starts no iteration, whatever the cache holds: the claim
@@ -877,7 +880,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
     const released = release(held.issue);
     const removed = await ask(["pr", "edit", String(pr.number), "--remove-label", `${rules.loop}-wip`]);
     if (rateLimited) return "throttled";
-    if (released && removed?.ok === true) {
+    if (released && removed?.outcome === "ok") {
       record = null;
       held = null;
     }
@@ -933,7 +936,7 @@ export async function poll(deps: PollDeps, cached: Cached): Promise<Polled> {
         const removed = await ask(["pr", "edit", String(n), "--remove-label", `${rules.loop}-wip`]);
         if (released) record = null;
         notes.push(
-          `#${n} closed — ${released ? "adoption released" : "its lease could not be released yet"}${removed?.ok === true ? "" : `; ${rules.loop}-wip could not be removed`}`,
+          `#${n} closed — ${released ? "adoption released" : "its lease could not be released yet"}${removed?.outcome === "ok" ? "" : `; ${rules.loop}-wip could not be removed`}`,
         );
         if (rateLimited) return finish(throttled());
       }
@@ -1227,7 +1230,7 @@ function wire(root: string, loop: string, env: NodeJS.ProcessEnv, dryRun: boolea
   const known = knownDepsFrom(env, storePath);
   const retry = retryDepsFrom(root, env);
   return {
-    gh: ghRunner,
+    gh: ticketsGh,
     now: () => Date.now(),
     storePath,
     rules: rulesFrom(config, loop, env),

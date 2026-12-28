@@ -6,6 +6,7 @@ import { asPending, FINDING_LABEL, findingBody, findingMarker, pendingFinding, p
 import { parseLearnings } from "../records/learnings";
 import { isRoutingExempt, routeByDifficulty } from "../models/jav";
 import { fileScratchDir } from "../test-support/test-scratch";
+import { CommandStoppedError } from "../tracker/command";
 
 // The setup's record is one per file; a ticket one test files must not make
 // the next test's finding look filed already.
@@ -172,6 +173,34 @@ describe("the host findings record", () => {
     expect(first).toContain(`- **Fix:** ${url}`);
     expect(again).toContain(`- **Fix:** ${url}`);
     expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ [marker]: url });
+  });
+
+  /** A create that is cut off, in a registry that then reads as `after` does. */
+  function cutOff(after: () => string) {
+    const calls: string[][] = [];
+    const gh: FindingGh = (args) => {
+      calls.push(args);
+      if (args[0] === "api") return creates(calls).length === 0 ? "[[]]" : after();
+      if (args[0] === "issue") throw new CommandStoppedError("gh issue create failed: timed out after 60s", "");
+      return "";
+    };
+    return { gh, calls };
+  }
+
+  it("takes a ticket whose create timed out but landed for its own, and files no second one", () => {
+    const io = cutOff(() => JSON.stringify([[{ number: 42, body: `${marker}\nmore`, html_url: url }]]));
+    const record = freshRecord();
+    expect(promoteFinding(entry(), target, io.gh, record)).toContain(`- **Fix:** ${url}`);
+    expect(creates(io.calls)).toHaveLength(1);
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({ [marker]: url });
+  });
+
+  it("says so when it cannot tell whether a create landed, and files no second one", () => {
+    const missing = cutOff(() => "[[]]");
+    expect(() => promoteFinding(entry(), target, missing.gh, freshRecord())).toThrow("looked again and did not find it");
+    const unread = cutOff(() => { throw new Error("HTTP 502"); });
+    expect(() => promoteFinding(entry(), target, unread.gh, freshRecord())).toThrow("it could not be read back");
+    for (const { calls } of [missing, unread]) expect(creates(calls)).toHaveLength(1);
   });
 
   it("is per host: two separate records file twice against the same lagging registry", () => {

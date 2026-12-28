@@ -25,6 +25,7 @@ import { loopRoster } from "../frontier/next-tasks";
 import { ticketMark } from "../frontier/relations";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig } from "../loop/project-config";
+import { ghProblem, ghSync } from "../tracker/command";
 
 export interface OpenPr {
   number: number;
@@ -125,6 +126,14 @@ export interface ResumeHolderDeps {
 // timeout, so both fit with room for bun to start.
 const SPAWN_TIMEOUT_MS = 10_000;
 
+const parsed = (what: string, stdout: string): unknown => {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    throw new Error(`${what}: unparseable JSON`);
+  }
+};
+
 const runJson = (what: string, command: string, args: string[]): unknown => {
   const result = spawnSync(command, args, {
     encoding: "utf8",
@@ -135,11 +144,7 @@ const runJson = (what: string, command: string, args: string[]): unknown => {
   if (result.status !== 0) {
     throw new Error(`${what} exited ${result.status ?? result.signal}: ${(result.stderr ?? "").trim()}`);
   }
-  try {
-    return JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`${what}: unparseable JSON`);
-  }
+  return parsed(what, result.stdout);
 };
 
 export function parseLabels(value: unknown): string[] {
@@ -168,8 +173,12 @@ export function defaultDeps(): ResumeHolderDeps {
     labels: (ticket) =>
       parseLabels(runJson("tracker.ts view", process.execPath, [join(RALPH_HOME, "tracker/tracker.ts"), "view", String(ticket), "--json"])),
     leases: () => readLeaseStore(leasePathFromGit()),
-    prs: () =>
-      parsePrs(runJson("gh pr list", "gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,body"])),
+    prs: () => {
+      const args = ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,body"];
+      const run = ghSync(args, { timeoutMs: SPAWN_TIMEOUT_MS });
+      if (run.outcome !== "ok") throw new Error(ghProblem(args.slice(0, 2), run));
+      return parsePrs(parsed("gh pr list", run.stdout));
+    },
     elsewhere: () => issuesElsewhere(loadProjectConfig(projectRoot())),
     now: () => Date.now(),
     out: (line) => console.log(line),

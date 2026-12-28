@@ -66,7 +66,7 @@ import { projectRoot } from "../loop/paths";
 // the same six lines, and nothing in it imports this module.
 import { ticketMark } from "../frontier/relations";
 import { flagValue } from "./case-issue";
-import { ghRunner, throttled, ticketHome, write, type Gh } from "./gh";
+import { failureText, throttled, ticketHome, ticketsGh, write, writeComment, type Gh } from "./gh";
 import { parkedCase } from "./gate";
 import { storePathFromGit, withStore, type Case, type CiHealthStore } from "./store";
 import { diagnosisToken, markerIndex, unparkMarker } from "./unpark-marker";
@@ -196,7 +196,7 @@ export async function readParked(ticket: number, io: UnparkIo): Promise<Parked> 
   // A throttled READ is time, not a fault, exactly as a throttled write is: a
   // 403 burst on `gh issue view` is routine on a busy host, and reported as a
   // fault it stops the loop for a human instead of being waited out.
-  if (!ran.ok) throttled(`could not read #${ticket}: ${`${ran.stderr}\n${ran.stdout}`.trim()}`, args);
+  if (ran.outcome !== "ok") throttled(`could not read #${ticket}: ${failureText(ran)}`, args);
   try {
     const parsed = JSON.parse(ran.stdout || "{}") as { comments?: unknown; labels?: unknown };
     return { comments: commentsOf(parsed.comments), labels: labelsOf(parsed.labels) };
@@ -213,7 +213,7 @@ export interface Draft {
 export async function readDraft(pr: number, io: UnparkIo): Promise<Draft> {
   const args = ["pr", "view", String(pr), "--json", "isDraft,body"];
   const ran = await io.gh(args);
-  if (!ran.ok) throttled(`could not read PR #${pr}: ${`${ran.stderr}\n${ran.stdout}`.trim()}`, args);
+  if (ran.outcome !== "ok") throttled(`could not read PR #${pr}: ${failureText(ran)}`, args);
   try {
     const parsed = JSON.parse(ran.stdout || "{}") as { isDraft?: unknown; body?: unknown };
     return {
@@ -428,13 +428,12 @@ export async function unpark(
   }
   if (decision.act === "declined") {
     if (decision.comment) {
-      await write(io, [
+      await writeComment(
+        io,
         "issue",
-        "comment",
-        String(args.ticket),
-        "--body",
+        args.ticket,
         declinedComment({ ticket: args.ticket, diagnosis: args.diagnosis, why: decision.why, evidence: args.evidence }),
-      ]);
+      );
     }
     // Recorded, like a `nothing`. A refused ticket KEEPS its block label, so it
     // stays in the gate's parked search (`gate.ts:578-582`) — and with the
@@ -447,13 +446,12 @@ export async function unpark(
 
   // 1. The diagnosis, carrying the marker the next run reads.
   if (decision.comment) {
-    await write(io, [
+    await writeComment(
+      io,
       "issue",
-      "comment",
-      String(args.ticket),
-      "--body",
+      args.ticket,
       unparkComment({ ticket: args.ticket, diagnosis: args.diagnosis, evidence: args.evidence }),
-    ]);
+    );
   }
   // 2. The owner's block label, and nothing else. A `-wip` is the coder's claim.
   if (decision.removeLabel !== null) {
@@ -587,7 +585,7 @@ async function main(): Promise<number> {
   process.chdir(projectRoot());
   const storePath = storePathFromGit(process.cwd());
   return runUnpark(process.argv.slice(2), {
-    io: { gh: ghRunner },
+    io: { gh: ticketsGh },
     elsewhere: ticketHome(process.cwd())?.issues ?? null,
     store: { path: storePath, with: withStore },
     now: () => new Date().toISOString(),

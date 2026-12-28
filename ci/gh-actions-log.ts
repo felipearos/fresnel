@@ -32,12 +32,13 @@
  * was unreadable (the rest is still printed), 3 gh's token cannot read Actions (`--check-token`), 64
  * usage, 75 GitHub rate-limited the read (retry later; nothing is wrong).
  */
-import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { ghSync, type GhRun } from "../tracker/command";
 import { HelperError, cleanLog, digestLog, formatDigest, grepLog, projectChecks, projectRepo, type Digest } from "./bk-log";
-import { isRateLimited, parseCheck, type Check, type Gh } from "./pr-wait";
+import { callGh } from "./check-reading";
+import { parseCheck, type Check, type Gh } from "./pr-wait";
 
 /* --------------------------------------------------------------------------
  * URLs and logs. Pure.
@@ -222,13 +223,11 @@ const scopeHint = (repo: string): string =>
 const redact = (text: string): string =>
   text.replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[redacted]");
 
-type Called = { ok: true; stdout: string } | { ok: false; error: string };
+type Called = ReturnType<typeof callGh>;
 
 function call(gh: Gh, args: string[]): Called {
-  const result = gh(args);
-  if (result.error) return { ok: false, error: redact(result.error.message) };
-  if (result.status !== 0) return { ok: false, error: redact((result.stderr || result.stdout || `gh exited ${result.status}`).trim()) };
-  return { ok: true, stdout: result.stdout };
+  const result = callGh(gh, args);
+  return result.ok ? result : { ...result, error: redact(result.error) };
 }
 
 const denied = (error: string): boolean => /HTTP 40[34]\b|Resource not accessible|Not Found/i.test(error);
@@ -240,7 +239,7 @@ function read(gh: Gh, repo: string, args: string[]): string {
 
 function stdoutOf(result: Called, repo: string, args: string[]): string {
   if (result.ok) return result.stdout;
-  if (isRateLimited(result.error)) throw new HelperError(`GitHub rate-limited the read: ${result.error}`, 75);
+  if (result.throttle !== null) throw new HelperError(`GitHub rate-limited the read: ${result.error}`, 75);
   if (denied(result.error)) throw new HelperError(`gh ${args.join(" ")} failed: ${result.error}; ${scopeHint(repo)}`, 2);
   throw new HelperError(`gh ${args.join(" ")} failed: ${result.error}`, 2);
 }
@@ -312,12 +311,12 @@ export type ProbeResult = { status: "ok" } | { status: "denied"; why: string } |
  * preflight can call it and fall back on any answer.
  */
 export function probeActionsRead(repo: string, gh: Gh): ProbeResult {
-  const judge = (error: string): ProbeResult =>
-    denied(error) && !isRateLimited(error)
+  const judge = ({ error, throttle }: Extract<Called, { ok: false }>): ProbeResult =>
+    denied(error) && throttle === null
       ? { status: "denied", why: `${error}; ${scopeHint(repo)}` }
       : { status: "unreachable", why: error };
   const runs = call(gh, ["api", `repos/${repo}/actions/runs?per_page=1`]);
-  if (!runs.ok) return judge(runs.error);
+  if (!runs.ok) return judge(runs);
   let first: number | null = null;
   try {
     const body = JSON.parse(runs.stdout) as { workflow_runs?: Array<{ id?: number }> };
@@ -327,7 +326,7 @@ export function probeActionsRead(repo: string, gh: Gh): ProbeResult {
   }
   if (first === null) return { status: "ok" };
   const jobs = call(gh, ["api", `repos/${repo}/actions/runs/${first}/jobs?per_page=1`]);
-  return jobs.ok ? { status: "ok" } : judge(jobs.error);
+  return jobs.ok ? { status: "ok" } : judge(jobs);
 }
 
 export interface Options {
@@ -523,7 +522,7 @@ function postRerun(gh: Gh, repo: string, actionsRun: ActionsRun): string {
   const id = actionsRun.id;
   const result = call(gh, ["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/rerun-failed-jobs`]);
   if (!result.ok) {
-    if (isRateLimited(result.error)) throw new HelperError(`GitHub rate-limited the re-run: ${result.error}`, 75);
+    if (result.throttle !== null) throw new HelperError(`GitHub rate-limited the re-run: ${result.error}`, 75);
     throw new HelperError(`gh could not re-run run #${id}: ${result.error}`, 2);
   }
   const url = actionsRun.html_url ?? `https://github.com/${repo}/actions/runs/${id}`;
@@ -688,16 +687,14 @@ function jobLogs(
 }
 
 /**
- * `runGh` with room for a job log. Its 30s timeout and the default output cap
+ * `runGh` with room for a job log. Its 30s timeout and 64 MB output cap
  * suit a JSON read, but a verbose test job's log runs to megabytes, and a log
  * cut off there reads as "unreadable" and sends the session to re-run what it
  * could have read. Exported for the ci-doctor's Actions scan, which reads the
  * same logs.
  */
-export const runGhForLogs: Gh = (args) => {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 120_000, maxBuffer: 256 * 1024 * 1024 });
-  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", error: result.error };
-};
+export const runGhForLogs = (args: string[], timeoutMs = 120_000): GhRun =>
+  ghSync(args, { timeoutMs, maxBytes: 256 * 1024 * 1024 });
 
 export function main(argv: string[], env: NodeJS.ProcessEnv = process.env, gh: Gh = runGhForLogs): number {
   const options = parseArgs(argv);

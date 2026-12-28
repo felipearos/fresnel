@@ -12,6 +12,7 @@
  *   4. APPLIES them one at a time, paced and idempotent (`triage/apply.ts`)
  *   5. VERIFIES the real frontier still reads, restoring the bodies if not
  *   6. RELEASES the claim and leaves the marker that records the decision
+ *      (`triage/release.ts`)
  *
  * A refusal at 1 or 2 makes ZERO GitHub writes. That is the tool's whole
  * contract: a plan is either wholly safe or wholly refused, because a
@@ -38,17 +39,17 @@ import { loadProjectConfig, triageRules, type ProjectConfig } from "../loop/proj
 import { currentProjectId } from "../loop/project-id";
 import { roleLabels, javDifficultyLabels } from "../loop/preflight";
 import { loopsWithRole } from "../models/roster";
-import { formatTriageMarker, triageBodyHash } from "./triage-marker";
 import type { IssueComment } from "../claims/block-reason";
 import { leasePathFromGit, readLeaseStore, unitLeasesOf } from "../claims/claim-lease";
 import { REPOSITORY_LABEL_LIMIT } from "../tracker/github";
+import { gh, ghSync, type GhRun } from "../tracker/command";
 import { createTracker, TrackerUnavailableError, type Tracker } from "../tracker/index";
 import { applySteps, restoreBodies, type ApplyIo, type IssueState } from "./apply";
-import { carriesOpMarker, opMarker } from "./body";
 import { applyKeyedPlan, type KeyedApplyResult } from "./keyed";
 import { doneOps, ledgerPath, readLedger } from "./ledger";
 import { orderOps } from "./order";
 import { parsePlan, type TriagePlan } from "./plan";
+import { messageOf, releaseUnit } from "./release";
 import { edgeFactsOf, simulate } from "./simulate";
 import { triageLimits, validatePlan, type DuplicateState } from "./validate";
 
@@ -110,8 +111,16 @@ interface Report {
   problem: string | null;
 }
 
-const run = (command: string, args: string[]): { ok: boolean; stdout: string; stderr: string } => {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 120_000 });
+const CALL_TIMEOUT_MS = 120_000;
+
+/** `git` and the harness's own CLIs; every `gh` call goes through `tracker/command.ts`. */
+const run = (command: "git" | "bun", args: string[]): { ok: boolean; stdout: string; stderr: string } => {
+  const result = spawnSync(command, args, {
+    encoding: "utf8",
+    timeout: CALL_TIMEOUT_MS,
+    // A frontier answer or a plan can pass the 1 MB default, which kills the child.
+    maxBuffer: 64 * 1024 * 1024,
+  });
   return {
     ok: result.status === 0,
     stdout: result.stdout ?? "",
@@ -119,8 +128,11 @@ const run = (command: string, args: string[]): { ok: boolean; stdout: string; st
   };
 };
 
+/** For the reads whose callers, `validatePlan`'s callbacks, cannot await. */
+const readGh = (args: string[]): GhRun => ghSync(args, { timeoutMs: CALL_TIMEOUT_MS });
+
 const io: ApplyIo = {
-  gh: async (args) => run("gh", args),
+  gh: (args) => gh(args, { timeoutMs: CALL_TIMEOUT_MS }),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: () => new Date().toISOString(),
 };
@@ -134,8 +146,8 @@ const ruleReader =
   };
 
 const duplicateReader = (issue: number): DuplicateState => {
-  const read = run("gh", ["issue", "view", String(issue), "--json", "state,stateReason"]);
-  if (!read.ok) return { state: "unknown" };
+  const read = readGh(["issue", "view", String(issue), "--json", "state,stateReason"]);
+  if (read.outcome !== "ok") return { state: "unknown" };
   try {
     const parsed = JSON.parse(read.stdout) as { state?: string; stateReason?: string | null };
     if (parsed.state === "OPEN") return { state: "open" };
@@ -157,9 +169,9 @@ const duplicateReader = (issue: number): DuplicateState => {
  * `readStuckReasons` already uses for block records. Null on any fault, which
  * `validate.ts` turns into a refusal.
  */
-const commentReader = (issue: number): IssueComment[] | null => {
-  const read = run("gh", ["issue", "view", String(issue), "--json", "comments"]);
-  if (!read.ok) return null;
+export const commentReader = (issue: number): IssueComment[] | null => {
+  const read = readGh(["issue", "view", String(issue), "--json", "comments"]);
+  if (read.outcome !== "ok") return null;
   try {
     return (JSON.parse(read.stdout) as { comments?: IssueComment[] }).comments ?? [];
   } catch {
@@ -173,12 +185,9 @@ const commentReader = (issue: number): IssueComment[] | null => {
  * labels the repository has do not exist.
  */
 const existingLabels = (): { labels: Set<string> } | { why: string; rateLimited: boolean } => {
-  const read = run("gh", ["label", "list", "--limit", String(REPOSITORY_LABEL_LIMIT), "--json", "name"]);
-  if (!read.ok) {
-    return {
-      why: read.stderr.trim() || "gh label list failed without saying why",
-      rateLimited: classifyRateLimit(`${read.stderr}\n${read.stdout}`) !== null,
-    };
+  const read = readGh(["label", "list", "--limit", String(REPOSITORY_LABEL_LIMIT), "--json", "name"]);
+  if (read.outcome !== "ok") {
+    return { why: read.reason ?? "gh label list failed without saying why", rateLimited: read.throttle !== null };
   }
   try {
     const names = (JSON.parse(read.stdout) as { name: unknown }[]).map((label) => label.name);
@@ -336,6 +345,9 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
+  // Built before the first write, so nothing but the release itself can fail
+  // between the plan's writes and the claim coming off.
+  const tracker = createTracker(config, { projectId: currentProjectId(projectRoot()) });
   const applied = await applySteps({
     plan,
     steps,
@@ -387,19 +399,26 @@ async function main(argv: string[]): Promise<number> {
     );
   }
 
-  const releaseProblems = await release(
-    plan,
-    tickets.get(plan.unit) ?? null,
-    io,
-    writeSpacingMs(),
-    batchMatesOf(plan.unit, tickets),
-  );
-  if (verdict === "inconclusive") {
+  const released = await releaseUnit(tracker, plan, {
+    mates: batchMatesOf(plan.unit),
+    lead: null,
+    releaseLeases: releaseUnitLeases,
+    // Owed: the plan's own writes came just before.
+    spacing: { ms: writeSpacingMs(), sleep: io.sleep, owed: true },
+  });
+  const releaseProblems = [
     // Said out loud rather than silently treated as green: the writes stand,
     // but nothing has confirmed the backlog still reads.
-    releaseProblems.unshift("the frontier check could not run; the result is unverified");
-  }
+    ...(verdict === "inconclusive" ? ["the frontier check could not run; the result is unverified"] : []),
+    ...released.problems,
+    // Not a failed apply, even when throttled: the plan's writes all landed.
+    ...(released.marker.state === "failed"
+      ? [`could not leave the triage marker on ${tracker.ref(plan.unit)}: ${messageOf(released.marker.error)}`]
+      : []),
+  ];
 
+  const problem = releaseProblems.length === 0 ? null : releaseProblems.join("; ");
+  const summary = `triage-apply: #${plan.unit} applied — ${applied.performed} writes, ${applied.skipped} already done`;
   return report(
     {
       unit: plan.unit,
@@ -408,10 +427,10 @@ async function main(argv: string[]): Promise<number> {
       skipped: applied.skipped,
       refusals: [],
       created,
-      problem: releaseProblems.length === 0 ? null : releaseProblems.join("; "),
+      problem,
     },
     flags,
-    `triage-apply: #${plan.unit} applied — ${applied.performed} writes, ${applied.skipped} already done`,
+    problem === null ? summary : `${summary}\n  - ${problem}`,
   );
 }
 
@@ -436,8 +455,8 @@ async function applyKeyed(
       tracker,
       rules: { scopeLabel, apps: config.appLabels ?? null, loop: process.env.RALPH_LOOP_NAME?.trim() || null, autoReady: triageRules(config).autoReady },
       dryRun: flags.dryRun,
-      releaseLease: (unit) => void run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]),
-      batchMates: batchMatesOf(plan.unit, null).map((mate) => mate.number),
+      releaseLease: releaseUnitLeases,
+      batchMates: batchMatesOf(plan.unit),
       sleep: io.sleep,
       spacingMs: writeSpacingMs(),
     });
@@ -468,24 +487,19 @@ async function applyKeyed(
   return report(body, flags, result.problem === null ? summary : `${summary}\n  - ${result.problem}`);
 }
 
-/** Release every lease of `unit` this run holds, through the CLI. Not a GitHub write. */
+/** Release every lease of `unit` this run holds, through the CLI. Not a tracker write. */
 const releaseUnitLeases = (unit: number): { ok: boolean; stderr: string } =>
   run("bun", [harnessPath("claims/claim-lease.ts"), "release", String(unit), "--unit"]);
 
 /**
  * The other tickets this run's unit claimed, read from the lease store each
- * claim wrote (#282), with the labels the census saw on them.
+ * claim wrote (#282).
  *
  * Empty on any fault — no run or loop in the environment, an unreadable store:
  * the unit's own release still runs, and a mate's lease still lapses on its TTL,
  * where a throw here would leave the marker unwritten (house rule 1).
  */
-function batchMatesOf(
-  unit: number,
-  // Null on Linear or Jira, which reads each mate's labels from the tracker
-  // itself: the census is GitHub's.
-  tickets: ReadonlyMap<number, { labels: ReadonlySet<string> }> | null,
-): { number: number; labels: ReadonlySet<string> }[] {
+function batchMatesOf(unit: number): number[] {
   // Read exactly as `claim-lease.ts` reads them, so both name one identity.
   const runId = process.env.RALPH_RUN_ID;
   const loop = process.env.RALPH_LOOP_NAME;
@@ -493,96 +507,10 @@ function batchMatesOf(
   try {
     return unitLeasesOf(readLeaseStore(leasePathFromGit()), unit, { run: runId, loop })
       .map((lease) => lease.issue)
-      .filter((issue) => issue !== unit)
-      .flatMap((issue) => {
-        if (tickets === null) return [{ number: issue, labels: new Set<string>() }];
-        const ticket = tickets.get(issue);
-        return ticket === undefined ? [] : [{ number: issue, labels: ticket.labels }];
-      });
+      .filter((issue) => issue !== unit);
   } catch {
     return [];
   }
-}
-
-/**
- * The last three writes: the claim label comes off every ticket of the unit,
- * the unit's leases are released, and
- * the marker comment records the decision.
- *
- * The marker goes LAST and carries the hash of the body as this apply left it.
- * Hashing the body the triager read would mark a decision as current against
- * text that no longer exists, and `hasCurrentTriage` would then hide the issue
- * from the intake bucket for a body nobody has triaged.
- */
-export async function release(
-  plan: TriagePlan,
-  unit: { labels: ReadonlySet<string> } | null,
-  deps: ApplyIo = io,
-  spacing: number = writeSpacingMs(),
-  batchMates: readonly { number: number; labels: ReadonlySet<string> }[] = [],
-  releaseLeases: (unit: number) => { ok: boolean; stderr: string } = releaseUnitLeases,
-): Promise<string[]> {
-  const problems: string[] = [];
-  const wip = `${plan.loop}-wip`;
-  // A ticket whose `-wip` the plan already removed is skipped, the unit's own
-  // included: the census label
-  // predates the apply, and `gh` fails removing a label that is not there.
-  const removedByPlan = new Set(
-    plan.ops.flatMap((op) => (op.op === "remove-label" && op.label === wip ? [op.issue] : [])),
-  );
-  const claimed = [
-    ...(unit !== null && unit.labels.has(wip) && !removedByPlan.has(plan.unit) ? [plan.unit] : []),
-    ...batchMates
-      .filter((mate) => mate.number !== plan.unit && mate.labels.has(wip) && !removedByPlan.has(mate.number))
-      .map((mate) => mate.number),
-  ];
-  for (const issue of claimed) {
-    const removed = await deps.gh(["issue", "edit", String(issue), "--remove-label", wip]);
-    // Reported rather than swallowed: a `-wip` still on the issue is a claim
-    // nobody holds, and the frontier hides the ticket from every loop.
-    if (!removed.ok) problems.push(`could not remove ${wip} from #${issue}: ${removed.stderr.trim()}`);
-    await deps.sleep(spacing);
-  }
-  // Best effort, and deliberately not fatal: the lease has a TTL, so a failed
-  // release costs the next claimant a wait, where a failed RELEASE that aborted
-  // the apply would leave the `-wip` off and the marker unwritten. Not routed
-  // through `deps`, because it is not a GitHub write.
-  // `--unit` drops every lease the unit's claim wrote, not only its own. A
-  // failure is said rather than swallowed: the labels above are already off,
-  // and leases left behind them read as held to every coder for the rest of
-  // this run.
-  const leases = releaseLeases(plan.unit);
-  if (!leases.ok) problems.push(`could not release the leases of #${plan.unit}'s unit: ${leases.stderr.trim() || "claim-lease.ts failed"}`);
-
-  const body = await deps.gh(["issue", "view", String(plan.unit), "--json", "body", "--jq", ".body"]);
-  const labels = await deps.gh(["issue", "view", String(plan.unit), "--json", "labels", "--jq", ".labels[].name"]);
-  const opId = `release-${plan.attempt}`;
-  // The marker is a WRITE like any other, and a rerun of an applied plan
-  // reaches this line with nothing else to do. Without the lookup every rerun
-  // would add another marker comment while reporting `writes: 0`.
-  const posted = await deps.gh(["issue", "view", String(plan.unit), "--json", "comments", "--jq", ".comments[].body"]);
-  if (posted.ok && carriesOpMarker(posted.stdout, opId)) return problems;
-
-  const marker = formatTriageMarker(
-    { attempt: plan.attempt, outcome: plan.outcome, body: triageBodyHash(body.ok ? body.stdout : "") },
-    {
-      loop: plan.loop,
-      unit: plan.unit,
-      op: opId,
-      labels: labels.ok ? labels.stdout.split("\n").filter((name) => name !== "") : [],
-      ...(plan.blockers === undefined ? {} : { blockers: plan.blockers }),
-    },
-  );
-  await deps.sleep(spacing);
-  const commented = await deps.gh([
-    "issue",
-    "comment",
-    String(plan.unit),
-    "--body",
-    `${marker}\n${opMarker(opId)}`,
-  ]);
-  if (!commented.ok) problems.push(`could not leave the triage marker on #${plan.unit}: ${commented.stderr.trim()}`);
-  return problems;
 }
 
 function refuse(refusals: string[], unit: number, flags: Flags): number {

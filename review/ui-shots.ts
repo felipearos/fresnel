@@ -69,6 +69,7 @@ import { join, relative } from "node:path";
 import { LOGS_RELATIVE_DIR, projectRoot } from "../loop/paths";
 import { currentRepoId } from "../loop/project-id";
 import { loadProjectConfig, type ScreenshotsConfig, type ScreenshotViewport } from "../loop/project-config";
+import { ghSync } from "../tracker/command";
 
 export const EXIT = {
   ok: 0,
@@ -688,8 +689,8 @@ export function spliceSection(body: string, section: string): string {
 export type Gh = (args: string[], input?: string) => { ok: boolean; out: string };
 
 export const runGh: Gh = (args, input) => {
-  const result = spawnSync("gh", args, { encoding: "utf8", input, timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
-  return { ok: result.status === 0, out: (result.status === 0 ? result.stdout : result.stderr || result.stdout || "").trim() };
+  const { outcome, stdout, reason } = ghSync(args, { input, timeoutMs: 120_000 });
+  return { ok: outcome === "ok", out: (reason ?? stdout).trim() };
 };
 
 function ghJson(gh: Gh, args: string[], body?: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {

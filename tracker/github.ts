@@ -20,7 +20,8 @@ import {
   type RetryBudget,
 } from "../frontier/github-rate-limit";
 import { syncClosedIssues, type ClosedCensusDeltaIssue, type ClosedCensusStore } from "./closed-census";
-import { CommandError, run } from "./command";
+import { BACKLOG_READ_TIMEOUT_MS, CommandError, CommandStoppedError, ghFailure, ghText, type CommandLimits, type GhCall } from "./command";
+import { inDoubt, landedComment, landedIssue, RECENT_ISSUES } from "./look-back";
 import {
   TrackerIssueNotFoundError,
   wipLabelsOn,
@@ -353,9 +354,9 @@ export interface GithubTrackerOptions {
    */
   pullsIn?: string;
   /** Writes. Never retried behind the caller's back. */
-  gh?: (args: string[]) => Promise<string>;
+  gh?: GhCall;
   /** Reads. Defaults to `gh` with the frontier's rate-limit retry and budget. */
-  read?: (args: string[]) => Promise<string>;
+  read?: GhCall;
   /**
    * Where `closedIssues` keeps its last answer, so a read only asks for what
    * changed since (#115). Absent, every call is the full read, as before.
@@ -364,13 +365,13 @@ export interface GithubTrackerOptions {
 }
 
 /** `gh` with the rate-limit retry every frontier read gets, sharing one budget per adapter. */
-function retryingRead(gh: (args: string[]) => Promise<string>): (args: string[]) => Promise<string> {
+function retryingRead(gh: GhCall): GhCall {
   const budget: RetryBudget = { waitedSeconds: 0 };
   const deps = {
     sleep: (seconds: number): Promise<void> => new Promise((done) => setTimeout(done, seconds * 1000)),
     random: Math.random,
   };
-  return (args) => withRateLimitRetry(() => gh(args), classifyGhFailure, deps, retryPolicy(), budget);
+  return (args, limits) => withRateLimitRetry(() => gh(args, limits), classifyGhFailure, deps, retryPolicy(), budget);
 }
 
 /**
@@ -391,27 +392,52 @@ export function missingIssueNumber(message: string): number | null {
  * still surfaces as itself; every other failure is rethrown unchanged.
  *
  * Only a call aimed at one issue (`issue <verb> <n>`) is translated, and only
- * when gh's own text names that same number: `run` puts the whole argv in the
- * message, so a comment or title quoting the phrase must not turn an
- * unrelated failure (a 502, a throttle on a write) into "no issue".
+ * when gh's own text starts with it and names that same number: a failure whose
+ * text only quotes the phrase must not read as "no issue".
  */
 function namingMissingIssues(
-  call: (args: string[]) => Promise<string>,
+  call: GhCall,
   repo: string,
-): (args: string[]) => Promise<string> {
-  return async (args) => {
+): GhCall {
+  return async (args, limits) => {
     try {
-      return await call(args);
+      return await call(args, limits);
     } catch (error) {
       const target = args[0] === "issue" && /^[1-9][0-9]*$/.test(args[2] ?? "") ? Number(args[2]) : null;
       if (target === null) throw error;
       const message = error instanceof Error ? error.message : String(error);
-      const command = `gh ${args.join(" ")} failed: `;
+      const command = ghFailure(args, "");
       const said = message.startsWith(command) ? message.slice(command.length) : message;
       if (missingIssueNumber(said) !== target) throw error;
       throw new TrackerIssueNotFoundError(`#${target}`, repo, { cause: error });
     }
   };
+}
+
+/**
+ * Sends one write, once. When this side ended it, `look` reads whether it
+ * landed (null: not there). Not there or not readable rejects with the doubt,
+ * still as a `CommandStoppedError`, so no caller takes it for a plain failure
+ * and sends it again. Every other failure passes unread: gh answered.
+ */
+async function writeOnce<T>(write: () => Promise<T>, look: (since: number) => Promise<T | null>): Promise<T> {
+  // Taken before the write, so whatever it made is never older than this.
+  const since = Date.now();
+  try {
+    return await write();
+  } catch (error) {
+    if (!(error instanceof CommandStoppedError)) throw error;
+    let found: "missing" | "unread" = "missing";
+    try {
+      const landed = await look(since);
+      if (landed !== null) return landed;
+    } catch {
+      found = "unread";
+    }
+    const doubt = new CommandStoppedError(inDoubt(error.message, found), "");
+    doubt.cause = error;
+    throw doubt;
+  }
 }
 
 interface GhIssueView {
@@ -512,7 +538,12 @@ export async function readSubIssues(
   }
   const chunks = (list: number[], size: number): number[][] =>
     Array.from({ length: Math.ceil(list.length / size) }, (_, at) => list.slice(at * size, (at + 1) * size));
+  // Set by a call that had to be ended (#1250). GitHub is not answering, so
+  // neither that chunk's halves nor the chunks after it are asked: each would
+  // wait out the whole limit again, inside a gate's poll.
+  let unanswered = false;
   const query = async <T>(chunk: number[], fields: string): Promise<Record<string, T | null> | null> => {
+    if (unanswered) return null;
     const aliases = chunk.map((number) => `i${number}: issue(number: ${number}) { ${fields} }`).join(" ");
     const text = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${aliases} } }`;
     try {
@@ -527,9 +558,10 @@ export async function readSubIssues(
         `query=${text}`,
       ]);
       return page.data?.repository ?? null;
-    } catch {
+    } catch (error) {
       // A failed chunk is unknown for its issues, never "none", and never a
       // throw out of a pass that must not stop (house rule 1).
+      if (error instanceof CommandStoppedError) unanswered = true;
       return null;
     }
   };
@@ -604,12 +636,12 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
   const pinned = options.pinned ?? true;
   const repoFlag = pinned ? ["--repo", repo] : [];
   const apiRepo = pinned ? repo : "{owner}/{repo}";
-  const rawGh = options.gh ?? ((args: string[]) => run("gh", args));
+  const rawGh = options.gh ?? ghText();
   // The retry wraps the raw gh, and the missing-issue translation wraps the
   // retry: classifying after the retry keeps a throttle a throttle.
   const gh = namingMissingIssues(rawGh, repo);
   const read = namingMissingIssues(options.read ?? retryingRead(rawGh), repo);
-  const readJson = async <T>(args: string[]): Promise<T> => JSON.parse(await read(args)) as T;
+  const readJson = async <T>(args: string[], limits?: CommandLimits): Promise<T> => JSON.parse(await read(args, limits)) as T;
   const onIssue = (verb: string, number: number, ...rest: string[]): string[] => [
     "issue",
     verb,
@@ -617,6 +649,9 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     ...repoFlag,
     ...rest,
   ];
+
+  const commentsOf = async (number: number): Promise<IssueComment[]> =>
+    (await readJson<{ comments: IssueComment[] }>(onIssue("view", number, "--json", "comments"))).comments;
 
   const labelsOf = async (number: number): Promise<string[]> =>
     (await readJson<{ labels: { name: string }[] }>(onIssue("view", number, "--json", "labels"))).labels.map(
@@ -717,7 +752,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
           String(CLOSED_ISSUE_CENSUS_LIMIT),
           "--json",
           "number,title,body",
-        ]);
+        ], { timeoutMs: BACKLOG_READ_TIMEOUT_MS });
       const store = options.closedCensus;
       if (store === undefined) return full();
       return syncClosedIssues({
@@ -808,8 +843,7 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
     },
 
     async comments(number) {
-      const { comments } = await readJson<{ comments: IssueComment[] }>(onIssue("view", number, "--json", "comments"));
-      return comments.map((comment) => ({ body: comment.body, createdAt: comment.createdAt }));
+      return (await commentsOf(number)).map((comment) => ({ body: comment.body, createdAt: comment.createdAt }));
     },
 
     withLabel: (label, { state = "open", limit = 100, updatedSince } = {}) =>
@@ -830,34 +864,75 @@ export function createGithubTracker(options: GithubTrackerOptions): Tracker {
       ]),
 
     addLabels,
-    removeLabels: (number, labels) => removeLabels(number, labels),
+    async removeLabels(number, labels) {
+      // Read outside `writeOnce`: a read that was stopped wrote nothing, so there is no doubt to look into.
+      const carried = await labelsOf(number);
+      await writeOnce<true>(
+        async () => {
+          await removeLabels(number, labels, carried);
+          return true;
+        },
+        async () => {
+          const left = await labelsOf(number);
+          return labels.some((label) => left.includes(label)) ? null : true;
+        },
+      );
+    },
 
     async assign(number, login = options.owner) {
       await gh(onIssue("edit", number, "--add-assignee", login));
     },
 
     async comment(number, body) {
-      await gh(onIssue("comment", number, "--body", body));
+      await writeOnce<true>(
+        async () => {
+          await gh(onIssue("comment", number, "--body", body));
+          return true;
+        },
+        async (since) => (landedComment(await commentsOf(number), body, since) ? true : null),
+      );
     },
 
     async create(issue): Promise<TrackerCreatedIssue> {
-      const printed = await gh([
-        "issue",
-        "create",
-        ...repoFlag,
-        "--title",
-        issue.title,
-        "--body",
-        issue.body,
-        ...(issue.labels === undefined || issue.labels.length === 0 ? [] : ["--label", issue.labels.join(",")]),
-      ]);
-      // `gh issue create` prints the new issue's URL and nothing else.
-      const created = /\/issues\/([0-9]+)\s*$/.exec(printed.trim());
-      if (created === null) throw new Error(`gh issue create printed no issue URL: ${printed.trim().slice(0, 200)}`);
-      const number = Number(created[1]);
       // `issue.state` is ignored: GitHub issues have no workflow states, which
       // the interface calls out, so it is not a warning either.
-      return { number, url: `https://github.com/${repo}/issues/${number}`, ...none };
+      const made = (number: number): TrackerCreatedIssue => ({ number, url: `https://github.com/${repo}/issues/${number}`, ...none });
+      const write = async (): Promise<TrackerCreatedIssue> => {
+        const printed = await gh([
+          "issue",
+          "create",
+          ...repoFlag,
+          "--title",
+          issue.title,
+          "--body",
+          issue.body,
+          ...(issue.labels === undefined || issue.labels.length === 0 ? [] : ["--label", issue.labels.join(",")]),
+        ]);
+        // `gh issue create` prints the new issue's URL and nothing else.
+        const created = /\/issues\/([0-9]+)\s*$/.exec(printed.trim());
+        if (created === null) throw new Error(`gh issue create printed no issue URL: ${printed.trim().slice(0, 200)}`);
+        return made(Number(created[1]));
+      };
+      const { marker } = issue;
+      // Nothing in the body to know the issue by, so there is nothing to look for.
+      if (marker === undefined) return write();
+      return writeOnce(write, async (since) => {
+        // The plain list, not `--search`: the search index lags a write by
+        // seconds to minutes, and would say a landed issue is missing.
+        const recent = await readJson<{ number: number; body: string; createdAt: string }[]>([
+          "issue",
+          "list",
+          ...repoFlag,
+          "--state",
+          "all",
+          "--limit",
+          String(RECENT_ISSUES),
+          "--json",
+          "number,body,createdAt",
+        ]);
+        const landed = landedIssue(recent, marker, since);
+        return landed === null ? null : made(landed.number);
+      });
     },
 
     async editBody(number, body) {

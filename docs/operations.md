@@ -940,8 +940,11 @@ share lives in a module that is not a gate: `loop/gate-runner.ts` (the wait),
 pattern, adoption and the shepherdable pull request), `frontier/plan.ts`
 (where the plan lives and whose tickets it names; its fences are parsed in
 `frontier/next-tasks.ts`),
-`tracker/command.ts` (the one bounded `gh` the verifier's, the sentinel's and
-the reviewer's gates run), `ci-doctor/gh.ts` (the doctor's `gh` runner),
+`loop/bounded-run.ts` (one run of a command that always ends),
+`tracker/command.ts` (the one way to run `gh`, which
+`tracker/one-gh-runner.test.ts` pins with two exceptions, the start-up check and
+the frontier gate's probes, #1253), `ci-doctor/gh.ts`
+(the doctor's `gh` calls, and its ticket writes with their second look),
 `ci-doctor/wait-policy.ts` (the jittered interval and the throttle wait) and
 `ci-doctor/retry-wiring.ts` (the CI retry the pr-medic's gate wires the same
 way as the doctor's).
@@ -2921,6 +2924,7 @@ whose issue is still unresolved, least recently checked first:
 
 - An open ticket gets one comment a UTC day when the issue's events in the
   lookback at least doubled since the count last posted (or counted at filing).
+  A comment that timed out and may be on the ticket counts as posted.
 - A closed ticket, unless it was closed as canceled (a duplicate or not
   planned), whose issue was seen after the close, is still over the bar, and is
   either flagged regressed by Sentry or seen more than 24 hours after the close,
@@ -3731,8 +3735,49 @@ the claim run itself fails, the gate logs why and the session claims instead; if
 the run was cut off after it took the ticket, that session finds `<loop>-wip` on
 it and resumes it as this loop's own claim.
 
+Every other `gh` call of the harness but the start-up check's runs through
+`tracker/command.ts`, which gives it a limit (#1250, #1253): two minutes unless
+the caller asks for another, such as five before a pr-medic's push, and four for the two
+reads that page a whole backlog (all closed issues, and a capped project's open
+pull requests). At the limit the command gets SIGTERM and, five seconds later,
+SIGKILL; a caller that cannot wait for it sends SIGKILL at once. In a loop's log
+such a call reads like this, with the call named by its first words:
+
+```text
+gh issue view failed: timed out after 120s; if it was a write, it may have landed
+gh issue comment failed: timed out after 120s; if it was a write, it may have landed; looked again and did not find it
+gh pr create failed: timed out after 60s; if it was a write, it may have landed; it could not be read back
+```
+
+The first is a call nothing looked for: a read, or most writes that only set a
+state, such as a label that is added. It is never read as a throttle. No run sends it again by itself
+but `claims/park-blocked-pr.ts`, which sets a pull request to draft or ready once
+more, because setting a state twice is harmless (#1252).
+A write that would make a second thing is looked for once: a comment, a new
+ticket that carries a marker, a revert's pull request, by its branch, the
+revert's merge and a merge-queue entry. So is a label taken off by itself
+through the tracker (not the one a claim or a hand-off changes), and so is every write of the triager's
+apply, labels and closes included. An alert's comment is not looked for: the
+record says `ambiguous`, and it is not sent again. Found, the write counts as made and the log says nothing of the
+timeout. Otherwise the message ends as in the second line (the look did not
+find it) or the third (the look failed too), and the write is not sent again
+in that run: check on GitHub before you send it by hand (#1251, #1253). After a
+merge the verifier could not confirm, it alerts a person at once, and its watch
+stays open and follows the pull request. A reply to a review
+thread is looked for the same way by `review-threads.ts reply`, the command its
+list prints under each thread: it posts with a limit of 45 seconds and looks with
+one of 20, also after a 5xx or a dropped connection, since GitHub may have stored
+the reply first. It exits 0 when the reply is there, and 6 when it cannot tell,
+in which case the reply must not be sent again (#1252).
+A claim that ends this way also ends the look for a ticket, so a loop does not
+take a second one. Other calls keep their own limits: the reads of checks (30
+seconds), of Actions logs (two minutes) and of the host lease (one minute) get
+SIGKILL at once, and the verifier's, the sentinel's and the reviewer's gates
+end a call after one minute the way described above.
+
 `review/review-threads.ts`, the merge step's read of a pull request's review
-threads, waits on the same policy for at most 60 seconds and then exits 75.
+threads, waits on the same policy for at most 60 seconds (its `reply`, 40) and
+then exits 75.
 When GitHub's answer says the hourly quota is spent and when it resets, the
 message names both, the reset as a UTC time taken from GitHub's own header.
 Any other throttle (a secondary limit, or an answer without those headers)
@@ -4390,11 +4435,17 @@ The tool is the one place the rules live:
   neither the added nor the removed ones. A created issue is not restorable,
   which is why its op marker goes above the first heading rather than inside
   the last section. A throttled or unrunnable check reverts nothing and is
-  reported as unverified. Then the `<loop>-wip` comes off every ticket of the
-  unit (a batch-mate the plan already unlabelled is left alone), every lease
-  the unit's claim wrote is released (`claims/claim-lease.ts release <unit>
-  --unit`, the tickets read from the lease store under this run and loop), and
-  the marker comment lands.
+  reported as unverified. Then the unit is released by `releaseUnit`
+  (`triage/release.ts`), the same on every tracker: the `<loop>-wip` comes off
+  every ticket of the unit, every lease the unit's claim wrote is released
+  (`claims/claim-lease.ts release <unit> --unit`, the tickets read from the
+  lease store under this run and loop), and the marker comment lands. Each
+  ticket's labels are read just before, so a claim already gone is left alone.
+  The marker carries a hash of the unit's body: a body that cannot be read
+  leaves no marker. A label, a lease or a marker that failed is reported as the
+  `problem` of an apply that still exits 0. A failed marker is the exception on
+  Linear, Jira and the local tracker: the apply exits 75 when it was throttled
+  and 1 otherwise, so the plan is run again.
 
 A refusal writes nothing at all. Exit codes: 0 applied, 1 a write failed or the labels could not be read,
 3 refused, 6 reverted, 64 usage, 75 rate limited.

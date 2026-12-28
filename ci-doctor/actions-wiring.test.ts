@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionsJob, ActionsRun } from "../ci/gh-actions-log";
+import { ghFailed } from "../test-support/gh-run";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { fakeActions } from "./actions-fake";
 import { actionsSource, isActionsProject } from "./actions-source";
@@ -293,7 +294,7 @@ describe("review findings on the Actions wiring (#52)", () => {
     expect(done.ghCalls).toBeGreaterThanOrEqual(1);
     expect(done.ghCalls).toBe(fake.calls.length);
 
-    const failing: Gh = () => ({ status: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)" });
+    const failing: Gh = () => ghFailed("gh: Server Error (HTTP 502)");
     const failed = await scanOnce(join(tempDir(), "ci-health.json"), tempDir(), env, failing);
     expect(failed.ok).toBe(false);
     expect(failed.why).toMatch(/^GitHub Actions could not be read/);
@@ -327,7 +328,7 @@ describe("ci-doctor/scan.ts main on an Actions project (#52)", () => {
 
   it("exits 2 with the Actions prefix when gh cannot read the runs", async () => {
     const out = errors();
-    const gh: Gh = () => ({ status: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)" });
+    const gh: Gh = () => ghFailed("gh: Server Error (HTTP 502)");
     const env = { RALPH_PROJECT: tempDir(), RALPH_PROJECT_REPO: REPO, RALPH_REQUIRED_CHECKS: "test" };
     expect(await scanMain([], env, gh)).toBe(2);
     expect(out.join("\n")).toMatch(/^ci-doctor\/scan: GitHub Actions could not be read: /);

@@ -11,8 +11,10 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import type { BackoffState } from "../loop/backoff";
 import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
+import { ghFailed, ghOk } from "../test-support/gh-run";
 import { subprocessSuite } from "../test-support/test-timeouts";
-import { type CaseProject, type CaseView, marker, type Ran } from "./case";
+import type { GhRun } from "../tracker/command";
+import { type CaseProject, type CaseView, marker } from "./case";
 import { assess, type Rules } from "./gate";
 import { duration, putDown, type PutDownDeps, readSpent, type Spent, unsavedWork, waitedFor } from "./put-down";
 
@@ -41,11 +43,11 @@ const pull = (over: Partial<CaseView> = {}): CaseView => ({
   ...over,
 });
 
-const THROTTLED: Ran = { status: 1, stdout: "", stderr: "GraphQL: API rate limit already exceeded for user ID 1" };
-const DOWN: Ran = { status: 1, stdout: "", stderr: "dial tcp: i/o timeout" };
+const THROTTLED: GhRun = ghFailed("GraphQL: API rate limit already exceeded for user ID 1");
+const DOWN: GhRun = ghFailed("dial tcp: i/o timeout");
 
 /** `fail(args, n)` may answer the n-th gh call in GitHub's place; `before` runs ahead of each. */
-function world(pr = pull(), hooks: { fail?: (args: string[], n: number) => Ran | null; before?: (args: string[], n: number) => void } = {}) {
+function world(pr = pull(), hooks: { fail?: (args: string[], n: number) => GhRun | null; before?: (args: string[], n: number) => void } = {}) {
   const log: string[] = [];
   const pushes: string[][] = [];
   let calls = 0;
@@ -58,7 +60,7 @@ function world(pr = pull(), hooks: { fail?: (args: string[], n: number) => Ran |
         hooks.before?.(args, calls);
         const failed = hooks.fail?.(args, calls);
         if (failed) return failed;
-        if (args[1] === "view") return { status: 0, stdout: JSON.stringify(pr), stderr: "" };
+        if (args[1] === "view") return ghOk(JSON.stringify(pr));
         log.push(args[1]!);
         if (args[1] === "comment") pr.comments!.push({ body: args[args.indexOf("--body") + 1]!, viewerDidAuthor: true });
         if (args[1] === "edit") {
@@ -67,7 +69,7 @@ function world(pr = pull(), hooks: { fail?: (args: string[], n: number) => Ran |
             if (arg === "--remove-label") pr.labels = (pr.labels ?? []).filter((label) => label.name !== args[at + 1]);
           });
         }
-        return { status: 0, stdout: "", stderr: "" };
+        return ghOk("");
       },
       read: () => "",
       releaseLease: () => true,

@@ -51,8 +51,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Nothing in this workflow pushes; keep the token out of .git/config.
+          # Nor does any job but a stacked pull request's suite need the history:
+          # 270 MB, and now and then a clone of it stood still for 10 to 18 min.
           persist-credentials: false
-          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -77,6 +78,7 @@ jobs:
           run=true
           key=$(.buildkite/green-tree.sh key || true)
           if [ "$EVENT" = push ]; then
+            git fetch -q --depth=1 origin "$BEFORE" || true
             if changed=$(git diff --name-only --no-renames "$BEFORE" HEAD 2>/dev/null) \
               && ! grep -qvE '^(journal|learnings)/' <<<"$changed"; then
               run=false
@@ -107,12 +109,16 @@ jobs:
           FRESNEL_CI_PART: check
         run: .buildkite/test.sh
 
-  # The suite, in four parts of about equal length (test-support/test-shards.ts).
-  # Four, because the organization's plan runs 20 jobs at once and the loops
-  # open pull requests in bursts: more parts would finish one pull request
-  # sooner and make the others wait. The 4 is spelled three times below.
+  # The suite, in sixteen parts of about equal length (test-support/test-shards.ts).
+  # Sixteen, because with `typecheck and lint` that is a whole run inside the 20
+  # jobs the organization's plan runs at once. The loops open pull requests in
+  # bursts, and one that finds the 20 taken waits; it still ends sooner than
+  # with fewer parts, because the runs ahead of it do: replaying the 392 runs of
+  # 2026-12-22 to 27 under that limit, a run takes 572 s on average in 4 parts,
+  # 350 in 8 and 266 in 16. To change the number, change the list: the total is
+  # read from its length.
   suite:
-    name: suite ${{ matrix.shard }}/4
+    name: suite ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-24.04
@@ -121,43 +127,55 @@ jobs:
       # A loop fixes what it is shown: let every part finish and report.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          # test.sh needs the merge base with main to choose the affected tests.
-          fetch-depth: 0
+          # test.sh chooses the affected tests from what the branch changed. A
+          # pull request to main is checked out as its merge with main, whose
+          # first parent is the main to compare with: two commits are enough.
+          # One stacked on another branch looks for its merge base with main.
+          fetch-depth: ${{ (github.event_name == 'push' || github.base_ref == 'main') && 2 || 0 }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.x
 
-      # The Codex stages confine filesystem reads with bubblewrap, and the tests
-      # exercise that sandbox for real. Ubuntu's runners ship without it and
-      # restrict the unprivileged user namespaces `bwrap --unshare-user` needs.
-      # The image's own package lists come first: refreshing them takes 8-25 s.
-      - name: Install bubblewrap
+      # What the tests need of the machine, fetched at once: each is mostly a
+      # download, and one after another they took 14 s, and 30 s on a slow day.
+      #
+      # bubblewrap: the Codex stages confine filesystem reads with it, and the
+      # tests exercise that sandbox for real. Ubuntu's runners ship without it
+      # and restrict the unprivileged user namespaces `bwrap --unshare-user`
+      # needs. The image's own package lists come first: refreshing them takes 8-25 s.
+      #
+      # Chromium: without a browser the dashboard's browser suites skip
+      # themselves, and the demo's fails. No --with-deps: the image carries
+      # Chrome, and so the libraries Chromium needs.
+      #
+      # `wait <pid>` carries each one's exit code: either failing fails the step.
+      - name: Install packages, Chromium and bubblewrap
         run: |
-          sudo apt-get install -yq bubblewrap || { sudo apt-get update -q && sudo apt-get install -yq bubblewrap; }
+          bubblewrap() { sudo apt-get install -yq bubblewrap || { sudo apt-get update -q && sudo apt-get install -yq bubblewrap; }; }
+          bubblewrap >"$RUNNER_TEMP/bubblewrap.log" 2>&1 & apt=$!
+          { bun install --frozen-lockfile && bun x playwright-core install chromium; } & browser=$!
+          status=0
+          wait "$apt" || status=1
+          wait "$browser" || status=1
+          cat "$RUNNER_TEMP/bubblewrap.log"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
-      # Without a browser the dashboard's browser suites skip themselves, and
-      # the demo's fails. No --with-deps: the image carries Chrome, and so the
-      # libraries Chromium needs.
-      - name: Install Chromium
-        run: |
-          bun install --frozen-lockfile
-          bun x playwright-core install chromium
+          exit "$status"
 
       # Affected tests on a branch, everything on main and the merge queue. The
       # script takes the branch from Buildkite's variable; a branch name is
       # untrusted text, so it is passed as a variable and never pasted in here.
       - name: Test
         env:
+          FRESNEL_CI_BASE: ${{ github.base_ref == 'main' && 'HEAD^1' || '' }}
           BUILDKITE_BRANCH: ${{ github.head_ref || github.ref_name }}
           FRESNEL_CI_PART: suite
-          FRESNEL_CI_SHARD: ${{ matrix.shard }}/4
+          FRESNEL_CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # The runner's 4 cores but one: left to itself the suite reads the
           # load the install leaves behind, and may take a single worker.
           RALPH_TEST_MAX_WORKERS: 3

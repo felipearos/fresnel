@@ -19,42 +19,29 @@
  *   with `tried()` instead and decides for itself.
  */
 
-import { execFile } from "node:child_process";
-
-import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
+import { classifyRateLimit, RateLimitedError, type RateLimitSignal } from "../frontier/github-rate-limit";
 import { projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
+import { gh, type CommandLimits, type GhRun } from "../tracker/command";
 import type { IssueHome } from "../tracker/github";
+import { inDoubt, landedComment, landedIssue, landedPull, RECENT_ISSUES } from "../tracker/look-back";
 
-/** One command's outcome. Failure is "could not tell", never an exception. */
-export interface Ran {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-}
-
-export type Gh = (args: string[]) => Promise<Ran>;
+export type Gh = (args: string[], limits?: CommandLimits) => Promise<GhRun>;
 
 /**
- * The real `gh`. The 32 MB buffer is not generosity: a registry search asks
- * for fifty issue bodies at once.
- *
- * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
- * imports it rather than keeping a third copy of these six lines.
+ * `gh` from `tracker/command.ts`, with the tickets' repository on a `gh issue`
+ * command. Exported because the doctor's CLIs, both gates and
+ * `loop/migration-applied.ts` run the same one.
  */
-export const ghRunner: Gh = (args) => {
+export const ticketsGh: Gh = async (args, limits = {}) => {
   let onIssues = args;
   try {
     onIssues = issueArgs(args, projectRoot());
   } catch (error) {
     // Not run at all: it could file or close another repository's issue.
-    return Promise.resolve({ ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
+    return { outcome: "failed", stdout: "", reason: error instanceof Error ? error.message : String(error), throttle: null };
   }
-  return new Promise<Ran>((resolve) => {
-    execFile("gh", onIssues, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
-      resolve({ ok: error === null, stdout, stderr });
-    });
-  });
+  return gh(onIssues, limits);
 };
 
 /**
@@ -85,26 +72,130 @@ export function ticketHome(root: string): IssueHome | null {
 /** Whatever is holding a `gh`: the modules pass their own io objects. */
 export type HasGh = { gh: Gh };
 
-/**
- * Raise the right error for a failed `gh`, never returning.
- *
- * `args[0]` and `args[1]` lead the throttle's message because `gh issue list`
- * and `gh pr view` are throttled for different reasons and the supervisor's
- * log is where that gets read.
- */
-export function throttled(message: string, args: readonly string[]): never {
-  const signal = classifyRateLimit(message);
+/** All a failed call said: its reason, then what it printed. */
+export const failureText = (ran: GhRun): string => `${ran.reason ?? ""}\n${ran.stdout}`.trim();
+
+function raise(signal: RateLimitSignal | null, message: string, args: readonly string[]): never {
   if (signal !== null) {
     throw new RateLimitedError(signal.kind, signal.retryAfterSeconds, `gh ${args[0]} ${args[1]}: ${message}`);
   }
   throw new Error(message === "" ? `gh ${args.join(" ")} failed` : message);
 }
 
-/** A `gh` call whose failure is a fault. Every write, and every read a decision depends on. */
-export async function write(io: HasGh, args: string[]): Promise<Ran> {
+/**
+ * Raise the right error for a failed `gh` whose caller words the message
+ * itself, never returning.
+ *
+ * `args[0]` and `args[1]` lead the throttle's message because `gh issue list`
+ * and `gh pr view` are throttled for different reasons and the supervisor's
+ * log is where that gets read.
+ */
+export function throttled(message: string, args: readonly string[]): never {
+  raise(classifyRateLimit(message), message, args);
+}
+
+/**
+ * A `gh` call whose failure is a fault. Every read a decision depends on, and
+ * every write but a comment, a new issue or a new pull request, which
+ * `writeComment`, `createIssue` and `createPull` send because a second one would be a duplicate.
+ */
+export async function write(io: HasGh, args: string[]): Promise<GhRun> {
   const ran = await io.gh(args);
-  if (ran.ok) return ran;
-  throttled(`${ran.stderr}\n${ran.stdout}`.trim(), args);
+  if (ran.outcome === "ok") return ran;
+  raise(ran.throttle, failureText(ran), args);
+}
+
+/**
+ * Sends one write, once. When this side ended it, reads `look` once and lets
+ * `landed` find the write in the answer (null: not there).
+ *
+ * Not there or not readable throws the doubt as a plain Error, even when the
+ * look itself was throttled: a throttle is waited out and retried, and the
+ * retry would send the write again (#1251).
+ */
+async function writeOnce<T>(
+  io: HasGh,
+  args: string[],
+  look: string[],
+  landed: (answer: unknown, since: number) => T | null,
+): Promise<{ ran: GhRun } | { found: T }> {
+  // Taken before the write, so whatever it made is never older than this.
+  const since = Date.now();
+  const ran = await io.gh(args);
+  if (ran.outcome === "ok") return { ran };
+  if (ran.outcome === "failed") raise(ran.throttle, failureText(ran), args);
+  let saw: "missing" | "unread" = "unread";
+  try {
+    const read = await io.gh(look);
+    if (read.outcome === "ok") {
+      const found = landed(JSON.parse(read.stdout), since);
+      if (found !== null) return { found };
+      saw = "missing";
+    }
+  } catch {
+    // An answer that is not the JSON asked for says nothing about the write.
+  }
+  throw new Error(inDoubt(ran.reason ?? "", saw));
+}
+
+/** Comments on an issue or a pull request. A comment that timed out but landed is a success. */
+export async function writeComment(io: HasGh, target: "issue" | "pr", number: number, body: string): Promise<void> {
+  await writeOnce(
+    io,
+    [target, "comment", String(number), "--body", body],
+    [target, "view", String(number), "--json", "comments"],
+    (answer, since) =>
+      landedComment((answer as { comments: { body: string; createdAt?: string }[] }).comments, body, since) ? true : null,
+  );
+}
+
+/** `gh issue create` prints the new issue's URL; the number is its last segment. `triage/apply.ts` has the other copy of this parse. */
+export function issueNumberOf(stdout: string): number | null {
+  const match = /\/(\d+)\s*$/.exec(stdout.trim());
+  return match === null ? null : Number(match[1]);
+}
+
+/**
+ * Runs an `issue create` and returns the new issue's number. `marker` is text
+ * only this issue's body carries, which is how one that timed out is found.
+ */
+export async function createIssue(io: HasGh, args: string[], marker: string): Promise<number> {
+  const sent = await writeOnce(
+    io,
+    args,
+    // The plain list, not `--search`: the search index lags a write by seconds
+    // to minutes, and would say a landed issue is missing.
+    ["issue", "list", "--state", "all", "--limit", String(RECENT_ISSUES), "--json", "number,body,createdAt"],
+    (answer, since) =>
+      landedIssue(answer as { number: number; body: string; createdAt?: string }[], marker, since)?.number ?? null,
+  );
+  if ("found" in sent) return sent.found;
+  const number = issueNumberOf(sent.ran.stdout);
+  if (number === null) throw new Error(`could not read the new issue number from ${sent.ran.stdout.trim()}`);
+  return number;
+}
+
+/** `https://github.com/o/r/pull/41` → 41. Anchored on `/pull/` rather than reusing `issueNumberOf`, so an issue URL can never be read as a pull request. */
+function prNumberOf(stdout: string): number | null {
+  const match = /\/pull\/(\d+)/.exec(stdout.trim());
+  return match === null ? null : Number(match[1]);
+}
+
+/**
+ * Runs a `pr create` for `branch` and returns the new pull request's number.
+ * One that timed out is found by its branch, which only this write uses.
+ */
+export async function createPull(io: HasGh, args: string[], branch: string): Promise<number> {
+  const sent = await writeOnce(
+    io,
+    args,
+    ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number,createdAt"],
+    (answer, since) => landedPull(answer as { number: number; createdAt?: string }[], since)?.number ?? null,
+  );
+  if ("found" in sent) return sent.found;
+  const number = prNumberOf(sent.ran.stdout);
+  if (number === null) throw new Error(`could not read the new pull request number from ${sent.ran.stdout.trim()}`);
+  return number;
 }
 
 /**
@@ -117,10 +208,9 @@ export async function write(io: HasGh, args: string[]): Promise<Ran> {
  * an issue number a cache remembers and GitHub will not resolve: not a verdict
  * on the case.
  */
-export async function tried(io: HasGh, args: string[]): Promise<Ran | null> {
+export async function tried(io: HasGh, args: string[]): Promise<GhRun | null> {
   const ran = await io.gh(args);
-  if (ran.ok) return ran;
-  const message = `${ran.stderr}\n${ran.stdout}`.trim();
-  if (classifyRateLimit(message) !== null) throttled(message, args);
+  if (ran.outcome === "ok") return ran;
+  if (ran.throttle !== null) raise(ran.throttle, failureText(ran), args);
   return null;
 }

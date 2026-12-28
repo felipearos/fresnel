@@ -1,9 +1,9 @@
 /**
  * One build of the demo per test run, for the suites that only serve it
- * (`click-through.e2e.test.ts` and the phone suite in `phone/`).
+ * (those on `click-session.ts` and the phone suite in `phone/`).
  *
  * Vitest gives each test file a process of its own, so each of those files
- * built the same folder again: 30 builds in a full run, each several seconds
+ * built the same folder again: over 30 builds in a full run, each several seconds
  * of CPU and about 700 MB while it lasts, as many at once as there are
  * workers, on the host the live loops share. The first file to ask now builds
  * into the run's temp root (`test-support/test-tmp.global.ts`), which outlives

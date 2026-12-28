@@ -1457,7 +1457,7 @@ describe('the default base-branch lookup', () => {
   });
 
   it('throws when gh fails', () => {
-    expect(() => stubbed({ ...status('failure'), ghExit: 1 }).lookup(KEY)).toThrow(/exited 1/);
+    expect(() => stubbed({ ...status('failure'), ghExit: 1 }).lookup(KEY)).toThrow(/exited with status 1/);
   });
 });
 
