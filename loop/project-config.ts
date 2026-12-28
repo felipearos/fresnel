@@ -2173,7 +2173,7 @@ export type DeploySource = (typeof DEPLOY_SOURCES)[number];
 
 /**
  * The `verifier` keys that are rules — how it judges, not where it looks. The
- * dashboard's form edits exactly these (`editVerifier`); the production URL,
+ * dashboard's form edits exactly these (`editRoleRules`); the production URL,
  * deploy source, Sentry project and language stay hand-edited. One list, so a
  * new rule is both validated and editable.
  */
@@ -2451,7 +2451,7 @@ export type SentinelMode = (typeof SENTINEL_MODES)[number];
 /**
  * The `sentinel` keys that are rules — how high its bar is and what it does
  * past it, not which reporter it reads. The dashboard's form edits exactly
- * these (`editSentinel`); the reporter and language stay hand-edited, the
+ * these (`editRoleRules`); the reporter and language stay hand-edited, the
  * `VERIFIER_RULE_KEYS` precedent.
  */
 export const SENTINEL_RULE_KEYS = ["enabled", "lookbackHours", "minEvents", "minUsers", "maxPerDay", "mode"] as const;
@@ -2643,7 +2643,7 @@ export const REVIEWER_DEFAULTS = {
 } as const;
 
 /**
- * The reviewer's rules the dashboard edits (`editReviewer`): whether it runs,
+ * The reviewer's rules the dashboard edits (`editRoleRules`): whether it runs,
  * its mode, how hard it may spend the panel's usage windows, and which pull
  * requests it skips (the authors, the branch prefixes and the docs pattern).
  * That is every key of the block.
@@ -3672,82 +3672,42 @@ export function editRoster(
   return next;
 }
 
-/**
- * The config file with its `verifier` rules replaced by `rules`. The block's
- * production, deploy and Sentry settings are kept as the file has them — the
- * form never sends them, and a key outside the rules is refused rather than
- * written, so a form cannot repoint a verifier at another production. A rule
- * the old block held and `rules` omits is dropped: absent means the default,
- * so the caller sends every rule it wants written. Validated as a whole, like
- * `editRoster`, so every `verifierProblems` message throws at once.
- */
-export function editVerifier(text: string, rules: unknown, source = CONFIG_RELATIVE_PATH): string {
-  parseProjectConfig(text, source);
-  if (!isObject(rules)) throw new ProjectConfigError(`the verifier rules must be an object; got ${JSON.stringify(rules)}`);
-  const refused = Object.keys(rules).filter((key) => !VERIFIER_RULE_KEYS.includes(key));
-  if (refused.length > 0) {
-    throw new ProjectConfigError(
-      `the verifier rules may only set ${VERIFIER_RULE_KEYS.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`,
-    );
-  }
-  const raw = JSON.parse(text) as Record<string, unknown>;
-  const current = isObject(raw.verifier) ? raw.verifier : {};
-  const kept = Object.fromEntries(Object.entries(current).filter(([key]) => !VERIFIER_RULE_KEYS.includes(key)));
-  const next = `${JSON.stringify({ ...raw, verifier: { ...kept, ...rules } }, null, 2)}\n`;
-  parseProjectConfig(next, source);
-  return next;
-}
+/** The roles whose rules the dashboard edits, each with its rule keys. The next such role is one row here. */
+const ROLE_RULE_KEYS = {
+  verifier: VERIFIER_RULE_KEYS,
+  sentinel: SENTINEL_RULE_KEYS,
+  reviewer: REVIEWER_RULE_KEYS,
+} satisfies Partial<Record<Role, readonly string[]>>;
+type RuledRole = keyof typeof ROLE_RULE_KEYS;
 
 /**
- * The config file with its `sentinel` rules replaced by `rules`, the
- * `editVerifier` shape: the reporter and language are kept as the file has
- * them, a key outside the rules is refused rather than written (so a form
- * cannot repoint a sentinel at another Sentry project), and a rule `rules`
- * omits is dropped, because absent means the default. A file with no block
- * gets one from the rules alone, which the whole-file read then refuses with
- * `sentinelProblems`' message: rules are not a reporter.
+ * The config file with the rules in `role`'s block replaced by `rules`. The
+ * block's other keys (which production, which reporter, the language) are kept
+ * as the file has them. A key outside the rules is refused rather than written,
+ * so a form cannot repoint a role at another production or reporter.
+ *
+ * A rule the old block held and `rules` omits is dropped: absent means the
+ * default, so the caller sends every rule it wants kept, the reviewer's skip
+ * lists too. A file with no block gets one from the rules alone, which the
+ * whole-file read then judges: enough for a rostered reviewer, but rules are
+ * not a production or a reporter. Validated as a whole, like `editRoster`, so
+ * every problem throws at once.
  */
-export function editSentinel(text: string, rules: unknown, source = CONFIG_RELATIVE_PATH): string {
+export function editRoleRules(text: string, role: RuledRole, rules: unknown, source = CONFIG_RELATIVE_PATH): string {
   parseProjectConfig(text, source);
-  if (!isObject(rules)) throw new ProjectConfigError(`the sentinel rules must be an object; got ${JSON.stringify(rules)}`);
-  const ruleKeys: readonly string[] = SENTINEL_RULE_KEYS;
+  if (!isObject(rules)) throw new ProjectConfigError(`the ${role} rules must be an object; got ${JSON.stringify(rules)}`);
+  const ruleKeys: readonly string[] = ROLE_RULE_KEYS[role];
   const refused = Object.keys(rules).filter((key) => !ruleKeys.includes(key));
   if (refused.length > 0) {
     throw new ProjectConfigError(
-      `the sentinel rules may only set ${ruleKeys.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`,
+      `the ${role} rules may only set ${ruleKeys.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`,
     );
   }
   const raw = JSON.parse(text) as Record<string, unknown>;
-  const current = isObject(raw.sentinel) ? raw.sentinel : {};
+  const block = raw[role];
+  const current = isObject(block) ? block : {};
   const kept = Object.fromEntries(Object.entries(current).filter(([key]) => !ruleKeys.includes(key)));
-  const next = `${JSON.stringify({ ...raw, sentinel: { ...kept, ...rules } }, null, 2)}\n`;
-  parseProjectConfig(next, source);
-  return next;
-}
-
-/**
- * The config file with its `reviewer` rules replaced by `rules`, the
- * `editSentinel` shape: every key of the block is a rule, the skip lists and
- * docs pattern included, so a key outside the rules is refused rather than
- * written, and a rule `rules` omits is dropped, because absent means the
- * default: a caller that means to keep a file's own skip lists sends them. A file
- * with no block gets one from the rules alone; one with no reviewer on the
- * roster is refused by the whole-file read.
- */
-export function editReviewer(text: string, rules: unknown, source = CONFIG_RELATIVE_PATH): string {
-  parseProjectConfig(text, source);
-  if (!isObject(rules)) throw new ProjectConfigError(`the reviewer rules must be an object; got ${JSON.stringify(rules)}`);
-  const ruleKeys: readonly string[] = REVIEWER_RULE_KEYS;
-  const refused = Object.keys(rules).filter((key) => !ruleKeys.includes(key));
-  if (refused.length > 0) {
-    throw new ProjectConfigError(
-      `the reviewer rules may only set ${ruleKeys.join(", ")}; refused ${refused.map((key) => `'${key}'`).join(", ")}`,
-    );
-  }
-  const raw = JSON.parse(text) as Record<string, unknown>;
-  const current = isObject(raw.reviewer) ? raw.reviewer : {};
-  const kept = Object.fromEntries(Object.entries(current).filter(([key]) => !ruleKeys.includes(key)));
-  const next = `${JSON.stringify({ ...raw, reviewer: { ...kept, ...rules } }, null, 2)}\n`;
+  const next = `${JSON.stringify({ ...raw, [role]: { ...kept, ...rules } }, null, 2)}\n`;
   parseProjectConfig(next, source);
   return next;
 }
@@ -3768,7 +3728,7 @@ export const SENTINEL_CONNECT_KEYS: readonly string[] = ["reporter"];
  * keys replace its own and `enabled` turns `true`, its rules kept.
  * Otherwise only a missing block: a block that exists is refused, so this edit can
  * point a verifier or sentinel at a production for the first time but never
- * repoint one — that stays a hand edit, as `editVerifier` keeps it, with one
+ * repoint one — that stays a hand edit, as `editRoleRules` keeps it, with one
  * exception elsewhere: the Netlify card's setup PR repoints `verifier.deploy`
  * through `editConnectors`' `verifierDeploy` (`--set-connector`). A key
  * outside the connection is refused rather than written, and the whole file
@@ -3889,7 +3849,7 @@ export const PROJECT_EDIT_KEYS: readonly string[] = ["displayName", "baseBranch"
  * and place: the rest of these keys are required (`TOP_LEVEL_KEYS` lists
  * them), so a valid file already holds them and spreading the edit over it
  * moves nothing; `worktreeSetup` is optional, and a file without it gains it
- * at the end. Validated as a whole, like `editVerifier`, so a blank name,
+ * at the end. Validated as a whole, like `editRoleRules`, so a blank name,
  * a bad branch, a gate name that is not kebab-case or a refused path that
  * climbs out throws with the read's message, every problem at once. Whether
  * the branch exists on the remote, or a required check was ever reported, is
@@ -4054,9 +4014,8 @@ function main(argv: string[]): number {
   const role = roleIndex === -1 ? null : argv[roleIndex + 1];
   const edit = mode === "--add-loop" || mode === "--remove-loop" ? argv[1] : undefined;
   // The rules come on stdin as JSON: the dashboard's form sends a whole object.
-  const setVerifier = mode === "--set-verifier";
-  const setSentinel = mode === "--set-sentinel";
-  const setReviewer = mode === "--set-reviewer";
+  // `--set-verifier`, `--set-sentinel` and `--set-reviewer`: one mode for each role in the table.
+  const rulesRole = (Object.keys(ROLE_RULE_KEYS) as RuledRole[]).find((ruled) => mode === `--set-${ruled}`);
   const connectVerifierMode = mode === "--connect-verifier";
   const connectSentinelMode = mode === "--connect-sentinel";
   const disconnectSentinelMode = mode === "--disconnect-sentinel";
@@ -4087,13 +4046,13 @@ function main(argv: string[]): number {
     );
     return 2;
   };
-  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && !setVerifier && !setSentinel && !setReviewer && !setProject && !setConnector && !connectVerifierMode && !connectSentinelMode && !disconnectSentinelMode) return usage();
+  if (mode !== "--json" && mode !== "--export" && edit === undefined && roleOf === undefined && !pollOf && rulesRole === undefined && !setProject && !setConnector && !connectVerifierMode && !connectSentinelMode && !disconnectSentinelMode) return usage();
   if (ref === undefined || (ref !== null && (mode === "--export" || roleOf !== undefined))) return usage();
   if ((edit !== undefined && edit.startsWith("--")) || (roleOf !== undefined && roleOf.startsWith("--"))) return usage();
   if (role === undefined || (role !== null && (mode !== "--add-loop" || role.startsWith("--")))) return usage();
   const root = projectRoot();
   try {
-    if (ref !== null || edit !== undefined || setVerifier || setSentinel || setReviewer || setProject || setConnector || connectVerifierMode || connectSentinelMode || disconnectSentinelMode) {
+    if (ref !== null || edit !== undefined || rulesRole !== undefined || setProject || setConnector || connectVerifierMode || connectSentinelMode || disconnectSentinelMode) {
       const source = ref === null ? join(root, CONFIG_RELATIVE_PATH) : `${ref}:${CONFIG_RELATIVE_PATH}`;
       const text = ref === null ? readFileSync(source, "utf8") : readProjectConfigAt(root, ref);
       if (connectVerifierMode || connectSentinelMode) {
@@ -4104,12 +4063,8 @@ function main(argv: string[]): number {
         process.stdout.write(connect(text, JSON.parse(readFileSync(0, "utf8")), source, loop));
       } else if (disconnectSentinelMode) {
         process.stdout.write(disconnectSentinel(text, source));
-      } else if (setVerifier) {
-        process.stdout.write(editVerifier(text, JSON.parse(readFileSync(0, "utf8")), source));
-      } else if (setSentinel) {
-        process.stdout.write(editSentinel(text, JSON.parse(readFileSync(0, "utf8")), source));
-      } else if (setReviewer) {
-        process.stdout.write(editReviewer(text, JSON.parse(readFileSync(0, "utf8")), source));
+      } else if (rulesRole !== undefined) {
+        process.stdout.write(editRoleRules(text, rulesRole, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setProject) {
         process.stdout.write(editProject(text, JSON.parse(readFileSync(0, "utf8")), source));
       } else if (setConnector) {
