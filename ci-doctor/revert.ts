@@ -66,7 +66,7 @@ import {
 
 import { ticketMark } from "../frontier/relations";
 import type { IssueHome } from "../tracker/github";
-import { ticketHome, tried, write, writeComment, type Ran } from "./gh";
+import { createPull, ticketHome, tried, write, writeComment } from "./gh";
 import { readStore, storePathFromGit, withStore, type Case, type CiHealthStore, type Revert } from "./store";
 
 const PREFIX = "revert";
@@ -226,7 +226,7 @@ export function eligibility(args: EligibilityArgs): Verdict {
  * The reads.
  * ----------------------------------------------------------------------- */
 
-export type Git = (args: string[]) => Ran;
+export type Git = (args: string[]) => { ok: boolean; stdout: string; stderr: string };
 
 /** `case-issue.ts`'s, re-exported so a caller of this module needs one import rather than two. */
 export type { StoreIo };
@@ -769,20 +769,11 @@ export async function openRevert(
   let pr = held?.pr ?? (await openPrFor(io, named));
   let opened = false;
   if (pr === null) {
-    const created = await write(io, [
-      "pr",
-      "create",
-      "--base",
-      request.baseBranch,
-      "--head",
+    pr = await createPull(
+      io,
+      ["pr", "create", "--base", request.baseBranch, "--head", named, "--title", revertIssueTitle(request), "--body", revertPrBody(request, issue)],
       named,
-      "--title",
-      revertIssueTitle(request),
-      "--body",
-      revertPrBody(request, issue),
-    ]);
-    pr = prNumberOf(created.stdout);
-    if (pr === null) throw new Error(`could not read the new pull request number from ${created.stdout.trim()}`);
+    );
     steps.push(`PR #${pr}`);
     opened = true;
     await recordRevert(request.sha, { case: request.key, issue, pr, forwardIssue: held?.forwardIssue ?? null, state: "open" }, store);
@@ -822,12 +813,6 @@ export async function openRevert(
     forwardIssue: forward.issue,
     steps,
   };
-}
-
-/** `https://github.com/o/r/pull/41` → 41. Anchored on `/pull/` rather than reusing `issueNumberOf`, so an issue URL can never be read as a pull request. */
-export function prNumberOf(stdout: string): number | null {
-  const match = /\/pull\/(\d+)/.exec(stdout.trim());
-  return match === null ? null : Number(match[1]);
 }
 
 /** The forward fix, found by its own marker so a crash after the revert PR files it once. */

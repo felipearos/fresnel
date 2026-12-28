@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { classifyRateLimit } from "../frontier/github-rate-limit";
 import { stoppedMessage } from "./command";
-import { CLOCK_SKEW_MS, inDoubt, landedComment, landedIssue } from "./look-back";
+import { CLOCK_SKEW_MS, inDoubt, landedComment, landedIssue, landedPull } from "./look-back";
 
 const SINCE = Date.parse("2026-12-28T10:00:00Z");
 const at = (offsetMs: number): string => new Date(SINCE + offsetMs).toISOString();
@@ -46,6 +46,20 @@ describe("landedIssue", () => {
     ["nothing in an empty list", [], null],
   ])("%s", (_name, issues, number) => {
     expect(landedIssue(issues, "mark1end", SINCE)?.number ?? null).toBe(number);
+  });
+});
+
+describe("landedPull", () => {
+  const pull = (number: number, createdAt?: string) => ({ number, createdAt });
+
+  it.each([
+    ["the newest of two", [pull(2, at(2000)), pull(1, at(1000))], 2],
+    ["one at the edge of the clock skew", [pull(1, at(-CLOCK_SKEW_MS))], 1],
+    ["not one just past the clock skew", [pull(1, at(-CLOCK_SKEW_MS - 1))], null],
+    ["not one with no date", [pull(1)], null],
+    ["nothing in an empty list", [], null],
+  ])("%s", (_name, pulls, number) => {
+    expect(landedPull(pulls, SINCE)?.number ?? null).toBe(number);
   });
 });
 

@@ -58,10 +58,12 @@ import { requiredLabelsFor } from "../loop/preflight";
 import { parseProjectConfig, rosterEntries, validateProjectConfig } from "../loop/project-config";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { noCache, poll, type PollDeps } from "./gate";
-import type { Gh, Ran } from "./gh";
+import type { Gh } from "./gh";
 import { DEFAULT_FIX_SCOPE, DEFAULT_NEVER_TOUCH } from "../executor-guard/diff-guard";
 import { neverTouchOf } from "./revert";
 import { readStore, withStore, type Case, type CiHealthStore } from "./store";
+import { ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 subprocessSuite("runs the ci-doctor's CLIs end to end");
 
@@ -275,7 +277,7 @@ process.env.RALPH_PROJECT = repo.project;
  * ----------------------------------------------------------------------- */
 
 const T0 = Date.parse("2026-10-06T10:00:00.000Z");
-const ok = (value: unknown): Ran => ({ ok: true, stdout: JSON.stringify(value), stderr: "" });
+const ok = (value: unknown): GhRun => ghOk(JSON.stringify(value));
 
 /**
  * A `gh` for the gate alone, answering its four reads from `over`.
@@ -285,7 +287,7 @@ const ok = (value: unknown): Ran => ({ ok: true, stdout: JSON.stringify(value), 
  * everything else, which is the `ci-health` registry.
  */
 const gateGh = (over: { prs?: unknown; registry?: unknown; search?: unknown } = {}): Gh =>
-  (async (args: string[]): Promise<Ran> => {
+  (async (args: string[]): Promise<GhRun> => {
     if (args[0] === "pr") return ok(over.prs ?? []);
     if (args[1] === "view") return ok({ comments: [] });
     if (args.includes("--search")) return ok(over.search ?? []);

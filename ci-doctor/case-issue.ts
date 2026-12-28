@@ -50,7 +50,7 @@ import { projectRoot } from "../loop/paths";
 
 import { takeCaseLease } from "./case-lease";
 import { CHECK_CASE_PREFIX } from "./classify";
-import { createIssue, ghRunner, write, writeComment, type Gh } from "./gh";
+import { createIssue, ticketsGh, write, writeComment, type Gh } from "./gh";
 import { failureSignature, readStore, storePathFromGit, subjectOf, withStore, type Case, type CiHealthStore } from "./store";
 
 /** The registry label every case issue carries — the list the gate reads. */
@@ -220,7 +220,7 @@ async function searchCaseIssue(key: string, keys: readonly string[], io: Pick<Ca
     "--json",
     "number,state,labels,body",
   ]);
-  if (!ran.ok) return "unreadable";
+  if (ran.outcome !== "ok") return "unreadable";
   let rows: SearchRow[];
   try {
     const parsed = JSON.parse(ran.stdout || "[]") as unknown;
@@ -250,7 +250,7 @@ export async function readCaseIssue(
   // "could not tell" would wedge the case for good — every `ensure` refusing
   // until a human edited the cache. The search below is the authority, and it
   // has its own unreadable answer.
-  if (!ran.ok) return null;
+  if (ran.outcome !== "ok") return null;
   let row: SearchRow | null;
   try {
     row = JSON.parse(ran.stdout || "null") as SearchRow | null;
@@ -492,7 +492,7 @@ export async function handOffToCoders(
 /** The labels an issue carries right now, for a caller about to edit them. Empty when it cannot be read. */
 export async function labelsOn(issue: number, io: Pick<CaseIssueIo, "gh">): Promise<string[]> {
   const ran = await io.gh(["issue", "view", String(issue), "--json", "labels"]);
-  if (!ran.ok) throw new Error(`could not read the labels of #${issue}: ${ran.stderr.trim()}`);
+  if (ran.outcome !== "ok") throw new Error(`could not read the labels of #${issue}: ${(ran.reason ?? "").trim()}`);
   try {
     return labelsOf((JSON.parse(ran.stdout || "{}") as { labels?: unknown }).labels);
   } catch {
@@ -931,7 +931,7 @@ const realRelease: CaseIssueIo["release"] = async (issue) => {
  * resolves for itself.
  */
 export function liveCaseIssueIo(storePath: string): CaseIssueIo {
-  return { gh: ghRunner, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
+  return { gh: ticketsGh, claim: realClaim, lease: realLease(storePath), release: realRelease, repoLabels: ownRepoLabels(projectRoot()) };
 }
 
 async function main(): Promise<number> {

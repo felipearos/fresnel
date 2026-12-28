@@ -25,7 +25,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Build, Fetcher } from "../ci/bk-log";
 import { buildkiteCancelProbe } from "../ci/ci-queue-probe";
 import { throttleWaitSeconds } from "../ci-doctor/wait-policy";
-import type { Ran } from "../ci-doctor/gh";
 import { retryHead, retryPath, type HeadRetryResult, type RetryDeps } from "../ci-doctor/retry";
 import { GH_CALLS_PER_HOUR, readStore, withStore, type MedicWait } from "../ci-doctor/store";
 import {
@@ -64,6 +63,8 @@ import {
   type Verdict,
 } from "./gate";
 import { newestWait, waitMarker } from "./waiting";
+import { ghFailed, ghOk } from "../test-support/gh-run";
+import type { GhRun } from "../tracker/command";
 
 const T0 = Date.parse("2026-10-07T12:00:00.000Z");
 const HEAD = "a".repeat(40);
@@ -114,8 +115,8 @@ const scratch = (): string => {
   return dir;
 };
 
-const ok = (value: unknown): Ran => ({ ok: true, stdout: JSON.stringify(value), stderr: "" });
-const fail = (stderr: string): Ran => ({ ok: false, stdout: "", stderr });
+const ok = (value: unknown): GhRun => ghOk(JSON.stringify(value));
+const fail = (reason: string): GhRun => ghFailed(reason);
 
 /** The GraphQL answer that lists `prs`: the inverse of `parseOpenPrs`. */
 const listAnswer = (prs: OperatorPr[]) => ({
@@ -147,12 +148,12 @@ const listCall = (call: string): boolean => call.startsWith("api graphql ");
  * edits. Every call yields first, so two gates polled with `Promise.all`
  * genuinely interleave rather than running one after the other.
  */
-function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => Ran | null } = {}) {
+function hub(prs: OperatorPr[], over: { fail?: (args: string[]) => GhRun | null } = {}) {
   const calls: string[] = [];
   const byNumber = new Map(prs.map((one) => [one.number, structuredClone(one)]));
   const comments = new Map<number, { body: string }[]>();
   const closed = new Map<number, "MERGED" | "CLOSED">();
-  const gh = async (args: string[]): Promise<Ran> => {
+  const gh = async (args: string[]): Promise<GhRun> => {
     await new Promise((done) => setImmediate(done));
     calls.push(args.join(" "));
     const forced = over.fail?.(args);
@@ -817,7 +818,7 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
 
   describe("an adopted PR the list no longer shows", () => {
     /** #3001 is gone from the list; its re-read answers `view`, and every edit is logged. */
-    async function gone(view: Ran, over: Partial<PollDeps> = {}) {
+    async function gone(view: GhRun, over: Partial<PollDeps> = {}) {
       const edits: string[] = [];
       const github = hub([], {
         fail: (args) => {
@@ -852,7 +853,7 @@ describe("poll — adopting an unattended loop's PR (#425)", () => {
     });
 
     it("changes nothing when the re-read fails, is unparseable, or says OPEN (the list was cut off)", async () => {
-      const answers: Ran[] = [fail("HTTP 502"), { ok: true, stdout: "not json", stderr: "" }, ok({ state: "OPEN" }), ok({})];
+      const answers: GhRun[] = [fail("HTTP 502"), ghOk("not json"), ok({ state: "OPEN" }), ok({})];
       for (const view of answers) {
         const { deps, leases, edits } = await gone(view);
         expect(leases().leases["12"]).toMatchObject({ loop: "medi" });
@@ -1136,7 +1137,7 @@ describe("a PR that waits on another one (waits-on-pr)", () => {
     const answers: [Parameters<typeof hub>[1], string][] = [
       [{ fail: missing }, "#10 waits on #20"],
       [{ fail: (args) => missing(args) ?? (args[2] === "20" ? fail("HTTP 502") : null) }, "#10 waits on #20"],
-      [{ fail: (args) => missing(args) ?? (args[2] === "20" ? { ok: true, stdout: "null", stderr: "" } : null) }, "#10 waits on #20"],
+      [{ fail: (args) => missing(args) ?? (args[2] === "20" ? ghOk("null") : null) }, "#10 waits on #20"],
     ];
     for (const [over, why] of answers) {
       const store = scratch();
@@ -1811,7 +1812,7 @@ describe("the open pull request list", () => {
   });
 
   /** One good read, then, ten minutes on, `answer`; the fresh list would show no case. */
-  async function afterGood(answer: Ran, first: OperatorPr) {
+  async function afterGood(answer: GhRun, first: OperatorPr) {
     const store = scratch();
     const good = await poll(wire(hub([first]).gh, { store, dryRun: true }), noCache());
     const github = hub([], { fail: (args) => (isList(args) ? answer : null) });
@@ -1820,7 +1821,7 @@ describe("the open pull request list", () => {
   }
   const errors = (message: string) => ({ data: null, errors: [{ message }, { message: "try later" }] });
 
-  it.each<[string, Ran, string]>([
+  it.each<[string, GhRun, string]>([
     ["refused", fail("HTTP 502"), "HTTP 502"],
     ["malformed", ok({ data: { repository: { pullRequests: { nodes: [{ number: 1 }] } } } }), "the answer was not a list"],
     ["errors-only", ok(errors("Something went wrong")), "Something went wrong; try later"],
@@ -1831,7 +1832,7 @@ describe("the open pull request list", () => {
     expect(second.verdict.unread).toEqual({ source: "GitHub", detail });
   });
 
-  it.each<[string, Ran]>([
+  it.each<[string, GhRun]>([
     ["refused", fail("HTTP 403: API rate limit exceeded for user")],
     ["answered with errors", ok(errors("API rate limit already exceeded for user"))],
     ["answered with a list and errors", ok({ ...listAnswer([pr()]), errors: [{ message: "API rate limit exceeded" }] })],

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ciDoctorGate, poll as doctorPoll, scanOnce, type PollDeps as DoctorDeps } from "../ci-doctor/gate";
-import { ghRunner, type Gh } from "../ci-doctor/gh";
+import { ticketsGh, type Gh } from "../ci-doctor/gh";
 import { runGh } from "../ci/check-reading";
 import { runGhForLogs } from "../ci/gh-actions-log";
 import { classifyRateLimit } from "../frontier/github-rate-limit";
@@ -57,7 +57,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const hungGh: Gh = (args) => ghRunner(args, LIMITS);
+const hungGh: Gh = (args) => ticketsGh(args, LIMITS);
 
 /** Runs the gate with a Stop already waiting, and gives how it ended and what it said. */
 async function withStopWaiting(gate: GateDefinition): Promise<{ outcome: GateOutcome; said: string }> {
