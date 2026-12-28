@@ -2572,6 +2572,57 @@ describe("handlers never invoke a write path", () => {
   });
 });
 
+describe("a harness command is asked through the harness (#1244)", () => {
+  // The adapters that still default the bun path or read the error output
+  // themselves. A new one asks through `createHarness` (`cli-read.ts`), which
+  // does both once; an entry is only for work that is not one command with one
+  // answer, or whose raw output the page must not show.
+  const BY_ITSELF: Record<string, string> = {
+    "adapter-script.ts": "test support: the answers a fake executor gives, error output included",
+    "adapter.ts": "the runtime read: many commands behind caches, degraded one by one through the CLI reader",
+    "agents-adapter.ts": "runs git and gh in sequences around the harness's commands",
+    "chat-handback-adapter.ts": "a sequence: the ticket's comment and labels, then the journal",
+    "cli-read.ts": "the module that does these steps for the others",
+    "connector-chat-adapter.ts": "makes a git worktree, then reads the lineup",
+    "control-adapter.ts": "controls a running loop, under the supervisor's lock",
+    "harness-version-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
+    "jav-adapter.ts": "reads through the CLI reader, whose errors its save shares",
+    "lifecycle-adapter.ts": "starts a loop",
+    "onboarding-adapter.ts": "sets a project up with git and gh in sequences",
+    "push-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
+    "reconcile.ts": "restarts loops and lists pull requests with gh",
+  };
+  const codeOf = (text: string): string => text.replace(/\/\*[\s\S]*?\*\/|(?<![:"'])\/\/.*$/gm, "");
+  // It names a harness script, or takes what one is started with.
+  const RUNS_HARNESS = /["'`][\w-]+\/[\w-]+\.(?:ts|py|sh)["'`]|\b(?:cliDir|bunPath|defaultBunPath)\b/;
+  const REPEATS = /\bdefaultBunPath\b|\bprocess\.execPath\b|\bBun\.which\b|\bstderr\b/;
+  const repeats = (text: string): boolean => RUNS_HARNESS.test(codeOf(text)) && REPEATS.test(codeOf(text));
+
+  it("lets only these adapters default the bun path or read the error output", () => {
+    const adapters = readdirSync(HERE).filter((name) => name.endsWith(".ts") && !/\.(test|d)\.ts$/.test(name) && isAdapter(name));
+    // Exact both ways: an entry for an adapter that has moved must go.
+    expect(adapters.filter((name) => repeats(source(name))).sort()).toEqual(Object.keys(BY_ITSELF).sort());
+    for (const [name, reason] of Object.entries(BY_ITSELF)) expect(reason.trim(), name).not.toBe("");
+  });
+
+  it.each([
+    ["defaults the bun path", 'const bun = config.bunPath ?? defaultBunPath();\nexec({ command: bun, args: ["loop/new.ts"] });'],
+    ["takes this process's bun", 'exec({ command: process.execPath, args: [join(home, "loop/new.ts")] });'],
+    ["reads the error output", 'const why = result.stderr.trim(); // of "loop/new.ts"\nconst SCRIPT = "loop/new.ts";'],
+    ["takes the error output apart", 'const { status, stderr } = await exec(invocationOf("usage/new.py"));'],
+  ])("catches a new adapter that %s", (_name, text) => {
+    expect(repeats(text)).toBe(true);
+  });
+
+  it.each([
+    ["asks through the harness", 'const SURFACE = { script: "loop/new.ts", args: ["list"] };\nawait harness.at({ root }).ask(SURFACE);'],
+    ["runs no harness command", 'const { stderr } = await exec({ command: "gh", args: ["pr", "view"] });'],
+    ["only says so in a comment", '/* bunPath, stderr */\nconst SURFACE = { script: "loop/new.ts" }; // never stderr'],
+  ])("passes an adapter that %s", (_name, text) => {
+    expect(repeats(text)).toBe(false);
+  });
+});
+
 describe("only adapters call an Executor (#640)", () => {
   // Every non-test module of the dashboard, read off the directory so a new
   // one is classified the moment it lands instead of when someone lists it.
