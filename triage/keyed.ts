@@ -170,6 +170,9 @@ function classifyOrRethrow(
   tracker: Tracker,
   error: unknown,
   counts: { writes: number; skipped: number },
+  // What went wrong before the throw and did not stop the apply. Kept behind
+  // the tracker's error, or a lease left behind would go unsaid (#1260).
+  earlier: readonly string[] = [],
 ): KeyedApplyResult {
   if (error instanceof TrackerUnavailableError) throw error;
   const limited = tracker.classifyFailure(error) !== null;
@@ -178,7 +181,7 @@ function classifyOrRethrow(
     writes: counts.writes,
     skipped: counts.skipped,
     refusals: [],
-    problem: limited ? `the tracker is rate limited: ${messageOf(error)}` : messageOf(error),
+    problem: [limited ? `the tracker is rate limited: ${messageOf(error)}` : messageOf(error), ...earlier].join("; "),
   };
 }
 
@@ -299,7 +302,7 @@ export async function applyKeyedPlan(plan: TriagePlan, deps: KeyedApplyDeps): Pr
       }
     }
   } catch (error) {
-    return classifyOrRethrow(tracker, error, counts);
+    return classifyOrRethrow(tracker, error, counts, problems);
   }
 
   return {

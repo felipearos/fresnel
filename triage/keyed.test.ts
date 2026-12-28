@@ -447,6 +447,21 @@ describe("applyKeyedPlan: tracker failures", () => {
     expect(latestTriageMarker(issueOf(tracker).comments)).toMatchObject({ outcome: "to-person", op: "release-1" });
   });
 
+  it.each([
+    ["throttled", new FakeThrottle({ kind: "secondary", retryAfterSeconds: 60 }), "rate-limited"],
+    ["refused", new Error("boom"), "failed"],
+  ])("keeps the failed lease release in the report when the marker is then %s (#1260)", async (_name, error, outcome) => {
+    const tracker = fakeWith();
+    tracker.failNext("comment", error);
+    const { deps } = depsFor(tracker, { releaseLease: () => ({ ok: false, stderr: "the store was locked" }) });
+
+    const result = await applyKeyedPlan(toPersonPlan(), deps);
+
+    expect(result.outcome).toBe(outcome);
+    expect(result.problem).toContain(error.message);
+    expect(result.problem).toMatch(/; could not release the leases of AND-42's unit: the store was locked$/);
+  });
+
   it("lets a not-connected tracker propagate, for the caller to exit on", async () => {
     const tracker = fakeWith();
     tracker.failNext("issue", new TrackerUnavailableError("no credential", "not-connected"));
