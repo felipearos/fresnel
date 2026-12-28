@@ -2740,6 +2740,14 @@ line that checks and repairs run on the local dashboard, and otherwise shows
 nothing. The loop's controls never go through a plugin, so they work whatever
 the panel says.
 
+A loop card's face is still until the card is pointed at or holds the keyboard's
+focus, and still again after: its expression says the loop's state either way.
+`animate: "hover"` alone only makes a face look still, and keeps its endless
+animations going; the rules at the end of `ui/globals.css` drop them. Faces that
+all move at once cost about half a core for as long as the page is visible
+(measured with 14 loops). The one face of a loop's page and those of an open chat
+move all the time, by design.
+
 The overview adds claim chips and a runner-failure line to each loop card, the
 machine-wide **Ownership** table (contested tickets are also counted in the
 summary; on a phone it is groups of rows, below), and unattributed loop records
@@ -3318,7 +3326,8 @@ rule fails, the module is the finding: do not widen the list to pass.
   derived state, that controls reach the next read, and that the reads never
   call the executor. `chat-ui.e2e.test.ts` drives the chat panel against it in a headless
   chromium (`playwright-core`, the browser from Playwright's cache; skipped
-  when there is none), including a 375 px viewport. `cold-load.e2e.test.ts`
+  when there is none), including a 375 px viewport, and pins that a still Agents
+  page runs no face animation. `cold-load.e2e.test.ts`
   opens `/` against it with each read delayed and pins that a cold load reads
   each polled URL once before its poll (#68).
 - `preview-decisions.ts` — the shape of the preview's decisions: `COMPOSED`,
