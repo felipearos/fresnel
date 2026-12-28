@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CancelReader } from "../ci/ci-queue-probe";
 import type { PushInput } from "../loop/push-notification";
+import { ghFailed, ghOk, ghUnknown } from "../test-support/gh-run";
 import { createFakeTracker, type FakeTracker } from "../tracker/fake";
 import type { ActDeps } from "./act";
 import type { Gh } from "./deploys";
@@ -85,29 +86,43 @@ interface GhWorld {
   createdBodies: string[];
   /** Whether the merge command exits non-zero. */
   mergeFails?: boolean;
+  /** `pr create` opens the pull request, and its answer never comes back. */
+  createCutOff?: boolean;
+  /** The merge command's answer never comes back; the hook sets what GitHub says from then on. */
+  mergeCutOff?: (world: GhWorld) => void;
+  /** Whether a pull request's status cannot be read. */
+  statusFails?: boolean;
 }
+
+const MERGE_CUT_OFF = "gh pr merge failed: timed out after 60s; if it was a write, it may have landed";
 
 function fakeGh(world: GhWorld): { gh: Gh; calls: string[][] } {
   const calls: string[][] = [];
-  const ok = (stdout: string) => ({ ok: true, stdout, stderr: "" });
   const gh: Gh = async (args) => {
     calls.push(args);
     const json = args[args.indexOf("--json") + 1];
-    if (args[0] === "pr" && args[1] === "view" && json === "title,body") return ok(JSON.stringify({ title: world.title, body: world.body }));
+    if (args[0] === "pr" && args[1] === "view" && json === "title,body") return ghOk(JSON.stringify({ title: world.title, body: world.body }));
     if (args[0] === "pr" && args[1] === "view") {
+      if (world.statusFails) return ghFailed("HTTP 502: Bad Gateway");
       const s = world.status;
-      return ok(JSON.stringify({ state: s.state, mergedAt: null, labels: [], headRefOid: "h", statusCheckRollup: s.rollup, mergeable: s.mergeable, mergeStateStatus: s.mergeStateStatus }));
+      return ghOk(JSON.stringify({ state: s.state, mergedAt: null, labels: [], headRefOid: "h", statusCheckRollup: s.rollup, mergeable: s.mergeable, mergeStateStatus: s.mergeStateStatus }));
     }
-    if (args[0] === "pr" && args[1] === "list") return ok(JSON.stringify(world.existing));
+    if (args[0] === "pr" && args[1] === "list") return ghOk(JSON.stringify(world.existing));
     if (args[0] === "pr" && args[1] === "create") {
       const { readFileSync } = await import("node:fs");
       world.createdBodies.push(readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"));
       // gh opens it on the branch, so the next lookup finds it.
-      world.existing.unshift({ number: 900, state: "OPEN", url: "https://github.com/felipearos/loggd/pull/900" });
-      return ok("https://github.com/felipearos/loggd/pull/900\n");
+      const opened = { number: 900, state: "OPEN", url: "https://github.com/felipearos/loggd/pull/900", createdAt: new Date().toISOString() };
+      world.existing.unshift(opened);
+      if (world.createCutOff) return ghUnknown("gh pr create failed: timed out after 60s; if it was a write, it may have landed");
+      return ghOk("https://github.com/felipearos/loggd/pull/900\n");
     }
-    if (args[0] === "pr" && args[1] === "merge") return world.mergeFails ? { ok: false, stdout: "", stderr: "Pull request is not mergeable: base branch policy" } : ok("");
-    return { ok: false, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+    if (args[0] === "pr" && args[1] === "merge" && world.mergeCutOff !== undefined) {
+      world.mergeCutOff(world);
+      return ghUnknown(MERGE_CUT_OFF);
+    }
+    if (args[0] === "pr" && args[1] === "merge") return world.mergeFails ? ghFailed("Pull request is not mergeable: base branch policy") : ghOk("");
+    return ghFailed(`unexpected gh ${args.join(" ")}`);
   };
   return { gh, calls };
 }
@@ -409,6 +424,56 @@ describe("act mode's revert", () => {
     expect(h.pushes[0]!.body).toContain("base branch policy");
     expect(h.tracker.issues.get(10)!.state).toBe("closed");
     expect(h.tracker.issues.get(10)!.comments.some((c) => c.body.includes("merge command failed"))).toBe(true);
+  });
+
+  it("goes on with the revert PR whose create was cut off but landed", async () => {
+    const h = harness({ world: { createCutOff: true } });
+    expect((await h.step(makeWatch())).error).toBeNull();
+    expect(creates(h.ghCalls)).toBe(1);
+    expect(h.reported()).toMatchObject({ revertPr: 900, revertUrl: "https://github.com/felipearos/loggd/pull/900", revertMerge: "proposed" });
+  });
+
+  const cutOffMerge = (mergeCutOff: (world: GhWorld) => void) =>
+    harness({ merge: "loop", mergeCommand: ["pr", "merge", "{pr}", "--squash"], world: { mergeCutOff, status: { ...CLEAN_STATUS, rollup: [run("ci", "SUCCESS")] } } });
+
+  it("reopens the root when the merge was cut off but landed", async () => {
+    const h = cutOffMerge((world) => {
+      world.status = { ...CLEAN_STATUS, state: "MERGED" };
+    });
+    expect((await h.step(makeWatch())).error).toBeNull();
+    expect(merges(h.ghCalls)).toHaveLength(1);
+    expect(h.reported()).toMatchObject({ revertMerge: "merged", settledAt: NOW.toISOString() });
+    expect(h.tracker.issues.get(10)!.state).toBe("open");
+    expect(h.pushes).toEqual([]);
+  });
+
+  it.each<[string, (world: GhWorld) => void, string]>([
+    ["is still open", () => undefined, "looked again and did not find it"],
+    ["cannot be read", (world) => void (world.statusFails = true), "it could not be read back"],
+    ["was closed", (world) => void (world.status = { ...CLEAN_STATUS, state: "CLOSED" }), "looked again and did not find it"],
+  ])("never sends a merge that was cut off again when the revert PR %s", async (_, mergeCutOff, saw) => {
+    const h = cutOffMerge(mergeCutOff);
+    const watch = makeWatch();
+    const result = await h.step(watch);
+    expect(result.error).toBeNull();
+    expect(result.wrote).toContain(`gh pr merge 900 --squash (sent, answer not known: ${MERGE_CUT_OFF}; ${saw})`);
+    expect(h.reported().revertMerge).toBe("requested");
+    expect(h.reported().settledAt).toBeUndefined();
+    expect(h.pushes).toEqual([]);
+    expect(h.tracker.issues.get(10)!.state).toBe("closed");
+
+    // GitHub answers again, and the pull request looks as ready to merge as before.
+    h.world.statusFails = false;
+    h.world.status = { ...CLEAN_STATUS, rollup: [run("ci", "SUCCESS")] };
+    expect((await h.step(watch)).error).toBeNull();
+    expect(merges(h.ghCalls)).toHaveLength(1);
+    expect(h.pushes).toEqual([]);
+
+    // It landed after all: a later poll sees it.
+    h.world.status = { ...CLEAN_STATUS, state: "MERGED" };
+    await h.step(watch);
+    expect(h.reported()).toMatchObject({ revertMerge: "merged", settledAt: NOW.toISOString() });
+    expect(h.tracker.issues.get(10)!.state).toBe("open");
   });
 
   it("waits on a green revert PR BLOCKED on a review, and pages a person once it is stale", async () => {

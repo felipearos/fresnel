@@ -152,6 +152,10 @@ export const ghSync = (args: string[], options: GhOptions = {}): GhRun =>
  */
 export const ghFailure = (args: readonly string[], reason: string): string => `gh ${args.slice(0, 3).join(" ")} failed: ${reason}`;
 
+/** The failure of a call that is not `ok`, named once: the reason of one this side ended names it already. */
+export const ghProblem = (args: readonly string[], { outcome, reason }: GhRun): string =>
+  outcome === "unknown" ? (reason ?? "") : ghFailure(args, reason ?? "");
+
 /**
  * `gh` for a caller that wants stdout or a throw, as a tracker does. It rejects
  * with a `CommandError`, which keeps the stdout a rate-limit classifier reads,
@@ -159,8 +163,8 @@ export const ghFailure = (args: readonly string[], reason: string): string => `g
  * asks for win over `options`.
  */
 export const ghText = (options: GhOptions = {}): GhCall => async (args, limits) => {
-  const { outcome, stdout, reason } = await gh(args, { ...options, ...limits });
-  if (outcome === "ok") return stdout;
-  if (outcome === "unknown") throw new CommandStoppedError(reason ?? "", "");
-  throw new CommandError(ghFailure(args, reason ?? ""), stdout);
+  const run = await gh(args, { ...options, ...limits });
+  if (run.outcome === "ok") return run.stdout;
+  if (run.outcome === "unknown") throw new CommandStoppedError(ghProblem(args, run), "");
+  throw new CommandError(ghProblem(args, run), run.stdout);
 };

@@ -14,6 +14,7 @@
  * with only the rest.
  */
 import type { CancelReader } from "../ci/ci-queue-probe";
+import { inDoubt } from "../tracker/look-back";
 import type { Tracker } from "../tracker/types";
 import type { Gh } from "./deploys";
 import { existingRevertPr, isRevert, openRevertPr, pushRevert, readPr, revertMarker, revertPrStatus, type Git } from "./revert";
@@ -275,7 +276,8 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
     // already merged reopens the root without paging anyone.
     const status = await h.step("revert-status", () => revertPrStatus(act.gh, revertPr, act.requiredChecks, act.cancelProbe));
     if (status.state === "CLOSED") return stop("closed", t.alertClosed(revertPr));
-    if (status.state !== "MERGED") {
+    let merged = status.state === "MERGED";
+    if (!merged) {
       const unread = status.checks === "unread";
       if (unread !== (reported.revertUnreadSince !== undefined)) {
         await h.note({ revertUnreadSince: unread ? h.now().toISOString() : undefined });
@@ -290,14 +292,28 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
         // The verifier never merges any other way than the project's own command.
         const args = act.mergeCommand!.map((arg) => arg.replaceAll("{pr}", String(revertPr)));
         const result = await h.step("revert-merge", () => act.gh(args));
-        if (!result.ok) {
+        if (result.outcome === "failed") {
           // A refused merge would be refused again every poll: a person decides.
-          return stop("failed", t.alertFailed(revertPr, (result.stderr || result.stdout).trim().split("\n")[0] ?? ""));
+          return stop("failed", t.alertFailed(revertPr, (result.reason ?? "").split("\n")[0] ?? ""));
         }
-        h.wrote.push(`gh ${args.join(" ")}`);
-        await h.note({ revertMerge: "requested" });
-        return false;
+        const sent = `gh ${args.join(" ")}`;
+        if (result.outcome === "unknown") {
+          // The merge may have landed, so it is never sent again. Only the
+          // state is asked for: an open pull request is watched by later
+          // polls, and the stale limit pages a person if it never merges.
+          const state = await revertPrStatus(act.gh, revertPr, act.requiredChecks).then((again) => again.state, () => null);
+          merged = state === "MERGED";
+          h.wrote.push(merged ? sent : `${sent} (sent, answer not known: ${inDoubt(result.reason ?? "", state === null ? "unread" : "missing")})`);
+        } else {
+          h.wrote.push(sent);
+        }
+        if (!merged) {
+          await h.note({ revertMerge: "requested" });
+          return false;
+        }
       }
+    }
+    if (!merged) {
       // Pending (a cancelled build included), green but not mergeable (BLOCKED on a review), or waiting on a person.
       const since = Date.parse(reported.revertStartedAt ?? "");
       if (Number.isFinite(since) && h.now().getTime() - since > (act.staleAfterMs ?? DEFAULT_STALE_AFTER_MS)) {
