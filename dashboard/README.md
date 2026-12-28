@@ -18,7 +18,9 @@ of declared surfaces — `COMMAND_SURFACE` (`adapter.ts`), `JAV_SURFACE`
 (`jav-adapter.ts`), `INTAKE_SURFACE` (`intake-adapter.ts`) and
 `PULL_DETAIL_SURFACE` (`pull-detail-adapter.ts`, the side panel's PR tab) and
 `TICKET_DETAIL_SURFACE` (`ticket-detail-adapter.ts`, its ticket tab) — pinned argv by
-argv in `read-only.test.ts`, so a new surface fails the test by name. The
+argv in `read-only.test.ts`, so a new surface fails the test by name. The same
+test reads every module of the dashboard against a few
+[rules](#what-the-guard-reads). The
 runtime reads are `loop-state status --json`, `observe --json`, `claim-lease
 status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts list
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
@@ -62,7 +64,7 @@ delete an agent's worktree and open the roster PR that follows, and unregister
 a project; the Settings rows (`settings-group.ts`) propose config PRs, run the
 config's gates, and set and clean up the worktrees folder. They share the same extraction
 boundary: nothing
-above the adapters imports ralph TypeScript. The server binds `127.0.0.1`, is
+above the adapters imports ralph TypeScript, but for the `HARNESS` list under Architecture. The server binds `127.0.0.1`, is
 never deployed, and has no imports from `src/`. It answers only to loopback,
 `*.ts.net` and the names in `RALPH_DASHBOARD_HOSTS`, and refuses a write whose
 `Sec-Fetch-Site` or `Origin` says another origin sent it — the page has no
@@ -1608,7 +1610,7 @@ them, and refuses the writes.
   one entry per line and the pattern as a regular expression, starts from the
   project's own values so a save that changes only the mode keeps them, and
   refuses a pattern that does not compile in the harness's words
-  (`reviewer-form-parity.test.ts`). Not relayed by the remote dashboard.
+  (`loop/reviewer-rules.ts`). Not relayed by the remote dashboard.
 - `GET /api/sentinel` — the Sentinel panel: `{ rostered, rules, issues,
   problem }`, the checkout's sentinel rules with their defaults filled in and
   `sentinel/issues.ts --json`'s view of the issue store (each issue's state,
@@ -2942,11 +2944,50 @@ shape (a `timeline` version other than 1, a malformed observation) is a 500.
 ## Architecture
 
 The GUI is extractable from day one. It speaks to the Ralph runtime **across a
-process/JSON boundary**, never by importing ralph TypeScript. Two pure helpers
-are the exceptions, pinned by `read-only.test.ts`: `../paths` (where the
-harness and project are) for the server, and `../project-id` (a project's id
+process/JSON boundary** for everything about loop state. What it may import of ralph's
+TypeScript (house rule 3 in `AGENTS.md`) is
+the `HARNESS` list of `read-only.test.ts`, each with its reason: `loop/paths.ts` (where the
+harness and project are) for the server and the preview, `loop/project-id.ts` (a project's id
 from its checkout's `.git`) for the registry — the rule the loops key their
-lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
+lineup and Jav blocks by, so the two cannot disagree — `records/learnings.ts`
+(the learnings file format), `loop/gate-rules.ts` (a rule leaf: what a project's gates and
+worktree setup may be, for the Settings form and the server), `loop/verifier-rules.ts`,
+`loop/sentinel-rules.ts` and `loop/reviewer-rules.ts` (the same for a role's rules: its modes,
+keys, defaults and checks), the lineup editor, the landing page's figures
+(`docs/images/data.json`) and what the suites share of `test-support/`. None runs
+loop code.
+
+### What the guard reads
+
+`read-only.test.ts` finds every module under `dashboard/` and `api/` that is not
+a test, developer tools and the site included, and reads each one's syntax tree
+(`test-support/module-scan.ts`). A new module is covered on the day it is added.
+Each rule is a closed list, with a reason per entry, that must match the modules
+exactly: a use nobody listed fails, and so does an entry nobody uses.
+
+| List | Says which modules may |
+| --- | --- |
+| `HARNESS` | import which harness module, and whether for its types only |
+| `PROCESSES` | start a process: `node:child_process`, Bun's `spawn` and `$`, a worker, `bun:ffi`, a Playwright browser |
+| `SIGNALS` | signal one: `process.kill`, or a child's own `.kill` |
+| `WRITES` | write a file: any `node:fs` name not known to only read, `Bun.write`, `Bun.file`, SQLite |
+| `UNREADABLE` | import a module whose name is worked out at run time, or hand `require` on |
+| `PACKAGES` | take code from which package or builtin, by the part of the dashboard it is in |
+
+A member of `Bun` the scan does not know to be harmless counts as starting and as
+writing, and so does the global object handed on whole.
+
+`SHIPS` follows the imports from the hosted function
+(`api/index.ts`, `remote/handler.ts`) and from `route-table.ts`, and fails on an
+adapter, the executor, harness code, or a module that starts, signals, writes or
+imports a name worked out at run time. The bridge's modules are followed the same
+way and take only `contracts.ts` and `route-table.ts` from outside `remote/`, and
+nothing the page reaches from `ui/main.tsx` may import a Node or Bun builtin.
+
+An import between two of the dashboard's own modules edits nothing here. When a
+rule fails, the module is the finding: do not widen the list to pass.
+
+### The modules
 
 - `contracts.ts` — the dashboard's own typed view models, and nothing else.
 - `adapter.ts` — **the only read-only code that names ralph commands, flags,
@@ -3005,6 +3046,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   That list is kept by `issue-list-cache.ts` (#117), so a warm read does not
   run it. It spawns nothing itself: every command above is a declared surface
   run through `cli-read.ts` over the injected executor.
+- `runtime-reads.ts` — a project's last runtime read, kept for a few seconds
+  (#1273): `read` reuses it, `readAfterChange` (the change stream's) waits out
+  a read already on its way and reads afresh, and `forget` is what a write
+  calls, so no read that began before it is served after it.
 - `issue-list-cache.ts` — the open-issue list's cache: served for a TTL, then
   stale while one background read refreshes it, the last good list kept
   through an outage (`failing(key)` says so), and dropped by `invalidate()` on
@@ -3047,6 +3092,22 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   per-worktree and per-source reads (observe, claims, usage, timeline, runner
   failures, the journal) `unavailable`; the PR-status chips, the Following view
   and the learnings files `any`.
+  Its `createHarness` asks one harness command and never throws:
+  `harness.at(place).ask(surface, { args, input })` answers `{ ok: true, value, status }`
+  or `{ ok: false, why, status }`, where a null `status` means the command never
+  finished. The place gives the working folder and `RALPH_STATE_ROOT` (or, as
+  `folder`, the working folder alone), `RALPH_PROJECT`, `RALPH_PROJECT_ID` and
+  `RALPH_JOURNAL_HOME`; the surface declares the script, its
+  argv, its time limit, whether it answers in JSON or text, its narrow, the variables it must not inherit
+  (`without`), those it is given (`env`) and whether a non-zero exit may still carry an answer
+  (`answersOnFailure`). `why` is the last error line that starts
+  with the script's own name, with or without its folder (with the lines under it when it ends in a colon),
+  else the last line that says something, stack
+  traces left out. The ticket tab, Open in and the project's sleep use it
+  (#1270), and so do filing a learning, a project's repositories, Automations and
+  the Claude accounts (#1271), and Connectors, the plugin doctor and Evals
+  (#1272); the composition builds one for the harness checkout
+  and one for the checkout the pages read from.
 - `dispatch.ts` — a **pure layer over the control adapter** (which owns the executor): address the
   command to the loop's observed run, refuse a replaced run rather than
   redirect it, deliver, and read the recorded outcome back. It reimplements no
@@ -3545,7 +3606,8 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   reason, each answered read a JSON success), each `*-pages.test.ts`
   pins its page's coverage, determinism and per-project variety,
   `browser-safe.test.ts` walks the router's imports and fails on any Node or
-  Bun module or any file outside `dashboard/`, `serve.test.ts` covers the
+  Bun module or any file outside `dashboard/` but one rule leaf
+  (`loop/sentinel-rules.ts`, #1268), `serve.test.ts` covers the
   server's port and shell links, and `build.test.ts` builds the folder
   through `bun` and checks its document, links and bundle.
   `click-through.e2e.test.ts` (#106), with `click-through-walk.e2e.test.ts` for
@@ -3973,10 +4035,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   mode, would have been, and each reviewer's run), the mode, and today's
   reviews against `maxPerDay`. Absent with no reviewer loop.
 - `ui/sentinel.tsx`, `ui/sentinel-form-model.ts` — the Sentinel sheet's rules
-  form, over `/api/agents/sentinel`, local only. Its checks are a copy of
-  `project-config`'s `sentinelProblems`, held to it by
-  `sentinel-form-parity.test.ts`; `fieldProblems` says the same verdict per
-  field in plain words, which the sheet shows under the field. The incident
+  form, over `/api/agents/sentinel`, local only. Its checks are the
+  harness's own, from `loop/sentinel-rules.ts` (#1268), as the verifier's and
+  the reviewer's are from theirs; `fieldProblems` says the same verdict per
+  field in plain words (`ui/rule-problems.ts`), which the sheet shows under the field. The incident
   bar is a sensitivity preset (Balanced is the default), with the raw fields
   under Advanced. For the verifier, sentinel and reviewer alike,
   `role-rules-round-trip.test.ts` sends each of the harness's rules from a
@@ -4064,8 +4126,10 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
   #694); the answer (the PR link, a refusal) stays until dismissed. Changed
   and new rows are tinted. Gate and step names are kebab-cased as they are
   typed, and each problem shows on the field it is about, in plain words
-  (`fieldProblems`) mapped from the server's own, which `settings-form-model.ts`
-  keeps as a copy of `project-config`'s checks, held to it by
+  (`fieldProblems`) mapped from the server's own. For gates and worktree
+  setup those come from `loop/gate-rules.ts`, the rules `project-config` itself
+  checks with (#1267); for the display name and base branch `settings-form-model.ts`
+  keeps a copy of `project-config`'s checks, held to it by
   `settings-form-parity.test.ts`. A new required check nothing has reported
   still warns when the PR opens. Every change applies once the PR merges
   and the loops restart.
@@ -4213,9 +4277,9 @@ lineup and Jav blocks by, so the two cannot disagree. Neither runs loop code.
 - `doctor-adapter.ts` and `doctor-group.ts` — the Fix panel: one invocation of
   the harness's `plugins/plugin-doctor.ts` for a loop's checkout, its answer narrowed
   (an unreadable one is a `problem`, never a failed page), and the registry
-  handler that validates the request and answers it (#351). The adapter owns its exec behind
-  `guarded()` and exposes one `run`, so an executor that rejects is a failed
-  view with a `problem`, not a 500. The plugin doctor holds each plugin's own
+  handler that validates the request and answers it (#351). The adapter asks through
+  `createHarness` and exposes one `run`, so a doctor that could not run is a
+  failed view with a `problem`, not a 500. The plugin doctor holds each plugin's own
   verb allowlist; nothing on the page's side names one.
 
 - `records-adapter.ts`, `records.ts` and `records-group.ts` — the
@@ -4364,7 +4428,7 @@ killed with `kill -9`.
 - `lifecycle.ts`'s `resumeWork` — start again over an interrupted run's work:
   refused over a live or unseen supervisor and over an unconfirmed stop, then
   `start.sh` with the resume flag, answering with the checkout report.
-- `interrupt-adapter.ts` — the only module that may signal a process: reads
+- `interrupt-adapter.ts` — the only module that may signal a loop: reads
   the pid file, runs the five checks against `/proc`, signals a process group,
   reads what is left of it, and appends the audit file. It imports only
   `node:fs`, `node:path` and the contracts.
@@ -4500,9 +4564,9 @@ refusals carry a reason.
 3. Decide it in the preview (`preview.ts`) and in the demo (a handler in one
    of the maps `demo/decisions.ts` spreads, or a refusal). The hosted function
    needs a handler only for a remote-only row.
-4. Pin any new command line, and a new module's imports, in
-   `read-only.test.ts`, which also lists the paths that must stay local-only
-   or relayed.
+4. Pin any new command line in `read-only.test.ts`, which also lists the paths
+   that must stay local-only or relayed. A new module needs no entry there
+   unless it breaks one of [the guard's rules](#what-the-guard-reads).
 5. If the route brings a new state of the page, add an example to the demo's
    `kitchen-sink` project (`demo/showcase.ts`).
 
@@ -4542,9 +4606,10 @@ On the local server:
   removing a project, the folder picker, the repository list, the sources and
   the automations. Everything else is a project's, answered by
   `createProjectHandler`.
-- **The kept runtime read** (`kept`, `readFresh`, `read`, the `forget` on
-  writes) stays in `createProjectHandler`, which hands `read` and `dashboard`
-  to the groups, so no group keeps a snapshot of its own.
+- **The kept runtime read** is `runtime-reads.ts`, one per project.
+  `createProjectHandler` calls its `forget` around every write and hands its
+  `read`, and the `dashboard` built on it, to the groups, so no group keeps a
+  snapshot of its own.
 - **The format**: a write's answer is indented, since the relay hands the
   remote page the local command's answer byte for byte. A read is compact,
   except those `server.ts` names in `READABLE_READS`; the overview
@@ -4604,6 +4669,8 @@ script and inspect it with `recording-executor.ts`: answers by matcher (fixed,
 computed, or a throw for the `guarded()` path) and one ordered log of every
 call. `cli-read.test.ts` drives
 the CLI read module's policies and cache that way on a fake clock;
+`harness-ask.test.ts` drives `createHarness`'s invocation and every way a
+command can fail, so an adapter's suite keeps only its own argv and narrow;
 `adapter-cli-reads.test.ts` drives the frontier, Following and PR-status reads
 through `createRalphAdapter` with a recording executor beside the real CLI
 fixture; `models/jav.test.ts` and `intake-adapter.test.ts` drive the Jav read and
@@ -4618,7 +4685,7 @@ driven in-process: `server-handler.test.ts` hands each `Request` to
 state and nothing fake sits on PATH. `server.test.ts` spawns the actual Bun
 server only for what the entrypoint alone can show (its header lists the
 cases), and `compose.test.ts` pins the wiring itself — which surface's
-commands run on which timeout's executor — with the real adapters over
+commands run under which time limit — with the real adapters over
 recording executors; `preview-compose.test.ts`
 drives the preview's no-process composition the same way. `dev.test.ts`
 spawns the real server with `dev.ts --target` in front of it and pins the
@@ -4628,8 +4695,8 @@ response held past Bun's idle timeout, and the SPA fallback;
 without starting anything. `app-install.e2e.test.ts` opens the design preview in
 Chromium and checks that it reads the manifest without an error and that the
 icons survive a platform's mask. `read-only.test.ts` pins the command surface and proves the handlers
-never invoke a write path. It also pins the exec boundary (#640): every
-adapter owns its `Executor`, so outside the adapter modules (`adapter.ts`,
+never invoke a write path. It also pins the exec boundary (#640): an
+adapter owns its `Executor`, or asks through `createHarness`, so outside the adapter modules (`adapter.ts`,
 `*-adapter.ts`, `cli-read.ts`, `executor.ts`, `reconcile.ts`, whose adapter
 factory shares the reconciler's module, and the test-only
 `recording-executor.ts`) no module imports the executor port, names an
@@ -4637,7 +4704,10 @@ factory shares the reconciler's module, and the test-only
 root, imports only `createProcessExecutor` of the port and calls it in one
 place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
 composition, takes the port's `Executor` type alone, binds each executor it is
-given once, and names it after that only as an adapter factory's `exec:`. The route, lifecycle, dispatch, doctor and
+given once, and names it after that only as an `exec:`, an adapter factory's or
+`createHarness`'s. An adapter that runs harness commands and still handles the
+bun path or reads their error output itself is on that suite's closed list with
+its reason (`BY_ITSELF`, #1272); a new one asks through `createHarness`. The route, lifecycle, dispatch, doctor and
 reconcile suites script their executor with `recording-executor.ts` too.
 
 ### Phone width

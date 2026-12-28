@@ -237,6 +237,12 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'loop/project.sh',
     'loop/paths.ts',
     'loop/project-config.ts',
+    // It judges the gates, the worktree setup and the verifier, sentinel and
+    // reviewer blocks by these leaves.
+    'loop/gate-rules.ts',
+    'loop/verifier-rules.ts',
+    'loop/sentinel-rules.ts',
+    'loop/reviewer-rules.ts',
     // It matches `ciDoctor.quarantine.file` against `neverTouch` with the diff
     // guard's own glob matcher, a leaf that imports nothing.
     'executor-guard/diff-guard.ts',
@@ -252,6 +258,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'roles/role-behaviour.ts',
     'models/roster.ts',
     'claims/claim-lease.ts',
+    // The loop's name, roster and labels, which most of these import at load (#1258).
+    'claims/loop-name.ts',
     // Whether the lease's recorded pid is still its supervisor, imported at load (#771).
     'loop/process-start.ts',
     'prompts/ship-prompt.ts',

@@ -27,7 +27,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unl
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import type { ReviewerMode } from "../loop/project-config";
+import type { ReviewerMode } from "../loop/reviewer-rules";
 
 export const REVIEWER_STORE_VERSION = 1 as const;
 

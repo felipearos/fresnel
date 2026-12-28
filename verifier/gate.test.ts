@@ -18,7 +18,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { outcomeFileText, outcomeLine, runnerWaitingLine } from "../loop/gate-runner";
-import { parseProjectConfig, verifierRules, type VerifierMode, type VerifierRules } from "../loop/project-config";
+import { parseProjectConfig, verifierRules, type VerifierRules } from "../loop/project-config";
+import type { VerifierMode } from "../loop/verifier-rules";
 import type { PushInput } from "../loop/push-notification";
 import { ghFailed, ghOk } from "../test-support/gh-run";
 import { subprocessSuite } from "../test-support/test-timeouts";

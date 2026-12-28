@@ -17,7 +17,8 @@ import { describe, expect, it } from "vitest";
 
 import { addAgent, createCheckout, deleteAgent, gatedStart, rerunWorktreeSetup, reviewerPanel, type AgentsDeps } from "./agents";
 import { parseAgentConfig, parseWorktreeList, type Read, type Step } from "./agents-adapter";
-import { REVIEWER_RULE_DEFAULTS, type ReviewerPullsView, type WorktreeSetupRecord, type WorktreeSetupStepConfig, type WorktreeSetupStepState, type WorktreeSetupStepView } from "./contracts";
+import type { ReviewerPullsView, WorktreeSetupRecord, WorktreeSetupStepConfig, WorktreeSetupStepState, WorktreeSetupStepView } from "./contracts";
+import { REVIEWER_RULE_DEFAULTS } from "../loop/reviewer-rules";
 import type { ExecResult } from "./control-adapter";
 import type { LifecycleDeps } from "./lifecycle";
 

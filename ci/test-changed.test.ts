@@ -63,9 +63,20 @@ describe("ci/test-changed.sh", () => {
     expect(run.status).toBe(3);
   });
 
+  it("leaves out the suites the selector names when the change needs most of the suite", () => {
+    const most = "most\nloop/phase.ts is reached by ralph.sh\n--exclude=a.e2e.test.ts\n--exclude=b.e2e.test.ts\n";
+    const run = gate(most);
+    expect(run.ran).toEqual(["run test --exclude=a.e2e.test.ts --exclude=b.e2e.test.ts"]);
+    expect(run.status).toBe(0);
+    const busy = gate(most, { load: "900.00" });
+    expect(busy.ran).toEqual([]);
+    expect(busy.status).toBe(3);
+  });
+
   it("fails when the selector fails or says nothing it knows", () => {
     expect(gate("", { selector: 2 }).status).toBe(2);
     expect(gate("affected\n").status).toBe(1);
+    expect(gate("most\na reason\n").status).toBe(1);
     expect(gate("").status).toBe(1);
   });
 });

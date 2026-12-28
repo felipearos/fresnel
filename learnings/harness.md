@@ -184,6 +184,8 @@ how learnings are split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Dashboard read the roster from the main checkout's working tree, a stale feature branch, and showed 4 loops instead of 5 | #190 (#183) |
@@ -236,6 +238,7 @@ how learnings are split.
 | Phone pull requests knock each other out of the merge queue over one test file | #1200 |
 | Shard 4 of the full suite runs past its time limit | #1200 |
 | The automation editor's phone test sometimes misses the empty cron line | #1215 |
+| Three park-blocked-pr tests fail in a worktree whose loop is outside the default roster | #1354 |
 
 ## Operator notes
 

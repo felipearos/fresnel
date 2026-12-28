@@ -65,7 +65,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loopRoster } from "../frontier/next-tasks";
+import { loopRoster } from "../claims/loop-name";
 import { harnessChangeRefusal, pendingFinding, promoteFinding } from "../review/findings";
 import { redact } from "../runners/runner-failure";
 import { addEntry, closeEntry, findEntry, HARNESS_FILE, reviseEntry, SLUG, seenAgain, slugOf } from "./learnings";

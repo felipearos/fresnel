@@ -15,16 +15,9 @@
  * Never thrown: a failed read is a problem the tab shows. Each number is read
  * at most every `ttlMs`, and never twice at once (`keyedCache`).
  */
-import { join } from "node:path";
-
-import type { Env, TicketCommentView, TicketDetailView, TicketLabelEventView } from "./contracts";
-import { createProcessExecutor, guarded, type ExecResult, type Executor } from "./executor";
+import type { Harness, HarnessSurface } from "./cli-read";
+import type { TicketCommentView, TicketDetailView, TicketLabelEventView } from "./contracts";
 import { keyedCache } from "./pull-detail-adapter";
-
-/** The ticket tab's command surface — a closed list, asserted by `read-only.test.ts`. */
-export const TICKET_DETAIL_SURFACE = {
-  view: { script: "tracker/tracker.ts", args: ["view", "--json", "--history"] },
-} as const;
 
 export interface TicketDetailAdapter {
   view(number: number): Promise<TicketDetailView | { problem: string }>;
@@ -36,10 +29,10 @@ const record = (value: unknown): Rec | null =>
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry !== "") : []);
 
-/** `tracker.ts view --json` narrowed; null when it is not a ticket. */
-export function narrowTicketDetail(value: unknown, readAt: string): TicketDetailView | null {
+/** `tracker.ts view --json` narrowed, all but when it was read; throws on what is not a ticket. */
+export function narrowTicketDetail(value: unknown): Omit<TicketDetailView, "readAt"> {
   const raw = record(value);
-  if (raw === null || typeof raw.number !== "number") return null;
+  if (raw === null || typeof raw.number !== "number") throw new Error("answered something other than a ticket");
   const comments = (Array.isArray(raw.comments) ? raw.comments : []).flatMap((entry): TicketCommentView[] => {
     const comment = record(entry);
     if (comment === null || typeof comment.body !== "string") return [];
@@ -69,46 +62,35 @@ export function narrowTicketDetail(value: unknown, readAt: string): TicketDetail
           return [{ label, action: event.action, actor: text(event.actor), at }];
         })
       : null,
-    readAt,
   };
 }
 
-/** The CLI's own reason: the last line it printed to stderr, after any progress lines. */
-const lastLine = (result: ExecResult): string =>
-  (result.stderr.trim().split("\n").at(-1) ?? "").trim() || `tracker.ts view exited ${String(result.status)}`;
+/** The ticket tab's command surface: a closed list, asserted by `read-only.test.ts`. */
+export const TICKET_DETAIL_SURFACE = {
+  view: {
+    script: "tracker/tracker.ts",
+    args: ["view", "--json", "--history"],
+    // The tracker is asked over the network, on demand.
+    timeoutMs: 30_000,
+    narrow: narrowTicketDetail,
+  },
+} satisfies Record<string, HarnessSurface<Omit<TicketDetailView, "readAt">>>;
 
 export function createTicketDetailAdapter(options: {
-  /** The harness checkout holding `tracker/tracker.ts`. */
-  cliDir: string;
-  bunPath: string;
+  harness: Harness;
   project: { id: string; root: string };
-  env?: Env;
-  exec?: Executor;
-  timeoutMs?: number;
   ttlMs?: number;
   now?: () => number;
 }): TicketDetailAdapter {
-  const exec = guarded(options.exec ?? createProcessExecutor({ timeoutMs: options.timeoutMs ?? 30_000 }));
-  const env: Env = { ...(options.env ?? (process.env as Env)), RALPH_PROJECT: options.project.root, RALPH_PROJECT_ID: options.project.id };
+  // No `root`, on purpose: the command runs in the harness checkout and gets no
+  // `RALPH_STATE_ROOT`. The tracker needs only the project's config and id.
+  const at = options.harness.at({ config: options.project.root, id: options.project.id });
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? 3_000;
 
   const read = async (number: number): Promise<TicketDetailView | { problem: string }> => {
-    const { view } = TICKET_DETAIL_SURFACE;
-    const result = await exec({
-      command: options.bunPath,
-      args: [join(options.cliDir, view.script), ...view.args, String(number)],
-      cwd: options.cliDir,
-      env,
-    });
-    if (result.status !== 0) return { problem: lastLine(result) };
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(result.stdout);
-    } catch {
-      return { problem: "tracker.ts view answered something other than JSON" };
-    }
-    return narrowTicketDetail(parsed, new Date(now()).toISOString()) ?? { problem: "tracker.ts view answered something other than a ticket" };
+    const answer = await at.ask(TICKET_DETAIL_SURFACE.view, { args: [String(number)] });
+    return answer.ok ? { ...answer.value, readAt: new Date(now()).toISOString() } : { problem: answer.why };
   };
 
   return { view: keyedCache(read, { ttlMs, now, keep: (answer) => !("problem" in answer) }) };

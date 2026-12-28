@@ -86,7 +86,7 @@ export const leadsWithUnblock = (body: string, loop: string): boolean =>
 
 /**
  * The suffix a block label carries. The inverse of
- * `frontier/next-tasks.ts`'s `stuckLabelFor`, which composes the same word;
+ * `claims/loop-name.ts`'s `stuckLabelFor`, which composes the same word;
  * `triage/triage-marker.test.ts` asserts the round trip, because the two halves live
  * in different modules and the types do not link them.
  */

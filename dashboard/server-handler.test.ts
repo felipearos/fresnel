@@ -60,7 +60,6 @@ import {
 import { composeServer, processFactories, type ServerDeps } from "./compose";
 import { createLearningsFileAdapter } from "./learnings-file-adapter";
 import { createProjectSleepAdapter } from "./project-sleep-adapter";
-import type { RuntimeSnapshot } from "./contracts";
 import { configFromEnv } from "./config";
 import { CONTROL_SURFACE, type Invocation } from "./control-adapter";
 import { bunPath, cleanupFixtures, scratchRoot, writeLoopState, leaseRecord } from "./fixtures";
@@ -144,8 +143,6 @@ interface ScriptedOptions {
   onAdapterRead?: () => void;
   /** Called whenever the handler drops the adapter's cached reads. */
   onAdapterInvalidate?: () => void;
-  /** Replaces the adapter's read, given the real one, to hold or count it. */
-  wrapAdapterRead?: (read: () => Promise<RuntimeSnapshot>) => () => Promise<RuntimeSnapshot>;
 }
 
 /**
@@ -160,7 +157,7 @@ interface ScriptedOptions {
  */
 function scriptedServer(
   label: string,
-  { script = {}, env = {}, projects, snapshotStream, onAdapterRead, onAdapterInvalidate, wrapAdapterRead, runtimeReuseMs }: ScriptedOptions = {},
+  { script = {}, env = {}, projects, snapshotStream, onAdapterRead, onAdapterInvalidate, runtimeReuseMs }: ScriptedOptions = {},
 ): ScriptedServer {
   const root = scratchRoot(label);
   const configHome = join(root, "config");
@@ -232,7 +229,6 @@ function scriptedServer(
         journalHome: JOURNAL_HOME,
         env: { HOME: join(root, "home"), RALPH_JOURNAL_DIR: "", RALPH_TRIAGE_MAX_WRITES: "", ...adapterConfig.env },
       });
-      if (wrapAdapterRead !== undefined) return { ...adapter, read: wrapAdapterRead(() => adapter.read()) };
       if (onAdapterRead === undefined && onAdapterInvalidate === undefined) return adapter;
       // Counted per call, not per CLI run: the adapter shares one run between overlapping callers.
       return {
@@ -1110,56 +1106,17 @@ describe("projects over HTTP", () => {
     // the counts below never depend on how fast the host is; the default's
     // bound is pinned against the page's poll interval instead.
     const WIDE_MS = 600_000;
-    const onePage = (label: string, runtimeReuseMs: number) => {
-      const server = scriptedServer(label, { projects: ["alpha"], runtimeReuseMs });
+    // The rules themselves are pinned in `runtime-reads.test.ts`; this shows
+    // the project's handler reads through them, scoped and unscoped.
+    it("answers a page from one read, and reads afresh after a write reaches the project", async () => {
+      const server = scriptedServer("http-reuse-write", { projects: ["alpha"], runtimeReuseMs: WIDE_MS });
       const alpha = server.project("alpha");
       server.answer(loopStateIn(alpha), loopStateWith([loopReport(server.worktree("alpha/ralph-loop"), { loop: "ralph" })]));
       const reads = (): number => server.rec.calls.filter((call) => loopStateIn(alpha)(call.invocation)).length;
-      return { server, reads };
-    };
-
-    it("answers /controls from the read /loops just made, scoped and unscoped", async () => {
-      const { server, reads } = onePage("http-reuse-pair", WIDE_MS);
       try {
-        expect((await server.fetch(`/api/p/alpha/loops`)).status).toBe(200);
-        expect((await server.fetch(`/api/p/alpha/controls`)).status).toBe(200);
-        expect(reads()).toBe(1);
-        expect((await server.fetch(`/api/loops`)).status).toBe(200);
-        expect((await server.fetch(`/api/controls`)).status).toBe(200);
-        expect(reads()).toBe(1);
-      } finally {
-        server.stop();
-      }
-    });
-
-    // The adapter's in-flight sharing does this, not the reuse window; pinned
-    // here so the handler's own read path never stops joining it.
-    it("shares one read between concurrent requests", async () => {
-      const { server, reads } = onePage("http-reuse-concurrent", WIDE_MS);
-      try {
-        const answers = await Promise.all([server.fetch(`/api/p/alpha/controls`), server.fetch(`/api/p/alpha/controls`)]);
-        expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
-        expect(reads()).toBe(1);
-      } finally {
-        server.stop();
-      }
-    });
-
-    it("reads afresh on every request when reuse is off", async () => {
-      const { server, reads } = onePage("http-reuse-off", 0);
-      try {
-        expect((await server.fetch(`/api/p/alpha/loops`)).status).toBe(200);
-        expect((await server.fetch(`/api/p/alpha/controls`)).status).toBe(200);
-        expect(reads()).toBe(2);
-      } finally {
-        server.stop();
-      }
-    });
-
-    it("reads afresh after a write reaches the project", async () => {
-      const { server, reads } = onePage("http-reuse-write", WIDE_MS);
-      try {
-        expect((await server.fetch(`/api/p/alpha/loops`)).status).toBe(200);
+        for (const path of ["/api/p/alpha/loops", "/api/p/alpha/controls", "/api/loops", "/api/controls"]) {
+          expect((await server.fetch(path)).status).toBe(200);
+        }
         expect(reads()).toBe(1);
         // Refused for its missing loop, but a POST the project's handler answers.
         const write = await server.fetch(`/api/p/alpha/control`, {
@@ -1171,57 +1128,6 @@ describe("projects over HTTP", () => {
         const afterWrite = reads();
         expect((await server.fetch(`/api/p/alpha/controls`)).status).toBe(200);
         expect(reads()).toBe(afterWrite + 1);
-      } finally {
-        server.stop();
-      }
-    });
-
-    it("a read after a write does not join one that began before it", async () => {
-      // Shared like the real adapter's read, and the first one held open.
-      let release!: () => void;
-      const opened = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let calls = 0;
-      let started = 0;
-      let pending: Promise<RuntimeSnapshot> | null = null;
-      const server = scriptedServer("http-reuse-rejoin", {
-        projects: ["alpha"],
-        runtimeReuseMs: 0,
-        wrapAdapterRead: (read) => () => {
-          calls += 1;
-          if (pending !== null) return pending;
-          started += 1;
-          const first = started === 1;
-          pending = read()
-            .then(async (runtime) => {
-              if (first) await opened;
-              return runtime;
-            })
-            .finally(() => {
-              pending = null;
-            });
-          return pending;
-        },
-      });
-      const alpha = server.project("alpha");
-      server.answer(loopStateIn(alpha), loopStateWith([loopReport(server.worktree("alpha/ralph-loop"), { loop: "ralph" })]));
-      try {
-        const before = server.fetch(`/api/p/alpha/loops`);
-        await vi.waitFor(() => expect(started).toBe(1));
-        const write = await server.fetch(`/api/p/alpha/control`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "pause" }),
-        });
-        expect(write.status).toBe(400);
-        const after = server.fetch(`/api/p/alpha/loops`);
-        // The post-write request has reached the adapter before the old read ends.
-        await vi.waitFor(() => expect(calls).toBe(2));
-        release();
-        expect((await before).status).toBe(200);
-        expect((await after).status).toBe(200);
-        expect(started).toBe(2);
       } finally {
         server.stop();
       }

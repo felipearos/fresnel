@@ -2,15 +2,29 @@
  * The Settings page's Edit form (#691): its draft, its checks and what a
  * proposal came to, kept apart from the React so they are tested without a DOM.
  *
- * The checks are a hand-kept copy of `loop/project-config.ts`'s read of
- * `displayName`, `baseBranch` and the gate keys, message for message: the
- * page may not import the harness, and a form that offers Save for what the
- * proposal then refuses is two rules. `settings-form-parity.test.ts` runs
- * both over the same cases.
+ * The gate and worktree setup checks are the harness's own, from the rule leaf
+ * `loop/gate-rules.ts`: a form that offers Save for what the proposal then
+ * refuses is two rules. The checks of `displayName` and `baseBranch` are still
+ * a hand-kept copy of `loop/project-config.ts`'s, message for message;
+ * `settings-form-parity.test.ts` runs both over the same cases.
  */
 import { jsonbTextBytes, RELAYED_COMMAND_BODY_MAX_BYTES, type ProjectEdit, type ProjectSettingsView, type ProposeProjectResult, type SetWorktreesResult } from "../contracts";
+import {
+  gateListProblems,
+  PATH_PROBLEMS,
+  refuseFilesProblems,
+  requiredChecksProblems,
+  setupStepSeconds,
+  WORKTREE_SETUP_DEFAULT_SECONDS as SETUP_DEFAULT_SECONDS,
+  WORKTREE_SETUP_MAX_SECONDS as SETUP_MAX_SECONDS,
+  worktreeSetupProblems,
+} from "../../loop/gate-rules";
 import type { Tone } from "./agents-model";
 import type { FormFields } from "./form-draft-session";
+
+// The pages take these from here, so this is the one page module that reaches the leaf.
+export { gateVar } from "../../loop/gate-rules";
+export { SETUP_DEFAULT_SECONDS, SETUP_MAX_SECONDS };
 
 export interface ProjectForm {
   displayName: string;
@@ -73,27 +87,12 @@ export function projectEditProblems(form: ProjectForm, view: ProjectSettingsView
   ].filter((problem): problem is string => problem !== null);
 }
 
-/**
- * The config keys the Gates form (#692) edits. The page may not import the
- * harness's `GATE_EDIT_KEYS`; `settings-form-parity.test.ts` pins the two
- * together, so a gate-related key the harness adds fails until this form
- * edits it too.
- */
-export const GATES_FORM_KEYS = ["gates", "requiredChecks", "refuseFiles"] as const;
-
 /** The Gates form's draft: the gates as rows, the two lists as textareas, one entry per line. */
 export interface GatesForm {
   gates: { name: string; command: string }[];
   requiredChecks: string;
   refuseFiles: string;
 }
-
-// The harness's own gate-name pattern and reserved names, copied: see
-// project-config.ts's GATE_NAME and RESERVED_GATE_NAMES (the parity test pins the list).
-const GATE_NAME = /^[a-z][a-z0-9-]*$/;
-export const RESERVED_GATE_NAMES: readonly string[] = ["env", "names", "rate-limit-max-seconds", "retry-max", "retry-max-seconds", "retry-seconds"];
-/** The variable the harness exports a gate's command under. */
-export const gateVar = (name: string): string => `RALPH_GATE_${name.toUpperCase().replace(/-/g, "_")}`;
 
 export function gatesFormFromView(view: ProjectSettingsView): GatesForm {
   const config = view.config;
@@ -120,78 +119,10 @@ export function gatesFormLists(form: GatesForm): { requiredChecks: string[]; ref
   return { requiredChecks: gatesFormList(form.requiredChecks), refuseFiles: gatesFormList(form.refuseFiles) };
 }
 
-/**
- * `path.normalize` for a relative POSIX path, without node:path (the page runs
- * in a browser): only whether the result climbs out matters here.
- */
-function climbsOut(value: string): boolean {
-  const kept: string[] = [];
-  for (const segment of value.split("/")) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === ".." && kept.length > 0 && kept[kept.length - 1] !== "..") kept.pop();
-    else kept.push(segment);
-  }
-  return kept[0] === "..";
-}
-
-// A copy of project-config.ts's relativePathProblem, message for message.
-function relativePathProblem(value: string): string | null {
-  if (value.trim() === "") return "must be a non-empty string";
-  if (/[\s\0]/.test(value)) return "must not contain whitespace";
-  if (value.startsWith("/")) return "must be relative to the project root";
-  if (climbsOut(value)) return "must stay inside the project";
-  return null;
-}
-
-// The server's own checks (dashboard/agents.ts's gateNameProblems): the
-// config's name → command object cannot hold an empty or a repeated name.
-export function gateListProblems(gates: GatesForm["gates"]): string[] {
-  const problems: string[] = [];
-  gates.forEach((gate, index) => {
-    if (gate.name.trim() === "") problems.push(`gate name ${index + 1} must not be empty`);
-  });
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const { name } of gates) {
-    if (name.trim() === "") continue;
-    if (seen.has(name)) repeated.add(name);
-    seen.add(name);
-  }
-  for (const name of repeated) problems.push(`gate name '${name}' is listed more than once`);
-  return problems;
-}
-
-// Deduplicated: two rows sharing a bad name are one entry in the harness's
-// name -> command object, so it names the problem once, and so does the form.
-function gatesProblems(gates: GatesForm["gates"]): string[] {
-  const problems = gateListProblems(gates);
-  for (const { name, command } of gates) {
-    // An empty name is already refused above; the harness's checks are of a named gate.
-    if (name.trim() === "") continue;
-    if (!GATE_NAME.test(name)) problems.push(`gate name '${name}' must be lowercase kebab-case`);
-    else if (RESERVED_GATE_NAMES.includes(name)) problems.push(`gate name '${name}' is reserved: the harness exports its own ${gateVar(name)}`);
-    if (command.trim() === "" || ONE_LINE_BREAK.test(command)) problems.push(`'gates.${name}' must be a one-line command`);
-  }
-  return [...new Set(problems)];
-}
-
-function requiredChecksProblems(checks: string[]): string[] {
-  // One message for the whole list, as the harness gives it. After the split
-  // no entry is blank or multi-line, so this holds only for a list built by hand.
-  return checks.every((name) => name.trim() !== "" && !ONE_LINE_BREAK.test(name)) ? [] : ["'requiredChecks' must be an array of check names"];
-}
-
-function refuseFilesProblems(paths: string[]): string[] {
-  return paths.flatMap((path, index) => {
-    const problem = relativePathProblem(path);
-    return problem === null ? [] : [`'refuseFiles[${index}]' ${problem}`];
-  });
-}
-
 /** Every reason the server or the harness would refuse this draft, all at once, in their words. */
 export function gatesFormProblems(form: GatesForm): string[] {
   const lists = gatesFormLists(form);
-  return [...refuseFilesProblems(lists.refuseFiles), ...requiredChecksProblems(lists.requiredChecks), ...gatesProblems(form.gates)];
+  return [...refuseFilesProblems(lists.refuseFiles), ...requiredChecksProblems(lists.requiredChecks), ...gateListProblems(form.gates)];
 }
 
 const sameList = <T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean): boolean =>
@@ -222,15 +153,9 @@ export function gatesEditProblems(form: GatesForm, view: ProjectSettingsView): s
   return [
     ...(edit.refuseFiles === undefined ? [] : refuseFilesProblems(edit.refuseFiles)),
     ...(edit.requiredChecks === undefined ? [] : requiredChecksProblems(edit.requiredChecks)),
-    ...(edit.gates === undefined ? [] : gatesProblems(edit.gates)),
+    ...(edit.gates === undefined ? [] : gateListProblems(edit.gates)),
   ];
 }
-
-/**
- * The config keys the Worktree setup form (#694) edits, pinned to the
- * harness's `WORKTREE_SETUP_EDIT_KEYS` by `settings-form-parity.test.ts`.
- */
-export const WORKTREE_SETUP_FORM_KEYS = ["worktreeSetup"] as const;
 
 /**
  * The Worktree setup form's draft: one row per step, in the order they run.
@@ -239,12 +164,6 @@ export const WORKTREE_SETUP_FORM_KEYS = ["worktreeSetup"] as const;
 export interface SetupForm {
   steps: { name: string; command: string; timeoutSeconds: string; installsDependencies: boolean }[];
 }
-
-// Copied, not imported: project-config.ts's WORKTREE_SETUP_MAX_SECONDS and
-// WORKTREE_SETUP_DEFAULT_SECONDS. The sum cap exists because the dashboard runs
-// every step inside one request its server drops after 255 s idle.
-export const SETUP_MAX_SECONDS = 150;
-export const SETUP_DEFAULT_SECONDS = 120;
 
 export function setupFormFromView(view: ProjectSettingsView): SetupForm {
   return {
@@ -269,51 +188,20 @@ export function setupTimeoutValue(text: string): number | string | undefined {
   return Number.isFinite(value) ? value : text;
 }
 
-const validLimit = (value: unknown): value is number =>
-  Number.isInteger(value) && (value as number) >= 1 && (value as number) <= SETUP_MAX_SECONDS;
+/** A row as its step would sit in the config: a blank limit leaves the key out, so the default stands. */
+function setupStepValue({ name, command, timeoutSeconds, installsDependencies }: SetupForm["steps"][number]): Record<string, unknown> {
+  const limit = setupTimeoutValue(timeoutSeconds);
+  return { name, command, ...(limit === undefined ? {} : { timeoutSeconds: limit }), installsDependencies };
+}
 
 /** Every step's limit summed, the default for a blank one; a bad limit counts nothing, as in the harness. */
 export function setupTotalSeconds(form: SetupForm): number {
-  return form.steps.reduce((total, step) => {
-    const limit = setupTimeoutValue(step.timeoutSeconds);
-    if (limit === undefined) return total + SETUP_DEFAULT_SECONDS;
-    return validLimit(limit) ? total + limit : total;
-  }, 0);
-}
-
-// A copy of project-config.ts's worktreeSetupProblems, message for message,
-// for the steps a form can build (always objects, no unknown keys, a boolean flag).
-function setupStepsProblems(steps: SetupForm["steps"]): string[] {
-  const problems: string[] = [];
-  const seen = new Set<string>();
-  steps.forEach((step, index) => {
-    const at = `worktreeSetup[${index}]`;
-    if (!GATE_NAME.test(step.name)) {
-      problems.push(`'${at}.name' must be lowercase kebab-case; got ${JSON.stringify(step.name)}`);
-    } else if (seen.has(step.name)) {
-      problems.push(`'${at}.name' '${step.name}' is a duplicate; every step needs its own name`);
-    } else {
-      seen.add(step.name);
-    }
-    if (step.command.trim() === "" || ONE_LINE_BREAK.test(step.command)) problems.push(`'${at}.command' must be a one-line command`);
-    const limit = setupTimeoutValue(step.timeoutSeconds);
-    if (limit !== undefined && !validLimit(limit)) {
-      problems.push(`'${at}.timeoutSeconds' must be a whole number of seconds from 1 to ${SETUP_MAX_SECONDS}; got ${JSON.stringify(limit)}`);
-    }
-  });
-  const total = setupTotalSeconds({ steps });
-  if (total > SETUP_MAX_SECONDS) {
-    problems.push(
-      `'worktreeSetup' may take at most ${SETUP_MAX_SECONDS} s in all (every step's 'timeoutSeconds', ${SETUP_DEFAULT_SECONDS} when unset), ` +
-        `because the dashboard runs the steps inside one request and its server times out an idle request at 255 s; these add up to ${total} s`,
-    );
-  }
-  return problems;
+  return form.steps.reduce((total, step) => total + setupStepSeconds(setupStepValue(step)), 0);
 }
 
 /** Every reason the harness would refuse this draft, all at once, in its words and order. */
 export function setupFormProblems(form: SetupForm): string[] {
-  return setupStepsProblems(form.steps);
+  return worktreeSetupProblems(form.steps.map(setupStepValue));
 }
 
 /**
@@ -693,10 +581,7 @@ export function stepRowState(row: SetupForm["steps"][number], seed: SetupForm["s
 
 /** Each step's share of the setup budget, as the stacked bar draws it. */
 export function setupBudget(form: SetupForm): { segments: { name: string; seconds: number }[]; total: number; max: number; over: boolean } {
-  const segments = form.steps.map((step) => {
-    const limit = setupTimeoutValue(step.timeoutSeconds);
-    return { name: step.name, seconds: limit === undefined ? SETUP_DEFAULT_SECONDS : validLimit(limit) ? limit : 0 };
-  });
+  const segments = form.steps.map((step) => ({ name: step.name, seconds: setupStepSeconds(setupStepValue(step)) }));
   const total = setupTotalSeconds(form);
   return { segments, total, max: SETUP_MAX_SECONDS, over: total > SETUP_MAX_SECONDS };
 }
@@ -738,12 +623,12 @@ export function fieldSettingsSection(field: ProblemField): "general" | "gates" |
   }
 }
 
-// relativePathProblem's four answers, as an operator reads them.
+// The leaf's four answers about a path, as an operator reads them.
 const REFUSE_PATH_WORDS: Record<string, string> = {
-  "must be a non-empty string": "An empty path",
-  "must not contain whitespace": "no spaces in a path",
-  "must be relative to the project root": "use a path inside the project, without a leading /",
-  "must stay inside the project": "the path climbs out of the project",
+  [PATH_PROBLEMS.empty]: "An empty path",
+  [PATH_PROBLEMS.whitespace]: "no spaces in a path",
+  [PATH_PROBLEMS.absolute]: "use a path inside the project, without a leading /",
+  [PATH_PROBLEMS.climbs]: "the path climbs out of the project",
 };
 
 function refusePathWords(path: string, problem: string): string {
@@ -754,7 +639,7 @@ function refusePathWords(path: string, problem: string): string {
 const NAME_RULE = "Use lowercase letters, digits and dashes, starting with a letter";
 
 /**
- * The server-worded problems (the parity checks keep that wording) placed
+ * The server-worded problems (the rule leaf's, and the parity checks') placed
  * on the fields they are about, with words an operator reads at a glance. A
  * gate problem names the gate, not its row, so it lands on every row of that
  * name; a message this does not know stays whole, on no field.

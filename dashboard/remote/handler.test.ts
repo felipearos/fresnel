@@ -1141,6 +1141,10 @@ describe("api/index.ts", () => {
       "dashboard/routes.ts",
       // The route table's one import outside the dashboard: the lineup's types, a leaf that imports nothing (#299).
       "lineup/contracts.ts",
+      // The names of three roles' modes, which the contracts take for their types only (#1268).
+      "loop/reviewer-rules.ts",
+      "loop/sentinel-rules.ts",
+      "loop/verifier-rules.ts",
     ]);
     expect(files.filter((file) => file === "dashboard/server.ts" || /adapter/.test(file))).toEqual([]);
     expect([...packages].sort()).toEqual(["node:zlib", "postgres"]);

@@ -205,6 +205,16 @@ describe("the real draft and ready calls", () => {
   const roots: string[] = [];
   afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
 
+  // `defaultDeps` asks which loop this is. With no name in the environment that
+  // is read from the `.ralph/loop-name` of the worktree the suite runs in, which
+  // may hold a loop the fixture's roster does not have (#1345).
+  const previousLoop = process.env.RALPH_LOOP_NAME;
+  beforeEach(() => { process.env.RALPH_LOOP_NAME = "ralph"; });
+  afterEach(() => {
+    if (previousLoop === undefined) delete process.env.RALPH_LOOP_NAME;
+    else process.env.RALPH_LOOP_NAME = previousLoop;
+  });
+
   // More than the runner has room for, so it ends the call as `unknown` at
   // once: the same outcome as a timeout, without waiting for one.
   const UNKNOWN = "exec head -c 70000000 /dev/zero";

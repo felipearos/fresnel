@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { REVIEWER_RULE_DEFAULTS } from "../contracts";
+import { REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS } from "../../loop/reviewer-rules";
 import {
   fieldProblems,
   formFromView,
   formProblems,
+  formValues,
   reviewerChangedCount,
   reviewerFields,
   reviewerSwitchSettle,
@@ -32,6 +33,15 @@ const DEFAULT_FORM: ReviewerForm = {
 const edit = (patch: Partial<ReviewerForm>): ReviewerForm => ({ ...DEFAULT_FORM, ...patch });
 
 describe("the reviewer form", () => {
+  it("has one field for each of the harness's rule keys, and no other", () => {
+    expect(Object.keys(DEFAULT_FORM).sort()).toEqual([...REVIEWER_RULE_KEYS].sort());
+    expect(Object.keys(formValues(DEFAULT_FORM)).sort()).toEqual([...REVIEWER_RULE_KEYS].sort());
+  });
+
+  it("sends a typed non-number as its trimmed text, an empty field as an empty string, and the switch as it stands", () => {
+    expect(formValues(edit({ enabled: false, settleMinutes: " soon ", maxPerDay: "" }))).toMatchObject({ enabled: false, settleMinutes: "soon", maxPerDay: "" });
+  });
+
   it("fills every key from the defaults when there is no block, and keeps the keys a block sets", () => {
     expect(formFromView(null)).toEqual(DEFAULT_FORM);
     expect(formFromView({ mode: "comment", settleMinutes: 0 })).toEqual(edit({ mode: "comment", settleMinutes: "0" }));
