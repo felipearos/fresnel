@@ -2,14 +2,15 @@
  * The reviewer rules form's state and rules (loggd#3618), kept apart from the
  * React so they can be tested without a DOM.
  *
- * `formProblems` is a hand-kept copy of the rule part of
- * `loop/project-config.ts`'s `reviewerConfigProblems`, message for message:
- * the page may not import the harness, and a form that accepts what the save
- * route then refuses (or says it differently) is two rules.
- * `reviewer-form-parity.test.ts` runs both over the same cases.
+ * `formProblems` asks the harness's own checks, in the rule leaf
+ * `loop/reviewer-rules.ts`, so a form cannot accept what the save then refuses,
+ * or say it differently. What is the form's own is here: from the typed text
+ * to a value, and each field's problem in plain words.
  */
-import { REVIEWER_MODES, REVIEWER_RULE_DEFAULTS, type ProposeReviewerResult, type ReviewerRules, type ReviewerRulesView, type ReviewerView } from "../contracts";
+import type { ProposeReviewerResult, ReviewerRules, ReviewerRulesView, ReviewerView } from "../contracts";
+import { REVIEWER_RULE_DEFAULTS, reviewerRuleProblems } from "../../loop/reviewer-rules";
 import type { FormFields } from "./form-draft-session";
+import { plainProblems } from "./rule-problems";
 import { changedFields, rulesSaveNotice, switchNotice, type SaveNotice } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
@@ -59,7 +60,8 @@ function lines(text: string): string[] {
     .filter((line) => line !== "");
 }
 
-export interface ReviewerFormValues {
+// A type, not an interface: only a type passes as the plain record the harness's check takes.
+export type ReviewerFormValues = {
   enabled: boolean;
   mode: string;
   settleMinutes: number | string;
@@ -67,7 +69,7 @@ export interface ReviewerFormValues {
   skipAuthors: string[];
   skipBranchPrefixes: string[];
   docsPattern: string;
-}
+};
 
 /**
  * Every rule key, always: the save replaces the whole block and drops what it
@@ -85,45 +87,8 @@ export function formValues(form: ReviewerForm): ReviewerFormValues {
   };
 }
 
-const wholeAtLeast = (value: unknown, min: number): boolean => typeof value === "number" && Number.isInteger(value) && value >= min;
-
-const nonEmptyList = (list: string[]): boolean => list.every((item) => item.trim() !== "");
-
-/** Whether the pattern is one the harness compiles: non-empty, and `new RegExp` accepts it. */
-function compiles(pattern: string): boolean {
-  if (pattern === "") return false;
-  try {
-    new RegExp(pattern);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Every reason the harness would refuse these rules, in its words and its order. */
-export function formProblems(form: ReviewerForm): string[] {
-  const problems: string[] = [];
-  const values = formValues(form);
-  if (!(REVIEWER_MODES as readonly string[]).includes(values.mode)) {
-    problems.push(`'reviewer.mode' must be 'observe' or 'comment'; got ${JSON.stringify(values.mode)}`);
-  }
-  if (!wholeAtLeast(values.settleMinutes, 0)) {
-    problems.push(`'reviewer.settleMinutes' must be a whole number of at least 0; got ${JSON.stringify(values.settleMinutes)}`);
-  }
-  if (!wholeAtLeast(values.maxPerDay, 1)) {
-    problems.push(`'reviewer.maxPerDay' must be a whole number of at least 1; got ${JSON.stringify(values.maxPerDay)}`);
-  }
-  // Unreachable once blank lines are dropped; kept so the copy matches the harness check for check.
-  for (const key of ["skipAuthors", "skipBranchPrefixes"] as const) {
-    if (!nonEmptyList(values[key])) {
-      problems.push(`'reviewer.${key}' must be a list of non-empty strings; got ${JSON.stringify(values[key])}`);
-    }
-  }
-  if (!compiles(values.docsPattern)) {
-    problems.push(`'reviewer.docsPattern' must be a regular expression over a changed path; got ${JSON.stringify(values.docsPattern)}`);
-  }
-  return problems;
-}
+export const formProblems = (form: ReviewerForm): string[] => reviewerRuleProblems(formValues(form));
 
 /** The whole rule object to save, or null while the form has a problem. */
 export function rulesFromForm(form: ReviewerForm): ReviewerRules | null {
@@ -133,18 +98,18 @@ export function rulesFromForm(form: ReviewerForm): ReviewerRules | null {
 
 export type ReviewerField = "mode" | "settleMinutes" | "maxPerDay" | "skipAuthors" | "skipBranchPrefixes" | "docsPattern";
 
+const FIELD_WORDS: Record<ReviewerField, string> = {
+  mode: "Pick a mode.",
+  settleMinutes: "Enter a whole number, 0 or more.",
+  maxPerDay: "Enter a whole number, 1 or more.",
+  // The form drops blank lines, so no typed list gets these two.
+  skipAuthors: "Leave no line empty.",
+  skipBranchPrefixes: "Leave no line empty.",
+  docsPattern: "Enter a regular expression that compiles.",
+};
+
 /** Each field's problem in plain words: the same verdict as `formProblems`, said for a person. */
-export function fieldProblems(form: ReviewerForm): Partial<Record<ReviewerField, string>> {
-  const out: Partial<Record<ReviewerField, string>> = {};
-  const values = formValues(form);
-  if (!(REVIEWER_MODES as readonly string[]).includes(values.mode)) out.mode = "Pick a mode.";
-  if (!wholeAtLeast(values.settleMinutes, 0)) out.settleMinutes = "Enter a whole number, 0 or more.";
-  if (!wholeAtLeast(values.maxPerDay, 1)) out.maxPerDay = "Enter a whole number, 1 or more.";
-  if (!nonEmptyList(values.skipAuthors)) out.skipAuthors = "Leave no line empty.";
-  if (!nonEmptyList(values.skipBranchPrefixes)) out.skipBranchPrefixes = "Leave no line empty.";
-  if (!compiles(values.docsPattern)) out.docsPattern = "Enter a regular expression that compiles.";
-  return out;
-}
+export const fieldProblems = (form: ReviewerForm): Partial<Record<ReviewerField, string>> => plainProblems(formProblems(form), FIELD_WORDS);
 
 /** What the sheet says after a save: `rules-save-model.ts`'s words, naming the reviewer. */
 export const saveNotice = (result: ProposeReviewerResult): SaveNotice => rulesSaveNotice(result, "reviewer");

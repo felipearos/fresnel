@@ -8,13 +8,13 @@
  * committed onto the base branch, where the verifier reads it on its next
  * poll — or, when the project asks for PRs (`configChanges: "pr"`) or that
  * push is refused, opened as a PR that applies once merged (#787). The form's
- * checks are `verifier-model.ts`'s copy of the harness's, so Save is only
+ * checks are the harness's own (`loop/verifier-rules.ts`), so Save is only
  * offered for rules the save would accept.
  */
 import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";
 
-import { VERIFIER_RULE_DEFAULTS, type VerifierMode } from "../contracts";
+import { VERIFIER_RULE_DEFAULTS, type VerifierMode } from "../../loop/verifier-rules";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

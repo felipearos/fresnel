@@ -19,7 +19,6 @@
 import {
   ADD_STEPS,
   CODER_FRONTIER_LABELS,
-  SENTINEL_RULE_DEFAULTS,
   type MergeRuleView,
   type AddProgressView,
   type AddStepKey,
@@ -60,6 +59,7 @@ import {
   type WorktreeSetupStepConfig,
   type WorktreesFolderCheck,
 } from "../contracts";
+import { SENTINEL_RULE_DEFAULTS } from "../../loop/sentinel-rules";
 import { SHOWCASE_ID, agoOf, variantOf, type DemoPageContext } from "./page-context";
 
 const SECOND = 1000;

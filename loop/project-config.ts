@@ -103,6 +103,9 @@ import {
   worktreeSetupProblems,
 } from "./gate-rules";
 import { CONFIG_RELATIVE_PATH, projectRoot } from "./paths";
+import { REVIEWER_RULE_DEFAULTS, REVIEWER_RULE_KEYS, reviewerRuleProblems, type ReviewerMode } from "./reviewer-rules";
+import { SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS, sentinelRuleProblems, type SentinelMode } from "./sentinel-rules";
+import { VERIFIER_RULE_DEFAULTS, VERIFIER_RULE_KEYS, verifierRuleProblems, type VerifierMode } from "./verifier-rules";
 import { membershipOf, type ProjectFile } from "../projects/project-file";
 import { currentProjectId } from "./project-id";
 import { DEFAULT_ROLE, ROLES, isRole, roleDescriptor, type Role } from "../roles/roles";
@@ -487,7 +490,7 @@ export interface ProjectConfig {
    * What a `verifier` loop verifies after a merge (felipearos/ralph#560): the
    * production it watches, where it learns a deploy landed, the Sentry project
    * it reads, and the window, check-ins and revert thresholds
-   * `VERIFIER_DEFAULTS` fills in when the file leaves them out.
+   * `VERIFIER_RULE_DEFAULTS` fills in when the file leaves them out.
    *
    * `productionUrl`, `deploy` and `sentry` have no default and cannot have
    * one: a guess would verify the wrong product. A rostered verifier therefore
@@ -530,7 +533,7 @@ export interface ProjectConfig {
    * What a `sentinel` loop watches in production (felipearos/ralph#681, spec
    * #678): the error reporter it reads, how far back it looks, the bar an
    * issue must clear before it is worth a ticket, and how many tickets a day
-   * it may file. `SENTINEL_DEFAULTS` fills in the rules the file leaves out.
+   * it may file. `SENTINEL_RULE_DEFAULTS` fills in the rules the file leaves out.
    *
    * `reporter.kind` is `sentry` (the default) or `posthog` (#163). Sentry
    * names an `org` and a `project` slug; PostHog a numeric `project` id and,
@@ -565,7 +568,7 @@ export interface ProjectConfig {
   /**
    * What a `reviewer` loop reviews and what it does with its findings
    * (loggd#3618). Optional: a rostered reviewer with no block runs on
-   * `REVIEWER_DEFAULTS`, in `observe` mode, which records what it would post
+   * `REVIEWER_RULE_DEFAULTS`, in `observe` mode, which records what it would post
    * and posts nothing — so a reviewer that comments on pull requests is
    * always a reviewed edit to this file. `comment` posts each finding as an
    * inline review comment. The panel itself — which runners and models review
@@ -2113,52 +2116,17 @@ export interface TriageRules {
   jira: TriageJira | null;
 }
 
-/**
- * What a verifier does with a verdict: `observe` records it, `report` also
- * comments it on the ticket, `act` also routes a fix or a revert.
- */
-export const VERIFIER_MODES = ["observe", "report", "act"] as const;
-export type VerifierMode = (typeof VERIFIER_MODES)[number];
-
 /** Where a verifier learns a merge reached production. */
 export const DEPLOY_SOURCES = ["vercel", "github-deployments", "netlify"] as const;
 export type DeploySource = (typeof DEPLOY_SOURCES)[number];
 
 /**
- * The `verifier` keys that are rules — how it judges, not where it looks. The
- * dashboard's form edits exactly these (`editRoleRules`); the production URL,
- * deploy source, Sentry project and language stay hand-edited. One list, so a
- * new rule is both validated and editable.
+ * The environment a `github-deployments` verifier reads when the file names
+ * none: GitHub's own name for the one a production deploy targets. Not a
+ * rule, so it is here and not among `VERIFIER_RULE_DEFAULTS`: it says where
+ * the verifier looks, not how it judges.
  */
-export const VERIFIER_RULE_KEYS: readonly string[] = ["enabled", "windowHours", "checkIns", "trafficFloor", "revert", "follow", "mode"];
-
-/**
- * What a verifier's window, check-ins and thresholds mean when the file leaves
- * them out, as felipearos/ralph#560 decided them: a merge is watched for a day
- * and looked at one, six and twenty-four hours after its deploy; a revert is
- * proposed only for an issue whose rate is five times its baseline and whose
- * impact reaches ten events or two distinct users (`verifier/verdict.ts` reads
- * the impact bar as either; `minEvents` has no default in the spec, so ten is
- * this file's choice).
- *
- * One constant beside the validator, the `CLERK_DEFAULTS` precedent, so the
- * gate and the apply cannot disagree about a window.
- */
-export const VERIFIER_DEFAULTS = {
-  // On unless the file says otherwise (#789): every verifier before the switch was on.
-  enabled: true,
-  windowHours: 24,
-  checkIns: [1, 6, 24],
-  // A quiet production says nothing about a change: without the floor, no
-  // traffic would read as "no errors" and verify it.
-  trafficFloor: true,
-  revert: { rateFactor: 5, minEvents: 10, minUsers: 2 },
-  follow: { loopPrs: true, humanPrs: true },
-  // Observe only: reporting or acting is always a reviewed edit to the file.
-  mode: "observe",
-  // GitHub's own name for the environment a production deploy targets.
-  environment: "production",
-} as const;
+const VERIFIER_DEPLOY_ENVIRONMENT = "production";
 
 /** A verifier's whole configuration, every default filled in. */
 export interface VerifierRules {
@@ -2195,18 +2163,18 @@ export function verifierRules(config: ProjectConfig): VerifierRules | null {
     productionUrl: block.productionUrl ?? "",
     deploy:
       deploy.source === "github-deployments"
-        ? { source: "github-deployments", environment: deploy.environment ?? VERIFIER_DEFAULTS.environment }
+        ? { source: "github-deployments", environment: deploy.environment ?? VERIFIER_DEPLOY_ENVIRONMENT }
         : deploy.source === "netlify"
           ? { source: "netlify", site: deploy.site ?? "" }
           : { source: "vercel", project: deploy.project ?? "", team: deploy.team ?? null },
     sentry: { org: block.sentry?.org ?? "", project: block.sentry?.project ?? "" },
-    enabled: block.enabled ?? VERIFIER_DEFAULTS.enabled,
-    windowHours: block.windowHours ?? VERIFIER_DEFAULTS.windowHours,
-    checkIns: [...(block.checkIns ?? VERIFIER_DEFAULTS.checkIns)],
-    trafficFloor: block.trafficFloor ?? VERIFIER_DEFAULTS.trafficFloor,
-    revert: { ...VERIFIER_DEFAULTS.revert, ...block.revert },
-    follow: { ...VERIFIER_DEFAULTS.follow, ...block.follow },
-    mode: block.mode ?? VERIFIER_DEFAULTS.mode,
+    enabled: block.enabled ?? VERIFIER_RULE_DEFAULTS.enabled,
+    windowHours: block.windowHours ?? VERIFIER_RULE_DEFAULTS.windowHours,
+    checkIns: [...(block.checkIns ?? VERIFIER_RULE_DEFAULTS.checkIns)],
+    trafficFloor: block.trafficFloor ?? VERIFIER_RULE_DEFAULTS.trafficFloor,
+    revert: { ...VERIFIER_RULE_DEFAULTS.revert, ...block.revert },
+    follow: { ...VERIFIER_RULE_DEFAULTS.follow, ...block.follow },
+    mode: block.mode ?? VERIFIER_RULE_DEFAULTS.mode,
     // A project that already said which language its PRs speak has said it for its tickets too.
     language: block.language ?? config.screenshots?.locale ?? "en",
     mergeCommand: block.mergeCommand === undefined ? null : [...block.mergeCommand],
@@ -2223,8 +2191,6 @@ export const verifierActsOnBuildkite = (config: ProjectConfig): boolean =>
 
 /** A Sentry organization or project slug. */
 const SENTRY_SLUG = /^[a-z0-9_-]+$/;
-
-const isPositive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
 /** An absolute http(s) URL with a host and no credentials in it. */
 function isProductionUrl(value: unknown): boolean {
@@ -2297,88 +2263,7 @@ function verifierProblems(block: unknown, loops: unknown): string[] {
     }
   }
 
-  const windowOk = !("windowHours" in block) || isPositive(block.windowHours);
-  if (!windowOk) problems.push(`'verifier.windowHours' must be a positive number; got ${JSON.stringify(block.windowHours)}`);
-  // A shorter window with the default check-ins would schedule a check-in
-  // after the watch has ended, so a window below the last default asks for
-  // check-ins of its own rather than having some silently dropped.
-  const lastDefault = VERIFIER_DEFAULTS.checkIns[VERIFIER_DEFAULTS.checkIns.length - 1]!;
-  if (!("checkIns" in block) && windowOk && "windowHours" in block && (block.windowHours as number) < lastDefault) {
-    problems.push(
-      `'verifier.checkIns' must be set when 'verifier.windowHours' is under ${lastDefault}: the default check-ins (${VERIFIER_DEFAULTS.checkIns.join(", ")} hours) pass a ${block.windowHours as number}-hour window`,
-    );
-  }
-  if ("checkIns" in block) {
-    const checkIns = block.checkIns;
-    if (!Array.isArray(checkIns) || checkIns.length === 0) {
-      problems.push(`'verifier.checkIns' must be a non-empty list of hours after the deploy; got ${JSON.stringify(checkIns)}`);
-    } else {
-      const window = windowOk ? ((block.windowHours as number | undefined) ?? VERIFIER_DEFAULTS.windowHours) : null;
-      for (const [index, hours] of checkIns.entries()) {
-        if (!isPositive(hours)) {
-          problems.push(`'verifier.checkIns[${index}]' must be a positive number; got ${JSON.stringify(hours)}`);
-          continue;
-        }
-        const previous = checkIns[index - 1];
-        if (index > 0 && isPositive(previous) && hours <= previous) {
-          problems.push(`'verifier.checkIns[${index}]' must come after ${previous}: check-ins are strictly ascending; got ${hours}`);
-        }
-        // A check-in past the window would look at a merge nobody follows any more.
-        if (window !== null && hours > window) {
-          problems.push(`'verifier.checkIns[${index}]' must be within the ${window}-hour window; got ${hours}`);
-        }
-      }
-    }
-  }
-
-  if ("trafficFloor" in block && typeof block.trafficFloor !== "boolean") {
-    problems.push(`'verifier.trafficFloor' must be true or false; got ${JSON.stringify(block.trafficFloor)}`);
-  }
-
-  if ("revert" in block) {
-    const revert = block.revert;
-    if (!isObject(revert)) {
-      problems.push(`'verifier.revert' must be an object of 'rateFactor', 'minEvents' and 'minUsers'; got ${JSON.stringify(revert)}`);
-    } else {
-      for (const key of Object.keys(revert)) {
-        if (!["rateFactor", "minEvents", "minUsers"].includes(key)) problems.push(`unknown key 'verifier.revert.${key}'`);
-      }
-      // A factor of 1 or less would read a flat or falling rate as a rise, and
-      // `verifier/verdict.ts` skips the rate rule for one — so it is refused
-      // here rather than accepted and silently ignored.
-      if ("rateFactor" in revert && !(isPositive(revert.rateFactor) && revert.rateFactor > 1)) {
-        problems.push(`'verifier.revert.rateFactor' must be a number greater than 1; got ${JSON.stringify(revert.rateFactor)}`);
-      }
-      for (const key of ["minEvents", "minUsers"] as const) {
-        if (!(key in revert)) continue;
-        const problem = wholeNumberProblem(revert[key], `verifier.revert.${key}`, 1);
-        if (problem) problems.push(problem);
-      }
-    }
-  }
-
-  if ("follow" in block) {
-    const follow = block.follow;
-    if (!isObject(follow)) {
-      problems.push(`'verifier.follow' must be an object of 'loopPrs' and 'humanPrs'; got ${JSON.stringify(follow)}`);
-    } else {
-      for (const key of Object.keys(follow)) {
-        if (key !== "loopPrs" && key !== "humanPrs") problems.push(`unknown key 'verifier.follow.${key}'`);
-      }
-      for (const key of ["loopPrs", "humanPrs"] as const) {
-        if (key in follow && typeof follow[key] !== "boolean") problems.push(`'verifier.follow.${key}' must be true or false; got ${JSON.stringify(follow[key])}`);
-      }
-      // Following nothing is a verifier that never verifies anything while reading as running.
-      if (follow.loopPrs === false && follow.humanPrs === false) problems.push("'verifier.follow' must follow loop PRs, human PRs or both");
-    }
-  }
-
-  if ("enabled" in block && typeof block.enabled !== "boolean") {
-    problems.push(`'verifier.enabled' must be true or false; got ${JSON.stringify(block.enabled)}`);
-  }
-  if ("mode" in block && !(VERIFIER_MODES as readonly unknown[]).includes(block.mode)) {
-    problems.push(`'verifier.mode' must be 'observe', 'report' or 'act'; got ${JSON.stringify(block.mode)}`);
-  }
+  problems.push(...verifierRuleProblems(block));
   if ("language" in block && block.language !== "en" && block.language !== "es") {
     problems.push(`'verifier.language' must be 'en' or 'es'; got ${JSON.stringify(block.language)}`);
   }
@@ -2394,45 +2279,10 @@ function verifierProblems(block: unknown, loops: unknown): string[] {
   return problems;
 }
 
-/**
- * What a sentinel does with an issue that clears its bar: `observe` records
- * the ticket it would file, `file` files it.
- */
-export const SENTINEL_MODES = ["observe", "file"] as const;
-export type SentinelMode = (typeof SENTINEL_MODES)[number];
-
-/**
- * The `sentinel` keys that are rules — how high its bar is and what it does
- * past it, not which reporter it reads. The dashboard's form edits exactly
- * these (`editRoleRules`); the reporter and language stay hand-edited, the
- * `VERIFIER_RULE_KEYS` precedent.
- */
-export const SENTINEL_RULE_KEYS = ["enabled", "lookbackHours", "minEvents", "minUsers", "maxPerDay", "mode"] as const;
-
 /** The error reporters a sentinel reads; `reporter/` has an adapter for each. */
 export const REPORTER_KINDS = ["sentry", "posthog"] as const;
 /** Named apart from `reporter/types.ts`'s `ReporterKind`, which also admits the test fake. */
 export type SentinelReporterKind = (typeof REPORTER_KINDS)[number];
-
-/**
- * What a sentinel's lookback, bar and daily cap mean when the file leaves them
- * out: a day of errors, an issue worth a ticket at ten events or two distinct
- * users (the verifier's revert bar, so the two roles agree on what matters),
- * and at most five tickets a day, so a noisy production cannot flood the
- * backlog overnight.
- *
- * One constant beside the validator, the `VERIFIER_DEFAULTS` precedent.
- */
-export const SENTINEL_DEFAULTS = {
-  // On unless the file says otherwise (#789), as the verifier's.
-  enabled: true,
-  lookbackHours: 24,
-  minEvents: 10,
-  minUsers: 2,
-  maxPerDay: 5,
-  // Observe only: filing tickets is always a reviewed edit to the file.
-  mode: "observe",
-} as const;
 
 /** A sentinel's whole configuration, every default filled in. */
 export interface SentinelRules {
@@ -2469,12 +2319,12 @@ export function sentinelRules(config: ProjectConfig): SentinelRules | null {
       host: reporter.host ?? null,
       environment: reporter.environment ?? null,
     },
-    enabled: block.enabled ?? SENTINEL_DEFAULTS.enabled,
-    lookbackHours: block.lookbackHours ?? SENTINEL_DEFAULTS.lookbackHours,
-    minEvents: block.minEvents ?? SENTINEL_DEFAULTS.minEvents,
-    minUsers: block.minUsers ?? SENTINEL_DEFAULTS.minUsers,
-    maxPerDay: block.maxPerDay ?? SENTINEL_DEFAULTS.maxPerDay,
-    mode: block.mode ?? SENTINEL_DEFAULTS.mode,
+    enabled: block.enabled ?? SENTINEL_RULE_DEFAULTS.enabled,
+    lookbackHours: block.lookbackHours ?? SENTINEL_RULE_DEFAULTS.lookbackHours,
+    minEvents: block.minEvents ?? SENTINEL_RULE_DEFAULTS.minEvents,
+    minUsers: block.minUsers ?? SENTINEL_RULE_DEFAULTS.minUsers,
+    maxPerDay: block.maxPerDay ?? SENTINEL_RULE_DEFAULTS.maxPerDay,
+    mode: block.mode ?? SENTINEL_RULE_DEFAULTS.mode,
     // A project that already said which language its PRs speak has said it for its tickets too.
     language: block.language ?? config.screenshots?.locale ?? "en",
   };
@@ -2551,65 +2401,12 @@ function sentinelProblems(block: unknown, loops: unknown): string[] {
       problems.push(`'sentinel.reporter.environment' must be a non-empty string; got ${JSON.stringify(reporter.environment)}`);
     }
   }
-  if ("enabled" in block && typeof block.enabled !== "boolean") {
-    problems.push(`'sentinel.enabled' must be true or false; got ${JSON.stringify(block.enabled)}`);
-  }
-  if ("lookbackHours" in block && !isPositive(block.lookbackHours)) {
-    problems.push(`'sentinel.lookbackHours' must be a positive number; got ${JSON.stringify(block.lookbackHours)}`);
-  }
-  for (const key of ["minEvents", "minUsers", "maxPerDay"]) {
-    if (!(key in block)) continue;
-    const problem = wholeNumberProblem(block[key], `sentinel.${key}`, 1);
-    if (problem !== null) problems.push(problem);
-  }
-  if ("mode" in block && !(SENTINEL_MODES as readonly unknown[]).includes(block.mode)) {
-    problems.push(`'sentinel.mode' must be 'observe' or 'file'; got ${JSON.stringify(block.mode)}`);
-  }
+  problems.push(...sentinelRuleProblems(block));
   if ("language" in block && block.language !== "en" && block.language !== "es") {
     problems.push(`'sentinel.language' must be 'en' or 'es'; got ${JSON.stringify(block.language)}`);
   }
   return problems;
 }
-
-/**
- * What a reviewer does with its findings: `observe` records the review it
- * would post, `comment` posts it as inline pull request comments.
- */
-export const REVIEWER_MODES = ["observe", "comment"] as const;
-export type ReviewerMode = (typeof REVIEWER_MODES)[number];
-
-/**
- * What a reviewer runs on when the file says nothing (loggd#3618): observe
- * only, a head that has sat still for five minutes, at most forty reviews a
- * UTC day (the busiest loggd day so far opened 35 pull requests), and none of
- * the pull requests whose review would only spend the shared usage windows —
- * Renovate and Dependabot bumps, and a diff of nothing but docs and notes.
- */
-export const REVIEWER_DEFAULTS = {
-  enabled: true,
-  mode: "observe",
-  settleMinutes: 5,
-  maxPerDay: 40,
-  skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"],
-  skipBranchPrefixes: ["renovate/", "dependabot/"],
-  docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
-} as const;
-
-/**
- * The reviewer's rules the dashboard edits (`editRoleRules`): whether it runs,
- * its mode, how hard it may spend the panel's usage windows, and which pull
- * requests it skips (the authors, the branch prefixes and the docs pattern).
- * That is every key of the block.
- */
-export const REVIEWER_RULE_KEYS = [
-  "enabled",
-  "mode",
-  "settleMinutes",
-  "maxPerDay",
-  "skipAuthors",
-  "skipBranchPrefixes",
-  "docsPattern",
-] as const;
 
 /** A reviewer's whole configuration, every default filled in. */
 export interface ReviewerRules {
@@ -2626,13 +2423,13 @@ export interface ReviewerRules {
 export function reviewerRules(config: ProjectConfig): ReviewerRules {
   const block = config.reviewer ?? {};
   return {
-    enabled: block.enabled ?? REVIEWER_DEFAULTS.enabled,
-    mode: block.mode ?? REVIEWER_DEFAULTS.mode,
-    settleMinutes: block.settleMinutes ?? REVIEWER_DEFAULTS.settleMinutes,
-    maxPerDay: block.maxPerDay ?? REVIEWER_DEFAULTS.maxPerDay,
-    skipAuthors: [...(block.skipAuthors ?? REVIEWER_DEFAULTS.skipAuthors)],
-    skipBranchPrefixes: [...(block.skipBranchPrefixes ?? REVIEWER_DEFAULTS.skipBranchPrefixes)],
-    docsPattern: block.docsPattern ?? REVIEWER_DEFAULTS.docsPattern,
+    enabled: block.enabled ?? REVIEWER_RULE_DEFAULTS.enabled,
+    mode: block.mode ?? REVIEWER_RULE_DEFAULTS.mode,
+    settleMinutes: block.settleMinutes ?? REVIEWER_RULE_DEFAULTS.settleMinutes,
+    maxPerDay: block.maxPerDay ?? REVIEWER_RULE_DEFAULTS.maxPerDay,
+    skipAuthors: [...(block.skipAuthors ?? REVIEWER_RULE_DEFAULTS.skipAuthors)],
+    skipBranchPrefixes: [...(block.skipBranchPrefixes ?? REVIEWER_RULE_DEFAULTS.skipBranchPrefixes)],
+    docsPattern: block.docsPattern ?? REVIEWER_RULE_DEFAULTS.docsPattern,
   };
 }
 
@@ -2643,43 +2440,11 @@ function reviewerConfigProblems(block: unknown, loops: unknown): string[] {
   const rostered = Array.isArray(loops) && loops.some((entry) => isObject(entry) && entry.role === REVIEWER);
   if (Array.isArray(loops) && !rostered) problems.push("'reviewer' needs a roster entry with the reviewer role; no loop in 'loops' has it");
   if (!isObject(block)) return [...problems, "'reviewer' must be an object of the reviewer's rules"];
-  const known = ["enabled", "mode", "settleMinutes", "maxPerDay", "skipAuthors", "skipBranchPrefixes", "docsPattern"];
+  const known: readonly string[] = REVIEWER_RULE_KEYS;
   for (const key of Object.keys(block)) {
     if (!known.includes(key)) problems.push(`unknown key 'reviewer.${key}'`);
   }
-  if ("enabled" in block && typeof block.enabled !== "boolean") {
-    problems.push(`'reviewer.enabled' must be true or false; got ${JSON.stringify(block.enabled)}`);
-  }
-  if ("mode" in block && !(REVIEWER_MODES as readonly unknown[]).includes(block.mode)) {
-    problems.push(`'reviewer.mode' must be 'observe' or 'comment'; got ${JSON.stringify(block.mode)}`);
-  }
-  if ("settleMinutes" in block) {
-    const problem = wholeNumberProblem(block.settleMinutes, "reviewer.settleMinutes", 0);
-    if (problem !== null) problems.push(problem);
-  }
-  if ("maxPerDay" in block) {
-    const problem = wholeNumberProblem(block.maxPerDay, "reviewer.maxPerDay", 1);
-    if (problem !== null) problems.push(problem);
-  }
-  for (const key of ["skipAuthors", "skipBranchPrefixes"]) {
-    if (!(key in block)) continue;
-    const list = block[key];
-    if (!Array.isArray(list) || list.some((item) => typeof item !== "string" || item.trim() === "")) {
-      problems.push(`'reviewer.${key}' must be a list of non-empty strings; got ${JSON.stringify(list)}`);
-    }
-  }
-  if ("docsPattern" in block) {
-    const pattern = block.docsPattern;
-    let compiles = typeof pattern === "string" && pattern !== "";
-    if (compiles) {
-      try {
-        new RegExp(pattern as string);
-      } catch {
-        compiles = false;
-      }
-    }
-    if (!compiles) problems.push(`'reviewer.docsPattern' must be a regular expression over a changed path; got ${JSON.stringify(pattern)}`);
-  }
+  problems.push(...reviewerRuleProblems(block));
   return problems;
 }
 

@@ -16,11 +16,6 @@ import {
   CLAUDE_ON_LIMITS,
   CONFIG_CHANGES,
   LOOP_ROLES,
-  SENTINEL_MODES,
-  SENTINEL_RULE_DEFAULTS,
-  SENTINEL_RULE_KEYS,
-  VERIFIER_MODES,
-  VERIFIER_RULE_DEFAULTS,
   WORKTREE_USES,
   type ClaudeAccountChoiceView,
   type ClaudeAccountsSource,
@@ -30,6 +25,8 @@ import {
   type PromptFragmentView,
   type SettingsWorktreeView,
 } from "../contracts";
+import { SENTINEL_MODES, SENTINEL_RULE_DEFAULTS, SENTINEL_RULE_KEYS } from "../../loop/sentinel-rules";
+import { VERIFIER_MODES, VERIFIER_RULE_DEFAULTS } from "../../loop/verifier-rules";
 import { gateRunAllSummary, keepPolling } from "../ui/gate-run-model";
 import { parseGuide, substituteGuide } from "../ui/guide-model";
 import { labelsPage } from "../ui/labels-model";

@@ -2,21 +2,15 @@
  * The verifier settings form's state and rules, kept apart from the React so
  * they can be tested without a DOM.
  *
- * `formProblems` is a hand-kept copy of the rule part of `loop/project-config.ts`'s
- * `verifierProblems`, message for message: the page may not import the
- * harness, and a form that accepts what the proposal route then refuses (or
- * says it differently) is two rules. `verifier-form-parity.test.ts` runs both
- * over the same cases.
+ * `formProblems` asks the harness's own checks, in the rule leaf
+ * `loop/verifier-rules.ts`, so a form cannot accept what the save then refuses,
+ * or say it differently. What is the form's own is here: from the typed text
+ * to a value, and each field's problem in plain words.
  */
-import {
-  VERIFIER_MODES,
-  VERIFIER_RULE_DEFAULTS,
-  type ProposeVerifierResult,
-  type VerifierRules,
-  type VerifierRulesView,
-  type VerifierView,
-} from "../contracts";
+import type { ProposeVerifierResult, VerifierRules, VerifierRulesView, VerifierView } from "../contracts";
+import { VERIFIER_RULE_DEFAULTS, verifierRuleProblems } from "../../loop/verifier-rules";
 import type { FormFields } from "./form-draft-session";
+import { plainProblems, problemField } from "./rule-problems";
 import { changedFields, count, rulesSaveNotice, switchNotice, type SaveNotice, type Sensitivity } from "./rules-save-model";
 
 export type { SaveNotice } from "./rules-save-model";
@@ -86,55 +80,8 @@ export function formValues(form: VerifierForm): {
   };
 }
 
-const isPositive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
-
 /** Every reason the harness would refuse these rules, in its words and its order. */
-export function formProblems(form: VerifierForm): string[] {
-  const problems: string[] = [];
-  const values = formValues(form);
-
-  const windowOk = isPositive(values.windowHours);
-  if (!windowOk) problems.push(`'verifier.windowHours' must be a positive number; got ${JSON.stringify(values.windowHours)}`);
-  // The harness's "checkIns must be set under 24 hours" rule is not copied:
-  // the form always sends its check-ins, so it cannot fire from here.
-  const checkIns = values.checkIns;
-  if (checkIns.length === 0) {
-    problems.push(`'verifier.checkIns' must be a non-empty list of hours after the deploy; got ${JSON.stringify(checkIns)}`);
-  } else {
-    const window = windowOk ? (values.windowHours as number) : null;
-    for (const [index, hours] of checkIns.entries()) {
-      if (!isPositive(hours)) {
-        problems.push(`'verifier.checkIns[${index}]' must be a positive number; got ${JSON.stringify(hours)}`);
-        continue;
-      }
-      const previous = checkIns[index - 1];
-      if (index > 0 && isPositive(previous) && hours <= previous) {
-        problems.push(`'verifier.checkIns[${index}]' must come after ${previous}: check-ins are strictly ascending; got ${hours}`);
-      }
-      if (window !== null && hours > window) {
-        problems.push(`'verifier.checkIns[${index}]' must be within the ${window}-hour window; got ${hours}`);
-      }
-    }
-  }
-
-  const { rateFactor } = values.revert;
-  if (!(isPositive(rateFactor) && rateFactor > 1)) {
-    problems.push(`'verifier.revert.rateFactor' must be a number greater than 1; got ${JSON.stringify(rateFactor)}`);
-  }
-  for (const key of ["minEvents", "minUsers"] as const) {
-    const value = values.revert[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-      problems.push(`'verifier.revert.${key}' must be a whole number of at least 1; got ${JSON.stringify(value)}`);
-    }
-  }
-
-  if (!values.follow.loopPrs && !values.follow.humanPrs) problems.push("'verifier.follow' must follow loop PRs, human PRs or both");
-
-  if (!(VERIFIER_MODES as readonly string[]).includes(values.mode)) {
-    problems.push(`'verifier.mode' must be 'observe', 'report' or 'act'; got ${JSON.stringify(values.mode)}`);
-  }
-  return problems;
-}
+export const formProblems = (form: VerifierForm): string[] => verifierRuleProblems(formValues(form));
 
 /** The whole rule object to propose, or null while the form has a problem. */
 export function rulesFromForm(form: VerifierForm): VerifierRules | null {
@@ -159,46 +106,36 @@ export function switchRules(rules: VerifierRulesView | null, enabled: boolean): 
 /** The inputs a problem can point at, so the sheet marks the field itself. */
 export type VerifierField = "windowHours" | "checkIns" | "rateFactor" | "minEvents" | "minUsers" | "follow" | "mode";
 
+/** The words of every field whose problem is always the same one. */
+const FIELD_WORDS: Record<Exclude<VerifierField, "checkIns">, string> = {
+  windowHours: "Enter a number of hours above 0.",
+  rateFactor: "Enter a number above 1, e.g. 5 for five times the usual rate.",
+  minEvents: "Enter a whole number, 1 or more.",
+  minUsers: "Enter a whole number, 1 or more.",
+  follow: "Follow loop PRs, human PRs or both.",
+  mode: "Pick a mode.",
+};
+
+/** A check-in problem in plain words, naming the hours it is about: the harness's sentence says which one and why. */
+function checkInWords(problem: string, form: VerifierForm): string {
+  const { checkIns, windowHours } = formValues(form);
+  const item = /^'verifier\.checkIns\[(\d+)\]' must (be a positive number|come after)?/.exec(problem);
+  if (item === null) return "List at least one hour after the deploy, e.g. 1, 6, 24.";
+  const index = Number(item[1]);
+  const hours = checkIns[index];
+  if (item[2] === "be a positive number") return `${JSON.stringify(hours)} isn't a number of hours above 0.`;
+  if (item[2] === "come after") return `Each check-in must come after the one before: ${hours} h follows ${checkIns[index - 1]} h.`;
+  return `${hours} h is past the ${windowHours} h watch window.`;
+}
+
 /**
  * Each field's first problem, in plain words, for the sheet to show under the
- * field. `formProblems` stays the harness's own sentences (the parity test
- * pins them); this is the same judgement said for a person filling the form,
- * and `verifier-model.test.ts` holds the two to the same verdict.
+ * field: the same verdict as `formProblems`, said for a person.
  */
 export function fieldProblems(form: VerifierForm): Partial<Record<VerifierField, string>> {
-  const out: Partial<Record<VerifierField, string>> = {};
-  const values = formValues(form);
-  const windowOk = isPositive(values.windowHours);
-  if (!windowOk) out.windowHours = "Enter a number of hours above 0.";
-  const checkIns = values.checkIns;
-  if (checkIns.length === 0) {
-    out.checkIns = "List at least one hour after the deploy, e.g. 1, 6, 24.";
-  } else {
-    for (const [index, hours] of checkIns.entries()) {
-      if (!isPositive(hours)) {
-        out.checkIns = `${JSON.stringify(hours)} isn't a number of hours above 0.`;
-        break;
-      }
-      const previous = checkIns[index - 1];
-      if (index > 0 && isPositive(previous) && hours <= previous) {
-        out.checkIns = `Each check-in must come after the one before: ${hours} h follows ${previous} h.`;
-        break;
-      }
-      if (windowOk && hours > (values.windowHours as number)) {
-        out.checkIns = `${hours} h is past the ${values.windowHours as number} h watch window.`;
-        break;
-      }
-    }
-  }
-  const { rateFactor } = values.revert;
-  if (!(isPositive(rateFactor) && rateFactor > 1)) out.rateFactor = "Enter a number above 1, e.g. 5 for five times the usual rate.";
-  for (const key of ["minEvents", "minUsers"] as const) {
-    const value = values.revert[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) out[key] = "Enter a whole number, 1 or more.";
-  }
-  if (!values.follow.loopPrs && !values.follow.humanPrs) out.follow = "Follow loop PRs, human PRs or both.";
-  if (!(VERIFIER_MODES as readonly string[]).includes(values.mode)) out.mode = "Pick a mode.";
-  return out;
+  const problems = formProblems(form);
+  const checkIn = problems.find((problem) => problemField(problem) === "checkIns");
+  return { ...plainProblems(problems, FIELD_WORDS), ...(checkIn === undefined ? {} : { checkIns: checkInWords(checkIn, form) }) };
 }
 
 /**
