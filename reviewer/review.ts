@@ -42,6 +42,7 @@ import { currentProjectId } from "../loop/project-id";
 import { AXIS_STAGE, loadConfig, resolveReviewers, type ResolvedReviewers, type Reviewer, type ReviewAxis } from "../models/models";
 import { checkLimit, defaultLimitFile, markLimit } from "../runners/runner-limit";
 import { draftProblems, mergeFindings, parseReport, readDraft, sameFinding, type RawFinding } from "./findings";
+import { ghProblem, ghSync } from "../tracker/command";
 import { parseCase } from "./gate";
 import {
   readStore,
@@ -121,10 +122,9 @@ interface PullView {
 }
 
 function viewPull(root: string, repo: string, number: number): PullView {
-  const run = spawnSync("gh", ["pr", "view", String(number), "-R", repo, "--json", "title,body,baseRefName,headRefOid,url"], {
-    cwd: root, encoding: "utf8", timeout: 60_000,
-  });
-  if (run.status !== 0) throw new Error(`gh pr view ${number} failed: ${firstLine(run.stderr ?? "") || `exit ${run.status}`}`);
+  const args = ["pr", "view", String(number), "-R", repo, "--json", "title,body,baseRefName,headRefOid,url"];
+  const run = ghSync(args, { cwd: root, timeoutMs: 60_000 });
+  if (run.outcome !== "ok") throw new Error(firstLine(ghProblem(args, run)));
   return JSON.parse(run.stdout) as PullView;
 }
 
