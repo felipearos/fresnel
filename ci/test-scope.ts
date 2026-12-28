@@ -28,7 +28,8 @@
  * run time, and a deleted or renamed file run everything. A change under
  * `dashboard/ui/` adds the suites that build the shell with Vite, one to what the
  * demo is built of adds the phone suite, and one to a screen the phone suite
- * declares adds the suite that walks them all. A name in a
+ * declares adds the suite that walks them all. A module the demo bundles from
+ * outside those folders adds all the demo's browser suites. A name in a
  * TypeScript comment is not a reference.
  *
  * "Everything" because a script reaches the change leaves out one group: the
@@ -155,6 +156,9 @@ export function testScope({ changes, namedBy, importers, inDemo }: ScopeInput): 
     if (path.startsWith("dashboard/ui/")) SHELL_BUILD.forEach(add);
     if (PHONE_SCREEN.test(path)) add(PHONE_PAGES_SUITE);
     if (DEMO_SOURCE.test(path) && !isTest(path)) phoneSuites().forEach(add);
+    // Bundled into the demo from outside its folders (`dashboard/aggregate.ts`):
+    // the browser suites open the build, so no import leads from it to them.
+    if (!DEMO_FOLDERS.test(path) && !isTest(path) && inDemo(path)) DEMO_BROWSER.forEach(add);
 
     // A test file is reached by running it, and nothing imports it.
     if (isTest(path)) {
@@ -289,6 +293,8 @@ export function namesFile(code: string, path: string): boolean {
     // The folders as written, without the `./` and `../` that lead to them.
     const folders = /[\w./@-]*$/.exec(code.slice(Math.max(0, at - 200), at))![0].replace(/^(\.{1,2}\/)+/, "");
     if (folders === "" || folders.startsWith("/") || `/${path}`.endsWith(`/${folders}${name}`)) return true;
+    // This path in full behind a root of its own (`$RALPH_HOME/frontier/next.ts`).
+    if (path !== name && `/${folders}${name}`.endsWith(`/${path}`)) return true;
     another = true;
   }
   return pattern && !another;

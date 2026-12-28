@@ -19,8 +19,7 @@ const input = (
   changes,
   namedBy: (path) => tree.named?.[path] ?? [],
   importers: (path) => tree.imported?.[path] ?? [],
-  // Part of the demo unless a test says what is: the wider of the two answers.
-  inDemo: (path) => tree.demo?.includes(path) ?? true,
+  inDemo: (path) => tree.demo?.includes(path) ?? false,
 });
 
 describe("testScope", () => {
@@ -35,7 +34,7 @@ describe("testScope", () => {
 
   it("runs everything when a script or a test helper names a changed file", () => {
     for (const namer of ["ralph.sh", "runners/delegate.py", "test-support/test-ralph-fixture.ts"]) {
-      const scope = testScope(input([change("loop/phase.ts")], { named: { "loop/phase.ts": [namer] } }));
+      const scope = testScope(input([change("loop/phase.ts")], { named: { "loop/phase.ts": [namer] }, demo: ["loop/phase.ts"] }));
       expect(scope).toEqual({ mode: "full", reason: `loop/phase.ts is reached by ${namer}` });
     }
   });
@@ -46,6 +45,7 @@ describe("testScope", () => {
       input([change("loop/timeline.ts")], {
         named: { "loop/timeline.ts": ["loop/timeline.test.ts"], "loop/loop-state.ts": ["ralph.sh"] },
         imported: { "loop/timeline.ts": ["loop/loop-state.ts"] },
+        demo: ["loop/timeline.ts"],
       }),
     );
     expect(scope).toEqual({ mode: "full", reason: "loop/timeline.ts is reached by ralph.sh (through loop/loop-state.ts)" });
@@ -56,6 +56,7 @@ describe("testScope", () => {
     const scope = testScope(
       input([change("claims/park-probe.ts")], {
         named: { "claims/park-probe.ts": ["frontier/frontier-gate.ts"], "frontier/frontier-gate.ts": ["ralph.sh"] },
+        demo: ["claims/park-probe.ts"],
       }),
     );
     expect(scope).toMatchObject({ mode: "full", reason: expect.stringContaining("through frontier/frontier-gate.ts") });
@@ -92,6 +93,15 @@ describe("testScope", () => {
     for (const changes of [["loop/phase.ts", "records/learnings.ts"], ["records/learnings.ts", "loop/phase.ts"]]) {
       expect(testScope(input(changes.map((path) => change(path)), { named, demo: ["records/learnings.ts"] }))).toMatchObject({ mode: "full" });
     }
+  });
+
+  it("runs the demo's browser suites for a change it is built of outside its folders, though no script reaches it", () => {
+    const path = "dashboard/aggregate.ts";
+    expect(testScope(input([change(path)], { demo: [path] }))).toEqual({ mode: "affected", related: [...DEMO_BROWSER, path, ...ALWAYS_RUN] });
+    expect(testScope(input([change(path)]))).toEqual({ mode: "affected", related: [path, ...ALWAYS_RUN] });
+    // A test is in no bundle.
+    const test = "dashboard/aggregate.test.ts";
+    expect(testScope(input([change(test)], { demo: [test] }))).toEqual({ mode: "affected", related: [test, ...ALWAYS_RUN] });
   });
 
   it("still runs everything when a later change configures the suite", () => {
@@ -152,12 +162,12 @@ describe("testScope", () => {
   });
 
   it("runs everything for documentation a script reads", () => {
-    expect(testScope(input([change("docs/x.md")], { named: { "docs/x.md": ["status.sh"] } }))).toMatchObject({ mode: "full" });
+    expect(testScope(input([change("docs/x.md")], { named: { "docs/x.md": ["status.sh"] }, demo: ["docs/x.md"] }))).toMatchObject({ mode: "full" });
   });
 
   it("runs everything for a change outside TypeScript and Markdown", () => {
     for (const path of ["ralph.sh", "usage/usage.py", "models/models.json", "dashboard/remote/page.css", "ci/green-run.sh"]) {
-      expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full" });
+      expect(testScope(input([change(path)], { demo: [path] })), path).toMatchObject({ mode: "full" });
     }
   });
 
@@ -179,7 +189,7 @@ describe("testScope", () => {
 
   it("runs everything for Markdown the harness or a fixture reads at run time", () => {
     for (const path of ["prompts/coder.md", ".ralph/plan.md", "fixtures/loggd/.ralph/coder.md", "examples/plan.md", ".claude/skills/x/SKILL.md"]) {
-      expect(testScope(input([change(path)])), path).toMatchObject({ mode: "full" });
+      expect(testScope(input([change(path)], { demo: [path] })), path).toMatchObject({ mode: "full" });
     }
   });
 
@@ -211,7 +221,7 @@ describe("what counts as naming a file", () => {
     expect(namesFile("join(HERE, '../../loop/controls.ts')", controls)).toBe(false);
     expect(namesFile("'  *controls.ts)' … 'loop/controls.ts'", controls)).toBe(false);
     // Any way of writing this one counts, and so does one that does not say.
-    for (const text of ["'dashboard/demo/controls.ts'", "'./demo/controls.ts'", "join(HERE, 'controls.ts')", "`${dir}/controls.ts`", "'  *controls.ts)'", "'loop/controls.ts', 'controls.ts'"]) {
+    for (const text of ["'dashboard/demo/controls.ts'", "'./demo/controls.ts'", "join(HERE, 'controls.ts')", "`${dir}/controls.ts`", "'  *controls.ts)'", "'loop/controls.ts', 'controls.ts'", "$RALPH_HOME/dashboard/demo/controls.ts"]) {
       expect(namesFile(text, controls), text).toBe(true);
     }
   });
@@ -235,7 +245,7 @@ describe("what counts as naming a file", () => {
   it("knows what the demo is built of in this tree: its folders and what they import, not the supervisor", () => {
     const { files, imports } = importGraph();
     const inDemo = demoInputs(files, imports);
-    for (const path of ["dashboard/ui/globals.css", "dashboard/demo/boot.ts", "dashboard/vite-config.ts", "dashboard/contracts.ts", "records/learnings.ts"]) expect(inDemo(path), path).toBe(true);
+    for (const path of ["dashboard/ui/globals.css", "dashboard/demo/boot.ts", "dashboard/vite-config.ts", "dashboard/contracts.ts", "dashboard/aggregate.ts", "dashboard/health.ts", "records/learnings.ts"]) expect(inDemo(path), path).toBe(true);
     for (const path of ["loop/loop-state.ts", "frontier/next-tasks.ts", "dashboard/server.ts", "claims/claim-lease.ts"]) expect(inDemo(path), path).toBe(false);
   });
 });
