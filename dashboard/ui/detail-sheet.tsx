@@ -58,6 +58,8 @@ export interface DetailSheetProps<T> {
   texts?: Partial<DetailSheetTexts>;
   /** After it is gone and the focus is back on the page: the moment to go somewhere on it. */
   onClosed?: () => void;
+  /** Closes the sheet when `find` answers null for its record, instead of showing it as last seen. Under a ticket it waits for the ticket to close. */
+  whenGone?: "close";
 }
 
 /** Inline, over the side's own `bottom` and `height`. The safe areas are borders of the sheet, inside its height. */
@@ -81,7 +83,7 @@ function rowOf(sheet: string, record: string | null, opener: Element | null): HT
   return shown.find((row) => row === opener) ?? shown[0] ?? null;
 }
 
-export function DetailSheet<T>({ sheet, find, children, texts, onClosed }: DetailSheetProps<T>) {
+export function DetailSheet<T>({ sheet, find, children, texts, onClosed, whenGone }: DetailSheetProps<T>) {
   const words = { ...TEXTS, ...texts };
   const { record } = sheet;
   const found = record === null ? undefined : find(record);
@@ -96,6 +98,11 @@ export function DetailSheet<T>({ sheet, find, children, texts, onClosed }: Detai
   const gone = found === null;
   const second = sheet.view === null ? undefined : drawn?.views?.[sheet.view];
   const front: SheetView = second ?? drawn ?? { title: gone ? words.missing : words.loading, body: null };
+
+  // On every draw: a record that went while a ticket lay over the sheet is asked about again once the ticket is closed.
+  useEffect(() => {
+    if (whenGone === "close" && gone && sheet.isOn(record)) sheet.close();
+  });
 
   /** After a swap or a refresh the record may have no such view: Back would have a step that changes nothing. */
   const { back } = sheet;
@@ -132,6 +139,7 @@ export function DetailSheet<T>({ sheet, find, children, texts, onClosed }: Detai
           const target = rowOf(sheet.id, record, opener.current) ?? opener.current;
           if (target instanceof HTMLElement) target.focus({ preventScroll: true });
           onClosed?.();
+          sheet.gone();
         }}
         onEscapeKeyDown={(event) => {
           if (second === undefined) return;
