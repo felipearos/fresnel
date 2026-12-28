@@ -54,17 +54,13 @@
 
 import { leasePathFromGit, leaseStatus, readLeaseStore, type ClaimLease } from "./claim-lease";
 import { provenance } from "../frontier/pull-requests";
+import { currentLoop, loopRoster, stuckLabelFor, wipLabelFor, type LoopName } from "./loop-name";
 import {
-  currentLoop,
   loopClaimObstruction,
-  loopRoster,
   mayRescue,
   readLiveIssue,
   rescuableBlocks,
-  stuckLabelFor,
-  wipLabelFor,
   type LiveIssue,
-  type LoopName,
 } from "../frontier/next-tasks";
 import { routeObstruction } from "../frontier/repo-route";
 import { projectRoot } from "../loop/paths";

@@ -252,6 +252,8 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'roles/role-behaviour.ts',
     'models/roster.ts',
     'claims/claim-lease.ts',
+    // The loop's name, roster and labels, which most of these import at load (#1258).
+    'claims/loop-name.ts',
     // Whether the lease's recorded pid is still its supervisor, imported at load (#771).
     'loop/process-start.ts',
     'prompts/ship-prompt.ts',

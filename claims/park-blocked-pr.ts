@@ -47,7 +47,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { currentLoop } from "../frontier/next-tasks";
+import { currentLoop } from "./loop-name";
 import { adoptedBy, hasLabel, provenance, type PullRequest } from "../frontier/pull-requests";
 import { type BackoffState, defaultNotify, type Notify, parseClearedBy, readProjectRepo, readState, STATE_RELATIVE_PATH } from "../loop/backoff";
 import { RALPH_HOME } from "../loop/paths";
