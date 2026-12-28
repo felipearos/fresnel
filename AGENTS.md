@@ -132,7 +132,14 @@ folder by what it does; tests sit beside their sources.
 - `tracker/` — the `Tracker` interface every issue read and write goes through
   (GitHub today; Linear and Jira per #330), its in-memory fake and shared
   contract suite, and `tracker/tracker.ts`, the CLI bash and the prompts call
-  instead of `gh issue`. `tracker/closed-census.ts` caches GitHub's
+  instead of `gh issue`. `tracker/command.ts` is the one way to run `gh` from
+  TypeScript: `gh` and `ghSync` always end, and say whether the call worked,
+  failed or may have landed, and whether GitHub throttled it (the rule is
+  `frontier/github-rate-limit.ts`); its other runners and `ci-doctor/gh.ts`'s
+  are temporary wrappers, and the modules that still start `gh` themselves move
+  to it in #1252 and #1253 (#1251). `tracker/look-back.ts` decides whether a
+  comment or a new ticket that timed out is there after all.
+  `tracker/closed-census.ts` caches GitHub's
   closed-issue census in git's common directory and refreshes it by delta
   (#115). Linear/Jira credentials live on the host, never in `.ralph/`.
 - `ci/` — `ci-log.ts` reads a red check's log: routes to `bk-log.ts`
@@ -178,9 +185,9 @@ folder by what it does; tests sit beside their sources.
   source module imports the coder's gate (`loop/gate-imports.test.ts` pins it, #314,
   #326): what two roles share sits in a module that is not a gate, such as
   `loop/gate-runner.ts` (the wait helpers),
-  `ci-doctor/gh.ts` (the doctor's `gh` runner), `ci-doctor/wait-policy.ts`
-  and `ci-doctor/retry-wiring.ts` (the jittered wait and the CI retry the
-  pr-medic's gate shares) and the bounded `run` and `gh` in `tracker/command.ts`.
+  `ci-doctor/gh.ts` (the doctor's `gh` calls and its ticket writes),
+  `ci-doctor/wait-policy.ts` and `ci-doctor/retry-wiring.ts` (the jittered wait
+  and the CI retry the pr-medic's gate shares) and `tracker/command.ts`.
   `pr-medic/open-prs.ts` is the one GraphQL query the medic's gate lists the
   open pull requests with, and the reading of its answer (#1073).
   `pr-medic/put-down.ts` is what `ralph.sh` runs when a medic's backoff budget

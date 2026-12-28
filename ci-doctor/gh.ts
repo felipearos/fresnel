@@ -20,33 +20,31 @@
  */
 
 import { classifyRateLimit, RateLimitedError } from "../frontier/github-rate-limit";
-import { boundedRun, isStopped } from "../loop/bounded-run";
 import { projectRoot } from "../loop/paths";
 import { issuesElsewhere, loadProjectConfig, projectProblem } from "../loop/project-config";
-import { COMMAND_TIMEOUT_MS, stoppedMessage, type CommandLimits } from "../tracker/command";
+import { gh, type CommandLimits } from "../tracker/command";
 import type { IssueHome } from "../tracker/github";
+import { inDoubt, landedComment, landedIssue, RECENT_ISSUES } from "../tracker/look-back";
 
 /** One command's outcome. Failure is "could not tell", never an exception. */
 export interface Ran {
   ok: boolean;
   stdout: string;
+  /** Why it failed; empty when it did not. */
   stderr: string;
+  /** Set only when this side ended the call: a write may have landed. */
+  unknown?: true;
 }
 
 export type Gh = (args: string[]) => Promise<Ran>;
 
 /**
- * The real `gh`, ended after two minutes when it does not answer (#1250). The
- * 32 MB `boundedRun` lets it print is not generosity: a registry search asks
- * for fifty issue bodies at once.
+ * `gh` from `tracker/command.ts`, with the tickets' repository on a `gh issue`
+ * command. Exported because the doctor's CLIs run the same one.
  *
- * Exported because the doctor's CLIs run the same `gh` — `ci-doctor/unpark.ts`
- * imports it rather than keeping a copy of its own.
+ * Temporary: its callers move to `gh` in #1252 and #1253, then it goes.
  */
-export const ghRunner = async (
-  args: string[],
-  { timeoutMs = COMMAND_TIMEOUT_MS, graceMs }: CommandLimits = {},
-): Promise<Ran> => {
+export const ghRunner = async (args: string[], limits: CommandLimits = {}): Promise<Ran> => {
   let onIssues = args;
   try {
     onIssues = issueArgs(args, projectRoot());
@@ -54,13 +52,8 @@ export const ghRunner = async (
     // Not run at all: it could file or close another repository's issue.
     return { ok: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
   }
-  const { stdout, stderr, end } = await boundedRun("gh", onIssues, { timeoutMs, graceMs });
-  if (isStopped(end)) {
-    // None of the partial output: `stoppedMessage` says why.
-    return { ok: false, stdout: "", stderr: stoppedMessage("gh", onIssues, end) };
-  }
-  if (end.how === "not-started") return { ok: false, stdout, stderr: end.message };
-  return { ok: end.code === 0, stdout, stderr };
+  const { outcome, stdout, reason } = await gh(onIssues, limits);
+  return { ok: outcome === "ok", stdout, stderr: reason ?? "", ...(outcome === "unknown" ? { unknown: true as const } : {}) };
 };
 
 /**
@@ -106,11 +99,85 @@ export function throttled(message: string, args: readonly string[]): never {
   throw new Error(message === "" ? `gh ${args.join(" ")} failed` : message);
 }
 
-/** A `gh` call whose failure is a fault. Every write, and every read a decision depends on. */
+/**
+ * A `gh` call whose failure is a fault. Every read a decision depends on, and
+ * every write but a comment or a new issue, which `writeComment` and
+ * `createIssue` send because a second one would be a duplicate.
+ */
 export async function write(io: HasGh, args: string[]): Promise<Ran> {
   const ran = await io.gh(args);
   if (ran.ok) return ran;
   throttled(`${ran.stderr}\n${ran.stdout}`.trim(), args);
+}
+
+/**
+ * Sends one write, once. When this side ended it, reads `look` once and lets
+ * `landed` find the write in the answer (null: not there).
+ *
+ * Not there or not readable throws the doubt as a plain Error, even when the
+ * look itself was throttled: a throttle is waited out and retried, and the
+ * retry would send the write again (#1251).
+ */
+async function writeOnce<T>(
+  io: HasGh,
+  args: string[],
+  look: string[],
+  landed: (answer: unknown, since: number) => T | null,
+): Promise<{ ran: Ran } | { found: T }> {
+  // Taken before the write, so whatever it made is never older than this.
+  const since = Date.now();
+  const ran = await io.gh(args);
+  if (ran.ok) return { ran };
+  if (ran.unknown !== true) throttled(`${ran.stderr}\n${ran.stdout}`.trim(), args);
+  let saw: "missing" | "unread" = "unread";
+  try {
+    const read = await io.gh(look);
+    if (read.ok) {
+      const found = landed(JSON.parse(read.stdout), since);
+      if (found !== null) return { found };
+      saw = "missing";
+    }
+  } catch {
+    // An answer that is not the JSON asked for says nothing about the write.
+  }
+  throw new Error(inDoubt(ran.stderr, saw));
+}
+
+/** Comments on an issue or a pull request. A comment that timed out but landed is a success. */
+export async function writeComment(io: HasGh, target: "issue" | "pr", number: number, body: string): Promise<void> {
+  await writeOnce(
+    io,
+    [target, "comment", String(number), "--body", body],
+    [target, "view", String(number), "--json", "comments"],
+    (answer, since) =>
+      landedComment((answer as { comments: { body: string; createdAt?: string }[] }).comments, body, since) ? true : null,
+  );
+}
+
+/** `gh issue create` prints the new issue's URL; the number is its last segment. `triage/apply.ts` has the other copy of this parse. */
+export function issueNumberOf(stdout: string): number | null {
+  const match = /\/(\d+)\s*$/.exec(stdout.trim());
+  return match === null ? null : Number(match[1]);
+}
+
+/**
+ * Runs an `issue create` and returns the new issue's number. `marker` is text
+ * only this issue's body carries, which is how one that timed out is found.
+ */
+export async function createIssue(io: HasGh, args: string[], marker: string): Promise<number> {
+  const sent = await writeOnce(
+    io,
+    args,
+    // The plain list, not `--search`: the search index lags a write by seconds
+    // to minutes, and would say a landed issue is missing.
+    ["issue", "list", "--state", "all", "--limit", String(RECENT_ISSUES), "--json", "number,body,createdAt"],
+    (answer, since) =>
+      landedIssue(answer as { number: number; body: string; createdAt?: string }[], marker, since)?.number ?? null,
+  );
+  if ("found" in sent) return sent.found;
+  const number = issueNumberOf(sent.ran.stdout);
+  if (number === null) throw new Error(`could not read the new issue number from ${sent.ran.stdout.trim()}`);
+  return number;
 }
 
 /**
