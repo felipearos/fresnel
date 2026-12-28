@@ -3,9 +3,8 @@
  * cannot await. Both always end, never throw, and say whether the call worked,
  * failed, or was ended by this side, and whether GitHub throttled it (#1251).
  *
- * The other runners here (`run`, `boundedGh`, `boundedTrackerGh`) and the
- * doctor's `ghRunner` are thin wrappers that keep older callers' shapes until
- * those move over (#1253).
+ * `ghText` is the same call for a caller that wants the text or a throw: the
+ * tracker, and what builds on it.
  *
  * It must not reach the frontier, which imports it: `command.test.ts` pins that.
  */
@@ -40,6 +39,9 @@ export class CommandStoppedError extends CommandError {}
 
 /** How long a call may take before it is ended: a `gh` that never answers must not hold a gate for ever (#1250). */
 export const COMMAND_TIMEOUT_MS = 120_000;
+
+/** What a gate gives each call of its own: a poll makes several, and Stop is heard only between polls. */
+export const GATE_CALL_TIMEOUT_MS = 60_000;
 
 /** The most one stream may print. Sized for a whole backlog's issues with their bodies in one answer. */
 const COMMAND_MAX_BYTES = 64 * 1024 * 1024;
@@ -109,11 +111,11 @@ function throttleLine(body: string): string {
   return lines.find((line) => classifyRateLimit(line) !== null) ?? lines[0] ?? "";
 }
 
-/** What a finished run means, for any binary: the one reading both forms and every wrapper share. */
-function readRun(bin: string, args: readonly string[], { stdout, stderr, end }: BoundedRun): GhRun {
+/** What a finished run means: the one reading both forms share. */
+function readRun(args: readonly string[], { stdout, stderr, end }: BoundedRun): GhRun {
   if (isStopped(end)) {
     // Nothing it printed: a partial answer must not be read, least of all as a throttle.
-    return { outcome: "unknown", stdout: "", reason: stoppedMessage(bin, args, end), throttle: null };
+    return { outcome: "unknown", stdout: "", reason: stoppedMessage("gh", args, end), throttle: null };
   }
   if (end.how === "exited" && end.code === 0) return { outcome: "ok", stdout, reason: null, throttle: null };
   const printed = stdout === "" ? null : parseIncluded(stdout);
@@ -134,55 +136,31 @@ const bounded = ({ timeoutMs = COMMAND_TIMEOUT_MS, maxBytes = COMMAND_MAX_BYTES,
   ...rest,
 });
 
-const execute = async (bin: string, args: string[], options: GhOptions): Promise<GhRun> =>
-  readRun(bin, args, await boundedRun(bin, args, bounded(options)));
-
 /** Runs `gh`. Never rejects: the outcome says whether it worked, failed, or was ended by this side. */
-export const gh = (args: string[], options: GhOptions = {}): Promise<GhRun> => execute("gh", args, options);
+export const gh = async (args: string[], options: GhOptions = {}): Promise<GhRun> =>
+  readRun(args, await boundedRun("gh", args, bounded(options)));
 
 /** `gh` for a caller that cannot await. Never throws. It blocks, and ends a late call with SIGKILL at once. */
 export const ghSync = (args: string[], options: GhOptions = {}): GhRun =>
-  readRun("gh", args, boundedRunSync("gh", args, bounded(options)));
+  readRun(args, boundedRunSync("gh", args, bounded(options)));
 
 /**
- * One binary, one convention: the failing command in the message, so a caller
- * reading a stack knows which invocation produced it. It rejects on a failure.
- *
- * Temporary: its `gh` callers move to `gh` in #1253, then it goes.
+ * How a failed call reads. The first three args name it without dragging in an
+ * issue body passed as `--body`: behind one, a caller that prints the first
+ * line would lose the reason, and one that classifies the message could read a
+ * throttle out of somebody's words.
  */
-export async function run(bin: string, args: string[], limits: CommandLimits = {}): Promise<string> {
-  const { outcome, stdout, reason } = await execute(bin, args, limits);
+export const ghFailure = (args: readonly string[], reason: string): string => `gh ${args.slice(0, 3).join(" ")} failed: ${reason}`;
+
+/**
+ * `gh` for a caller that wants stdout or a throw, as a tracker does. It rejects
+ * with a `CommandError`, which keeps the stdout a rate-limit classifier reads,
+ * or a `CommandStoppedError` when this side ended the call. The limits one call
+ * asks for win over `options`.
+ */
+export const ghText = (options: GhOptions = {}): GhCall => async (args, limits) => {
+  const { outcome, stdout, reason } = await gh(args, { ...options, ...limits });
   if (outcome === "ok") return stdout;
   if (outcome === "unknown") throw new CommandStoppedError(reason ?? "", "");
-  throw new CommandError(`${bin} ${args.join(" ")} failed: ${reason}`, stdout);
-}
-
-const firstLine = (text: string): string => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
-
-/**
- * `gh` in the project, for the verifier's, the sentinel's and the reviewer's
- * gates (#314). It rejects on a failure, as the tracker adapter expects of its
- * runner, with the stdout its rate-limit classifier reads, and takes stdin
- * when given (the reviewer posts its review body through it).
- *
- * Temporary: its callers move to `gh` in #1253, then it goes.
- */
-export function boundedGh(root: string, timeoutMs = 60_000): (args: string[], input?: string) => Promise<string> {
-  return async (args, input) => {
-    const { outcome, stdout, reason } = await gh(args, { cwd: root, timeoutMs, input });
-    if (outcome === "ok") return stdout;
-    if (outcome === "unknown") throw new CommandStoppedError(reason ?? "", "");
-    // The reviewer's message shape, kept for all three gates: the first three
-    // args name the call without dragging in an issue body passed as `--body`,
-    // behind which a caller's own `firstLine` would lose the reason.
-    throw new CommandError(`gh ${args.slice(0, 3).join(" ")} failed: ${firstLine(reason ?? "")}`, stdout);
-  };
-}
-
-/**
- * `boundedGh` as a tracker's `gh`. Not `boundedGh` itself: its second argument
- * is stdin, where a tracker passes the limit one call asks for.
- *
- * Temporary: its callers move to `gh` in #1253, then it goes.
- */
-export const boundedTrackerGh = (root: string): GhCall => (args, limits) => boundedGh(root, limits?.timeoutMs)(args);
+  throw new CommandError(ghFailure(args, reason ?? ""), stdout);
+};

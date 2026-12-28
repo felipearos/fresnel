@@ -62,7 +62,7 @@ import {
   type TrackerConfig,
 } from "../loop/project-config";
 import { roleDescriptor } from "../roles/roles";
-import { boundedTrackerGh } from "../tracker/command";
+import { GATE_CALL_TIMEOUT_MS, ghText } from "../tracker/command";
 import { createTracker, type Tracker } from "../tracker/index";
 import { credentialPath, parseEnvFile } from "../review/ui-shots";
 import { NETLIFY_TOKEN_ENV, SENTRY_TOKEN_ENV, VERCEL_TOKEN_ENV } from "./credentials";
@@ -652,7 +652,7 @@ function wire(root: string, env: NodeJS.ProcessEnv = process.env, config: Projec
     // An unconnected Linear or Jira is not a wire failure: observe needs no
     // tracker at all, and report mode says why it wrote nothing, every poll.
     // GitHub's adapter gets a bounded `gh`, so a hung call fails rather than hangs.
-    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: boundedTrackerGh(root) } });
+    const tracker = createTracker(config, { projectId: currentProjectId(root, env), github: { gh: ghText({ cwd: root, timeoutMs: GATE_CALL_TIMEOUT_MS }) } });
     reporter = { tracker, push: (input) => push(root, input) };
   } catch (error) {
     reporter = { tracker: null, why: firstLine((error as Error)?.message ?? String(error)) };
