@@ -47,6 +47,7 @@ import {
   revertPrBody,
   revertMarker,
   noticeMarker as revertNoticeMarker,
+  openPrFor,
   runDecide,
   runFailed,
   runRetire,
@@ -676,6 +677,16 @@ describe("a `pr create` that timed out (#1253)", () => {
     expect(isRateLimited(error)).toBe(false);
     expect(created(gh, "pr")).toHaveLength(1);
     expect(readStore(store.path).reverts[SHA]).toMatchObject({ pr: null });
+  });
+});
+
+describe("openPrFor", () => {
+  it.each([
+    ["fails", ghFailed("HTTP 502: Bad Gateway")],
+    ["is cut off", ghUnknown("gh pr list failed: timed out after 120s")],
+    ["does not answer a list", ghOk("not json")],
+  ])("throws when the read %s, rather than say there is none", async (_name, answer) => {
+    await expect(openPrFor({ gh: async () => answer }, "ralph/501-revert-abc")).rejects.toThrow();
   });
 });
 

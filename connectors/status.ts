@@ -383,7 +383,8 @@ class Reads {
   ghLogin(): Promise<Login> {
     const args = ["api", "user", "--jq", ".login"];
     this.login ??= this.deps.gh(args, { timeoutMs: GH_TIMEOUT_MS }).then((run): Login => {
-      if (run.outcome !== "ok") return { ok: false, why: oneLine(ghProblem(args, run)) };
+      if (run.outcome === "unknown") return { ok: false, why: `gh did not answer within ${Math.round(GH_TIMEOUT_MS / 1000)}s` };
+      if (run.outcome === "failed") return { ok: false, why: oneLine(ghProblem(args.slice(0, 2), run)) };
       const login = run.stdout.trim();
       return login === "" ? { ok: false, why: "gh answered with no login" } : { ok: true, login };
     });

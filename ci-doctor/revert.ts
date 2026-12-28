@@ -679,18 +679,21 @@ export const revertBranch = (loop: string, issue: number, sha: string): string =
  * a crash between `gh pr create` and the store write wedges every later run:
  * `gh` refuses the second create, `write` turns that into a throw, and the
  * revert can never be finished or abandoned.
+ *
+ * Throws when the list cannot be read. "None" would open one, and the run
+ * before may have opened it without hearing so (#1253).
  */
 export async function openPrFor(io: Pick<RevertIo, "gh">, branch: string): Promise<number | null> {
-  const ran = await tried(io, ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number"]);
-  if (ran === null) return null;
+  const ran = await write(io, ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "number"]);
+  let rows: unknown;
   try {
-    const rows: unknown = JSON.parse(ran.stdout || "[]");
-    if (!Array.isArray(rows)) return null;
-    const numbers = rows.map((row) => (row as { number?: unknown }).number).filter((n): n is number => typeof n === "number");
-    return numbers.length === 0 ? null : Math.min(...numbers);
+    rows = JSON.parse(ran.stdout || "[]");
   } catch {
-    return null;
+    rows = null;
   }
+  if (!Array.isArray(rows)) throw new Error(`could not read the pull requests of ${branch}`);
+  const numbers = rows.map((row) => (row as { number?: unknown }).number).filter((n): n is number => typeof n === "number");
+  return numbers.length === 0 ? null : Math.min(...numbers);
 }
 
 /**

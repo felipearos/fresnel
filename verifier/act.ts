@@ -90,6 +90,7 @@ interface ActTexts {
   alertStale: (revertPr: number) => string;
   alertCancelled: (revertPr: number, builds: number[]) => string;
   alertFailed: (revertPr: number, error: string) => string;
+  alertDoubt: (revertPr: number) => string;
   alertSubject: (pr: number, rootRef: string) => string;
   alertSubjectTicket: (pr: number, rootRef: string) => string;
 }
@@ -128,6 +129,7 @@ const EN: ActTexts = {
   alertCancelled: (revertPr, builds) =>
     `Verifier's revert PR #${revertPr} has not gone green in time: its CI ${builds.length === 1 ? "build" : "builds"} ${builds.join(", ")} ${builds.length === 1 ? "was" : "were"} cancelled, not failed; a person must look, and start a new build if none is running.`,
   alertFailed: (revertPr, error) => `Verifier could not merge its revert PR #${revertPr}: the merge command failed (${error}); production still runs the change.`,
+  alertDoubt: (revertPr) => `Verifier sent the merge of its revert PR #${revertPr}, but GitHub did not answer in time and the PR did not read as merged. It is not sent again: a person must look, and merge it if it is still open.`,
   alertSubject: (pr, rootRef) => `Verifier is reverting PR #${pr} (${rootRef})`,
   alertSubjectTicket: (pr, rootRef) => `Verifier could not revert PR #${pr} (${rootRef})`,
 };
@@ -166,6 +168,7 @@ const ES: ActTexts = {
   alertCancelled: (revertPr, builds) =>
     `El PR de reversión #${revertPr} no quedó en verde a tiempo: ${builds.length === 1 ? "su build" : "sus builds"} de CI ${builds.join(", ")} ${builds.length === 1 ? "fue cancelado, no falló" : "fueron cancelados, no fallaron"}; una persona debe revisarlo e iniciar un build nuevo si no hay ninguno en curso.`,
   alertFailed: (revertPr, error) => `Verifier no pudo mergear el PR de reversión #${revertPr}: el comando de merge falló (${error}); producción sigue con el cambio.`,
+  alertDoubt: (revertPr) => `Verifier envió el merge de su PR de reversión #${revertPr}, pero GitHub no respondió a tiempo y el PR no figuraba como mergeado. No se envía de nuevo: una persona debe revisarlo y mergearlo si sigue abierto.`,
   alertSubject: (pr, rootRef) => `Verifier está revirtiendo el PR #${pr} (${rootRef})`,
   alertSubjectTicket: (pr, rootRef) => `Verifier no pudo revertir el PR #${pr} (${rootRef})`,
 };
@@ -277,7 +280,11 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
     const status = await h.step("revert-status", () => revertPrStatus(act.gh, revertPr, act.requiredChecks, act.cancelProbe));
     if (status.state === "CLOSED") return stop("closed", t.alertClosed(revertPr));
     let merged = status.state === "MERGED";
+    // Production is broken meanwhile, so this does not wait for the stale limit.
+    const pageDoubt = (): Promise<void> => h.alertOnce(subject, `${t.alertDoubt(revertPr)}\n${revertUrl}`);
     if (!merged) {
+      // Asked again on every poll: the run that noted the doubt may have died before its page.
+      if (reported.revertMergeDoubt) await pageDoubt();
       const unread = status.checks === "unread";
       if (unread !== (reported.revertUnreadSince !== undefined)) {
         await h.note({ revertUnreadSince: unread ? h.now().toISOString() : undefined });
@@ -299,15 +306,19 @@ export async function actRevert(watch: Watch, verdict: WatchVerdict, h: ActHelpe
         const sent = `gh ${args.join(" ")}`;
         if (result.outcome === "unknown") {
           // The merge may have landed, so it is never sent again. Only the
-          // state is asked for: an open pull request is watched by later
-          // polls, and the stale limit pages a person if it never merges.
+          // state is asked for: one that is not merged is a person's to look
+          // at, and later polls go on watching it.
           const state = await revertPrStatus(act.gh, revertPr, act.requiredChecks).then((again) => again.state, () => null);
           merged = state === "MERGED";
           h.wrote.push(merged ? sent : `${sent} (sent, answer not known: ${inDoubt(result.reason ?? "", state === null ? "unread" : "missing")})`);
+          if (!merged) {
+            // Noted before the page: a page that fails must not send the merge again.
+            await h.note({ revertMerge: "requested", revertMergeDoubt: true });
+            await pageDoubt();
+            return false;
+          }
         } else {
           h.wrote.push(sent);
-        }
-        if (!merged) {
           await h.note({ revertMerge: "requested" });
           return false;
         }

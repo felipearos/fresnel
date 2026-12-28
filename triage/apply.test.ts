@@ -520,6 +520,17 @@ describe("applySteps — a write this side ended (#1253)", () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it("finds, on the next run, a create whose look failed and which the search index does not have yet", async () => {
+    const first = stopping([create], stateOf(), () => true, () => ok("[]"), () => THROTTLED);
+    expect((await applySteps(first.context)).outcome).toBe("failed");
+
+    const again = harness(plan([create]), stateOf(), (args) => (args.includes("--search") ? ok("[]") : args[1] === "list" ? ok(row(NOW)) : ok()));
+    const report = await applySteps(again.context);
+    expect(report.outcome).toBe("applied");
+    expect(report.created.get("child")).toBe(412);
+    expect(again.calls.some((args) => args[1] === "create")).toBe(false);
+  });
+
   it("looks for a new issue in the plain list, since the search index lags", async () => {
     const { context, calls } = stopping([create], stateOf(), () => true, () => ok("[]"), () => ok(row(NOW)));
     await applySteps(context);
@@ -764,8 +775,10 @@ class FakeGitHub {
     const value = (flag: string): string | undefined => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
     switch (args[1]) {
       case "list": {
-        const id = /id=(\S+)"/.exec(value("--search")!)![1];
-        const rows = [...this.issues].map(([number, { body }]) => ({ number, body }));
+        const rows = [...this.issues].map(([number, { body }]) => ({ number, body, createdAt: "2026-09-30T00:00:00Z" }));
+        const search = value("--search");
+        if (search === undefined) return ok(JSON.stringify(rows));
+        const id = /id=(\S+)"/.exec(search)![1];
         return ok(JSON.stringify(rows.filter((row) => row.body.includes(`ralph:triage-op id=${id} `))));
       }
       case "create": {

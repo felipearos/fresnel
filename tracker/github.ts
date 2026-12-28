@@ -392,9 +392,8 @@ export function missingIssueNumber(message: string): number | null {
  * still surfaces as itself; every other failure is rethrown unchanged.
  *
  * Only a call aimed at one issue (`issue <verb> <n>`) is translated, and only
- * when gh's own text names that same number: `run` puts the whole argv in the
- * message, so a comment or title quoting the phrase must not turn an
- * unrelated failure (a 502, a throttle on a write) into "no issue".
+ * when gh's own text starts with it and names that same number: a failure whose
+ * text only quotes the phrase must not read as "no issue".
  */
 function namingMissingIssues(
   call: GhCall,

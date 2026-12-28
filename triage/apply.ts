@@ -505,7 +505,7 @@ async function justCreated(opId: string, since: number, context: GhContext): Pro
     "--json",
     "number,body,createdAt",
   ]);
-  const rows = JSON.parse(read.stdout) as { number: number; body: string; createdAt: string }[];
+  const rows = JSON.parse(read.stdout || "[]") as { number: number; body: string; createdAt: string }[];
   return landedIssue(rows, opMarker(opId), since)?.number ?? false;
 }
 
@@ -520,6 +520,7 @@ function splitSpecOf(plan: TriagePlan): number | undefined {
   return demoted !== undefined && demoted.op === "add-label" ? demoted.issue : plan.unit;
 }
 
+/** The issue an earlier run made for this op, or null. An unreadable answer throws: taken for "none", it would make a second one. */
 async function alreadyCreated(opId: string, context: ApplyContext): Promise<number | null> {
   const read = await run(context, [
     "issue",
@@ -533,14 +534,12 @@ async function alreadyCreated(opId: string, context: ApplyContext): Promise<numb
     "--json",
     "number,body",
   ]);
-  let rows: { number: number; body: string }[];
-  try {
-    rows = JSON.parse(read.stdout || "[]") as { number: number; body: string }[];
-  } catch {
-    return null;
-  }
+  const rows = JSON.parse(read.stdout || "[]") as { number: number; body: string }[];
   const found = rows.find((row) => carriesOpMarker(row.body, opId));
-  return found?.number ?? null;
+  if (found !== undefined) return found.number;
+  // The search index lags. A create that was cut off is answered by running the
+  // plan again, often within seconds, so the newest issues are read as well.
+  return (await justCreated(opId, 0, context)) || null;
 }
 
 /** The issue numbers in a `--jq '[.[].number]'` answer; anything unreadable is none. */

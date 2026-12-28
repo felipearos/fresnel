@@ -176,7 +176,7 @@ export function defaultDeps(): ResumeHolderDeps {
     prs: () => {
       const args = ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,body"];
       const run = ghSync(args, { timeoutMs: SPAWN_TIMEOUT_MS });
-      if (run.outcome !== "ok") throw new Error(ghProblem(args, run));
+      if (run.outcome !== "ok") throw new Error(ghProblem(args.slice(0, 2), run));
       return parsePrs(parsed("gh pr list", run.stdout));
     },
     elsewhere: () => issuesElsewhere(loadProjectConfig(projectRoot())),

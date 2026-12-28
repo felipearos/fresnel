@@ -3735,8 +3735,9 @@ the claim run itself fails, the gate logs why and the session claims instead; if
 the run was cut off after it took the ticket, that session finds `<loop>-wip` on
 it and resumes it as this loop's own claim.
 
-Every other `gh` call runs through `tracker/command.ts`, which gives it a limit
-(#1250, #1253): two minutes unless the caller asks for less, and four for the two
+Every other `gh` call of the harness but the start-up check's runs through
+`tracker/command.ts`, which gives it a limit (#1250, #1253): two minutes unless
+the caller asks for another, such as five before a pr-medic's push, and four for the two
 reads that page a whole backlog (all closed issues, and a capped project's open
 pull requests). At the limit the command gets SIGTERM and, five seconds later,
 SIGKILL; a caller that cannot wait for it sends SIGKILL at once. In a loop's log
@@ -3748,18 +3749,20 @@ gh issue comment failed: timed out after 120s; if it was a write, it may have la
 gh pr create failed: timed out after 60s; if it was a write, it may have landed; it could not be read back
 ```
 
-The first is a call nothing looked for: a read, or a write that only sets a state,
-such as a label. It is never read as a throttle. No run sends it again by itself
+The first is a call nothing looked for: a read, or most writes that only set a
+state, such as a label. It is never read as a throttle. No run sends it again by itself
 but `claims/park-blocked-pr.ts`, which sets a pull request to draft or ready once
 more, because setting a state twice is harmless (#1252).
 A write that would make a second thing is looked for once: a comment, a new
-ticket that carries a marker, a revert's pull request, by its branch, and the
-revert's merge. Found, the write counts as made and the log says nothing of the
+ticket that carries a marker, a revert's pull request, by its branch, the
+revert's merge and a merge-queue entry; and so is every write of the triager's
+apply, labels and closes included. An alert's comment is not looked for: the
+record says `ambiguous`, and it is not sent again. Found, the write counts as made and the log says nothing of the
 timeout. Otherwise the message ends as in the second line (the look did not
 find it) or the third (the look failed too), and the write is not sent again
 in that run: check on GitHub before you send it by hand (#1251, #1253). After a
-merge the verifier could not confirm, its watch stays open and the later polls
-follow the pull request; one that never merges ends in the usual stale alert. A reply to a review
+merge the verifier could not confirm, it alerts a person at once, and its watch
+stays open and follows the pull request. A reply to a review
 thread is looked for the same way by `review-threads.ts reply`, the command its
 list prints under each thread: it posts with a limit of 45 seconds and looks with
 one of 20, also after a 5xx or a dropped connection, since GitHub may have stored
