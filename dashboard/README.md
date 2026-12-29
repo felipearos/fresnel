@@ -5007,7 +5007,8 @@ const sheet = useDetailSheet("runs"); // one id per sheet of the page
 
 `find` reads the page's live data on every draw. `null` means the record is
 gone: the sheet stays open on how it was last seen, says so, and its foot stops
-working. `undefined` means the data has not been read yet. `sheet.open(id)` on
+working. With `whenGone="close"` it closes instead. `undefined` means the data has not
+been read yet, and closes nothing. `sheet.open(id)` on
 an open sheet swaps the record; `form: true` gives a view the full height, and `whole: true` that and
 a body that brings its own scroll, as a ticket does. The
 words of the list and of the sheet are set with `texts`. The sheet is for a
@@ -5018,8 +5019,13 @@ What is open is in the history entry (`ui/detail-sheet-model.ts`), not in the
 address: Back closes the second view, then the sheet, and a ticket opened from
 the sheet lies over it. A `PanelLink` with `leavesSheet` takes the sheet's place
 instead, so that closing the ticket shows the list. What goes to another
-place on the page closes the sheet and moves in `onClosed`, once the sheet is
-away and the focus is back. What else rewrites the entry
+place on the page calls `sheet.leave(then)`: it closes the sheet and runs `then` once the
+sheet is away and the page has its scroll and focus back. It answers false, and drops
+`then`, when the sheet does not close (a ticket lies over it, or it is not open), so what
+must happen, such as reading the list again, is done then at once. `onClosed` is for what
+follows every closing. An answer that comes late asks `sheet.isOn(id)` whether its record
+is on show now, from any closure; `isOn(null)` is a page with nothing in this sheet. The
+rules are in `ui/sheet-hold.ts`, tested without a browser. What else rewrites the entry
 while a sheet may be open must carry `keptSheetState`, or the sheet closes.
 
 `sheets` in `demo/phone/gallery.screen.ts` has a row for each form of the sheet.
@@ -5073,9 +5079,8 @@ what was typed and the answer of a send on its way. An arm is one
 line (`armLine`, `ui/evals-model.ts`) that opens its fields, and by itself when it has a
 problem. The estimate and both buttons are in the foot, where a refusal shows too; any
 other answer closes the sheet and shows above the runs, as does a refusal that arrives
-after the sheet was closed. The page goes to that answer, or to the started run, in
-`DetailSheet`'s `onClosed`: closing is a step back in the history, after which the router
-puts the page's scroll back and the sheet its focus. The tabs have an order of their own on a phone (Runs,
+after the sheet was closed. The page goes to that answer, or to the started run, with the
+sheet's `leave`. The tabs have an order of their own on a phone (Runs,
 Inbox, Proposals, Test set, Suggestions), in the document too, so the focus follows it.
 
 The runs under that button are rows (`ui/evals-runs-phone.tsx`, #1053): every run that is
@@ -5105,7 +5110,8 @@ what they need (`proposalGroups`, `ui/evals-model.ts`): Ready for a PR and Waiti
 tested and Settled, closed. The one action is in the foot: `Start` under the expected usage with `Dismiss` apart
 from it, `Open PR` or the way to the tab where the next step waits, and `Add to test set`, which opens the form as
 the sheet's second view. `useListSheet` (`ui/evals-list-parts.tsx`) is what they share: an action that takes its
-record off the list closes the sheet and its answer shows above the list, as does any answer that comes after the
+record off the list closes the sheet and its answer shows above the list (under a ticket the sheet stays, and the
+list is read again at once), as does any answer that comes after the
 sheet was closed, and a run link closes the sheet before
 the run's own opens, since a sheet never opens on a sheet. A fresh judge or analyst prompt is under Being tested:
 its re-judge is a command on the machine, so nothing waits in the Inbox. A proposal whose run was dismissed from

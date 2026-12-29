@@ -332,6 +332,67 @@ phoneSuite(SCREEN, () => {
       });
     });
 
+    /** Counts the reads of the Inbox from here on. A hidden page polls nothing, so they are an action's own. */
+    const countReads = (page: Page): Promise<void> =>
+      page.evaluate(() => {
+        const seen = window as Window & { __reads?: number };
+        seen.__reads = 0;
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        const real = window.fetch;
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          if (new URL(input instanceof Request ? input.url : String(input), location.href).pathname.endsWith("/evals/inbox")) seen.__reads! += 1;
+          return real(input, init);
+        }) as typeof window.fetch;
+      });
+    const reads = (page: Page): Promise<number | undefined> => page.evaluate(() => (window as Window & { __reads?: number }).__reads);
+
+    it("read the list again at once when an action is answered under a ticket, and say so once the sheet is closed", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/dismiss", { ok: true, removed: "x" }, true);
+        await openRow(page, listed(page, "inbox").first());
+        await button(page, "Dismiss").tap();
+        await button(page, "Confirm dismiss").tap();
+        await button(page, "Dismissing…").waitFor();
+        // Evals draws no ticket of its own (`PANEL_PAGES`), so this writes the entry a link in a sheet leaves over it.
+        await page.evaluate(() => {
+          const { state } = window.history;
+          window.history.pushState({ ...state, __TSR_index: (state.__TSR_index ?? 0) + 1, detailSheetCovered: true, panelOverPage: true }, "", "?ticket=4160");
+        });
+        await countReads(page);
+        await letAnswer(page);
+        await expect.poll(() => reads(page), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+        // The late answer took no step back: that one would have closed the ticket.
+        await still(page);
+        expect(new URL(page.url()).search).toBe("?ticket=4160");
+        expect(await sheetOf(page).count()).toBe(1);
+        await page.goBack();
+        await expect.poll(() => new URL(page.url()).search, { timeout: RENDER_TIMEOUT_MS }).toBe("");
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await page.locator("[data-page-body]").getByText("Dismissed. It leaves the inbox.", { exact: true }).waitFor();
+      });
+    });
+
+    it("read the list again when the tab is left while the sheet still slides out", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/dismiss", { ok: true, removed: "x" }, true);
+        await openRow(page, listed(page, "inbox").first());
+        await button(page, "Dismiss").tap();
+        await button(page, "Confirm dismiss").tap();
+        await button(page, "Dismissing…").waitFor();
+        // Slides out for as long as the test needs.
+        await page.addStyleTag({ content: "@keyframes held { to { opacity: 0.5 } } [data-detail-sheet][data-state=closed] { animation: held 60s !important }" });
+        await countReads(page);
+        await letAnswer(page);
+        await page.locator("[data-detail-sheet][data-state=closed]").waitFor();
+        expect(await reads(page)).toBe(0);
+        // Not by its role: the page is hidden from a reader until the sheet is gone.
+        await page.locator("[role=tab]", { hasText: TAB.proposals }).evaluate((tab) => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+        await listed(page, "proposals").first().waitFor();
+        await expect.poll(() => reads(page), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+      });
+    });
+
     it("group the proposals by what they need", async () => {
       await onList(SCREENS[1], "proposals", async (page) => {
         const lists = page.locator("[data-page-body] [data-slot=record-list]");

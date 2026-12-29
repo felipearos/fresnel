@@ -49,7 +49,7 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
 }) {
   const tf = useTimeFormat();
   // Nothing done here takes a proposal off the list, so there is nothing to read again.
-  const { sheet, leave, onClosed, stays, answer } = useListSheet("evals-proposals", noRefresh);
+  const { sheet, stays, answer } = useListSheet("evals-proposals", noRefresh);
   const opens = useRunSends<EvalOpenPrResult>("/api/evals/proposals/open-pr");
   const openPr = async (id: string): Promise<void> => {
     const result = await opens.send(id, { proposal: id });
@@ -95,14 +95,13 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
         find={(id) => (rows === undefined ? undefined : (rows.find((row) => row.id === id) ?? null))}
         onClosed={() => {
           if (sheet.record !== null) opens.forget(sheet.record);
-          onClosed();
         }}
       >
         {(row) => {
           const next = proposalNextTab(row);
           return {
             title: proposalLabel(row),
-            body: <ProposalBody row={row} onOpenRun={(id) => leave(() => onOpenRun(id))} />,
+            body: <ProposalBody row={row} onOpenRun={(id) => sheet.leave(() => onOpenRun(id))} />,
             foot: proposalOpensPr(row) ? (
               <OpenPrFoot opens={opens} id={row.id} onOpen={() => void openPr(row.id)} />
             ) : (
@@ -111,7 +110,7 @@ export function ProposalsPhone({ phone, rows, onOpenRun, onOpenTab }: {
                   type="button"
                   className="h-11 w-full"
                   onClick={() =>
-                    leave(() => {
+                    sheet.leave(() => {
                       onOpenTab(next);
                       // The other tab is a list of its own, which would open as far down as this one was read.
                       window.scrollTo({ top: 0, behavior: "instant" });

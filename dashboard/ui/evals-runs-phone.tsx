@@ -121,17 +121,12 @@ export function RunSheet({ sheet, runs, ownRepo, project, relayPatches, setRows,
   const stops = useRunSends<EvalStopResult>("/api/evals/stop", onChanged);
   const proposals = useRunSends<EvalImproveResult>("/api/evals/improve/propose");
   const verdicts = useVerdicts();
-  /** The Inbox is another tab, which takes this sheet off the page: the sheet closes first, or its history entry would open it again. */
-  const toInbox = useRef(false);
   const onClosed = (): void => {
     if (sheet.record !== null) {
       stops.forget(sheet.record);
       proposals.forget(sheet.record);
       verdicts.forget(sheet.record);
     }
-    if (!toInbox.current) return;
-    toInbox.current = false;
-    onOpenInbox();
   };
   return (
     <DetailSheet sheet={sheet} find={(dir) => (runs === undefined ? undefined : (runs.find((run) => run.dir === dir) ?? null))} onClosed={onClosed}>
@@ -153,10 +148,8 @@ export function RunSheet({ sheet, runs, ownRepo, project, relayPatches, setRows,
                   pending={proposal.state !== "idle"}
                   answer={proposal.answer satisfies ProposeAnswer | null}
                   onSend={(goal: ProposeGoal) => void proposals.send(run.dir, { run: run.dir, goal })}
-                  onOpenInbox={() => {
-                    toInbox.current = true;
-                    sheet.close();
-                  }}
+                  // The Inbox is another tab, which takes this sheet off the page: left open, its history entry would open it again.
+                  onOpenInbox={() => sheet.leave(onOpenInbox)}
                 />
               }
             />
