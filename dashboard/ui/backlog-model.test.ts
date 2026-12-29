@@ -59,7 +59,8 @@ import {
   waitingRows,
   waitingSummary,
 } from "./backlog-model";
-import { type NextActor, type TicketActor, ticketActors, yours } from "./blocked-model";
+import { type NextActor, type TicketActor, yours } from "./blocked-model";
+import { ticketActors } from "./ticket-read";
 import { capNote } from "./cap-model";
 import { setTrackerLinks } from "./issue-link";
 
