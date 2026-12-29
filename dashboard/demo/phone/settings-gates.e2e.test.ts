@@ -172,10 +172,15 @@ phoneSuite(SCREEN, () => {
         await gateRow(page, "linty").waitFor({ state: "detached" });
         await saveBar(page).getByText("1 change").waitFor();
 
+        const names = async (): Promise<string[]> => (await page.getByRole("list", { name: "Gates" }).getByRole("button").allInnerTexts()).map((text) => flat(text).split(" ")[0]!);
+        const before = await names();
+        expect(before).toContain("test");
         await opened(page, gateRow(page, "test"));
         await button(page, "Remove gate").tap();
         await sheetOf(page).waitFor({ state: "detached" });
         await gateRow(page, "test").waitFor({ state: "detached" });
+        expect(await names()).toEqual(before.filter((name) => name !== "test"));
+        await page.waitForFunction(() => document.activeElement?.matches("[data-gate-add] button"));
         await saveBar(page).getByText("2 changes").waitFor();
         // Nothing is sent before the review.
         await saveBar(page).getByRole("button", { name: "Review and open PR" }).tap();

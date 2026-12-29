@@ -4,7 +4,7 @@
  * know of a label. Under the thumb, a button to every create command at once
  * (#1059). What the words say is decided in `labels-model.ts`.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight, CircleAlert, CircleCheck, CircleHelp, RotateCw, TriangleAlert } from "lucide-react";
 
 import type { LabelsView, ProjectLabelView } from "../contracts";
@@ -243,17 +243,10 @@ function LabelSections({ view, sheet }: { view: LabelsView; sheet: DetailSheetCo
   );
 }
 
-/** The sheet of the label a row opened. */
+/** The sheet of the label a row opened. A label deleted on GitHub has nothing left to say or to do here. */
 export function LabelSheet({ view, sheet }: { view: LabelsView | null; sheet: DetailSheetControl }) {
-  const { isOpen, record, close } = sheet;
-  const gone = isOpen && view !== null && record !== null && findLabel(view, record) === null;
-  // A label deleted on GitHub has nothing left to say or to do here.
-  useEffect(() => {
-    if (gone) close();
-  }, [gone, close]);
-
   return (
-    <DetailSheet sheet={sheet} find={(key) => (view === null ? undefined : findLabel(view, key))}>
+    <DetailSheet sheet={sheet} find={(key) => (view === null ? undefined : findLabel(view, key))} whenGone="close">
       {(label) => ({
         title: <span className="font-mono">{label.name}</span>,
         body: <LabelBody label={label} repo={view?.repo ?? null} />,
@@ -263,18 +256,11 @@ export function LabelSheet({ view, sheet }: { view: LabelsView | null; sheet: De
   );
 }
 
-/** Every create command in one sheet, to copy at once or to select. */
+/** Every create command in one sheet, to copy at once or to select. It is gone once a refresh finds every label: nothing is left to create. */
 export function CommandsSheet({ view, sheet }: { view: LabelsView | null; sheet: DetailSheetControl }) {
-  const { isOpen, close } = sheet;
   const lines = view === null ? [] : createCommands(view);
-  const done = isOpen && view !== null && lines.length === 0;
-  // A refresh found every label: nothing is left to create.
-  useEffect(() => {
-    if (done) close();
-  }, [done, close]);
-
   return (
-    <DetailSheet sheet={sheet} find={() => (view === null ? undefined : lines.length === 0 ? null : lines)}>
+    <DetailSheet sheet={sheet} find={() => (view === null ? undefined : lines.length === 0 ? null : lines)} whenGone="close">
       {(commands) => ({
         title: commandsWords(commands.length).title,
         body: (

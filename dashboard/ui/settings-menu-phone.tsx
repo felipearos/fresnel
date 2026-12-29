@@ -3,7 +3,7 @@
  * button, and the sheet it opens has every section of the two scopes. What is
  * listed, and in which order, is decided in `settings-menu-model.ts`.
  */
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { Check, ChevronRight, ChevronsUpDown, type LucideIcon } from "lucide-react";
 
@@ -11,57 +11,17 @@ import { cn } from "@/lib/utils";
 import type { ProjectView } from "../contracts";
 import { LeaveDialog } from "./bottom-bar";
 import { DetailSheet } from "./detail-sheet";
-import { sheetEntry } from "./detail-sheet-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
 import { useSectionChanges } from "./settings-changes";
 import { settingsMenu, settingsPlaceTitle, type SettingsMenuScope, type SettingsPlace } from "./settings-menu-model";
 import { FACTORY_ICONS, PROJECT_ICONS } from "./settings-nav";
 import { draftHeld } from "./unsaved-text";
-import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
+import { useDetailSheet } from "./use-detail-sheet";
 
 const ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
 
 /** A tap on a row that this page handles; `keeps` when the unsent changes survive the move. */
 type Pick = (event: MouseEvent<HTMLAnchorElement>, href: string, keeps: boolean) => void;
-
-/**
- * Leaves the sheet, then opens `href`. The open sheet is an entry or two of the
- * history: a page opened over them would have Back return to an open sheet.
- */
-function useLeaveFor(sheet: DetailSheetControl): (href: string) => void {
-  const router = useRouter();
-  const { id, close } = sheet;
-  /** Stops waiting for the step back. */
-  const waiting = useRef<(() => void) | null>(null);
-  const stop = useCallback(() => {
-    waiting.current?.();
-    waiting.current = null;
-  }, []);
-  useEffect(() => stop, [stop]);
-
-  return useCallback(
-    (href: string) => {
-      const inSheet = (): boolean => sheetEntry(router.history.location.state)?.sheet === id;
-      const go = (): void => {
-        router.history.push(href);
-        window.scrollTo(0, 0);
-      };
-      // A second tap takes the place of the first.
-      stop();
-      if (!inSheet()) {
-        go();
-        return;
-      }
-      waiting.current = router.history.subscribe(() => {
-        stop();
-        // Still in it: a Back pressed just before landed first. Waiting on would open the page at some later close.
-        if (!inSheet()) go();
-      });
-      close();
-    },
-    [router, id, close, stop],
-  );
-}
 
 interface SettingsMenuPhoneProps {
   place: SettingsPlace;
@@ -75,7 +35,16 @@ interface SettingsMenuPhoneProps {
 export function SettingsMenuPhone({ place, phone, project, projects }: SettingsMenuPhoneProps) {
   const sheet = useDetailSheet("settings-sections");
   const changes = useSectionChanges();
-  const leaveFor = useLeaveFor(sheet);
+  const router = useRouter();
+  /** The open sheet is an entry or two of the history: a page opened over them would have Back return to an open sheet. */
+  const leaveFor = (href: string): void => {
+    const go = (): void => {
+      router.history.push(href);
+      window.scrollTo(0, 0);
+    };
+    // Still in it: a Back pressed just before landed first, and the tap is let go.
+    if (!sheet.leave(go) && sheet.isOn(null)) go();
+  };
   const menu = settingsMenu({ place, project, projects, changes });
   const title = settingsPlaceTitle(place, projects);
 
