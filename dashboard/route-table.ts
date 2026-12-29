@@ -137,6 +137,7 @@ import {
   type TrackerConnectReport,
   type TrackerRemoveResult,
   type TrackerSaveResult,
+  type UnreadAlertsView,
   type VerifierView,
   type VersionsView,
   type WorktreesFolderCheck,
@@ -186,6 +187,8 @@ export const loopPanelOf = (dashboard: Dashboard, loop: string): DashboardLoop |
 export const loopFeedOf = (notifications: NotificationsView, loop: string): NotificationFeed | undefined =>
   notifications.loops.find((entry) => entry.loop === loop);
 
+export const unreadAlertsOf = (notifications: NotificationsView): UnreadAlertsView => ({ unread: notifications.unread });
+
 export const healthWithout = (health: ProjectsHealthView, selected: string | null): ProjectsHealthView => ({
   selected,
   projects: health.projects.filter((entry) => entry.project !== selected),
@@ -232,6 +235,7 @@ export type ProjectionName =
   | "frontier"
   | "loop-panel"
   | "loop-feed"
+  | "unread-alerts"
   | "health-without-selected"
   | "eval-patch";
 
@@ -242,6 +246,7 @@ export interface ProjectionBody {
   frontier: FrontierRead | null;
   "loop-panel": DashboardLoop;
   "loop-feed": NotificationFeed;
+  "unread-alerts": UnreadAlertsView;
   "health-without-selected": ProjectsHealthView;
   "eval-patch": string;
 }
@@ -253,6 +258,7 @@ export const PROJECTIONS: { readonly [N in ProjectionName]: Projection<Projectio
   frontier: (source) => found(frontierOf(source as Dashboard)),
   "loop-panel": (source, { loop }) => maybe(loopPanelOf(source as Dashboard, loop)),
   "loop-feed": (source, { loop }) => maybe(loopFeedOf(source as NotificationsView, loop)),
+  "unread-alerts": (source) => found(unreadAlertsOf(source as NotificationsView)),
   "health-without-selected": (source, { search }) =>
     found(healthWithout(source as ProjectsHealthView, search.get("selected"))),
   "eval-patch": (source, { search }) => evalPatchOf(source as EvalPatchesView, search),
@@ -472,6 +478,8 @@ const ROWS = [
   answers<NotJson>()(row({ method: "GET", path: "/api/loops/<loop>/output", scope: "loop" }, { kind: "output" })),
 
   answers<NotificationsView>()(snapshot("project", "/api/notifications", "notifications")),
+  // The number alone: a phone's bar draws it on every page, and the feeds are a megabyte.
+  answers<UnreadAlertsView>()(derived("project", "/api/notifications/unread", "notifications", "unread-alerts")),
   answers<ProjectUsageReport>()(snapshot("project", "/api/usage", "usage")),
   answers<ProjectSetupView>()(snapshot("project", "/api/setup", "setup")),
   answers<SetupSubmitResult>()(localOnly("project", "POST", "/api/setup")),

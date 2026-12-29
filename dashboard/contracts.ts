@@ -3240,6 +3240,14 @@ export interface NotificationsView {
   page?: NotificationsPage;
 }
 
+/**
+ * `GET /api/notifications/unread`: how many alerts are unread, the `unread` of
+ * `NotificationsView` without the feeds, for a page that draws only the number.
+ */
+export interface UnreadAlertsView {
+  unread: number;
+}
+
 export const HISTORY_SOURCES = ["command", "signal", "repair"] as const;
 export type HistorySource = (typeof HISTORY_SOURCES)[number];
 

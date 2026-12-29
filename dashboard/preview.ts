@@ -2207,6 +2207,7 @@ export function createPreviewRouter(
     "GET /api/loops/<loop>": COMPOSED,
     // The records: the composed server reads them off `cannedRecords`, so a read mark sticks.
     "GET /api/notifications": COMPOSED,
+    "GET /api/notifications/unread": COMPOSED,
     "POST /api/notifications/read": COMPOSED,
     "GET /api/loops/<loop>/history": COMPOSED,
     "GET /api/loops/<loop>/notifications": COMPOSED,

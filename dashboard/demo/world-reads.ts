@@ -39,7 +39,7 @@ import type { ControlStatusRead } from "../control-adapter";
 import { composeControlView, composeControlViews } from "../control-view";
 import { readProjectHealth, unknownHealth } from "../health";
 import { historyView, type RawHistory } from "../records";
-import { PROJECTIONS } from "../route-table";
+import { PROJECTIONS, unreadAlertsOf } from "../route-table";
 import { demoAutomations } from "./automations";
 import { demoConnectors } from "./connectors";
 import type { DemoContext } from "./decisions";
@@ -252,6 +252,7 @@ export const DEMO_WORLD_READS = {
     return inRoster(facts, loop) ? { body: { loop, checkout: checkoutOf(facts, loop) } } : noLoop(loop);
   },
   "GET /api/notifications": ({ context }) => ({ body: context.feeds() }),
+  "GET /api/notifications/unread": ({ context }) => ({ body: unreadAlertsOf(context.feeds()) }),
   "GET /api/sleep": ({ context }) => ({ body: context.project().sleep }),
   "GET /api/agents": ({ context }) => {
     const facts = context.project();

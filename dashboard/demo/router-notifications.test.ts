@@ -6,7 +6,7 @@
  * router over it is a reload.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MarkReadResult, NotificationFeed, NotificationsView } from "../contracts";
+import type { MarkReadResult, NotificationFeed, NotificationsView, UnreadAlertsView } from "../contracts";
 import { createDemoRouter, DEMO_MAX_EDITS, type DemoStore } from "./router";
 
 /** Raw feed lines the next reads of `kitchen-sink` add to `ada`'s own: its gallery is fixed, so a test raises an alert here. */
@@ -96,6 +96,18 @@ async function withAlerts() {
 }
 
 describe("the demo's mark notifications read", () => {
+  it("counts the unread alerts as the feeds do, before a mark and after it", async () => {
+    const { router, marked } = await withAlerts();
+    const count = () => get<UnreadAlertsView>(router, `/api/p/${PROJECT}/notifications/unread`);
+    const before = await feeds(router);
+    expect(before.unread).toBeGreaterThan(0);
+    expect(await count()).toEqual({ unread: before.unread });
+    await post(router, MARK, { loop: marked.loop, through: marked.notifications[0]!.at });
+    const { unread } = await feeds(router);
+    expect(unread).toBeLessThan(before.unread);
+    expect(await count()).toEqual({ unread });
+  });
+
   it("marks one loop's alerts read in both feeds, and leaves the other loops unread", async () => {
     const { router, marked, other } = await withAlerts();
     const through = marked.notifications[0]!.at;

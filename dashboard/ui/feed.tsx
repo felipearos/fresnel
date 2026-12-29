@@ -85,7 +85,7 @@ import { RecordRow } from "./record-row";
 import { pullTab, repositories } from "./repositories";
 import { shortAge } from "./side-panel-model";
 import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
-import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
+import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, useUnreadRefresh, type Polled } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -170,6 +170,8 @@ function useMarkRead(onDone: () => void) {
   // In an object, so a second failure in the same words is a new answer.
   const [failed, setFailed] = useState<{ error: CommandError | string } | null>(null);
   const command = useCommand("/api/notifications/read");
+  // The bottom bar's number is a read of its own.
+  const recount = useUnreadRefresh();
   /** Answers with why a mark failed; null when none did. */
   const send = async (marks: ReadMarks): Promise<CommandError | string | null> => {
     setBusy(true);
@@ -178,6 +180,7 @@ function useMarkRead(onDone: () => void) {
     setQueued(false);
     setBusy(false);
     onDone();
+    recount();
     return error;
   };
   return { busy, queued, failed, command, send };

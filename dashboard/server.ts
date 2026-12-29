@@ -624,6 +624,9 @@ function createProjectHandler({
     return aggregateDashboard({ ...runtime, loops }, now());
   };
   const dashboard = async (): Promise<Dashboard> => compose(await reads.read());
+  // Without the loops' retry lines, which parse every loop's whole feed: for a
+  // caller that only asks which loops there are and where their checkouts are.
+  const panels = async (): Promise<Dashboard["loops"]> => aggregateDashboard(await reads.read(), now()).loops;
 
   // The stream's recompute: it answers a file event, so its read starts after it.
   const freshDashboard = async (): Promise<Dashboard> => compose(await reads.readAfterChange());
@@ -705,7 +708,7 @@ function createProjectHandler({
             ...(registry === undefined ? {} : { registry }),
           },
         }),
-    ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
+    ...(records === undefined ? {} : { records: { records, dashboard, panels, now: () => new Date(now().nowMs) } }),
     ...(intake === undefined ? {} : { intake }),
     ...(lineup === undefined ? {} : { lineup }),
     ...(onboarding === undefined || project === undefined ? {} : { onboarding: { onboarding, project } }),
