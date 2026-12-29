@@ -1682,7 +1682,8 @@ function LoopRun({ entry, nowMs, onDone }: { entry: OverviewLoop; nowMs: number;
  * made once and drawn in one of two forms: cards and Details rows, or on a
  * phone (#1008) a strip of counters and closed rows, under the first screen
  * that `loop-phone.tsx` draws (#1009). An element that is not placed mounts
- * nothing, so making them all costs nothing.
+ * nothing, so making them all costs nothing. When no live reading is attributed
+ * to the loop, the timeline recorded for its run stands in for the activity.
  */
 function LoopSections({
   project,

@@ -1,7 +1,8 @@
 /**
  * One case of an eval run on a phone (#1054): the second view of the run's
  * sheet. Where the panel contested the case comes first, then a fold per arm
- * with its numbers and the judges' scores, and "I disagree" under the thumb.
+ * with its numbers and the judges' scores, open for the arms the panel
+ * contested, and "I disagree" under the thumb.
  * `evals-run-parts.tsx` draws the same case for the desktop.
  */
 import { Flag } from "lucide-react";

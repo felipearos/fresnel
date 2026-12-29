@@ -4,7 +4,8 @@
  *
  * T3 Code is a link, so it opens on whichever machine shows the page. The
  * others are asked for when the menu opens, since each is a process run, and
- * only on the local dashboard: they open on the machine it runs on.
+ * only on the local dashboard: they open on the machine it runs on. The ticket
+ * on a phone (`ticket-phone.tsx`) does not draw this menu.
  */
 import { useRef } from "react";
 import { AppWindow, ChevronDown, LoaderCircle } from "lucide-react";

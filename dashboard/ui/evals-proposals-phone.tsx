@@ -1,6 +1,7 @@
 /**
  * The improver's proposals on a phone (#1055), by what each one needs: a PR, a
- * step on another tab, or nothing yet. The groups and the marks are decided in
+ * step on another tab, or nothing yet. Those that need nothing, being tested or
+ * settled, are in closed folds. The groups and the marks are decided in
  * `evals-model.ts`; `evals-proposals.tsx` holds the read and draws the
  * desktop's table.
  */

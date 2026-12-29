@@ -23,7 +23,12 @@ import { ageOf, Dot, expressionFor, RoleBadge, StatusBadge, TONE_TEXT, TONE_TINT
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 
-/** A small face, the state and the role, then the ticket. The name is in the frame's header, so here only a screen reader hears it. */
+/**
+ * A small face, the state and the role, then the ticket. The name is in the
+ * frame's header, so here only a screen reader hears it. The other two facts of
+ * the desktop's header are in the sections below: the harness version is what
+ * the closed Runs says, and the branch is in Run.
+ */
 export function LoopHead({ entry, status }: { entry: DashboardLoop; status: ControlView | null }) {
   const href = entry.issue === null ? null : issueHref(entry.repoUrl, entry.issue);
   return (

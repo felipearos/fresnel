@@ -25,8 +25,8 @@
  * the top, so every step must be safe to repeat:
  *
  *   - the comment carries a hidden marker naming the chat, and is not posted
- *     again when one is already on the ticket — read off GitHub, not memory;
- *   - the label is removed only when `gh issue view` shows it there;
+ *     again when one is already on the ticket — read off the ticket, not memory;
+ *   - the label is removed only when a read of the ticket shows it there;
  *   - the journal step is skipped once the transcript records it done, and
  *     its draft is named from a timestamp the chat fixes at the first
  *     confirm, so a publish whose push landed but whose answer was lost is

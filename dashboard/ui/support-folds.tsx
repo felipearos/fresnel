@@ -4,7 +4,8 @@
  * time. A row opens a sheet with every field the wide screen's row has; a
  * triage unit opens its ticket, since it has nothing else to show. The panels'
  * own files decide when there is anything to draw, and their models say the
- * lines.
+ * lines. Those files also draw the wide cards: a field added to a card goes into
+ * the sheet here too.
  */
 import { useParams } from "@tanstack/react-router";
 import { CircleAlert } from "lucide-react";

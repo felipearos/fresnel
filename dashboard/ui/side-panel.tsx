@@ -2,7 +2,9 @@
  * The project side panel: the tracker's tickets and the open pull requests,
  * beside whatever page is open, so a ticket or PR can be checked without
  * leaving it. Each ticket or PR opens as its own tab, like a browser; the
- * Tickets and PRs lists are tabs too, and every tab can be closed.
+ * Tickets and PRs lists are tabs too, and every tab can be closed, with Delete
+ * or Backspace as well. `/` searches the list shown, and Escape goes back from
+ * a ticket or PR to its list. `]`, which toggles the panel, is `app.tsx`'s.
  *
  * It only looks: everything here comes from the frontier read the Backlog page
  * already polls (`useFrontier`), and every action is a link out.

@@ -51,7 +51,7 @@ export interface RailTile {
   unread: "Not set up" | "Not read" | null;
   /** Dot slots in a row (the "+" takes one): fewer than a full row stays one narrow row, more wrap to a second. */
   columns: number;
-  /** Hover text, line by line. */
+  /** Hover text, line by line. Asleep, one is the line the strip under the top bar says: since when, why and until when. */
   lines: string[];
   /** Put to sleep from the page or the CLI: the tile wears a moon in place of its health dot. Null while awake or unread. */
   asleep: { since: string; why: string | null; until?: string | null } | null;

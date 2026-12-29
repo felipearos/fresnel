@@ -6,8 +6,8 @@
  * read and the exec-free factories are recording fakes, so nothing here spawns
  * a process, reads a real CLI or touches the network: what is pinned is the
  * wiring `main()` used to hold inline — which project keeps which scope, which
- * surface's commands run on which executor, and that the scheduled passes read
- * the registry once and the loops only locally.
+ * surface's commands run on which executor, and so under which time limit, and
+ * that the scheduled passes read the registry once and the loops only locally.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";

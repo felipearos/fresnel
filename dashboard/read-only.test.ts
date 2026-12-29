@@ -13,6 +13,12 @@
  * behaviorally: the HTTP handlers answer non-GET with 405 and never reach the
  * adapter for a method the tool does not serve.
  *
+ * The exec boundary is held here too (#640): only an adapter (`isAdapter`) names
+ * the executor port or builds an invocation. `server.ts` makes the process
+ * executor, in one place, and `compose.ts` only hands each executor on. An
+ * adapter that handles the bun path or a command's error output itself, and not
+ * through `createHarness`, is on a list with its reason (`BY_ITSELF`).
+ *
  * This is the regression guard the spec asks for: a later change that smuggles
  * a write path in has to delete or weaken a test to do it.
  */

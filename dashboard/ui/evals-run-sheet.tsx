@@ -3,7 +3,9 @@
  * and the form in a sheet of its own, so the page opens on the runs. The state,
  * the two sends and the fields are `evals-run-form.tsx`'s, shared with the
  * desktop's card; here is only how a phone lays them out and where an answer
- * shows.
+ * shows. A refusal shows in the sheet's foot. Any other answer closes the sheet
+ * and shows above the runs, as does a refusal that comes after the sheet was
+ * closed.
  */
 import { ChevronRight, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -42,8 +44,9 @@ export const NewRunWaiting = () => <NewRunBar />;
 
 /**
  * The New run form at any width: the desktop's card, or the phone's button and
- * sheet. The form, its sends and their answer are here, over both, so a phone
- * turned on its side keeps an open sheet, and the answer of a send on its way.
+ * sheet. The form, its sends and their answer are here, over both, so closing
+ * the sheet or turning the phone on its side keeps what was typed, and the
+ * answer of a send on its way.
  */
 export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, onOpenForm }: {
   phone: boolean;

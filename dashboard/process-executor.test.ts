@@ -1,3 +1,7 @@
+/**
+ * The real process executor against `sh`: the time limits, a binary that is not there, and a stdin
+ * that is closed when there is no input.
+ */
 import { tmpdir } from "node:os";
 
 import { describe, expect, it } from "vitest";

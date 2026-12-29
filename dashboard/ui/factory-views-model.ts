@@ -624,8 +624,9 @@ export interface StoppedTicket {
 
 /**
  * The tickets that stay stopped until a person moves, out of every project:
- * the operator's, and the ones nobody has. The ones holding up most others
- * come first, then the stopped ones before the merely assigned.
+ * the operator's, less the ones they put aside, and the ones nobody has. The
+ * ones holding up most others come first, then the stopped ones before the
+ * merely assigned.
  */
 export function stoppedTickets(rows: readonly PipelineRow[], nowMs: number): { you: StoppedTicket[]; nobody: StoppedTicket[] } {
   const all = rows.flatMap((row) =>

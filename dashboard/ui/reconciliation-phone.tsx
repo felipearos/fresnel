@@ -1,6 +1,9 @@
 /**
  * The Reconciliation page on a phone (#1067): what is left over in groups, all
  * open, and the sheet a row opens with the whole path and what to do about it.
+ * Nothing is removed from here: the action bar and a prunable entry's sheet lead
+ * to the Clean up panel of the project's Worktrees settings. The list has the
+ * entries of every repository of the project, so a sheet's link names its path.
  * What the words say is decided in `reconciliation-model.ts`.
  */
 import type { ReactNode } from "react";
