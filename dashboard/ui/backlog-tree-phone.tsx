@@ -10,7 +10,7 @@ import { Ban, Check, Circle, CircleDot, GitMerge, Loader2, type LucideIcon, Paus
 
 import type { FrontierTreeGroup, FrontierTreeNode } from "../contracts";
 import { cn } from "@/lib/utils";
-import { countNodes, type DrawnNode, nestHeld, rowFact, type RowSources, type RowTicket, type TicketMark, ticketMark, treeProgress, unreadSpec } from "./backlog-model";
+import { countNodes, type DrawnNode, nestHeld, rowFact, type RowSources, type RowTicket, type TicketMark, ticketMark, treeProgress } from "./backlog-model";
 import { closedRecord } from "./backlog-phone";
 import { flashRow } from "./flash-row";
 import { Fold, useFold } from "./fold";
@@ -117,9 +117,8 @@ type TreeSpec = NonNullable<FrontierTreeGroup["spec"]>;
 const specTitle = (spec: TreeSpec): string => spec.title ?? issueRef(spec.number);
 
 /** The spec as a row of its own. The read has no state of one that has closed. */
-function specRow(spec: TreeSpec, under: number | null): Row {
+function specRow(spec: TreeSpec, under: number | null, unread: boolean): Row {
   const { number, stuck, detail, state } = spec;
-  const unread = unreadSpec(spec);
   return {
     ticket: { number, stuck, detail, state: state ?? (unread ? "open" : "done"), heldBy: null, frees: 0 },
     title: specTitle(spec),
@@ -254,7 +253,7 @@ export function PhoneTree({ jump, project, live, whole, standalone, wholeStandal
         summary={progress.filter(Boolean).join(" · ")}
         memory={memory(`spec-${number}`)}
         level={level}
-        blocks={[...(spec === null ? [] : [[specRow(spec, under)]]), ...nestHeld(roots).map((node) => rowsOf(node, spec === null ? 0 : 1))]}
+        blocks={[...(spec === null ? [] : [[specRow(spec, under, context.sources.tickets.unread.has(spec.number))]]), ...nestHeld(roots).map((node) => rowsOf(node, spec === null ? 0 : 1))]}
       />
     );
   };

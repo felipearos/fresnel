@@ -269,7 +269,7 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
     found.detail ??= entry.detail ?? null;
   }
   for (const entry of view?.stuckReasons ?? []) draft(entry).reason = entry;
-  // The rest add no fact the tree lacks, but a ticket only they name is open all the same.
+  // Last, so the tickets only these lists name come after the others. To the rest they add what the tree left out.
   for (const entry of view?.occupied ?? []) {
     const found = draft(entry);
     found.queue = "occupied";

@@ -965,6 +965,17 @@ describe("the rows of By spec on a phone (#1004)", () => {
       expect(rowsOf(view({ tree: [group([], { state: "open" })], inFlight })).inFlight[0]!.ticket).toMatchObject({ state: "in-flight", detail: "ada-wip" });
     });
 
+    it("has a closed ticket as closed in every list, though an older read of another repository still has its claim", () => {
+      const rows = rowsOf(
+        view({
+          tree: [group([node(1, { state: "done" })])],
+          inFlight: [{ ...listed(1), loop: "ada", claim: "ada-wip", queued: true }],
+          blocked: [{ ...listed(1), blockers: [2], stuck: null }],
+        }),
+      );
+      expect([...rows.inFlight, ...rows.blocked].map(({ ticket }) => ticket.state)).toEqual(["done", "done"]);
+    });
+
     it("merges the groups of no spec that follow each other, and heads them only after a spec's", () => {
       expect(heads([readyGroup(null, [1]), readyGroup(null, [2]), readyGroup(10, [3]), readyGroup(null, [4]), readyGroup(null, [5], 1)])).toEqual([
         [undefined, [1, 2]],

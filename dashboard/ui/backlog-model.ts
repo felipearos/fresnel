@@ -599,9 +599,6 @@ export function nestHeld(roots: readonly FrontierTreeNode[]): DrawnNode[] {
 
 /* ------------------------------------------------- one row, on a phone */
 
-/** Whether tickets name a spec that is in neither the open nor the closed tickets read: then nobody knows how it stands. */
-export const unreadSpec = ({ state, title }: Pick<NonNullable<FrontierTreeGroup["spec"]>, "state" | "title">): boolean => state === null && title === null;
-
 /** What a row reads of its ticket: a tree node is one, and the page can make one of a spec. */
 export type RowTicket = Pick<FrontierTreeNode, "number" | "stuck" | "heldBy" | "frees" | "detail"> & { state: TreeState };
 
@@ -758,6 +755,8 @@ export function stateRows(view: FrontierView, tickets: Tickets, choice: string =
     // The list decides here: the tree's word on a spec that another repository builds can miss its claim.
     inFlight: view.inFlight.map((claimed) => {
       const { ticket, ...rest } = row(claimed);
+      // A claim in an older read of another repository does not reopen a closed ticket.
+      if (ticket.state === "done") return { ...rest, ticket };
       return { ...rest, ticket: { ...ticket, state: "in-flight", detail: ticket.detail ?? claimed.claim } };
     }),
     occupied: view.occupied.map((ticket) => row(ticket)),

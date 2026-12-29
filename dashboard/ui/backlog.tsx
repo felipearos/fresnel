@@ -1114,8 +1114,9 @@ function TreeRow({
 }) {
   const { nowMs, tickets } = useContext(Clock);
   const ticket = tickets.get(node.number);
-  const { pull: opened, landed } = tickets.tied(node.number);
-  const pull = opened ?? landed;
+  const tied = tickets.tied(node.number);
+  const { landed } = tied;
+  const pull = shownPull(tied);
   // A closed ticket's mark says how it closed: merged through a PR, or not.
   const merged = node.state === "done" && landed !== null;
   const closedUnmerged = node.state === "done" && tickets.pullsKnown && !merged;
@@ -1956,6 +1957,8 @@ export function Backlog({
                       repoUrl={repoUrl}
                       note={(ticket) => {
                         const row = ticket as FrontierView["blocked"][number];
+                        // One repository's older read can still list what another's has closed.
+                        if (tickets.closed(row.number) !== undefined) return "closed";
                         const stuckAs = row.stuck ? stuckWord(row.stuck, tickets.get(row.number)?.reason, nowMs) : null;
                         return (
                           <>
