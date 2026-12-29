@@ -170,6 +170,17 @@ describe("readTickets, where the lists disagree", () => {
     expect(tickets.get(3)?.detail).toBeNull();
   });
 
+  it("keeps the tree's own detail apart, for a spec too, and none outside the tree", () => {
+    const tickets = read({
+      tree: [group(spec(30, { detail: "PR #130" }), node(1, "occupied", { detail: "held by #2" }), node(2, "ready"))],
+      inFlight: [{ number: 3, title: "ticket 3", loop: "rafa", claim: "rafa-wip", queued: true }],
+      blocked: [{ number: 4, title: "ticket 4", blockers: [1], stuck: null }],
+    });
+    expect([30, 1, 2, 3, 4].map((number) => tickets.get(number)?.treeDetail)).toEqual(["PR #130", "held by #2", null, null, null]);
+    expect(tickets.get(1)?.detail).toBeNull();
+    expect([3, 4].map((number) => tickets.get(number)?.otherBlockers)).toEqual([[], []]);
+  });
+
   it("titles a spec whose heading has no title from inFlight", () => {
     const tickets = read({
       tree: [group(spec(30, { title: null }), node(1, "ready"))],
@@ -198,6 +209,8 @@ describe("readTickets, where the lists disagree", () => {
     expect(tickets.get(30)?.blockers).toEqual([73]);
     // Only the list's own: the queue does not hold the other three.
     expect([1, 2, 3, 30].map((number) => tickets.get(number)?.queueBlockers)).toEqual([[70, 71], [], [], []]);
+    // Only the tree's own.
+    expect([1, 2, 3, 30].map((number) => tickets.get(number)?.otherBlockers)).toEqual([[71], [72], [74], [73]]);
   });
 
   it("counts the ticket one is drawn under as a blocker, but not the holder of its group, nor a closed one", () => {
@@ -211,6 +224,8 @@ describe("readTickets, where the lists disagree", () => {
       ],
     });
     expect(tickets.get(12)?.blockers).toEqual([10, 71]);
+    // As the tree says it: without the ticket above, and nothing dropped.
+    expect(tickets.get(12)?.otherBlockers).toEqual([71, 5]);
     expect(tickets.get(13)?.blockers).toEqual([]);
   });
 
@@ -223,8 +238,8 @@ describe("readTickets, where the lists disagree", () => {
     expect(tickets.get(1)).toMatchObject({ repo: "api", stuck: "rafa-blocked" });
   });
 
-  const HEADING = group(spec(30, { blockers: [73] }), node(1, "ready"));
-  const AS_TICKET = group(spec(40), node(30, "in-flight", { otherBlockers: [71] }));
+  const HEADING = group(spec(30, { blockers: [73], detail: "as a heading" }), node(1, "ready"));
+  const AS_TICKET = group(spec(40), node(30, "in-flight", { otherBlockers: [71], detail: "as a ticket" }));
   it.each<[string, FrontierTreeGroup[]]>([
     ["heading first", [HEADING, AS_TICKET]],
     ["ticket first", [AS_TICKET, HEADING]],
@@ -232,6 +247,21 @@ describe("readTickets, where the lists disagree", () => {
     const tickets = read({ tree });
     expect(tickets.open.filter((ticket) => ticket.number === 30)).toHaveLength(1);
     expect(tickets.get(30)).toMatchObject({ place: "ticket", state: "in-flight", blockers: [71, 73], spec: { number: 40, title: "spec 40" } });
+    expect(tickets.get(30)).toMatchObject({ otherBlockers: [71], treeDetail: "as a ticket" });
+  });
+
+  it("gives a ticket the tree repeats once, as the tree has it first", () => {
+    const tickets = read({
+      tree: [
+        group(
+          null,
+          node(1, "blocked", { otherBlockers: [71], detail: "first" }),
+          node(2, "ready", { children: [node(1, "ready", { otherBlockers: [72], detail: "second" })] }),
+        ),
+      ],
+    });
+    expect(tickets.open.map((ticket) => ticket.number)).toEqual([1, 2]);
+    expect(tickets.get(1)).toMatchObject({ state: "blocked", otherBlockers: [71], treeDetail: "first" });
   });
 
   it("names the group's spec on every ticket under it, nested ones too", () => {
@@ -278,7 +308,7 @@ describe("readTickets, where the lists disagree", () => {
 describe("readTickets, the pull requests", () => {
   const SOURCE: TicketSource = {
     view: view({ tree: [group(null, node(1, "in-flight"))] }),
-    prs: [pull(1, { labels: ["hold"] }), pull(5, { state: "merged", mergedAt: "2026-12-23T09:00:00Z" })],
+    prs: [pull(1, { labels: ["hold"] }), pull(1, { pr: 99, state: "merged" }), pull(5, { state: "merged", mergedAt: "2026-12-23T09:00:00Z" })],
     trails: [trail(1)],
   };
 
@@ -289,7 +319,11 @@ describe("readTickets, the pull requests", () => {
     expect(ticket?.actor).toMatchObject({ who: "you", because: "pull", line: "`hold` is on PR #101" });
     expect(ticket?.trail).toEqual({ issue: 1, claimedAt: "2026-12-23T10:00:00Z", iterations: [ITERATION], waits: [WAIT], bounces: 1 });
     expect(tickets.tied(1).pull?.pr).toBe(101);
-    expect(tickets.merged.map(({ issue, pr }) => ({ issue, pr }))).toEqual([{ issue: 5, pr: 105 }]);
+    expect(tickets.merged.map(({ issue, pr }) => ({ issue, pr }))).toEqual([
+      { issue: 1, pr: 99 },
+      { issue: 5, pr: 105 },
+    ]);
+    expect(ticket?.landed?.pr).toBe(99);
   });
 
   it.each<[string, Partial<TicketContext>]>([
@@ -302,9 +336,10 @@ describe("readTickets, the pull requests", () => {
     const ticket = tickets.get(1);
     const iterationsOnly = { issue: 1, claimedAt: "2026-12-23T10:00:00Z", iterations: [ITERATION], waits: [], bounces: null };
     expect(ticket?.pull).toBeNull();
+    expect(ticket?.landed).toBeNull();
     expect(ticket?.actor).toBeNull();
     expect(ticket?.trail).toEqual(iterationsOnly);
-    expect(tickets.tied(1)).toEqual({ pull: null, trail: iterationsOnly, labels: [] });
+    expect(tickets.tied(1)).toEqual({ pull: null, landed: null, trail: iterationsOnly, labels: [] });
     expect(tickets.merged).toEqual([]);
   });
 
@@ -328,10 +363,11 @@ describe("readTickets, the pull requests", () => {
     expect(ticket?.trail?.waits).toEqual([WAIT]);
   });
 
-  it("never ties a merged one to an open ticket", () => {
+  it("ties a merged one to an open ticket only as landed", () => {
     const tickets = read({ tree: [group(null, node(1, "ready"))] }, { prs: [pull(1, { state: "merged" })] });
     expect(tickets.get(1)?.pull).toBeNull();
-    expect(tickets.tied(1).pull).toBeNull();
+    expect(tickets.get(1)?.landed?.pr).toBe(101);
+    expect(tickets.tied(1)).toMatchObject({ pull: null, landed: { pr: 101 } });
     expect(tickets.merged.map((merged) => merged.pr)).toEqual([101]);
   });
 
@@ -343,6 +379,7 @@ describe("readTickets, the pull requests", () => {
   ])("ties the open one over a merged one, %s", (_order, prs) => {
     const tickets = read({ tree: [group(null, node(1, "in-flight"))] }, { prs });
     expect(tickets.get(1)?.pull).toMatchObject({ pr: 201, state: "testing" });
+    expect(tickets.get(1)?.landed?.pr).toBe(200);
     expect(tickets.merged.map((merged) => merged.pr)).toEqual([200]);
   });
 
@@ -391,7 +428,7 @@ describe("readTickets, the rest of a ticket", () => {
     expect(tied.pull).toMatchObject({ issue: 8, pr: 108 });
     expect(tied.trail).toMatchObject({ issue: 8, iterations: [ITERATION], bounces: 1 });
     expect(tied.labels).toEqual(["bug"]);
-    expect(tickets.tied(9)).toEqual({ pull: null, trail: null, labels: [] });
+    expect(tickets.tied(9)).toEqual({ pull: null, landed: null, trail: null, labels: [] });
   });
 
   it("holds no ticket while the read is not in", () => {
@@ -400,7 +437,7 @@ describe("readTickets, the rest of a ticket", () => {
     expect(tickets.get(1)).toBeUndefined();
     expect(tickets.closed(1)).toBeUndefined();
     expect(tickets.merged).toEqual([]);
-    expect(tickets.tied(1)).toEqual({ pull: null, trail: null, labels: [] });
+    expect(tickets.tied(1)).toEqual({ pull: null, landed: null, trail: null, labels: [] });
   });
 
   it("holds no ticket without a view, and still ties the pull requests", () => {

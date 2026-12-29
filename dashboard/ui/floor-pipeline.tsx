@@ -16,7 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
 import type { ProjectRead } from "./factory-model";
-import { type PipelineRow, pipeline, STAGE_COLUMNS, type StageColumn, type StageHealth, stageHealth, type TicketChip } from "./factory-views-model";
+import { type PipelineRow, pipeline, projectTickets, STAGE_COLUMNS, type StageColumn, type StageHealth, stageHealth, type TicketChip } from "./factory-views-model";
 import { copy, LOADING_LABEL, PipelineTrail, placeholderIds, ProjectMark, ShipSpark, STATUS_TONE } from "./factory-views";
 import { useShowAll } from "./floor-agents";
 import { ROW, RowPlaceholder, useProjectName } from "./floor-phone";
@@ -275,7 +275,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
       project,
       repoUrl: loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null,
       data: frontier,
-      tickets: frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs, frontier.tickets) : null,
+      tickets: read !== undefined && frontier?.view ? ticketRows(projectTickets(read, nowMs)) : null,
       linked,
       open,
       phone: true,

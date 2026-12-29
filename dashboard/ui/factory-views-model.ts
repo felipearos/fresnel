@@ -216,7 +216,7 @@ const ASK_ORDER = [
 export const askRank = (why: string): number => ASK_ORDER.indexOf(why);
 
 /** One project's tickets, judged by its own tracker and roster: the floor draws several projects at once. */
-const projectTickets = ({ dashboard, frontier }: ProjectRead, nowMs: number): Tickets =>
+export const projectTickets = ({ dashboard, frontier }: ProjectRead, nowMs: number): Tickets =>
   readTickets(frontier, {
     tracker: dashboard === null ? null : kindOn(dashboard.tracker),
     loops: dashboard?.loops ?? null,
