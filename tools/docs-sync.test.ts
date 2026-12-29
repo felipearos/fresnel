@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -55,9 +55,7 @@ describe("reminders", () => {
       { path: "dashboard/demo/parity.test.ts", added: false },
     ];
     expect(reminders(withDemo, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
-    const modelOnly = [
-      { path: "dashboard/ui/usage-format.ts", added: false },
-    ];
+    const modelOnly = [{ path: "dashboard/ui/usage-format.ts", added: false }];
     expect(reminders(modelOnly, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
   });
 
@@ -115,6 +113,7 @@ describe("areas", () => {
     ["dashboard/remote/systemd/ralph-bridge.service", DASHBOARD, DASHBOARD_DOCS],
     ["dashboard/remote/install-units.sh", DASHBOARD, DASHBOARD_DOCS],
     ["dashboard/remote/build-static.ts", DASHBOARD, DASHBOARD_DOCS],
+    ["api/index.ts", DASHBOARD, DASHBOARD_DOCS],
     ["vercel.json", DASHBOARD, DASHBOARD_DOCS],
   ])("asks for the doc of %s, which is %s (#1249, #1275)", (path, area, areaDocs) => {
     // A row whose file has moved would go on passing over a path nobody can change.
@@ -133,6 +132,15 @@ describe("areas", () => {
   ])("asks nothing of a change to %s alone: its header describes it (#1275)", (_what, path) => {
     expect(existsSync(join(ROOT, path)), `${path} is gone: name where it is now`).toBe(true);
     expect(reminders([{ path, added: false }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
+  });
+
+  it("covers every database file of the hosted copy, a new one included (#1275)", () => {
+    const listed = AREAS.find((area) => area.name === DASHBOARD)!.code;
+    const sql = readdirSync(join(ROOT, "dashboard/remote"), { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".sql"))
+      .map((name) => `dashboard/remote/${name}`);
+    expect(sql).toContain("dashboard/remote/schema.sql");
+    expect(sql.filter((path) => !listed.some((entry) => covers(entry, path)))).toEqual([]);
   });
 
   it("asks for the demo and not the README when a page changed alone (#1275)", () => {

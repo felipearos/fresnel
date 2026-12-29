@@ -45,7 +45,9 @@ export const AREAS: readonly Area[] = [
   {
     // Not the whole folder: a dashboard module is described by its own header,
     // and asking for the README on every change had each one written twice
-    // (#1246). These are what the README describes and no module can.
+    // (#1246). These hold what an operator or several modules rely on, which
+    // the README describes. `reconcile.ts` and `remote/bridge.ts` read settings
+    // too, but are left out: most of what changes in them is not a setting.
     name: "the dashboard's routes, configuration or hosted setup",
     code: [
       "dashboard/route-table.ts",
@@ -57,6 +59,7 @@ export const AREAS: readonly Area[] = [
       "dashboard/remote/systemd/",
       "dashboard/remote/install-units.sh",
       "dashboard/remote/build-static.ts",
+      "api/index.ts",
       "vercel.json",
     ],
     docs: ["dashboard/README.md"],
