@@ -52,6 +52,18 @@ export const PhoneRows = ({ children }: { children: ReactNode }) => (
 );
 
 /**
+ * Work that waits for a sheet to be gone and must happen all the same. What
+ * `leave` is given is dropped when the sheet opens again or the page goes
+ * first; what is owed here is then done at that moment. Once, whichever comes.
+ */
+export function useOwed(): { owe: (work: () => void) => void; pay: () => void } {
+  const [owed, setOwed] = useState<{ work: () => void } | null>(null);
+  // The work is the cleanup: it runs when `pay` clears it, and when the page goes.
+  useEffect(() => owed?.work, [owed]);
+  return { owe: (work) => setOwed({ work }), pay: () => setOwed(null) };
+}
+
+/**
  * The sheet of one of these lists, and where the answer of an action shows
  * once the action took its record away: above the list, with the sheet closed.
  * `refresh` reads the list again. An answer is given as its own `AnswerLine`.
@@ -63,9 +75,13 @@ export function useListSheet(id: string, refresh: () => void) {
   /** A line of its own for each answer: the same words twice would change nothing on the page, and not be announced. */
   const say = (line: ReactNode): void => setSaid((last) => ({ line, turn: (last?.turn ?? 0) + 1 }));
   const line = useRef<HTMLDivElement>(null);
+  const { owe, pay } = useOwed();
   useEffect(() => {
+    if (!isOpen) return;
     // Said and read: what is opened next is not what it was about.
-    if (isOpen) setSaid(null);
+    setSaid(null);
+    // Opened again while it slid out, so the list is read now.
+    pay();
   }, [isOpen, record]);
 
   /** The action took `about` off the list. `then` goes on from there; without it the page goes to the answer. */
@@ -73,13 +89,13 @@ export function useListSheet(id: string, refresh: () => void) {
     if (isOn(about)) {
       say(answer);
       const closing = leave(() => {
-        // Only now: read before, the list would drop the record under the sheet that slides out.
-        refresh();
+        pay();
         if (then !== undefined) then();
         else if (line.current !== null) scrollToPlace(line.current);
       });
-      // Under a ticket the sheet stays, and the list must not wait for it.
-      if (!closing) refresh();
+      // Read at once, the list would drop the record under the sheet that slides out. Under a ticket the sheet stays, and the list must not wait for it.
+      if (closing) owe(refresh);
+      else refresh();
       return;
     }
     refresh();

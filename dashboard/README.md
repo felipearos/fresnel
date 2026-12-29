@@ -5110,7 +5110,8 @@ what they need (`proposalGroups`, `ui/evals-model.ts`): Ready for a PR and Waiti
 tested and Settled, closed. The one action is in the foot: `Start` under the expected usage with `Dismiss` apart
 from it, `Open PR` or the way to the tab where the next step waits, and `Add to test set`, which opens the form as
 the sheet's second view. `useListSheet` (`ui/evals-list-parts.tsx`) is what they share: an action that takes its
-record off the list closes the sheet and its answer shows above the list, as does any answer that comes after the
+record off the list closes the sheet and its answer shows above the list (under a ticket the sheet stays, and the
+list is read again at once), as does any answer that comes after the
 sheet was closed, and a run link closes the sheet before
 the run's own opens, since a sheet never opens on a sheet. A fresh judge or analyst prompt is under Being tested:
 its re-judge is a command on the machine, so nothing waits in the Inbox. A proposal whose run was dismissed from

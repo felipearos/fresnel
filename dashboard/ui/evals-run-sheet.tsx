@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import type { EvalSetView, EvalsView } from "../contracts";
 import { ActionBar } from "./bottom-bar";
 import { DetailSheet } from "./detail-sheet";
+import { useOwed } from "./evals-list-parts";
 import { armLine, judgingSummary, MAX_ARMS } from "./evals-model";
 import { ArmFields, JudgingFields, RunAnswerLine, RunFormCard, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
 import { HelpTip } from "./help-tip";
@@ -62,10 +63,13 @@ export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, on
   const [answer, setAnswer] = useState<(RunAnswer & { late: boolean }) | null>(null);
   const [folded, setFolded] = useState(false);
   const said = useRef<HTMLDivElement>(null);
+  const { owe, pay } = useOwed();
 
   useEffect(() => {
+    if (!isOpen) return;
     // Said and read: the next run starts without it. A refusal stays, in the foot.
-    if (isOpen) setAnswer((last) => (last?.ok ? null : last));
+    setAnswer((last) => (last?.ok ? null : last));
+    pay();
   }, [isOpen]);
 
   const settle = (next: RunAnswer): void => {
@@ -75,11 +79,14 @@ export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, on
     if (started !== undefined) setFolded(true);
     // To the started run, or to the answer itself, which is above a list that may be scrolled.
     const closing = sheet.leave(() => {
-      if (started !== undefined) onOpenRun(started);
+      if (started !== undefined) pay();
       else if (said.current !== null) scrollToPlace(said.current);
     });
+    if (started === undefined) return;
+    // The first good read of the runs draws this form anew, which may be while its sheet slides out.
+    if (closing) owe(() => onOpenRun(started));
     // From another tab too, where this form is gone: the run opens all the same.
-    if (!closing && started !== undefined) onOpenRun(started);
+    else onOpenRun(started);
   };
   const submit = async (): Promise<void> => {
     setAnswer(null);

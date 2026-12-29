@@ -10,7 +10,7 @@ import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { auditPage } from "../phone-audit";
 import SCREEN from "./gallery.screen";
 import { ofProject } from "./screen";
-import { demo, landing, phone, phoneSuite, SCREENS, settled } from "./suite";
+import { demo, drawn, landing, phone, phoneSuite, SCREENS, settled, still } from "./suite";
 
 phoneSuite(SCREEN, () => {
   describe("the pieces of the phone pages, in the gallery (#992, #993, #994)", () => {
@@ -433,14 +433,14 @@ phoneSuite(SCREEN, () => {
     it.concurrent("closes with its record where the page asks for that, but not while the list is read again", inGallery(async ({ expect, page, gallery, sheet, row, inSheet, openRow }) => {
       await openRow(/^A leftover checkout/);
       await inSheet("Read again").tap();
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await drawn(page);
       await inSheet("Remove").tap();
       await sheet.waitFor({ state: "detached" });
       await gallery.getByText("No leftover").waitFor();
       expect(await row(/^A leftover checkout/).count()).toBe(0);
     }));
 
-    it.concurrent("stays under a ticket when its record goes, and closes once the ticket is closed", inGallery(async ({ page, sheet, openRow }) => {
+    it.concurrent("stays under a ticket when its record goes, and closes once the ticket is closed", inGallery(async ({ expect, page, sheet, openRow }) => {
       const ticket = page.locator("[data-panel-sheet]");
       await openRow(/^A leftover checkout/);
       await sheet.getByRole("link").tap();
@@ -448,7 +448,10 @@ phoneSuite(SCREEN, () => {
       // Out of a finger's reach under the ticket: it stands for a read that comes back without the record.
       await sheet.locator("[data-sheet-foot] button", { hasText: "Remove" }).evaluate((button: HTMLButtonElement) => button.click());
       await sheet.getByText("This is no longer in the list.", { exact: false }).waitFor({ state: "attached" });
-      await ticket.waitFor();
+      // A wrong step back lands a moment later, and would close the ticket.
+      await still(page);
+      expect(await ticket.count()).toBe(1);
+      expect(new URL(page.url()).search).not.toBe("");
       await page.goBack();
       await ticket.waitFor({ state: "detached" });
       await sheet.waitFor({ state: "detached" });

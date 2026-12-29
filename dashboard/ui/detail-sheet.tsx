@@ -56,7 +56,7 @@ export interface DetailSheetProps<T> {
   /** What to draw of it. */
   children: (row: T) => SheetRecord;
   texts?: Partial<DetailSheetTexts>;
-  /** After it is gone and the focus is back on the page: the moment to go somewhere on it. */
+  /** After every closing, once it is gone and the focus is back on the page. To go somewhere on the page, use the control's `leave`. */
   onClosed?: () => void;
   /** Closes the sheet when `find` answers null for its record, instead of showing it as last seen. Under a ticket it waits for the ticket to close. */
   whenGone?: "close";
