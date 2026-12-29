@@ -33,6 +33,7 @@ import {
   type ChatAction,
   type ChatState,
 } from "./chat-model";
+import { readTickets, type Tickets } from "./ticket-read";
 
 const apply = (state: ChatState, ...actions: ChatAction[]): ChatState => actions.reduce(reduceChat, state);
 
@@ -104,6 +105,8 @@ const frontier = (overrides: Partial<FrontierView> = {}): FrontierView => ({
 });
 
 describe("when Talk shows on a stuck-ticket row", () => {
+  const ticketsOf = (view: FrontierView): Tickets => readTickets({ view, prs: null }, { tracker: "github", loops: [], nowMs: 0 });
+
   it("reads the loop off its block label", () => {
     expect(loopOfBlockLabel("ralph-blocked")).toBe("ralph");
     expect(loopOfBlockLabel("pr-medic-blocked")).toBe("pr-medic");
@@ -113,7 +116,7 @@ describe("when Talk shows on a stuck-ticket row", () => {
   });
 
   it("targets the blocking loop, wherever the frontier names the label", () => {
-    const view = frontier({
+    const tickets = ticketsOf(frontier({
       stuck: [{ number: 1040, title: "Import CSV", label: "remo-blocked" }],
       blocked: [{ number: 1080, title: "Fade", blockers: [1073], stuck: "rafa-blocked" }],
       ready: [{ spec: null, staffingGroup: null, waiting: 0, tickets: [{ number: 1090, title: "x", frees: 0, stuck: "ralph-blocked" }] }],
@@ -133,18 +136,24 @@ describe("when Talk shows on a stuck-ticket row", () => {
           ],
         },
       ],
-    });
+    }));
     const roster = ["ralph", "rafa", "remo"];
-    expect(blockingLoop(view, 1040, roster)).toBe("remo");
-    expect(blockingLoop(view, 1080, roster)).toBe("rafa");
-    expect(blockingLoop(view, 1090, roster)).toBe("ralph");
-    expect(blockingLoop(view, 1219, roster)).toBe("rafa");
+    expect(blockingLoop(tickets, 1040, roster)).toBe("remo");
+    expect(blockingLoop(tickets, 1080, roster)).toBe("rafa");
+    expect(blockingLoop(tickets, 1090, roster)).toBe("ralph");
+    expect(blockingLoop(tickets, 1219, roster)).toBe("rafa");
+  });
+
+  it("targets the loop that blocked a spec heading a tree group", () => {
+    const spec = { number: 1200, title: "Regions", state: "open" as const, detail: null, stuck: "rafa-blocked", blockers: [] };
+    const tickets = ticketsOf(frontier({ tree: [{ spec, under: null, subSpecs: [], total: 0, complete: false, specStillOpen: true, roots: [] }] }));
+    expect(blockingLoop(tickets, 1200, ["ralph", "rafa"])).toBe("rafa");
   });
 
   it("offers no Talk for a loop off the roster or a ticket with no block label", () => {
-    const view = frontier({ stuck: [{ number: 1040, title: "Import CSV", label: "gone-blocked" }] });
-    expect(blockingLoop(view, 1040, ["ralph"])).toBeNull();
-    expect(blockingLoop(view, 9999, ["ralph"])).toBeNull();
+    const tickets = ticketsOf(frontier({ stuck: [{ number: 1040, title: "Import CSV", label: "gone-blocked" }] }));
+    expect(blockingLoop(tickets, 1040, ["ralph"])).toBeNull();
+    expect(blockingLoop(tickets, 9999, ["ralph"])).toBeNull();
   });
 });
 

@@ -8,7 +8,7 @@
  * rather than threaded through each model beside `repoUrl`. Before a snapshot
  * says otherwise, a ticket is a GitHub issue, as it always was here. All
  * projects shows several at once, so it asks with each one's own (`hrefOn`,
- * `refOn`, `kindOn`, `pullsNameTickets`).
+ * `refOn`, `kindOn`, and `pullsNameTickets` with the kind that gives).
  */
 import type { TrackerLinkView } from "../contracts";
 
@@ -43,9 +43,9 @@ export const kindOn = (tracker: TrackerLinkView | null | undefined): TrackerLink
 /**
  * Whether a pull request's closing references name this project's tickets. They
  * are GitHub issue numbers: on Linear or Jira the ticket of the same number is
- * another piece of work (#1281).
+ * another piece of work (#1281). A tracker not known yet (null) names none.
  */
-export const pullsNameTickets = (tracker: TrackerLinkView | null | undefined): boolean => kindOn(tracker) === "github";
+export const pullsNameTickets = (kind: TrackerLinkView["kind"] | null): boolean => kind === "github";
 
 /** Which tracker the page's tickets live in; GitHub until a snapshot says otherwise. */
 export const trackerKind = (): TrackerLinkView["kind"] => kindOn(current);

@@ -15,8 +15,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { DetailSheet, type SheetRecord } from "./detail-sheet";
-import type { ProjectRead } from "./factory-model";
-import { type PipelineRow, pipeline, projectTickets, STAGE_COLUMNS, type StageColumn, type StageHealth, stageHealth, type TicketChip } from "./factory-views-model";
+import { type ProjectRead, projectTickets } from "./factory-model";
+import { type PipelineRow, pipeline, STAGE_COLUMNS, type StageColumn, type StageHealth, stageHealth, type TicketChip } from "./factory-views-model";
 import { copy, LOADING_LABEL, PipelineTrail, placeholderIds, ProjectMark, ShipSpark, STATUS_TONE } from "./factory-views";
 import { useShowAll } from "./floor-agents";
 import { ROW, RowPlaceholder, useProjectName } from "./floor-phone";
@@ -24,7 +24,7 @@ import { ticketsPending } from "./floor-phone-model";
 import { emptyStageLine, FIRST_STAGE, offTicket, readRows, sheetTab, stageLine, type StageProject, stageProjects, STAGES, standsLine, ticketsRead } from "./floor-pipeline-model";
 import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
-import { pullsNameTickets, refOn } from "./issue-link";
+import { kindOn, pullsNameTickets, refOn } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import { RecordList, RecordRow } from "./record-row";
@@ -262,7 +262,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
     const read = reads.find(({ id }) => id === project);
     const frontier = read?.frontier ?? null;
     const loops = read?.dashboard?.loops ?? [];
-    const linked = pullsNameTickets(trackerOf(project));
+    const linked = pullsNameTickets(kindOn(trackerOf(project)));
     const refOf = refIn(project);
     const own: AddressTab = { kind: "ticket", number: chip.number };
     const open = (tab: PanelTab) => {
@@ -271,11 +271,13 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
         if (tickets.view !== null) tickets.back();
       } else tickets.show(tabKey(tab));
     };
+    const joined = read === undefined ? null : projectTickets(read, nowMs);
     const detail = {
       project,
       repoUrl: loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null,
       data: frontier,
-      tickets: read !== undefined && frontier?.view ? ticketRows(projectTickets(read, nowMs)) : null,
+      joined,
+      tickets: joined !== null && frontier?.view ? ticketRows(joined) : null,
       linked,
       open,
       phone: true,

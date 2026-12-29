@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Ban, UserRound } from "lucide-react";
 
-import type { DashboardLoop, FrontierView } from "../contracts";
+import type { DashboardLoop } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { ActorChip } from "./actor-line";
 import type { TicketFacts, TicketPullFact } from "./backlog-facts";
@@ -181,8 +181,6 @@ export interface TicketSheetProps {
   /** The ticket as the page's last read has it: null once it left the backlog, undefined while there is no read. `closed` for one whose row said it is closed. */
   find: (issue: number, closed: boolean) => TicketFacts | null | undefined;
   /** The whole backlog, whatever the page is filtered to: a ticket sent to a repository can leave the filter with its sheet open. */
-  view: FrontierView | null;
-  /** Of that whole backlog too. */
   tickets: Pick<Tickets, "get">;
   loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
   repoUrl: string | null;
@@ -193,11 +191,11 @@ export interface TicketSheetProps {
 }
 
 /** The sheet of the ticket a row opened: all the page knows of it, and what can be done. */
-export function TicketSheet({ sheet, find, view, tickets, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
+export function TicketSheet({ sheet, find, tickets, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
   const sends = useSends();
   const shown = sheet.record === null ? null : issueOf(sheet.record);
   /** The loop that gave up on the ticket on show. */
-  const loop = view === null || shown === null ? null : blockingLoop(view, shown, loops.map((entry) => entry.loop));
+  const loop = shown === null ? null : blockingLoop(tickets, shown, loops.map((entry) => entry.loop));
   const [held, setHeld] = useState<readonly Asked[]>([]);
   useEffect(() => {
     if (loop === null || shown === null) return;
