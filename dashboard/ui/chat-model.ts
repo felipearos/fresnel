@@ -414,7 +414,8 @@ export type StatusTone = "neutral" | "good" | "warn" | "bad" | "info";
  *   ahead of it, so the badge says under which rails the turn ran.
  * - `seed`: the evidence the first turn sent, collapsed by default.
  * - `agent`: one turn's answer, every `agent` line up to the `turn-end`.
- * - `status`: `mode`, `stop`, `handback` and `withheld`, each a line of its own.
+ * - `status`: `mode`, `stop`, `handback` and `withheld`, each a line of its own,
+ *   but for a handback's draft or decision that went well, which draws nothing.
  */
 export type Entry =
   | { kind: "operator"; seq: number; at: string; text: string; fix: boolean }

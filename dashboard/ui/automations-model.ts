@@ -349,7 +349,7 @@ export function automationCounters(automations: readonly AutomationView[]): { id
 
 const urgency = ({ lastRun }: AutomationView): number => (lastRun?.status === "failed" ? 0 : lastRun?.status === "missed" ? 1 : 2);
 
-/** What the chosen counter counts, or all: active ones that need a look first, then soonest; paused by name. */
+/** What the chosen counter counts, or all: active ones whose last run failed first, then missed, then soonest; paused by name. */
 export function phoneAutomations(
   automations: readonly AutomationView[],
   chosen: AutomationCounterId | null,

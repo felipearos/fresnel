@@ -1,3 +1,8 @@
+/**
+ * `createHarness`: the invocation one ask becomes, how its answer is read, and the reason given
+ * for every way a command can fail. An adapter that asks through it needs none of this in its own
+ * suite, which keeps only that adapter's argv and narrow. The executor is a recording one.
+ */
 import { describe, expect, it } from "vitest";
 
 import { createHarness, RalphContractError, type HarnessCall, type HarnessPlace, type HarnessSurface } from "./cli-read";

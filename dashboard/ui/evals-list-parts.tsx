@@ -56,6 +56,8 @@ export const PhoneRows = ({ children }: { children: ReactNode }) => (
  * The sheet of one of these lists, and where the answer of an action shows
  * once the action took its record away: above the list, with the sheet closed.
  * `refresh` reads the list again. An answer is given as its own `AnswerLine`.
+ * What opens another sheet, as a started run does, goes in `then`: it runs once
+ * this one is gone, since a sheet never opens on a sheet.
  */
 export function useListSheet(id: string, refresh: () => void) {
   const sheet = useDetailSheet(id);

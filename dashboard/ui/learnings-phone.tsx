@@ -1,8 +1,9 @@
 /**
- * The Learnings page on a phone: the counts, each a filter (#1062), one row per
- * open entry, the sheet a row opens with the whole entry and its File ticket
- * (#1061), and the fixed ones in a closed fold. What the words say is decided
- * in `learnings-model.ts`; `learnings.tsx` draws the page on a wider screen.
+ * The Learnings page on a phone: the counts, each a filter (#1062) but the
+ * fixed ones', which opens their fold, one row per open entry, the sheet a row
+ * opens with the whole entry and its File ticket (#1061), and the fixed ones in
+ * a closed fold. What the words say is decided in `learnings-model.ts`;
+ * `learnings.tsx` draws the page on a wider screen.
  */
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";

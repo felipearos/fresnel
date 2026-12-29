@@ -9,7 +9,8 @@
  * "details". The one write is File ticket — in the row's last column, or
  * "File now" inside an entry already queued — which asks the harness to
  * file the entry now (`POST /api/learnings/file`); the files themselves are
- * only ever edited by the journal publisher. Every decision is in
+ * only ever edited by the journal publisher. A filing that failed leaves a retry
+ * in the row, and the open entry says why it failed. Every decision is in
  * `learnings-model.ts`; this file only draws. Below `md` the page is another
  * one, `learnings-phone.tsx`.
  */

@@ -521,9 +521,11 @@ export const configSettled = (result: ProposeProjectResult): boolean =>
 /**
  * Whether the stored Linear or Jira credential may go now: only when the base
  * branch already reads no Linear or Jira tracker (the PR taking it out was
- * refused as nothing to change). While that PR is open, or merged but the
- * loops not restarted, a running loop still reads the tracker and would lose
- * it mid-claim, so an opened or reused PR keeps the credential.
+ * refused as nothing to change), or the change was saved to the file of a
+ * project of several repositories, where no PR opens. While that PR is open,
+ * or merged but the loops not restarted, a running loop still reads the
+ * tracker and would lose it mid-claim, so an opened or reused PR keeps the
+ * credential.
  */
 export const trackerCredentialFree = (result: ProposeProjectResult | null): boolean =>
   result !== null && (result.outcome === "saved" || (result.outcome === "refused" && result.why.startsWith(NOTHING_TO_CHANGE)));

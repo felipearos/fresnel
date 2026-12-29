@@ -159,7 +159,11 @@
  * A face with `animate: "hover"` runs no animation until it, or the card it
  * is on, is pointed at or holds the keyboard's focus. The library only sets
  * such a face's amplitude to 0 and keeps its endless animations going, so the
- * browser styles and lays out every face on every frame, off screen too.
+ * browser styles and lays out every face on every frame, off screen too: with
+ * 14 loops that was about half a core for as long as the page was visible. The
+ * one face at the top of a loop's page, and in a chat the header's face, that of
+ * a chat still empty and that of an answer still running, ask for "always" and
+ * move by design.
  *
  * Once left, the animations are paused while the amplitude eases back to 0
  * (0.4s), so the face returns to its still pose without a jump: eyes open,
