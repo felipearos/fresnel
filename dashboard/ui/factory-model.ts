@@ -225,11 +225,12 @@ function coderCells(id: string, dashboard: DashboardOverview, frontier: Frontier
   for (const pull of tickets.merged) {
     if (pull.mergedAt === null) continue;
     if (nowMs - Date.parse(pull.mergedAt) > SHIPPED_WINDOW_MS || cells.has(pull.issue)) continue;
+    const closed = tickets.closed(pull.issue);
     cells.set(pull.issue, {
       key: `${id}:coder:${pull.issue}`,
       project: id,
       number: pull.issue,
-      title: tickets.closed(pull.issue)?.title || `PR #${pull.pr}`,
+      title: (closed?.place === "ticket" && closed.title) || `PR #${pull.pr}`,
       state: "shipped",
       why: `merged in PR #${pull.pr}`,
       url: pullHref(repoUrl, pull.pr, pull.repo, frontier.repos ?? []),

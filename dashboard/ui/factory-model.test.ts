@@ -198,6 +198,13 @@ describe("the factory floor", () => {
     ]);
   });
 
+  it("names a shipped spec by its pull request, as the pipeline does", () => {
+    const spec = { number: 30, title: "a spec", state: "done" as const, detail: null, stuck: null, blockers: [] };
+    const merged: PullStatusView = { issue: 30, pr: 300, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" };
+    const cells = laneOf({ tree: [{ ...roots(node(1, "ready"))[0]!, spec }] }, [merged]);
+    expect(cells.map((cell) => [cell.number, cell.title])).toEqual([[1, "ticket 1"], [30, "PR #300"]]);
+  });
+
   it("ships a PR merged in the last day and drops an older one", () => {
     const prs: PullStatusView[] = [
       { issue: 7, pr: 70, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" },

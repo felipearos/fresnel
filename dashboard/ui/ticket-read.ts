@@ -137,7 +137,10 @@ interface Draft extends ActorTicket {
 function tiedIn(source: TicketSource | null, pullsCount: boolean): Pick<Tickets, "tied" | "merged" | "pullsKnown" | "standing"> & { facts: ReadonlyMap<number, TicketFactsView> } {
   const prs = pullsCount ? (source?.prs ?? []) : [];
   const pulls = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
-  const landed = new Map(prs.filter((pull) => pull.state === "merged").map((pull) => [pull.issue, pull]));
+  const merged = prs.filter((pull) => pull.state === "merged");
+  // Two repositories can each have merged one: the first, as a list drawn from `merged` takes it.
+  const landed = new Map<number, PullStatusView>();
+  for (const pull of merged) if (!landed.has(pull.issue)) landed.set(pull.issue, pull);
   const trails = new Map((source?.trails ?? []).map((trail) => [trail.issue, trail]));
   const facts = new Map((source?.tickets ?? []).map((ticket) => [ticket.number, ticket]));
   const trailOf = (number: number): TicketTrailView | null => {
@@ -154,7 +157,7 @@ function tiedIn(source: TicketSource | null, pullsCount: boolean): Pick<Tickets,
       trail: trailOf(number),
       labels: facts.get(number)?.labels ?? [],
     }),
-    merged: prs.filter((pull) => pull.state === "merged"),
+    merged,
     pullsKnown: pullsCount && source?.prs != null,
     standing: (pr, repo) => source?.prs?.find((pull) => pull.pr === pr && pull.repo === repo) ?? null,
   };

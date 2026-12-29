@@ -545,6 +545,13 @@ describe("readTickets, the pull requests", () => {
     expect(readTickets({ view: view(), prs: null }, { ...GITHUB, tracker }).standing(12, undefined)).toBeNull();
   });
 
+  it("ties the first of two merged ones, as a list of the merged ones shows it", () => {
+    const prs = [pull(1, { pr: 40, state: "merged" }), pull(1, { pr: 7, state: "merged", repo: "web" })];
+    const tickets = readTickets({ view: view(), prs }, GITHUB);
+    expect(tickets.tied(1).landed?.pr).toBe(40);
+    expect(tickets.merged.map(({ pr }) => pr)).toEqual([40, 7]);
+  });
+
   it("keeps apart two pull requests with one number, each in its own repository", () => {
     const tickets = read(
       { tree: [group(null, node(1, "in-flight", { repo: "api" }), node(2, "in-flight", { repo: "web" }))] },

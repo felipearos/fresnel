@@ -8,7 +8,7 @@
  * rather than threaded through each model beside `repoUrl`. Before a snapshot
  * says otherwise, a ticket is a GitHub issue, as it always was here. All
  * projects shows several at once, so it asks with each one's own (`hrefOn`,
- * `refOn`, `kindOn`, `pullsNameTickets`).
+ * `refOn`, `kindOn`, and `pullsNameTickets` with the kind that gives).
  */
 import type { TrackerLinkView } from "../contracts";
 
