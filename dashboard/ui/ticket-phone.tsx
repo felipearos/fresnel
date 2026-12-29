@@ -10,14 +10,14 @@
 import { ChevronRight, CircleCheck, CircleDot, CircleMinus } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
-import type { PullRowView, PullStatusView, TicketCommentView, TicketDetailView } from "../contracts";
+import type { PullRowView, PullStatusView, TicketCommentView, TicketDetailView, TrackerLinkView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ActorLine } from "./actor-line";
 import { DetailFields } from "./detail-sheet";
 import { Fold } from "./fold";
-import { issueHref, issueRef, trackerKind } from "./issue-link";
+import { hrefOn, kindOn, pageTracker, refOn } from "./issue-link";
 import { SkeletonLines } from "./loading";
 import { OpenBar } from "./open-bar";
 import { whereOf } from "./panel-link";
@@ -39,6 +39,7 @@ export function TicketPhone({
   row,
   doneTitle,
   repoUrl,
+  tracker = pageTracker(),
   pulls,
   status,
   open,
@@ -51,6 +52,8 @@ export function TicketPhone({
   /** Its title when the backlog's tree holds it as closed. */
   doneTitle: string | null;
   repoUrl: string | null;
+  /** Its project's tracker; the page's own when absent. Null is GitHub, as in a snapshot that names none. */
+  tracker?: TrackerLinkView | null;
   /** The open PRs, when a PR names the tickets it closes on this tracker (GitHub); null elsewhere. */
   pulls: PullRowView[] | null;
   /** The newest PR the backlog ties to it, open or merged. */
@@ -64,7 +67,7 @@ export function TicketPhone({
   const now = useNow();
   const detail = read.state === "loading" ? null : read.data;
   const pending = read.state === "loading";
-  const title = headerTitle(detail?.title || row?.title || doneTitle, pending, issueRef(number));
+  const title = headerTitle(detail?.title || row?.title || doneTitle, pending, refOn(tracker, number));
   const linked = useMemo(
     () => linkedPulls({ number, pulls, status, urls: detail?.pullRequests ?? [], repoUrl, repos: repositories() }),
     [pulls, status, detail, number, repoUrl],
@@ -78,8 +81,8 @@ export function TicketPhone({
     : row
       ? GROUP_ICON[row.group]
       : { icon: CircleDot, tone: "text-status-good" };
-  const where = whereOf({ kind: "ticket", number });
-  const href = detail?.url ?? issueHref(repoUrl, number);
+  const where = whereOf({ kind: "ticket", number }, kindOn(tracker));
+  const href = detail?.url ?? hrefOn(tracker, repoUrl, number);
   const spec = row?.spec ?? null;
   const first = linked[0];
 
@@ -103,12 +106,12 @@ export function TicketPhone({
               {spec !== null && (
                 <>
                   {word !== null && <span aria-hidden>·</span>}
-                  <NumberButton onClick={() => open({ kind: "ticket", number: spec.number })}>under {issueRef(spec.number)}</NumberButton>
+                  <NumberButton onClick={() => open({ kind: "ticket", number: spec.number })}>under {refOn(tracker, spec.number)}</NumberButton>
                 </>
               )}
             </p>
           )}
-          {!closed && row !== null && <NextStep row={row} open={open} />}
+          {!closed && row !== null && <NextStep row={row} tracker={tracker} open={open} />}
           <div className="pt-1 empty:hidden">
             <ReadNote read={read} />
           </div>
@@ -145,11 +148,11 @@ export function TicketPhone({
             )}
           </Part>
         )}
-        {(pending || detail !== null) && <Part title="Comments">{detail === null ? <SkeletonLines /> : <CommentList comments={detail.comments} keyOf={(_, place) => place} draw={(comment) => <Comment comment={comment} />} />}</Part>}
+        {(pending || detail !== null) && <Part title="Comments">{detail === null ? <SkeletonLines /> : <CommentList comments={detail.comments} keyOf={(_, place) => place} draw={(comment) => <Comment comment={comment} github={kindOn(tracker) === "github"} />} />}</Part>}
         {(detail !== null || row !== null) && (
           <Fold memory={null} title="Details" summary={detailsSummary(detail, row?.loop ?? null)} level={3} className="border-t [&>h3>button]:px-4">
             <div className="px-4 pb-4">
-              <Details detail={detail} row={row} word={word} open={open} />
+              <Details detail={detail} row={row} tracker={tracker} word={word} open={open} />
             </div>
           </Fold>
         )}
@@ -166,7 +169,7 @@ export function TicketPhone({
 }
 
 /** Who acts next and what they must do; with nobody to name, why the ticket sits where it does. */
-function NextStep({ row, open }: { row: TicketRow; open: (tab: PanelTab) => void }) {
+function NextStep({ row, tracker, open }: { row: TicketRow; tracker: TrackerLinkView | null; open: (tab: PanelTab) => void }) {
   if (row.act !== null) return <ActorLine actor={row.act} full />;
   // `ticketNote` names the blockers last, after what a person or a label holds; here each is a tap.
   if (row.human === null && row.stuck === null && row.blockers.length > 0) {
@@ -175,13 +178,13 @@ function NextStep({ row, open }: { row: TicketRow; open: (tab: PanelTab) => void
         Blocked by
         {row.blockers.map((blocker) => (
           <NumberButton key={blocker} onClick={() => open({ kind: "ticket", number: blocker })}>
-            {issueRef(blocker)}
+            {refOn(tracker, blocker)}
           </NumberButton>
         ))}
       </p>
     );
   }
-  const note = ticketNote(row) ?? (row.loop === null ? "Unclaimed" : null);
+  const note = ticketNote(row, tracker) ?? (row.loop === null ? "Unclaimed" : null);
   return note === null ? null : <p className="text-xs leading-5 [overflow-wrap:anywhere] text-muted-foreground">{note}</p>;
 }
 
@@ -209,22 +212,22 @@ function PullRecord({ pull, open }: { pull: TicketPull; open: (tab: PanelTab) =>
   );
 }
 
-function Comment({ comment: { author, body, at } }: { comment: TicketCommentView }) {
+function Comment({ comment: { author, body, at }, github }: { comment: TicketCommentView; /** Whether its people are GitHub's, whose pictures are there to show. */ github: boolean }) {
   return (
     <CommentCard
       flat
-      github={trackerKind() === "github"}
+      github={github}
       comment={{ id: "", author: author === null ? null : { login: author, bot: author.endsWith("[bot]") }, body, at, url: null, verdict: null }}
     />
   );
 }
 
 /** Every fact the desktop's panel has rows for; what the full read did not bring is left out. */
-function Details({ detail, row, word, open }: { detail: TicketDetailView | null; row: TicketRow | null; word: string | null; open: (tab: PanelTab) => void }) {
-  const github = trackerKind() === "github";
+function Details({ detail, row, tracker, word, open }: { detail: TicketDetailView | null; row: TicketRow | null; tracker: TrackerLinkView | null; word: string | null; open: (tab: PanelTab) => void }) {
+  const github = kindOn(tracker) === "github";
   const person = (login: string): ReactNode => <Who key={login} actor={{ login, bot: false }} size="xs" github={github} />;
   const repo = row === null ? null : ticketRepo(row.repo);
-  const why = row === null ? null : ticketNote(row);
+  const why = row === null ? null : ticketNote(row, tracker);
   const spec = row?.spec ?? null;
   const fields: { label: string; value: ReactNode }[] = [];
   if (repo !== null) fields.push({ label: "Repository", value: repo });
@@ -235,7 +238,7 @@ function Details({ detail, row, word, open }: { detail: TicketDetailView | null;
       label: "Under",
       value: (
         <NumberButton onClick={() => open({ kind: "ticket", number: spec.number })}>
-          {issueRef(spec.number)} {spec.title}
+          {refOn(tracker, spec.number)} {spec.title}
         </NumberButton>
       ),
     });

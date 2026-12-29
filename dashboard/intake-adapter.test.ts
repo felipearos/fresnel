@@ -1,8 +1,9 @@
 // @vitest-environment node
 /**
  * The intake adapter (felipearos/ralph#459): the real `clerk/clerk-intake.ts` run
- * against a scratch intake project, its narrowing, its cache, and a CLI that
- * cannot run being an unavailable view instead of a throw. Then the local
+ * against a scratch intake project, and a CLI that cannot run being an
+ * unavailable view instead of a throw. Over a recording executor, its two
+ * reads, how each fails, and its cache. Then its narrowing, and the local
  * route over it: GET only, and the session always `local`.
  */
 import { execFileSync } from "node:child_process";

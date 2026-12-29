@@ -77,6 +77,7 @@ export function PhoneGallery() {
       <StripAndFold />
       <RowForms />
       <RunsExample />
+      <GoneExample />
       <FormExample />
       <DockExample />
       <FilterExample name="filter sheet · none active" id="gallery-filters" first={NO_FILTER} />
@@ -407,6 +408,39 @@ function RunsExample() {
       </Example>
       <DetailSheet sheet={sheet} find={(id) => runs.find((run) => run.id === id) ?? null}>
         {detail}
+      </DetailSheet>
+    </>
+  );
+}
+
+/** A sheet that closes with its record. The list can be read again while it is open, and that closes nothing. */
+function GoneExample() {
+  const sheet = useDetailSheet("gallery-gone");
+  const [list, setList] = useState<"read" | "reading" | "empty">("read");
+  return (
+    <>
+      <Example name="detail sheet · closes when its record is gone">
+        {list === "empty" ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">No leftover</p>
+        ) : (
+          <RecordRow title="A leftover checkout" facts={["ada", "2 days"]} {...sheet.row("leftover")} />
+        )}
+      </Example>
+      <DetailSheet sheet={sheet} whenGone="close" find={() => (list === "reading" ? undefined : list === "empty" ? null : "leftover")}>
+        {() => ({
+          title: "A leftover checkout",
+          body: <DetailFields fields={[{ label: "Ticket", value: <span data-thumb-links><IssueLink repoUrl="https://github.com/acme/acme" issue={TICKET} /></span> }]} />,
+          foot: (
+            <>
+              <Button variant="outline" onClick={() => setList("reading")}>
+                Read again
+              </Button>
+              <Button className="ml-auto" onClick={() => setList("empty")}>
+                Remove
+              </Button>
+            </>
+          ),
+        })}
       </DetailSheet>
     </>
   );

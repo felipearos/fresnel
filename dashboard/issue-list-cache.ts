@@ -36,8 +36,9 @@ export interface IssueListCache<T> {
    */
   get(key: string, load: () => Promise<T | null>, limits?: IssueListLimits): Promise<T | null>;
   /**
-   * Labels may have moved: the next get reads afresh, for one key or (with
-   * none) every key. A load already on the wire is neither shared nor stored.
+   * Labels may have moved: the next get reads afresh, for one key (a root
+   * whose leases moved) or, with none, every key (an operator's write). A load
+   * already on the wire is neither shared nor stored.
    */
   invalidate(key?: string): void;
   /**

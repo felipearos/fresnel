@@ -88,8 +88,9 @@ export function sessionEndedText({ readAt, bridge, time }: { readAt: Date | null
 }
 
 /**
- * Whether the loop controls and Mark read are off, and the tooltip saying
- * why. Locally never; remotely until the bridge is known to allow them.
+ * Whether the relayed commands (the loop controls and Mark read among them) are
+ * off, and the tooltip saying why. Locally never; remotely until the bridge is
+ * known to allow them.
  */
 export function controlLock(remote: boolean, view: BridgeStatusView | null): { disabled: boolean; why: string | null } {
   if (!remote) return { disabled: false, why: null };

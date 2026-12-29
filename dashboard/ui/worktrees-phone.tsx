@@ -6,7 +6,7 @@
  * `worktrees-phone-model.ts`; what both widths share is in
  * `worktrees-shared.tsx`.
  */
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Loader2, Package, Plus, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
 
 import type { ProjectSettingsView, SettingsSuggestionsView } from "../contracts";
@@ -31,6 +31,7 @@ import { TONE_TEXT } from "./shell-parts";
 import { toast } from "./toast";
 import type { DetailSheetControl } from "./use-detail-sheet";
 import { useDraftRowIds } from "./use-draft-row-ids";
+import { useRowRemoval } from "./use-row-removal";
 import { cleanUpConfirmLabel } from "./worktree-cleanup-model";
 import { addStepDetail, blankStep, cleanUpRow, movedStep, setupTimeLine, stepLimit, stepMark } from "./worktrees-phone-model";
 import {
@@ -98,29 +99,14 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
   const setSteps = (update: (steps: Step[]) => Step[]) => change((current) => ({ ...current, setup: { ...current.setup, steps: update(current.setup.steps) } }));
   const edit = (at: number, part: Partial<Step>) => setSteps((all) => all.map((step, index) => (index === at ? { ...step, ...part } : step)));
 
-  /** The sheet as it is when an answer comes, which may be on another record by then. */
-  const now = useRef(sheet);
-  useEffect(() => {
-    now.current = sheet;
-  });
-
   const saveFolder = async (next: string | null) => {
     const notice = await folder.commit(next);
     if (notice === null) return;
-    if (now.current.isOpen && now.current.record === FOLDER) now.current.close();
+    if (sheet.isOn(FOLDER)) sheet.close();
     toast({ tone: "success", title: notice.text, key: "worktrees-folder" });
   };
 
-  /** The id of the step to take off once its sheet is gone, or it would say that its step left the list. */
-  const removing = useRef<string | null>(null);
-  const remove = () => {
-    const at = removing.current === null ? -1 : draftIds.indexOf(removing.current);
-    removing.current = null;
-    if (at === -1) return;
-    setSteps((all) => all.filter((_, index) => index !== at));
-    // Its row had the focus and goes with it.
-    document.querySelector<HTMLElement>("[data-step-add] button")?.focus({ preventScroll: true });
-  };
+  const remove = useRowRemoval({ sheet, ids: draftIds, drop: (at) => setSteps((all) => all.filter((_, index) => index !== at)), add: "[data-step-add]" });
 
   const stepAt = (index: number, step: Step = steps[index]!) => {
     const of = (list: readonly FieldProblem[], part: "name" | "command" | "timeoutSeconds"): string[] =>
@@ -186,10 +172,7 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
                     type="button"
                     variant="outline"
                     className={cn("h-11", TONE_TEXT.bad)}
-                    onClick={() => {
-                      removing.current = ids[index] ?? null;
-                      sheet.close();
-                    }}
+                    onClick={() => remove(ids[index]!)}
                   >
                     <Trash2 aria-hidden />
                     Remove step
@@ -327,7 +310,7 @@ export function WorktreesPhone({ phone, sheet, repo, view, model, draft, change,
           <WorktreesFold model={model} sheet={sheet} />
         </div>
       )}
-      <DetailSheet sheet={sheet} find={find} onClosed={remove}>
+      <DetailSheet sheet={sheet} find={find}>
         {(found) => found.sheet()}
       </DetailSheet>
     </>

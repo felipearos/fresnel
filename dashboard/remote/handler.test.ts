@@ -239,6 +239,12 @@ describe("derived routes", () => {
     expect(await remoteGet("/api/p/alpha/loops/nope/notifications")).toEqual(await localGet("/api/p/alpha/loops/nope/notifications"));
   });
 
+  it("count the unread alerts as the local server does, from the snapshot of the feeds", async () => {
+    const counted = await remoteGet("/api/p/alpha/notifications/unread");
+    expect(counted).toEqual(await localGet("/api/p/alpha/notifications/unread"));
+    expect(counted).toMatchObject({ status: 200, body: { unread: 1 } });
+  });
+
   it("filter the selected project out of health, as the local server does", async () => {
     expect(await remoteGet("/api/projects/health?selected=alpha")).toEqual(await localGet("/api/projects/health?selected=alpha"));
     expect(await remoteGet("/api/projects/health")).toEqual(await localGet("/api/projects/health"));

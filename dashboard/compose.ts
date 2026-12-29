@@ -3,15 +3,17 @@
  * pass `main()` wires, built from injected dependencies so the whole server
  * can be assembled in-process.
  *
- * It reads no environment and names no Bun API: `server.ts`'s `main()` parses
- * the environment, builds the shell and the real dependencies, and serves
- * what this returns. Executors come in through `deps.executor`, one per
+ * It parses no environment (`process.env` is only handed on, for the host
+ * settings to find their folder) and names no Bun API: `server.ts`'s `main()`
+ * parses the environment, builds the shell and the real dependencies, and
+ * serves what this returns. Executors come in through `deps.executor`, one per
  * timeout surface, and are only ever handed on as an `exec:`, to an adapter or
  * to a `createHarness`, whose surfaces each carry their own time limit.
  * Every adapter that runs a command is built here from its real factory over
- * one of those executors — the project read through `deps.ralphAdapter`, the
- * rest named directly — so a test answers the whole server's commands through
- * that one factory. `deps.factories` holds only what runs no executor.
+ * one of those executors — the project read, the project sleep and the
+ * learnings filing through factories in `deps`, the rest named directly — so
+ * a test answers the whole server's commands through that one factory.
+ * `deps.factories` holds only what runs no executor.
  */
 import { commonGitDir, createRalphAdapter, defaultBunPath } from "./adapter";
 import type { AgentsDeps, RosterPrCache, RulesPrCache } from "./agents";
@@ -24,9 +26,10 @@ import { createHandbackAdapter } from "./chat-handback-adapter";
 import type { HandbackFactory } from "./chat-group";
 import type { DashboardConfig } from "./config";
 import type { ProjectSleepView } from "./contracts";
-import { createRalphControlAdapter, type ControlStatusRead } from "./control-adapter";
+import { createRalphControlAdapter } from "./control-adapter";
 import type { Executor } from "./executor";
 import type { ControlsFactory } from "./control-group";
+import { createControlStatusCache } from "./control-status-cache";
 import { readControlStatus } from "./control-view";
 import { createDoctorAdapter } from "./doctor-adapter";
 import type { DoctorFactory } from "./doctor-group";
@@ -174,8 +177,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
       exec: defaultExecutor,
     });
-  const controlStatus = (worktree: string): Promise<ControlStatusRead> =>
-    readControlStatus(controlAdapterFor(worktree));
+  // One cache for the server: the health reads and the control views ask for the same records.
+  const controlStatus = createControlStatusCache({
+    cliDir: config.cliDir,
+    read: (worktree) => readControlStatus(controlAdapterFor(worktree)),
+  });
   const controls: ControlsFactory = ({ worktree }) => ({ adapter: controlAdapterFor(worktree) });
   const lifecycle: LifecycleFactory = ({ worktree, project }) => ({
     control: controlAdapterFor(worktree),

@@ -9,10 +9,11 @@
  * calls: every operation takes the file's lock, rebuilds a fake from the file,
  * runs the fake's own logic, and writes the result back atomically.
  */
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { IssueComment } from "../claims/block-reason";
+import { withFileLock } from "../loop/locked-file";
 import { createFakeTracker, type FakeIssue, type FakeTracker, type FakeTrackerOptions } from "./fake";
 import type { Tracker } from "./types";
 
@@ -58,10 +59,11 @@ function readFile(path: string, key: string): LocalTrackerFile {
 }
 
 function writeFile(path: string, contents: LocalTrackerFile): void {
-  mkdirSync(dirname(path), { recursive: true });
   // Written beside it and renamed over it, so a writer killed mid-write leaves
   // the old file whole and a stray temp, never a half-written tracker. Synced
-  // before the rename, so a power cut cannot leave an empty file in its place.
+  // before the rename, so a power cut cannot leave an empty file in its place:
+  // these are the tickets themselves, which nothing could fetch again, so this
+  // does not use the shared `writeRecord`, which does not sync.
   const temp = `${path}.${process.pid}.tmp`;
   const fd = openSync(temp, "w");
   try {
@@ -73,70 +75,15 @@ function writeFile(path: string, contents: LocalTrackerFile): void {
   renameSync(temp, path);
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
-/** Every critical section is a few milliseconds; a lock this old belongs to a process that died inside one. */
-const STALE_LOCK_MS = 10_000;
-/** Longer than `STALE_LOCK_MS`, so a waiter outlives a dead holder's lock and breaks it rather than failing. */
-const LOCK_WAIT_MS = 20_000;
-
-const readToken = (lock: string): string | null => {
-  try {
-    return readFileSync(lock, "utf8");
-  } catch {
-    return null;
-  }
-};
-
-/** Remove the lock only while it still holds `token`, so nobody deletes a lock another process has since taken. */
-const unlinkIfHeld = (lock: string, token: string): void => {
-  if (readToken(lock) === token) {
-    try { unlinkSync(lock); } catch {}
-  }
-};
-
-/**
- * Run `critical` under the file's exclusive lock, as `withStore` in
- * `claims/host-lease.ts` does. The lock holds a token naming its holder: a stale
- * lock is broken only if it still holds the token that was seen stale, and a
- * holder releases only its own, so a slow holder whose lock was broken cannot
- * delete its successor's.
- */
+/** Run `critical` on what the file holds, under its lock. */
 async function withFile<T>(path: string, key: string, critical: (contents: LocalTrackerFile) => Promise<{ result: T; write: boolean }>): Promise<T> {
-  const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
-  const token = `${process.pid} ${crypto.randomUUID()}`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    let fd: number;
-    try {
-      fd = openSync(lock, "wx");
-    } catch (error) {
-      // Only a held lock is worth waiting on; anything else (a read-only or
-      // vanished directory) is the real failure, reported as itself.
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try {
-        const seen = readToken(lock);
-        if (seen !== null && Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) unlinkIfHeld(lock, seen);
-      } catch {}
-      if (Date.now() > deadline) throw new Error(`the local tracker file is locked: ${lock}`);
-      await sleep(50);
-      continue;
-    }
-    try {
-      writeFileSync(fd, token);
-    } finally {
-      closeSync(fd);
-    }
-    try {
-      const contents = readFile(path, key);
-      const { result, write } = await critical(contents);
-      if (write) writeFile(path, contents);
-      return result;
-    } finally {
-      unlinkIfHeld(lock, token);
-    }
-  }
+  return withFileLock(`${path}.lock`, async () => {
+    const contents = readFile(path, key);
+    const { result, write } = await critical(contents);
+    if (write) writeFile(path, contents);
+    return result;
+  });
 }
 
 const fakeFrom = (contents: LocalTrackerFile, options: Omit<LocalTrackerOptions, "file">): FakeTracker =>

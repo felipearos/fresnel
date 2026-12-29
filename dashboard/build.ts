@@ -8,6 +8,9 @@
  * only place that knows the UI is bundled at all; the handlers see a shell
  * string and a set of assets keyed by request path.
  *
+ * The local server runs this build in a process of its own (`shell-build.ts`),
+ * because Vite never gives its memory back.
+ *
  * The remote dashboard serves the same bundle as static files from Vercel:
  * `writeShell` writes this build to disk, flagged as remote.
  */

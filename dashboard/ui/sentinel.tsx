@@ -11,6 +11,10 @@
  * push is refused, opened as a PR that applies once merged (#787). The form's
  * checks are the harness's own (`loop/sentinel-rules.ts`), so Save is only
  * offered for rules the save would accept.
+ *
+ * The incident bar is picked as a sensitivity preset. Its raw numbers and the
+ * lookback are under Advanced, which stays open while one of them has a
+ * problem. Local only: neither route is relayed to the remote page.
  */
 import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, ExternalLink, Info, RotateCcw } from "lucide-react";

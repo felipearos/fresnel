@@ -10,7 +10,7 @@ import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPul
 import { createContext, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
+import type { DashboardLoop, LoopRole, Phase, PullState, TrackerLinkView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -32,9 +32,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActorLine } from "./actor-line";
 import { duration } from "./backlog-model";
-import type { ActorLoop } from "./blocked-model";
 import { copyText } from "./copy-text";
-import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
+import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, projectTickets, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
   age,
   type AgentLine,
@@ -77,7 +76,7 @@ import {
 } from "./factory-views-model";
 import { emptyFloorLine, NO_AGENTS } from "./floor-reads-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
-import { trackerKind } from "./issue-link";
+import { kindOn, pullsNameTickets, refOn } from "./issue-link";
 import { lazyNamed } from "./lazy";
 import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
@@ -387,10 +386,10 @@ function AskLine({ ask }: { ask: TicketAsk }) {
                 <div className="truncate max-md:whitespace-normal">
                   {ticket.url ? (
                     <a href={ticket.url} target="_blank" rel="noreferrer" className="font-mono text-xs text-muted-foreground hover:underline">
-                      #{ticket.number}
+                      {ticket.ref}
                     </a>
                   ) : (
-                    <span className="font-mono text-xs text-muted-foreground">#{ticket.number}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{ticket.ref}</span>
                   )}{" "}
                   {ticket.title}
                 </div>
@@ -508,10 +507,13 @@ export function ProjectAgents({ project, nowMs }: { project: ProjectSummary; now
               <Tip content={<AgentCard agent={agent} />} card>
                 {agent.issueUrl ? (
                   <a href={agent.issueUrl} target="_blank" rel="noreferrer" className={cn("truncate text-muted-foreground hover:underline", PHONE_CARD_TITLE)}>
-                    <span className="font-mono text-xs">#{agent.issue}</span> {agent.title}
+                    <span className="font-mono text-xs">{agent.issueRef}</span> {agent.title}
                   </a>
                 ) : (
-                  <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>{agent.title ?? ""}</span>
+                  // A tracker with no pages to link still has numbers.
+                  <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>
+                    {agent.issueRef !== null && <span className="font-mono text-xs">{agent.issueRef}</span>} {agent.title}
+                  </span>
                 )}
               </Tip>
               <DoingBadge agent={agent} nowMs={nowMs} />
@@ -1742,24 +1744,28 @@ function ChipDrawer({
   chip,
   column,
   project,
-  frontier,
-  loops,
+  read,
   nowMs,
   repoUrl,
+  tracker,
 }: {
   chip: TicketChip;
   column: StageColumn;
   project: string;
-  frontier: FrontierRead | null;
-  loops: readonly ActorLoop[];
+  /** The card's own project's. */
+  read: ProjectRead | null;
   nowMs: number;
   repoUrl: string | null;
+  /** The card's own project's: the table shows several, and the page's is the one of the project last opened. */
+  tracker: TrackerLinkView | null;
 }) {
   const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
   const base = useId();
   const panelId = `${base}-panel`;
-  const linked = trackerKind() === "github";
-  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs, frontier.tickets) : null;
+  const linked = pullsNameTickets(kindOn(tracker));
+  const frontier = read?.frontier ?? null;
+  const joined = read === null ? null : projectTickets(read, nowMs);
+  const tickets = joined !== null && frontier?.view ? ticketRows(joined) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
   const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
@@ -1795,6 +1801,7 @@ function ChipDrawer({
   });
   // The chip's own answer for its ticket, so the card and its drawer say the same; the row's for a ticket it links.
   const act = ticketNumber === chip.number ? chip.act : (tickets?.find((row) => row.number === ticketNumber)?.act ?? null);
+  const ties = joined?.tied(ticketNumber);
   let body: ReactNode;
   if (view.kind === "trail") body = <PipelineFacts chip={chip} column={column} project={project} />;
   else if (view.kind === "pull")
@@ -1806,6 +1813,7 @@ function ChipDrawer({
         repo={view.repo}
         row={frontier?.pulls?.find((row) => row.number === view.number && row.repo === view.repo) ?? null}
         repoUrl={repoUrl}
+        tracker={tracker}
         linked={linked}
         open={open}
       />
@@ -1824,8 +1832,9 @@ function ChipDrawer({
           number={ticketNumber}
           row={tickets?.find((row) => row.number === ticketNumber) ?? null}
           repoUrl={repoUrl}
+          tracker={tracker}
           pulls={linked ? (frontier?.pulls ?? null) : null}
-          status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
+          status={ties?.pull ?? ties?.landed ?? null}
           open={open}
         />
       </>
@@ -1838,7 +1847,7 @@ function ChipDrawer({
         <ProjectName id={project} quiet compact />
         <div role="tablist" aria-label="Ticket views" className="ml-2 flex items-center gap-1">
           <button {...tabProps("ticket")} onClick={showTicket}>
-            Ticket #{ticketNumber}
+            Ticket {refOn(tracker, ticketNumber)}
           </button>
           {view.kind === "pull" && <button {...tabProps("pull")}>PR #{view.number}</button>}
           <button {...tabProps("trail")} onClick={showTrail}>
@@ -2138,10 +2147,10 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
               chip={shown.chip}
               column={shown.column}
               project={drawer.project}
-              frontier={reads.find((read) => read.id === drawer.project)?.frontier ?? null}
-              loops={reads.find((read) => read.id === drawer.project)?.dashboard?.loops ?? []}
+              read={reads.find((read) => read.id === drawer.project) ?? null}
               nowMs={nowMs}
               repoUrl={reads.find((read) => read.id === drawer.project)?.dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null}
+              tracker={reads.find((read) => read.id === drawer.project)?.dashboard?.tracker ?? null}
             />
           )}
         </SheetContent>

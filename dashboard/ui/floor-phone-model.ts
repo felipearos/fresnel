@@ -122,6 +122,7 @@ export interface FloorCounts {
   working: number;
   waiting: number;
   idle: number;
+  /** As the lanes count them: with the triager's queue, and without what is stuck or waits on a person. So not the Pipeline's Queued stage. */
   queued: number;
   shipped: number;
 }

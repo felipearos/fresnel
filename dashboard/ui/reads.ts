@@ -220,6 +220,11 @@ export function notificationsRead(project: string | null, query: AlertPageQuery 
   return polled(query === null ? path : `${path}?${alertQueryString(query)}`);
 }
 
+/** How many alerts are unread, and nothing else: what a phone's bar draws on every page (`unread-alerts.ts`). */
+export function unreadAlertsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/notifications/unread">> {
+  return polled(scoped(project, "/api/notifications/unread"));
+}
+
 export function loopNotificationsRead(project: string | null, loop: string): ReadTarget<RouteResponse<"GET /api/loops/<loop>/notifications">> {
   return polled(scoped(project, `/api/loops/${encodeURIComponent(loop)}/notifications`));
 }

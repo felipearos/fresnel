@@ -8,12 +8,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Ban, UserRound } from "lucide-react";
 
-import type { DashboardLoop, FrontierView } from "../contracts";
+import type { DashboardLoop } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { ActorChip } from "./actor-line";
 import type { TicketFacts, TicketPullFact } from "./backlog-facts";
 import { actorWords, droppedTip, type ForYouGroup, PULL_LOOK, STATE_WORD, type WaitingRow, waitingSummary } from "./backlog-model";
-import type { TicketActor } from "./blocked-model";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import { CommandNotice, useCommand } from "./command";
@@ -27,6 +26,7 @@ import { IssueLink } from "./label";
 import { PanelLink } from "./panel-link";
 import { RecordList, RecordRow } from "./record-row";
 import { pullHref, pullTab, repositories, ticketRepo } from "./repositories";
+import type { Tickets } from "./ticket-read";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
 /**
@@ -181,8 +181,7 @@ export interface TicketSheetProps {
   /** The ticket as the page's last read has it: null once it left the backlog, undefined while there is no read. `closed` for one whose row said it is closed. */
   find: (issue: number, closed: boolean) => TicketFacts | null | undefined;
   /** The whole backlog, whatever the page is filtered to: a ticket sent to a repository can leave the filter with its sheet open. */
-  view: FrontierView | null;
-  actors: ReadonlyMap<number, TicketActor>;
+  tickets: Pick<Tickets, "get">;
   loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
   repoUrl: string | null;
   /** The tickets with a row in By spec, which a blocker's number can lead to. */
@@ -192,17 +191,11 @@ export interface TicketSheetProps {
 }
 
 /** The sheet of the ticket a row opened: all the page knows of it, and what can be done. */
-export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
+export function TicketSheet({ sheet, find, tickets, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
   const sends = useSends();
-  /** The blocker to go to when the sheet has closed: until then it holds the page's scroll and its focus. */
-  const next = useRef<number | null>(null);
-  const showBlocker = (issue: number) => {
-    next.current = issue;
-    sheet.close();
-  };
   const shown = sheet.record === null ? null : issueOf(sheet.record);
   /** The loop that gave up on the ticket on show. */
-  const loop = view === null || shown === null ? null : blockingLoop(view, shown, loops.map((entry) => entry.loop));
+  const loop = shown === null ? null : blockingLoop(tickets, shown, loops.map((entry) => entry.loop));
   const [held, setHeld] = useState<readonly Asked[]>([]);
   useEffect(() => {
     if (loop === null || shown === null) return;
@@ -215,21 +208,16 @@ export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, 
       <DetailSheet
         sheet={sheet}
         find={(record) => find(issueOf(record), record !== String(issueOf(record)))}
-        onClosed={() => {
-          const issue = next.current;
-          next.current = null;
-          if (issue !== null) onShow(issue);
-        }}
         texts={{ gone: "No longer in the open backlog. Below is how it was last seen.", missing: "No longer in the open backlog." }}
       >
         {(facts) => ({
           title: facts.title || issueRef(facts.number),
-          body: <TicketBody facts={facts} repoUrl={repoUrl} drawn={drawn} onBlocker={showBlocker} />,
+          body: <TicketBody facts={facts} repoUrl={repoUrl} drawn={drawn} onBlocker={(issue) => sheet.leave(() => onShow(issue))} />,
           foot: (
             <TicketFoot
               facts={facts}
               repoUrl={repoUrl}
-              unplaced={actors.get(facts.number)?.human === "no-repository"}
+              unplaced={tickets.get(facts.number)?.human === "no-repository"}
               sends={sends}
               talk={loop !== null && <span ref={setFoot} className="contents" />}
             />

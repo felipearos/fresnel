@@ -1,11 +1,17 @@
 /**
  * The local Bun HTTP server: a thin adapter over the pure aggregation.
  *
- * Handlers parse a request, call `adapter.read()` and `aggregateDashboard`, and
- * serialize. They contain no projection logic and invoke no runtime command —
- * that is the adapter's job, behind the process boundary. The server binds
- * loopback only. The observation routes are `GET`; the write surfaces are
- * mounted handlers, each reached only when its factory is supplied:
+ * A request is matched to its row of the route registry (`route-table.ts`) and
+ * answered by the row's feature group, over the project's `adapter.read()` and
+ * `aggregateDashboard`. No projection logic is here and no runtime command is
+ * run: that is the adapters' job, behind the process boundary. `main()` reads
+ * the environment, builds the shell and the real dependencies, serves what
+ * `compose.ts` wires from them, and puts its reconcile and watchdog passes on
+ * a timer.
+ *
+ * The server binds loopback only. The observation routes are `GET`; the write
+ * surfaces are mounted handlers, each reached only when its factory is
+ * supplied:
  *
  *   - `POST /api/control` in `control-group.ts`, a registry handler over dispatch;
  *   - `POST /api/start`, `POST /api/restart`, `POST /api/resume-work` and
@@ -67,7 +73,7 @@ import { commonGitDir, createRalphAdapter, RalphContractError, type RalphAdapter
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
 import type { AgentsFactory } from "./settings-group";
 import { aggregateDashboard } from "./aggregate";
-import { assetCacheControl, buildShell, type Asset } from "./build";
+import { assetCacheControl, type Asset } from "./build";
 import { compressible, createAssetCompressionCache, leaveUncompressed, negotiate, withCompression, type AssetCompressionCache } from "./compression";
 import { configFromEnv, DashboardConfigError } from "./config";
 import type {
@@ -134,6 +140,7 @@ import {
   type StreamForward,
 } from "./snapshot-stream";
 import { hostAllowed, isShellPath, isTopLevelPage, sameSiteWrite, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
+import { buildShellApart } from "./shell-build";
 import { accountPlan, mergeDaily, sumSpend } from "./usage";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
@@ -625,6 +632,9 @@ function createProjectHandler({
     return aggregateDashboard({ ...runtime, loops }, now());
   };
   const dashboard = async (): Promise<Dashboard> => compose(await reads.read());
+  // Without the loops' retry lines, which parse every loop's whole feed: for a
+  // caller that only asks which loops there are and where their checkouts are.
+  const panels = async (): Promise<Dashboard["loops"]> => aggregateDashboard(await reads.read(), now()).loops;
 
   // The stream's recompute: it answers a file event, so its read starts after it.
   const freshDashboard = async (): Promise<Dashboard> => compose(await reads.readAfterChange());
@@ -706,7 +716,7 @@ function createProjectHandler({
             ...(registry === undefined ? {} : { registry }),
           },
         }),
-    ...(records === undefined ? {} : { records: { records, dashboard, now: () => new Date(now().nowMs) } }),
+    ...(records === undefined ? {} : { records: { records, dashboard, panels, now: () => new Date(now().nowMs) } }),
     ...(intake === undefined ? {} : { intake }),
     ...(lineup === undefined ? {} : { lineup }),
     ...(onboarding === undefined || project === undefined ? {} : { onboarding: { onboarding, project } }),
@@ -1155,7 +1165,7 @@ async function main(): Promise<void> {
   // Asking the harnesses takes seconds; warm the answer so the first form
   // opens with its pickers filled rather than waiting on it.
   lineup.catalog().catch(() => undefined);
-  const shell = await buildShell();
+  const shell = await buildShellApart();
   // Read before the page is served, so the page computes each loop's next
   // retry on the very schedule the reconciler below runs.
   const reconciling = reconcileConfigFromEnv(process.env, (line) => console.error(line));

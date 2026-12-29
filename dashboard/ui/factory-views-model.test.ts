@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import type {
@@ -11,6 +11,8 @@ import type {
   ParkReason,
   PullStatusView,
   StuckReason,
+  TicketTrailView,
+  TrackerLinkView,
 } from "../contracts";
 import {
   agentLine,
@@ -23,6 +25,7 @@ import {
   stageHealth,
   type TicketChip,
   projectSummaries,
+  projectSummary,
   remember,
   sampleOf,
   segmentPlace,
@@ -41,6 +44,7 @@ import {
 } from "./factory-views-model";
 import type { NextActor } from "./blocked-model";
 import type { ProjectRead } from "./factory-model";
+import { setTrackerLinks } from "./issue-link";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 
@@ -148,7 +152,7 @@ const inFlight = (number: number, owner: string | null) => ({
 
 describe("an agent's line", () => {
   it("writes out what a busy agent is on and drops a quiet agent's stale ticket", () => {
-    expect(agentLine("loggd", loop("ralph", "coder", { issue: 7, issueTitle: "fix it", phase: "review" }), NOW)).toMatchObject({
+    expect(agentLine("loggd", loop("ralph", "coder", { issue: 7, issueTitle: "fix it", phase: "review" }), null, NOW)).toMatchObject({
       state: "working",
       issue: 7,
       title: "fix it",
@@ -156,20 +160,20 @@ describe("an agent's line", () => {
       doing: "review",
     });
     expect(
-      agentLine("loggd", loop("rulo", "coder", { issue: 8, lastEvent: { name: "pr-wait", at: "2026-10-13T13:50:00Z" } }), NOW),
+      agentLine("loggd", loop("rulo", "coder", { issue: 8, lastEvent: { name: "pr-wait", at: "2026-10-13T13:50:00Z" } }), null, NOW),
     ).toMatchObject({ state: "waiting", issue: 8, doing: "PR wait" });
-    expect(agentLine("loggd", loop("remo", "coder", { ...idle, issue: 9 }), NOW)).toMatchObject({
+    expect(agentLine("loggd", loop("remo", "coder", { ...idle, issue: 9 }), null, NOW)).toMatchObject({
       state: "idle",
       issue: null,
       doing: "nothing to take",
     });
-    expect(agentLine("loggd", loop("rita", "coder", dead), NOW)).toMatchObject({ state: "down", doing: "not running" });
+    expect(agentLine("loggd", loop("rita", "coder", dead), null, NOW)).toMatchObject({ state: "down", doing: "not running" });
   });
 
   it("says the cap on open pull requests is what a coder with no ticket waits on (#928)", () => {
     const cap = { max: 6, open: 6, pulls: 5, claims: 1 };
     const looking = { ...idle, stage: "gate" } as const;
-    const doing = (role: Parameters<typeof loop>[1], over: Parameters<typeof loop>[2], count?: PullCap) => agentLine("loggd", loop("remo", role, over), NOW, count).doing;
+    const doing = (role: Parameters<typeof loop>[1], over: Parameters<typeof loop>[2], count?: PullCap) => agentLine("loggd", loop("remo", role, over), null, NOW, count).doing;
     expect(doing("coder", looking, cap)).toContain("6 of 6 open");
     expect(doing("coder", looking, { unread: "HTTP 502" })).toContain("not counted");
     for (const said of [doing("coder", looking), doing("coder", looking, { ...cap, open: 5 }), doing("triager", looking, cap)]) expect(said).toBe("nothing to take");
@@ -243,6 +247,27 @@ describe("the attention inbox", () => {
   });
 });
 
+describe("a ticket's link and number, whichever project the page opened last (#1364)", () => {
+  const linear: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
+  const github: TrackerLinkView = { kind: "github", prefix: "#", link: "https://github.com/o/r/issues/{n}" };
+  afterEach(() => setTrackerLinks(null));
+
+  it.each<[string, TrackerLinkView | undefined, TrackerLinkView, string, string]>([
+    ["GitHub after Linear", github, linear, "#", "https://github.com/o/r/issues/"],
+    ["no tracker named after Linear", undefined, linear, "#", "https://github.com/o/r/issues/"],
+    ["Linear after GitHub", linear, github, "ACM-", "https://linear.app/acme/issue/ACM-"],
+  ])("%s", (_, own, last, prefix, page) => {
+    setTrackerLinks(last);
+    const read = snapshot([loop("ralph", "coder", { issue: 7, issueTitle: "fix it" })], frontier({ tree: roots(node(5, "open", { human: "needs-info" })) }));
+    const { tracker: _none, ...rest } = read.dashboard!;
+    const reads: ProjectRead[] = [{ id: "acme", ...read, dashboard: own === undefined ? rest : { ...rest, tracker: own } }];
+    const line = { issue: 7, issueRef: `${prefix}7`, issueUrl: `${page}7`, hover: { ticket: `${prefix}7 fix it` } };
+    expect(agentLine("acme", read.dashboard!.loops[0]!, own, NOW)).toMatchObject(line);
+    expect(projectSummary(reads[0]!, NOW).agents).toMatchObject([line]);
+    expect(ticketAsks(reads, NOW).flatMap((ask) => ask.tickets)).toMatchObject([{ number: 5, ref: `${prefix}5`, url: `${page}5` }]);
+  });
+});
+
 describe("ticket asks on a parked ticket", () => {
   const park = (over: Partial<ParkReason> = {}): ParkReason => ({
     loop: "ralph",
@@ -308,6 +333,86 @@ describe("ticket asks on a parked ticket", () => {
   });
 });
 
+describe("ticket asks across projects", () => {
+  const spent: ParkReason = {
+    loop: "ralph",
+    label: "ralph-blocked",
+    pr: null,
+    summary: "#700 to land",
+    condition: { kind: "reference", ref: "#700" },
+    since: "2026-10-13T13:00:00Z",
+    budgetUntil: "2026-10-13T13:30:00Z",
+    remainingSeconds: 0,
+    expired: true,
+    escalatedAt: null,
+  };
+  const block = (number: number, reason: string, over: Partial<StuckReason> = {}): StuckReason => ({
+    number,
+    title: `ticket ${number}`,
+    kind: "other",
+    reason,
+    pr: null,
+    migration: null,
+    at: null,
+    park: null,
+    ...over,
+  });
+  // Listed against the order the asks come in, and each group's numbers too.
+  const project = (id: string): ProjectRead => ({
+    id,
+    ...snapshot(
+      [loop("ralph", "coder", idle)],
+      frontier({
+        human: [
+          { number: 1, title: "ticket 1", reason: "untriaged" },
+          { number: 2, title: "ticket 2", reason: "held" },
+          { number: 3, title: "ticket 3", reason: "needs-info" },
+          { number: 4, title: "ticket 4", reason: "ready-for-human" },
+        ],
+        stuckReasons: [
+          block(5, "blocked: waits for #700", { park: spent }),
+          block(9, "blocked: PR #90 red twice"),
+          block(8, "blocked: pick one", { park: { ...spent, condition: { kind: "label-removed", label: "ralph-blocked" }, expired: false, budgetUntil: "2026-10-13T16:00:00Z" } }),
+          block(10, "needs-migration: apply it by hand", { kind: "migration", migration: "migrations/7.sql" }),
+        ],
+        tree: roots(node(6, "in-flight")),
+      }),
+      [{ issue: 6, pr: 60, state: "green", draft: false, mergedAt: null, labels: ["hold"], branch: "ralph/6-x", waitsOn: null }],
+    ),
+  });
+
+  it("asks project by project, what only a person can clear first, each ticket with its reason", () => {
+    const one = [
+      ["triaged for a person", [[4, null]]],
+      ["waits on its reporter", [[3, null]]],
+      ["needs a migration", [[10, "needs-migration: apply it by hand · migrations/7.sql"]]],
+      [
+        "stuck on a blocked label",
+        [
+          [8, "decide, then take `ralph-blocked` off: blocked: pick one"],
+          [9, "blocked: PR #90 red twice"],
+        ],
+      ],
+      ["a pull request needs a person", [[6, "`hold` is on PR #60"]]],
+      ["park ran out", [[5, "park ran out: #700 to land never held · blocked: waits for #700"]]],
+      // The held one, #2, asks nothing.
+      ["untriaged, and no triager runs", [[1, null]]],
+    ];
+    const asks = ticketAsks([project("acme"), project("other")], NOW);
+    expect(asks.map((ask) => [ask.project, ask.why, ask.tickets.map((ticket) => [ticket.number, ticket.detail])])).toEqual([
+      ...one.map((ask) => ["acme", ...ask]),
+      ...one.map((ask) => ["other", ...ask]),
+    ]);
+  });
+
+  it("asks nothing until a project's two reads are in", () => {
+    const read = project("acme");
+    expect(ticketAsks([{ ...read, dashboard: null }], NOW)).toEqual([]);
+    expect(ticketAsks([{ ...read, frontier: null }], NOW)).toEqual([]);
+    expect(ticketAsks([{ ...read, frontier: { ...read.frontier!, view: null } }], NOW)).toEqual([]);
+  });
+});
+
 describe("the pipeline", () => {
   it("stages each ticket and puts its agent on it, with the rest on the bench", () => {
     const prs: PullStatusView[] = [
@@ -353,6 +458,119 @@ describe("the pipeline", () => {
     expect(row!.columns.coding[0]!.act).toMatchObject({ who: "loop", name: "ralph", running: true, line: "works on it" });
     expect(row!.columns.queued.map((chip) => chip.act)).toEqual([null, null]);
     expect(row!.columns.shipped[0]!.act).toBeNull();
+  });
+
+  describe("a pull request that closes a number", () => {
+    const prs: PullStatusView[] = [
+      { issue: 12, pr: 120, state: "testing", draft: false, mergedAt: null },
+      { issue: 13, pr: 130, state: "failing", draft: false, mergedAt: null },
+      { issue: 30, pr: 300, state: "testing", draft: false, mergedAt: null },
+      { issue: 9, pr: 90, state: "merged", draft: false, mergedAt: "2026-10-13T10:00:00Z" },
+    ];
+    const rowOn = (tracker: TrackerLinkView | undefined): PipelineRow => {
+      const read = snapshot(
+        [loop("ralph", "coder", { issue: 12 }), loop("medi", "pr-medic", { issue: 30, issueTitle: "tend PR" })],
+        frontier({
+          inFlight: [inFlight(12, "ralph")],
+          tree: roots(node(12, "in-flight"), node(13, "ready"), node(9, "done")),
+        }),
+        prs,
+      );
+      const dashboard = tracker === undefined ? read.dashboard! : { ...read.dashboard!, tracker };
+      // The server ties PR #120's waits to ticket 12 by the same number.
+      const trails: TicketTrailView[] = [
+        {
+          issue: 12,
+          claimedAt: "2026-10-13T09:00:00Z",
+          iterations: [{ loop: "ralph", iteration: 1, startedAt: "2026-10-13T09:00:00Z", endedAt: null, outcome: null }],
+          waits: [{ pr: 120, mode: "ci", outcome: "red", seconds: 600, failed: ["test"], failedUrl: null, endedAt: "2026-10-13T10:00:00Z" }],
+          bounces: 1,
+        },
+      ];
+      return pipeline([{ id: "acme", ...read, dashboard, frontier: { ...read.frontier!, trails } }], NOW)[0]!;
+    };
+    const cards = (chips: readonly TicketChip[]) => chips.map((chip) => [chip.number, chip.pr?.number ?? null]);
+
+    // Its numbers are GitHub's, so ACM-12 is not what PR #120 closes (#1281).
+    const linear: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: null };
+    it("leaves a Linear project's claimed ticket in coding, with no PR", () => {
+      expect(cards(rowOn(linear).columns.coding)).toContainEqual([12, null]);
+    });
+    it("puts no PR on a Linear project's queued ticket", () => {
+      expect(cards(rowOn(linear).columns.queued)).toEqual([[13, null]]);
+    });
+    it("leaves a Linear ticket outside the tree in coding", () => {
+      expect(cards(rowOn(linear).columns.coding)).toContainEqual([30, null]);
+      expect(rowOn(linear).columns.review).toEqual([]);
+    });
+    it("ships nothing on a Linear project", () => {
+      expect(rowOn(linear).columns.shipped).toEqual([]);
+    });
+
+    it("keeps a Linear ticket's iterations and drops the CI waits of that PR", () => {
+      const claimed = rowOn(linear).columns.coding.find((chip) => chip.number === 12)!;
+      expect(claimed.trail).toMatchObject({ iterations: 1, bounces: null, ciMs: 0 });
+      expect(claimed.trail!.steps.map((step) => step.kind)).toEqual(["iteration"]);
+      expect(ticketWrong(claimed, NOW)).toBeNull();
+    });
+    it("counts that PR's CI waits on GitHub", () => {
+      const inReview = rowOn(undefined).columns.review.find((chip) => chip.number === 12)!;
+      expect(inReview.trail).toMatchObject({ iterations: 1, bounces: 1, ciMs: 600_000 });
+    });
+
+    it.each<[string, TrackerLinkView | undefined]>([
+      ["on GitHub", { kind: "github", prefix: "#", link: null }],
+      ["with no tracker named", undefined],
+    ])("counts for its ticket %s", (_, tracker) => {
+      const { columns } = rowOn(tracker);
+      expect(columns.coding).toEqual([]);
+      expect(cards(columns.review)).toEqual([
+        [12, 120],
+        [30, 300],
+      ]);
+      expect(cards(columns.queued)).toEqual([[13, 130]]);
+      expect(cards(columns.shipped)).toEqual([[9, 90]]);
+    });
+  });
+
+  it.each<[string, Partial<StuckReason>, Partial<PullStatusView>, string]>([
+    [
+      "a migration",
+      { kind: "migration", reason: "needs-migration: apply it by hand", migration: "migrations/7.sql" },
+      { state: "failing" },
+      "needs-migration: apply it by hand · migrations/7.sql",
+    ],
+    ["a draft nobody has seen", { reason: "blocked: nobody has seen it on a device" }, { state: "green", draft: true }, "blocked: nobody has seen it on a device"],
+  ])("keeps a ticket blocked on %s in review with its PR, and says it is the operator's and why", (_what, reason, standing, line) => {
+    const read = snapshot(
+      [loop("ralph", "coder", idle)],
+      frontier({
+        inFlight: [{ ...inFlight(10, null), claim: "PR #110" }],
+        stuckReasons: [{ number: 10, title: "ticket 10", kind: "other", reason: null, pr: 110, migration: null, at: null, park: null, ...reason }],
+        tree: roots(node(10, "in-flight", { stuck: "ralph-blocked" })),
+      }),
+      [{ issue: 10, pr: 110, state: "failing", draft: false, mergedAt: null, labels: [], branch: "ralph/10-x", waitsOn: null, ...standing }],
+    );
+    const [row] = pipeline([{ id: "acme", ...read }], NOW);
+    expect(row!.columns.review).toMatchObject([
+      { number: 10, pr: { number: 110, state: standing.state }, held: null, heldKind: null, act: { who: "you", name: "You", running: null, because: "block", line } },
+    ]);
+  });
+
+  it("names no blocker for a ticket outside the loops' queue", () => {
+    const tree = roots({ ...node(1, "ready"), children: [{ ...node(2, "blocked"), otherBlockers: [71] }] });
+    const [row] = pipeline([{ id: "acme", ...snapshot([loop("ralph", "coder", idle)], frontier({ tree })) }], NOW);
+    const chip = row!.columns.queued.find((entry) => entry.number === 2)!;
+    expect(chip.behind).toBeNull();
+    expect(cardStatus(chip, NOW).text).toBe("Blocked behind another ticket");
+  });
+
+  it("names a shipped spec by its pull request, not by the spec's title", () => {
+    const [group] = roots(node(1, "ready"));
+    const spec = { number: 9, title: "a spec", state: "done" as const, detail: null, stuck: null, blockers: [] };
+    const prs: PullStatusView[] = [{ issue: 9, pr: 90, state: "merged", draft: false, mergedAt: "2026-10-13T10:00:00Z" }];
+    const [row] = pipeline([{ id: "acme", ...snapshot([loop("ralph", "coder", idle)], frontier({ tree: [{ ...group!, spec }] }), prs) }], NOW);
+    expect(row!.columns.shipped.map((chip) => [chip.number, chip.title])).toEqual([[9, "PR #90"]]);
   });
 
   it("leaves out a project with no tickets and nothing running", () => {

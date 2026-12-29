@@ -110,7 +110,7 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
 }) {
   const tf = useTimeFormat();
   const project = screenProject();
-  const { sheet, onClosed, settled, stays, answer } = useListSheet("evals-set", onChanged);
+  const { sheet, settled, stays, answer } = useListSheet("evals-set", onChanged);
   const adds = useRunSends<Write>("/api/evals/set/add");
   const checks = useRunSends<Write>("/api/evals/set/check");
   const retires = useRunSends<Write>("/api/evals/set/retire");
@@ -431,7 +431,6 @@ export function SetPhone({ phone, loading, view, answered, rows, proposals, eval
             const draft = id === null ? undefined : editDrafts.get(id);
             if (id !== null && draft !== undefined && !buildCaseEdit(draft.base, draft.form, draft.notesKnown).ok) setEditDrafts((last) => without(last, id));
           }
-          onClosed();
         }}
       >
         {draw}

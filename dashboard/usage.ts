@@ -972,6 +972,13 @@ export function sumSpend(spends: readonly SpendWindows[]): SpendWindows {
  * The `/api/usage` source: which worktrees belong to which loop, refreshed at
  * most every `ttlMs` (listing them walks every checkout), and their logs read
  * incrementally on every call.
+ *
+ * The scan, the parsing and the fold run in one worker (`usage-worker.ts`),
+ * which keeps what it has read between calls. Callers that arrive while a
+ * report is being made share it; every other call makes a new one, so the time
+ * windows follow the clock even when no log moved. A worker that fails rejects
+ * the report it was making and the next call starts a fresh one. An idle
+ * worker does not keep the process alive.
  */
 export function createUsageSource({
   targets,

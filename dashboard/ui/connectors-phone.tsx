@@ -97,8 +97,6 @@ export function ConnectorsSheet({ sheet, view, refresh, onCreateWithAgent }: Con
   // Here and not in the list: a Disconnect goes on when the sheet is closed, and its answer is there when it opens again.
   const [notices, setNotices] = useState<Readonly<Record<string, SaveNotice | null>>>({});
   const [leaving, setLeaving] = useState<Readonly<Record<string, boolean>>>({});
-  /** The chat to start once this sheet is gone: two sheets at once would fight over the focus. */
-  const starting = useRef<CreateWithAgentStart | null>(null);
 
   const find = (record: string): (() => SheetRecord) | null | undefined => {
     if (view === null) return undefined;
@@ -155,25 +153,15 @@ export function ConnectorsSheet({ sheet, view, refresh, onCreateWithAgent }: Con
       body: (
         <CreateWithAgent
           onBack={sheet.back}
-          onStart={(start) => {
-            starting.current = start;
-            sheet.close();
-          }}
+          // Once this sheet is gone: two at once would fight over the focus.
+          onStart={(start) => sheet.leave(() => onCreateWithAgent(start))}
         />
       ),
     },
   });
 
   return (
-    <DetailSheet
-      sheet={sheet}
-      find={find}
-      onClosed={() => {
-        const start = starting.current;
-        starting.current = null;
-        if (start !== null) onCreateWithAgent(start);
-      }}
-    >
+    <DetailSheet sheet={sheet} find={find}>
       {(record) => record()}
     </DetailSheet>
   );

@@ -6,7 +6,7 @@
  * handlers are thin adapters over it, and the layer itself is deliberately
  * split in two:
  *
- *   - `control-adapter.ts` below it is the only code that names the inbox, a
+ *   - `control-adapter.ts` below it is the only half that names the inbox, a
  *     flag, an environment variable or a JSON key. Dispatch asks it to deliver
  *     the command and to read the records back, and never names one itself.
  *   - the adapter's injected `Executor`, across the process boundary, runs

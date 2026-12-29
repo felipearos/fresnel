@@ -14,6 +14,9 @@
  * ends the exemption. A bare `<label>` is not exempt, since syntax cannot tell
  * whether the error sits inside it.
  *
+ * Known limit: a field that shows an error and never sets `aria-invalid` is not
+ * seen.
+ *
  * It lives here, not under `ui/`, because it needs node's fs and the UI
  * program deliberately carries no node types.
  */

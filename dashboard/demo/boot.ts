@@ -196,7 +196,7 @@ async function clockOfAnswer(response: Response): Promise<ClockState | null> {
  * through the router's own route and the controls then show its answer; a
  * failed one puts them back to the last known clock. The world itself needs
  * no refresh (the shell polls), but the controls do: another tab may change
- * the clock, and a world past the simulated cap starts afresh at the default,
+ * the clock, and a world past the age cap starts afresh at the default,
  * so they read the clock again every few seconds and when the tab is shown.
  */
 function clockControls(): HTMLElement[] {

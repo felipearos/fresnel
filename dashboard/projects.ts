@@ -19,6 +19,7 @@
  * the checkout's `.git` directly, by the harness's `loop/project-id.ts` — the same
  * rule a loop keys its lineup and Jav routing by.
  */
+import { randomUUID } from "node:crypto";
 import {
   accessSync,
   closeSync,
@@ -220,15 +221,19 @@ export function checkWorktreesFolder(
 
 let tempSequence = 0;
 
+function writeWhole(fd: number, text: string): void {
+  const bytes = Buffer.from(text, "utf8");
+  let written = 0;
+  while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
+}
+
 /** Temp file in the same directory, then rename: all or nothing. */
 function writeAtomically(file: string, text: string): void {
   const temp = `${file}.${process.pid}.${tempSequence++}.tmp`;
   try {
     const fd = openSync(temp, "w", 0o644);
     try {
-      const bytes = Buffer.from(text, "utf8");
-      let written = 0;
-      while (written < bytes.length) written += writeSync(fd, bytes, written, bytes.length - written);
+      writeWhole(fd, text);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -244,37 +249,101 @@ function writeAtomically(file: string, text: string): void {
   }
 }
 
-const LOCK_WAIT_MS = 5_000;
+/*
+ * The registry's lock file is shared with the harness, which takes it through
+ * `loop/locked-file.ts`. That module may not be imported here (house rule 3),
+ * so these are its rules a second time. `projects/project-list-lock.test.ts`
+ * holds both to the same cases: change one with the other.
+ */
+
 /** A lock older than this was left by a process that died holding it. */
-const LOCK_STALE_MS = 30_000;
+const LOCK_STALE_MS = 10_000;
+/** Made from the stale limit, so a dead holder's lock is always broken before a waiter gives up. */
+const LOCK_WAIT_MS = 2 * LOCK_STALE_MS;
+const LOCK_POLL_MS = 20;
 const pause = new Int32Array(new SharedArrayBuffer(4));
 
-/** Run `body` holding the registry's lock file, shared with every process. */
+const errno = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | null)?.code;
+
+/** Make the lock file with this token in it. False when there is one already; any other failure is thrown. */
+function takeLock(lock: string, token: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(lock, "wx");
+  } catch (error) {
+    if (errno(error) === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    writeWhole(fd, token);
+  } catch (error) {
+    // A full disk makes the file and then refuses the token: left there, it
+    // would read as a lock to everybody else.
+    unlinkSync(lock);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+  return true;
+}
+
+/**
+ * Clear a lock whose holder died; true when it is gone. Moved, not deleted, and
+ * then looked at: another waiter may have cleared it and taken its own since
+ * this one was judged stale, and that one is made again with its own token. The
+ * time is compared too, because a process on older code leaves the file empty.
+ *
+ * The harness links the moved file back instead. Making it again needs no write
+ * call the read-only guard does not already allow here, and costs little: a
+ * holder that had not written its token yet, or that releases in between,
+ * leaves a lock behind that is cleared as stale.
+ */
+function breakStaleLock(lock: string, mine: string): boolean {
+  const moved = `${lock}.${mine}`;
+  try {
+    const token = readFileSync(lock, "utf8");
+    const { mtimeMs } = statSync(lock);
+    if (Date.now() - mtimeMs <= LOCK_STALE_MS) return false;
+    renameSync(lock, moved);
+    const found = readFileSync(moved, "utf8");
+    const same = found === token && statSync(moved).mtimeMs === mtimeMs;
+    if (!same) takeLock(lock, found);
+    return same;
+  } catch (error) {
+    // Released, or cleared by another waiter: wait for the next turn. Anything
+    // else (a folder that became read-only) no wait would cure.
+    if (errno(error) !== "ENOENT") throw error;
+    return false;
+  } finally {
+    try {
+      unlinkSync(moved);
+    } catch {
+      // Never moved: the lock is as it was found.
+    }
+  }
+}
+
+/**
+ * Run `body` holding the registry's lock file, shared with every process. The
+ * wait holds the server's only thread: about 10 seconds, once, after a writer
+ * was killed, where the edit used to fail, and 20 at most.
+ */
 function withLock<T>(file: string, body: () => T): T {
   const lock = `${file}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      closeSync(openSync(lock, "wx"));
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
-      } catch {
-        // Released between the open and the stat: try again.
-      }
-      if (Date.now() > deadline) throw new ProjectRegistryError(`${lock} is held by another process`);
-      Atomics.wait(pause, 0, 0, 10);
-    }
+  const mine = randomUUID();
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  while (!takeLock(lock, mine)) {
+    if (breakStaleLock(lock, mine)) continue;
+    if (performance.now() >= deadline) throw new ProjectRegistryError(`${lock} is held by another process`);
+    Atomics.wait(pause, 0, 0, LOCK_POLL_MS);
   }
   try {
     return body();
   } finally {
     try {
-      unlinkSync(lock);
+      if (readFileSync(lock, "utf8") === mine) unlinkSync(lock);
     } catch {
-      // Removed as stale by another process; nothing left to release.
+      // Broken as stale: it is another process's now, or nobody's.
     }
   }
 }

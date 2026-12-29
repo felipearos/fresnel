@@ -1,9 +1,12 @@
 /**
  * The Reconciliation page on a phone (#1067): what is left over in groups, all
  * open, and the sheet a row opens with the whole path and what to do about it.
+ * Nothing is removed from here: the action bar and a prunable entry's sheet lead
+ * to the Clean up panel of the project's Worktrees settings. The list has the
+ * entries of every repository of the project, so a sheet's link names its path.
  * What the words say is decided in `reconciliation-model.ts`.
  */
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -99,17 +102,10 @@ function Group({ group: { kind, line, entries }, sheet }: { group: LeftoverGroup
   );
 }
 
-/** The sheet of the entry a row opened. `view` is null while the first read is out. */
+/** The sheet of the entry a row opened; one that was cleaned up has nothing left to say or to do here. `view` is null while the first read is out. */
 export function LeftoverSheet({ project, view, sheet }: { project: string; view: ReconciliationView | null; sheet: DetailSheetControl }) {
-  const { isOpen, record, close } = sheet;
-  const gone = isOpen && view !== null && record !== null && findLeftover(view, record) === null;
-  // An entry that was cleaned up has nothing left to say or to do here.
-  useEffect(() => {
-    if (gone) close();
-  }, [gone, close]);
-
   return (
-    <DetailSheet sheet={sheet} find={(key) => (view === null ? undefined : findLeftover(view, key))}>
+    <DetailSheet sheet={sheet} find={(key) => (view === null ? undefined : findLeftover(view, key))} whenGone="close">
       {(entry) => ({
         title: <span className="font-mono">{entry.name}</span>,
         body: <LeftoverBody entry={entry} />,

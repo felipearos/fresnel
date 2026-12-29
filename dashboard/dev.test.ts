@@ -4,8 +4,10 @@
  * REAL local server, both spawned. What only this pair can show is that the
  * proxy is transparent: the server's two refusals (`UnknownHost` on a name it
  * does not answer to, `CrossOrigin` on a write the browser reports as
- * cross-site) still judge the browser's own headers, and an SSE stream flows
- * through unbuffered. Every request goes to the dev server's URL only.
+ * cross-site) still judge the browser's own headers, no CORS grant is added,
+ * an SSE stream flows through unbuffered, and a response held past Bun's idle
+ * timeout is not cut. A client route gets Vite's page, not the server's. Every
+ * request goes to the dev server's URL only.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { request } from "node:http";

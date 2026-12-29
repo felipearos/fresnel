@@ -13,6 +13,12 @@
  * behaviorally: the HTTP handlers answer non-GET with 405 and never reach the
  * adapter for a method the tool does not serve.
  *
+ * The exec boundary is held here too (#640): only an adapter (`isAdapter`) names
+ * the executor port or builds an invocation. `server.ts` makes the process
+ * executor, in one place, and `compose.ts` only hands each executor on. An
+ * adapter that handles the bun path or a command's error output itself, and not
+ * through `createHarness`, is on a list with its reason (`BY_ITSELF`).
+ *
  * This is the regression guard the spec asks for: a later change that smuggles
  * a write path in has to delete or weaken a test to do it.
  */
@@ -76,6 +82,7 @@ import { RELAY_ROUTES } from "./remote/relay";
 import { LOCAL_ONLY_ROUTES, ROUTE_TABLE, SNAPSHOT_ROUTES } from "./route-table";
 import { COMMAND_ROUTES } from "./ui/command-model";
 import { createHandler } from "./server";
+import { SHELL_BUILD_COMMAND } from "./shell-build";
 import { findModules, readModule, type Module } from "../test-support/module-scan";
 
 const HERE = __dirname;
@@ -253,6 +260,11 @@ const PROCESSES: Limit[] = [
     why: "The Settings page's Run (#690) and a new worktree's setup steps (#694): the project's own commands, read from its config.",
   },
   {
+    files: ["dashboard/shell-build.ts"],
+    may: ["node:child_process"],
+    why: "The server's page is bundled in a child, `shell-build-child.ts`, so the bundler's memory goes when it exits (its own block pins that).",
+  },
+  {
     files: ["dashboard/remote/scrub.ts"],
     may: ["node:child_process"],
     why: "The bridge's redactor, the one process on its side (its own block pins that).",
@@ -315,6 +327,7 @@ const SIGNALS: Limit[] = [
   },
   { files: ["dashboard/iteration-output.ts"], may: [".kill"], why: "Ends the redactor it started." },
   { files: ["dashboard/chat.ts"], may: [".kill"], why: "Ends the turn, the filter or the seeding it started." },
+  { files: ["dashboard/shell-build.ts"], may: [".kill"], why: "Ends the build it started." },
   { files: ["dashboard/remote/scrub.ts"], may: [".kill"], why: "Ends a redactor that ran past its time." },
   { files: ["dashboard/dev.ts", "dashboard/remote/preview.ts"], may: [".kill"], why: "Developer tools: end the preview they started." },
   { files: ["dashboard/fixtures.ts"], may: ["process.kill"], why: "Test infrastructure: ends what a test left running." },
@@ -759,6 +772,21 @@ describe("the rules every module is under", () => {
       for (const entry of imports) if (/made-up-(adapter|between)$/.test(entry.target ?? "")) entry.target += ".ts";
     }
     expect(shipped(world, ["dashboard/made-up.ts"]).offences).toContain(offence);
+  });
+});
+
+describe("the shell's build process", () => {
+  const text = source("shell-build.ts");
+
+  it("is one script beside the server, with no argument, and the only thing the module starts", () => {
+    expect(SHELL_BUILD_COMMAND).toEqual({ script: "shell-build-child.ts", args: [] });
+    expect(text.match(/\bspawn\(/g)).toEqual(["spawn("]);
+    expect(text).not.toMatch(/execFile|exec\(|fork\(/);
+  });
+
+  it("signals only the child it started", () => {
+    // When it gives up on it, and when it has the whole answer.
+    expect(text.match(/\S*\bkill\([^)]*\)/g)).toEqual(['child.kill("SIGKILL")', 'child.kill("SIGKILL")']);
   });
 });
 
@@ -1439,7 +1467,7 @@ describe("the adapter's command surface is read-only", () => {
     expect(COMMAND_SURFACE.runnerFailure.args).toEqual(["status", "--json"]);
   });
 
-  it("gives the server and the shell build no subprocess surface at all", () => {
+  it("gives the server and the bundling itself no subprocess surface at all", () => {
     expect(source("server.ts")).not.toMatch(/child_process|execFile|spawn/);
     expect(source("build.ts")).not.toMatch(/child_process|execFile|spawn/);
   });
@@ -1582,9 +1610,12 @@ describe("the adapter's command surface is read-only", () => {
   it("keeps the project registry to its own file, with no subprocess", () => {
     const text = source("projects.ts");
     expect(text).not.toMatch(/child_process|execFile|spawn|appendFileSync|rmSync|process\.kill/);
-    // Every write goes through the atomic writer; the only other file touched is the lock.
-    expect(text.match(/writeSync\(|renameSync\(/g)).toEqual(["writeSync(", "renameSync("]);
-    expect(text.match(/openSync\([^)]*"wx"\)/g)).toEqual(['openSync(lock, "wx")']);
+    // The list is written by the atomic writer alone; the only other file touched is the lock.
+    // A dead writer's is moved aside before it is deleted (#1256).
+    expect(text.match(/writeSync\(|renameSync\([^)]*\)/g)).toEqual(["writeSync(", "renameSync(temp, file)", "renameSync(lock, moved)"]);
+    expect(text.match(/unlinkSync\([^)]*\)/g)).toEqual(["unlinkSync(temp)", "unlinkSync(lock)", "unlinkSync(moved)", "unlinkSync(lock)"]);
+    expect(text.match(/writeWhole\([^)]*\)/g)).toEqual(["writeWhole(fd: number, text: string)", "writeWhole(fd, text)", "writeWhole(fd, token)"]);
+    expect(text.match(/openSync\([^)]*\)/g)).toEqual(['openSync(temp, "w", 0o644)', 'openSync(lock, "wx")']);
   });
 
   it("keeps the host settings to their own file, with no subprocess", () => {
@@ -2758,8 +2789,8 @@ describe("only adapters call an Executor (#640)", () => {
 
   it("lets the composition hand each executor it is given to an adapter as `exec:`, and nothing else", () => {
     const text = source(COMPOSITION);
-    // The port for its type alone; the control adapter for a type and its factory.
-    expect(execImportsOf(text).sort(), COMPOSITION).toEqual(["ControlStatusRead", "Executor", "createRalphControlAdapter"]);
+    // The port for its type alone; the control adapter for its factory.
+    expect(execImportsOf(text).sort(), COMPOSITION).toEqual(["Executor", "createRalphControlAdapter"]);
     expect(
       portImportsOf(text).filter((clause) => /\bExecutor\b/.test(clause)),
       COMPOSITION,

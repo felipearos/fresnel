@@ -398,7 +398,7 @@ const TabCount = ({ count, tone }: { count: number; tone?: "warn" }) =>
 
 const TAB_NAMES: Record<EvalsTab, string> = { runs: "Runs", set: "Test set", suggestions: "Suggestions", inbox: "Inbox", proposals: "Proposals" };
 const TABS: readonly EvalsTab[] = ["runs", "set", "suggestions", "inbox", "proposals"];
-/** On a phone the strip scrolls, so what waits for an answer comes before what is set up once. */
+/** On a phone the strip scrolls, so what waits for an answer comes before what is set up once. The document has this order too, so the focus follows it. */
 const PHONE_TABS: readonly EvalsTab[] = ["runs", "inbox", "proposals", "set", "suggestions"];
 
 /** The tab of each list's own sheet; any other sheet of the page is of Runs. */
@@ -461,7 +461,7 @@ export function EvalsPage({ repoUrls }: { repoUrls: Record<string, string | null
     list.querySelector<HTMLElement>('[data-state="active"]')?.focus({ preventScroll: true });
   }, [tab]);
   const later = (fn: () => void, ms: number): void => { timers.current.push(window.setTimeout(fn, ms)); };
-  /** The operator went on to something else, so a run that comes late must not open over it. */
+  /** The operator went on to something else (another tab, a run's row, the New run form), so a run that comes late must not open over it. */
   const forgetRun = (): void => {
     clearTimers();
     setWanted(null);

@@ -14,7 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { settleInboxEntry, writeInboxCommand } from "../loop/control-inbox";
 import { coderRoster } from "./contracts";
-import type { HistoryView, MarkReadResult, NotificationFeed, NotificationsView, RuntimeSnapshot } from "./contracts";
+import type { HistoryView, MarkReadResult, NotificationFeed, NotificationsView, RuntimeSnapshot, UnreadAlertsView } from "./contracts";
 import { createInterruptAdapter } from "./interrupt-adapter";
 import { createRecordsAdapter } from "./records-adapter";
 import { createHandler } from "./server";
@@ -151,6 +151,8 @@ describe("the notification feed routes", () => {
 
     const all = await get<NotificationsView>(handler, "/api/notifications");
     expect(all.body.unread).toBe(1);
+    const unread = async () => (await get<UnreadAlertsView>(handler, "/api/notifications/unread")).body;
+    expect(await unread()).toEqual({ unread: 1 });
     expect(all.body.recent.map((entry) => entry.id)).toEqual([alert!.id]);
     // A roster loop with no checkout is listed, with why it has no feed.
     expect(all.body.loops.find((entry) => entry.loop === "rafa")?.problem).toMatchObject({ kind: "no-checkout" });
@@ -178,6 +180,10 @@ describe("the notification feed routes", () => {
     const after = await get<NotificationFeed>(handler, "/api/loops/ralph/notifications");
     expect(after.body.unread).toBe(0);
     expect(after.body.notifications[0]!.read).toBe(true);
+    // The count follows the mark at once, and the next alert.
+    expect(await unread()).toEqual({ unread: 0 });
+    raise(root, "gate:2");
+    expect(await unread()).toEqual({ unread: 1 });
   });
 
   it("show a restart the reconciler recorded, with its time and its reason (#346)", async () => {
@@ -231,6 +237,7 @@ describe("the notification feed routes", () => {
     expect(feed.status).toBe(200);
     expect(feed.body).toMatchObject({ notifications: [], unread: 0, problem: { kind: "missing" } });
     expect((await get(handler, "/api/loops/nobody/notifications")).status).toBe(404);
+    expect(await get(handler, "/api/notifications/unread")).toEqual({ status: 200, body: { unread: 0 } });
 
     const bad = await handler(new Request("http://127.0.0.1/api/notifications/read", { method: "POST", body: JSON.stringify({ loop: "ralph", through: "yesterday" }) }));
     expect(bad.status).toBe(400);

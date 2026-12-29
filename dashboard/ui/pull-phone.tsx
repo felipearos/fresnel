@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 
-import type { PullCheckView, PullDetailView, PullRowView, PullStatusView } from "../contracts";
+import type { PullCheckView, PullDetailView, PullRowView, PullStatusView, TrackerLinkView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
 import { ActorLine } from "./actor-line";
 import { DetailFields } from "./detail-sheet";
 import { Fold, useFold } from "./fold";
-import { issueRef } from "./issue-link";
+import { pageTracker, refOn } from "./issue-link";
 import { SkeletonLines } from "./loading";
 import { OpenBar } from "./open-bar";
 import { NumberButton, Part, PRESS, UnreadNotice } from "./phone-parts";
@@ -87,6 +87,7 @@ export function PullPhone({
   loop,
   tickets,
   repoUrl,
+  tracker = pageTracker(),
   linked,
   open,
   held: [tab, setTab],
@@ -104,6 +105,8 @@ export function PullPhone({
   /** The backlog's tickets, for who acts next; null when a pull request does not name them on this tracker. */
   tickets: readonly TicketRow[] | null;
   repoUrl: string | null;
+  /** Its project's tracker; the page's own when absent. Null is GitHub, as in a snapshot that names none. */
+  tracker?: TrackerLinkView | null;
   /** Whether the numbers it closes are this project's tickets. */
   linked: boolean;
   open: (tab: PanelTab) => void;
@@ -201,7 +204,7 @@ export function PullPhone({
             />
             {(row !== null || status !== null) && (
               <DetailsFold summary={agentKnown ? (loop ?? "No agent") : undefined}>
-                <KnownDetails row={row} status={status} agent={agentKnown ? (loop ?? "None") : null} closes={closes} repository={repositoryOf(repoUrl, repo)} open={open} />
+                <KnownDetails row={row} status={status} agent={agentKnown ? (loop ?? "None") : null} closes={closes} tracker={tracker} repository={repositoryOf(repoUrl, repo)} open={open} />
               </DetailsFold>
             )}
           </>
@@ -214,7 +217,7 @@ export function PullPhone({
               {detail === null ? (
                 <PendingSummary rows={inTheWay({ ...known, nowMs: now })} />
               ) : (
-                <Summary detail={detail} rows={inTheWay({ ...known, nowMs: now })} closes={closes} repository={repositoryOf(repoUrl, repo)} open={open} />
+                <Summary detail={detail} rows={inTheWay({ ...known, nowMs: now })} closes={closes} tracker={tracker} repository={repositoryOf(repoUrl, repo)} open={open} />
               )}
             </TabsContent>
             <TabsContent value="timeline" className="min-w-0">
@@ -228,7 +231,7 @@ export function PullPhone({
         )}
       </div>
       <OpenBar
-        linked={ticket === undefined ? null : { label: `Ticket ${issueRef(ticket)}`, open: () => open({ kind: "ticket", number: ticket }) }}
+        linked={ticket === undefined ? null : { label: `Ticket ${refOn(tracker, ticket)}`, open: () => open({ kind: "ticket", number: ticket }) }}
         href={href}
         where="GitHub"
       />
@@ -297,12 +300,14 @@ function Summary({
   detail,
   rows,
   closes,
+  tracker,
   repository,
   open,
 }: {
   detail: PullDetailView;
   rows: readonly WayRow[];
   closes: readonly number[];
+  tracker: TrackerLinkView | null;
   repository: string | null;
   open: (tab: PanelTab) => void;
 }) {
@@ -324,7 +329,7 @@ function Summary({
         <PullComments detail={detail} />
       </Fold>
       <DetailsFold summary={pullDetailsSummary(detail)}>
-        <Details detail={detail} closes={closes} repository={repository} open={open} />
+        <Details detail={detail} closes={closes} tracker={tracker} repository={repository} open={open} />
       </DetailsFold>
     </>
   );
@@ -400,7 +405,7 @@ function CheckRows({ checks }: { checks: readonly PullCheckView[] }) {
 
 type Field = { label: string; value: ReactNode };
 
-function ticketsField(closes: readonly number[], open: (tab: PanelTab) => void): Field {
+function ticketsField(closes: readonly number[], tracker: TrackerLinkView | null, open: (tab: PanelTab) => void): Field {
   return {
     label: "Closes",
     value:
@@ -410,7 +415,7 @@ function ticketsField(closes: readonly number[], open: (tab: PanelTab) => void):
         <span className="flex flex-wrap gap-x-3 gap-y-1">
           {closes.map((number) => (
             <NumberButton key={number} onClick={() => open({ kind: "ticket", number })}>
-              {issueRef(number)}
+              {refOn(tracker, number)}
             </NumberButton>
           ))}
         </span>
@@ -419,7 +424,7 @@ function ticketsField(closes: readonly number[], open: (tab: PanelTab) => void):
 }
 
 /** Every fact the desktop's rows have, with the names in full. */
-function Details({ detail, closes, repository, open }: { detail: PullDetailView; closes: readonly number[]; repository: string | null; open: (tab: PanelTab) => void }) {
+function Details({ detail, closes, tracker, repository, open }: { detail: PullDetailView; closes: readonly number[]; tracker: TrackerLinkView | null; repository: string | null; open: (tab: PanelTab) => void }) {
   const merge = detail.status === "open" && detail.mergeState ? MERGE_WORD[detail.mergeState] : undefined;
   const fields: Field[] = [
     {
@@ -472,7 +477,7 @@ function Details({ detail, closes, repository, open }: { detail: PullDetailView;
   ];
   if (merge) fields.push({ label: "Merge", value: merge.word });
   if (detail.author !== null) fields.push({ label: "Author", value: <Who actor={detail.author} size="xs" /> });
-  fields.push(ticketsField(closes, open));
+  fields.push(ticketsField(closes, tracker, open));
   if (repository !== null) fields.push({ label: "Repository", value: repository });
   fields.push({ label: "Into", value: detail.base }, { label: "From", value: detail.head });
   fields.push({
@@ -492,6 +497,7 @@ function KnownDetails({
   status,
   agent,
   closes,
+  tracker,
   repository,
   open,
 }: {
@@ -500,6 +506,7 @@ function KnownDetails({
   /** Null when it is not known whether one is on it. */
   agent: string | null;
   closes: readonly number[];
+  tracker: TrackerLinkView | null;
   repository: string | null;
   open: (tab: PanelTab) => void;
 }) {
@@ -509,7 +516,7 @@ function KnownDetails({
   if (agent !== null) fields.push({ label: "Agent", value: agent });
   if (state !== null && state !== "merged") fields.push({ label: "Checks", value: <span className="inline-block first-letter:uppercase">{CHECK_LOOK[state].word}</span> });
   if (row !== null && row.review !== null) fields.push({ label: "Review", value: REVIEW_LOOK[row.review].word });
-  if (closes.length > 0) fields.push(ticketsField(closes, open));
+  if (closes.length > 0) fields.push(ticketsField(closes, tracker, open));
   if (repository !== null) fields.push({ label: "Repository", value: repository });
   if (branch !== null) fields.push({ label: "From", value: branch });
   return <DetailFields fields={fields} />;

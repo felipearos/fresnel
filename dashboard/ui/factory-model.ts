@@ -14,10 +14,11 @@
  *
  * Pure, so the lanes can be tested without a DOM or a server.
  */
-import type { DashboardLoop, DashboardOverview, FrontierRead, FrontierTreeNode, LoopRole } from "../contracts";
+import type { DashboardLoop, DashboardOverview, FrontierRead, LoopRole } from "../contracts";
 import { since } from "./backlog-model";
-import { issueHref } from "./issue-link";
+import { hrefOn, kindOn, refOn } from "./issue-link";
 import { pullHref } from "./repositories";
+import { readTickets, type Ticket, type Tickets } from "./ticket-read";
 
 export const CELL_STATES = ["queued", "working", "waiting", "shipped"] as const;
 export type CellState = (typeof CELL_STATES)[number];
@@ -54,7 +55,7 @@ export interface AgentCell {
 /** An agent's hover card: what it is on, its last event and why it stopped, each absent when it has none. */
 export interface AgentHover {
   role: LoopRole;
-  /** `#n` and the ticket's title when the loop knows it. */
+  /** The ticket's number as its project's tracker writes it, and its title when the loop knows it. */
   ticket: string | null;
   case: string | null;
   phase: string | null;
@@ -155,13 +156,14 @@ export function agentState(
   return "idle";
 }
 
-export function agentCell(id: string, loop: DashboardLoop, nowMs: number): AgentCell {
+/** `tracker`: the loop's own project's, not the page's: the floor draws several projects at once. */
+export function agentCell(id: string, loop: DashboardLoop, tracker: DashboardOverview["tracker"], nowMs: number): AgentCell {
   const state = agentState(loop);
   const busy = state === "working" || state === "waiting" || state === "blocked";
   const age = loop.lastEvent === null ? null : since(loop.lastEvent.at, nowMs);
   const hover: AgentHover = {
     role: loop.role,
-    ticket: busy && loop.issue !== null ? `#${loop.issue}${loop.issueTitle ? ` ${loop.issueTitle}` : ""}` : null,
+    ticket: busy && loop.issue !== null ? `${refOn(tracker, loop.issue)}${loop.issueTitle ? ` ${loop.issueTitle}` : ""}` : null,
     case: busy && loop.case !== null ? loop.case.subject : null,
     phase: state === "working" ? loop.phase : null,
     last: loop.lastEvent === null ? null : (loop.lastEvent.detail ?? loop.lastEvent.name),
@@ -185,60 +187,54 @@ export function agentCell(id: string, loop: DashboardLoop, nowMs: number): Agent
   };
 }
 
-const walk = (nodes: readonly FrontierTreeNode[]): FrontierTreeNode[] =>
-  nodes.flatMap((node) => [node, ...walk(node.children)]);
-
 const STATE_ORDER: Record<CellState, number> = { working: 0, waiting: 1, queued: 2, shipped: 3 };
 
+/** One project's tickets, judged by its own tracker and roster: the floor draws several projects at once. */
+export const projectTickets = ({ dashboard, frontier }: Pick<ProjectRead, "dashboard" | "frontier">, nowMs: number): Tickets =>
+  readTickets(frontier, {
+    tracker: dashboard === null ? null : kindOn(dashboard.tracker),
+    loops: dashboard?.loops ?? null,
+    nowMs,
+  });
+
+/** What is happening to an open ticket, and why. `working` holds the loops that are mid-iteration. */
+function coderState({ state, stuck, human, claim, running, treeDetail }: Ticket, working: ReadonlySet<string>): Pick<Cell, "state" | "why"> {
+  const loop = claim?.loop ?? null;
+  if (state === "in-flight" && loop !== null && working.has(loop)) return { state: "working", why: `${loop} is working it` };
+  if (stuck) return { state: "waiting", why: `stuck (${stuck})` };
+  if (human) return { state: "waiting", why: "waits on you" };
+  if (state === "in-flight") {
+    if (loop === null) return { state: "waiting", why: `claimed by ${treeDetail ?? "someone"}` };
+    return { state: "waiting", why: running ? `claimed by ${loop}, which is between iterations` : `claimed by ${loop}, whose loop is not running` };
+  }
+  return { state: "queued", why: state === "blocked" ? "blocked behind another ticket" : state === "occupied" ? "waits behind a pick" : "not started" };
+}
+
 function coderCells(id: string, dashboard: DashboardOverview, frontier: FrontierRead | null, repoUrl: string | null, nowMs: number): Cell[] {
-  const view = frontier?.view;
-  if (!view) return [];
-  const issueUrl = (number: number) => issueHref(repoUrl, number);
+  if (!frontier?.view) return [];
+  const tickets = projectTickets({ dashboard, frontier }, nowMs);
   const working = new Set(dashboard.loops.filter(isRunning).map((loop) => loop.loop));
-  const alive = new Set(dashboard.loops.filter((loop) => loop.supervisor === "alive").map((loop) => loop.loop));
-  const holder = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
-  const titles = new Map<number, string>();
   const cells = new Map<number, Cell>();
-  const nodes = view.tree.flatMap((group) => walk(group.roots));
-  for (const node of nodes) {
-    titles.set(node.number, node.title);
-    if (node.state === "done" || cells.has(node.number)) continue;
-    const loop = holder.get(node.number) ?? null;
-    let state: CellState = "queued";
-    let why = node.state === "blocked" ? "blocked behind another ticket" : node.state === "occupied" ? "waits behind a pick" : "not started";
-    if (node.state === "in-flight" && loop !== null && working.has(loop)) {
-      state = "working";
-      why = `${loop} is working it`;
-    } else if (node.stuck) {
-      state = "waiting";
-      why = `stuck (${node.stuck})`;
-    } else if (node.human) {
-      state = "waiting";
-      why = "waits on you";
-    } else if (node.state === "in-flight") {
-      state = "waiting";
-      why =
-        loop === null
-          ? `claimed by ${node.detail ?? "someone"}`
-          : alive.has(loop)
-            ? `claimed by ${loop}, which is between iterations`
-            : `claimed by ${loop}, whose loop is not running`;
-    }
-    cells.set(node.number, { key: `${id}:coder:${node.number}`, project: id, number: node.number, title: node.title, state, why, url: issueUrl(node.number) });
+  for (const ticket of tickets.open) {
+    // A spec is no coder's work, and the lane never counted what only the flat lists name.
+    if (ticket.place !== "ticket") continue;
+    const { number, title } = ticket;
+    cells.set(number, { key: `${id}:coder:${number}`, project: id, number, title, ...coderState(ticket, working), url: hrefOn(dashboard.tracker, repoUrl, number) });
   }
   // Shipped is read from the merged PRs, not the tree: the tree keeps closed
   // tickets only while their spec is open, and a day's merges outlive that.
-  for (const pull of frontier?.prs ?? []) {
-    if (pull.state !== "merged" || pull.mergedAt === null) continue;
+  for (const pull of tickets.merged) {
+    if (pull.mergedAt === null) continue;
     if (nowMs - Date.parse(pull.mergedAt) > SHIPPED_WINDOW_MS || cells.has(pull.issue)) continue;
+    const closed = tickets.closed(pull.issue);
     cells.set(pull.issue, {
       key: `${id}:coder:${pull.issue}`,
       project: id,
       number: pull.issue,
-      title: titles.get(pull.issue) ?? `PR #${pull.pr}`,
+      title: (closed?.place === "ticket" && closed.title) || `PR #${pull.pr}`,
       state: "shipped",
       why: `merged in PR #${pull.pr}`,
-      url: pullHref(repoUrl, pull.pr, pull.repo, frontier?.repos ?? []),
+      url: pullHref(repoUrl, pull.pr, pull.repo, frontier.repos ?? []),
     });
   }
   return [...cells.values()];
@@ -262,7 +258,7 @@ function triagerCells(id: string, dashboard: DashboardOverview): Cell[] {
 }
 
 /** What each running loop holds right now, in its own lane. */
-function heldCells(id: string, loops: readonly DashboardLoop[], repoUrl: string | null): Cell[] {
+function heldCells(id: string, { loops, tracker }: DashboardOverview, repoUrl: string | null): Cell[] {
   return loops.flatMap((loop): Cell[] => {
     if (loop.role === "coder" || !isRunning(loop)) return [];
     if (loop.case !== null) {
@@ -273,7 +269,7 @@ function heldCells(id: string, loops: readonly DashboardLoop[], repoUrl: string 
         title: loop.case.subject,
         state: "working",
         why: `${loop.loop} is on this ${loop.case.kind} case`,
-        url: loop.case.issue === null ? null : issueHref(repoUrl, loop.case.issue),
+        url: loop.case.issue === null ? null : hrefOn(tracker, repoUrl, loop.case.issue),
       }];
     }
     if (loop.issue === null) return [];
@@ -284,7 +280,7 @@ function heldCells(id: string, loops: readonly DashboardLoop[], repoUrl: string 
       title: loop.issueTitle ?? `#${loop.issue}`,
       state: "working",
       why: `${loop.loop} is working it`,
-      url: issueHref(repoUrl, loop.issue),
+      url: hrefOn(tracker, repoUrl, loop.issue),
     }];
   });
 }
@@ -305,13 +301,13 @@ export function factoryFloor(projects: readonly ProjectRead[], nowMs: number): F
     for (const loop of dashboard.loops) {
       const lane = lanes.get(loop.role)!;
       lane.agents += 1;
-      lane.agentCells.push(agentCell(id, loop, nowMs));
+      lane.agentCells.push(agentCell(id, loop, dashboard.tracker, nowMs));
       if (isRunning(loop)) lane.running += 1;
     }
     const byNumber = (a: Cell, b: Cell) =>
       (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER) || STATE_ORDER[a.state] - STATE_ORDER[b.state];
     lanes.get("coder")!.cells.push(...coderCells(id, dashboard, frontier, repoUrl, nowMs).sort(byNumber));
-    const held = heldCells(id, dashboard.loops, repoUrl);
+    const held = heldCells(id, dashboard, repoUrl);
     const triager = lanes.get("triager")!;
     triager.cells.push(...held.filter((cell) => cell.key.startsWith(`${id}:triager:`)), ...triagerCells(id, dashboard));
     for (const role of ["ci-doctor", "pr-medic"] as const) {

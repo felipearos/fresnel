@@ -147,7 +147,7 @@ export function OldDataLine({
   );
 }
 
-/** What makes a notice's button one 32px line on a phone, the notice's own border included. */
+/** What makes a notice's button one 32px line on a phone, the notice's own border included. Alone, for a notice that folds more than its words (`harness-notice.tsx`). */
 export const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
 
 /**

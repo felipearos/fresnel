@@ -5,32 +5,42 @@
  * zone. The Settings sidebar lists them under the project, beside the
  * Factory's own pages (`factory-settings.tsx`), and flags a section with
  * unsent changes. Every section is one route, so the draft below survives
- * moving between them.
+ * moving between them. On a wide page a chip beside the heading says where the
+ * section's changes go: a PR to `.ralph`, this machine, or nowhere. The pages
+ * are a module of their own so a section is added here, not in the app shell.
  *
- * The config's fields are edited in place: there is no read-only copy beside
- * a form. Project (display name, base branch), Gates (gate commands, required
- * CI checks, files that block startup) and the Worktree setup steps share one
- * draft, and a bar at the foot of the page proposes all of it as one config
- * PR over `POST /api/settings/project` (#691, #692, #694), after a review of
- * what changes. Nothing changes until that PR merges. A problem is shown on
- * the field it is about, in plain words; `settings-form-model.ts` keeps the
- * server's words, which the parity test pins.
+ * In a project of several repositories the page shows one repository's config
+ * at a time, chosen above it (#928). The choice waits while a draft is open or
+ * being sent, since a draft belongs to the repository it was made in.
+ *
+ * The config's fields are edited in place: there is no read-only copy beside a
+ * form. Project (display name, base branch), Gates (gate commands, required CI
+ * checks, files that block startup) and the Worktree setup steps (name, command,
+ * time limit, whether it installs the dependencies, and their order) share one
+ * draft, and a bar at the foot of the page proposes all of it as one config PR
+ * over `POST /api/settings/project` (#691, #692, #694), after a review of what
+ * changes. Nothing changes until that PR merges. A problem is shown on the field
+ * it is about, in plain words, which `settings-form-model.ts` maps from the
+ * server's.
  *
  * Run (#690) starts one saved gate in the main checkout over
- * `POST /api/settings/gates/run` and the page polls `GET` for its outcome;
- * Run all runs every saved gate in order as one run, and Stop ends a run in
- * flight. A strip at the top follows the project's settings PRs from open to
- * merged, when the loops still need a restart. Suggestions read off the main
- * checkout (`GET /api/settings/suggestions`) offer gates, check names and
- * setup steps in a click.
- * The Agent worktrees folder (#693) is the registry's, not the config's, so it
- * saves on its own. Clean up worktrees (#696) appears beside the worktree
- * list only when a registration points at a folder that is gone. Prompts
- * (#695) is read only.
+ * `POST /api/settings/gates/run` and the page polls `GET` for its outcome; Run
+ * all runs the saved gates in order as one run, up to the first that does not
+ * pass, and Stop ends a run in flight. A strip at the top follows the project's settings PRs
+ * from open to merged, when the loops still need a restart. Suggestions read off
+ * the main checkout (`GET /api/settings/suggestions`) offer gates, check names and
+ * setup steps in a click. The Agent worktrees folder (#693) is the registry's, not
+ * the config's, so it saves on its own. Clean up worktrees (#696) appears beside
+ * the worktree list only when a registration points at a folder that is gone.
+ * Prompts (#695) is read only. The Danger zone holds only Remove project, and
+ * draws whether or not the settings could be read.
  *
- * On the remote page every one of those writes is local-only: the page says
- * so once, at the top, and shows the values as text rather than as a wall of
- * disabled inputs.
+ * On the remote page the config draft is edited the same way and relayed:
+ * the machine opens the PR, and the review says the proposal is queued until it
+ * does. While the machine takes no commands the values show as text rather than
+ * as a wall of disabled inputs. Run, the worktrees folder, the clean-up and
+ * Remove project act on the host, so there they are left out. A notice at the
+ * top says once where config changes go and what is local only.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "@tanstack/react-router";
@@ -819,6 +829,7 @@ function FieldLabel({ htmlFor, aside, children }: { htmlFor: string | null; asid
 /** The id for an input's `aria-describedby`: none while `FieldError` draws nothing, so it never dangles. */
 const drawnErrorId = (id: string, problems: string[]): string | undefined => (problems.length > 0 ? id : undefined);
 
+/** A changed or new row is tinted, so what the review will list is seen where it was typed. */
 const ROW_TINT: Record<RowState, string> = {
   same: "",
   changed: "border-status-warn/50 bg-status-warn/[0.04]",

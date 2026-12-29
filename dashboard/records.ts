@@ -77,16 +77,22 @@ const timeOf = (iso: string): number => {
 };
 const newestFirst = <T extends { at: string }>(a: T, b: T): number => timeOf(b.at) - timeOf(a.at);
 
+/** One line of a JSON-lines record, or null when it is not a JSON object. */
+function rowOf(line: string): Row | null {
+  if (line.trim() === "") return null;
+  try {
+    const value: unknown = JSON.parse(line);
+    return isRow(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Each line of a JSON-lines record that is a JSON object, in order. */
 function rowsOf(raw: string): Row[] {
   return raw.split("\n").flatMap((line) => {
-    if (line.trim() === "") return [];
-    try {
-      const value: unknown = JSON.parse(line);
-      return isRow(value) ? [value] : [];
-    } catch {
-      return [];
-    }
+    const row = rowOf(line);
+    return row === null ? [] : [row];
   });
 }
 
@@ -185,6 +191,54 @@ export function raisedRows(feed: RawFile, kind: string): { id: string; at: strin
   return [...seen.values()].sort(newestFirst);
 }
 
+/** What makes a line an alert of the feed: its id, its time and its kind. Null for any other line. */
+function raisedAlert(row: Row): { id: string; at: string; kind: string } | null {
+  if (row.event !== "raised") return null;
+  const id = text(row.id);
+  const at = text(row.at);
+  const kind = text(row.kind);
+  return id === null || at === null || kind === null ? null : { id, at, kind };
+}
+
+/** Whether an alert raised at `at` is read, given the read mark. */
+const readBy = (readThrough: string | null): ((at: string) => boolean) => {
+  if (readThrough === null) return () => false;
+  const through = timeOf(readThrough);
+  return (at) => timeOf(at) <= through;
+};
+
+/**
+ * How many alerts `notificationFeed` would call unread, without building the
+ * feed: the bottom bar of a phone asks for this number on every page.
+ *
+ * The feed counts within its `FEED_LIMIT` newest alerts. The mark is a time,
+ * so the unread alerts are the newest ones, and that count is all the unread
+ * there are, up to the limit: no order is needed, and the walk stops there. An
+ * alert keeps the time of its first line, so the walk goes from the oldest.
+ */
+export function unreadIn(raw: RawFeed): number {
+  if (raw.feed.state !== "read") return 0;
+  const isRead = readBy(readThroughOf(raw.readMark));
+  const { text: lines } = raw.feed;
+  const seen = new Set<string>();
+  let unread = 0;
+  for (let from = 0; from < lines.length && unread < FEED_LIMIT; ) {
+    const newline = lines.indexOf("\n", from);
+    const end = newline === -1 ? lines.length : newline;
+    const line = lines.slice(from, end);
+    from = end + 1;
+    // Half the lines say how a channel took an alert. Parsed only when they
+    // could be a raised one: spelled out, or behind a JSON escape.
+    if (!line.includes("raised") && !line.includes("\\u")) continue;
+    const row = rowOf(line);
+    const alert = row === null ? null : raisedAlert(row);
+    if (alert === null || seen.has(alert.id)) continue;
+    seen.add(alert.id);
+    if (!isRead(alert.at)) unread += 1;
+  }
+  return unread;
+}
+
 /** One loop's feed: its alerts newest first, how each channel took them, and which are read. */
 export function notificationFeed(loop: string, raw: RawFeed): NotificationFeed {
   const readThrough = readThroughOf(raw.readMark);
@@ -207,13 +261,14 @@ export function notificationFeed(loop: string, raw: RawFeed): NotificationFeed {
   const firstAt = new Map<string, string>();
   const raised = new Map<string, Row>();
   for (const row of rows) {
-    const id = text(row.id);
-    const at = text(row.at);
-    if (row.event !== "raised" || id === null || at === null || text(row.kind) === null) continue;
+    const alert = raisedAlert(row);
+    if (alert === null) continue;
+    const { id, at } = alert;
     if (!firstAt.has(id)) firstAt.set(id, at);
     const kept = raised.get(id);
     if (kept === undefined || text(kept.unsent) !== null) raised.set(id, row);
   }
+  const isRead = readBy(readThrough);
   const notifications: NotificationView[] = [];
   for (const [id, row] of raised) {
     const at = firstAt.get(id)!;
@@ -234,7 +289,7 @@ export function notificationFeed(loop: string, raw: RawFeed): NotificationFeed {
       ticket,
       iteration: positive(row.iteration),
       at,
-      read: readThrough !== null && timeOf(at) <= timeOf(readThrough),
+      read: isRead(at),
       deliveries,
       unsent: text(row.unsent),
     });

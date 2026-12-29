@@ -1,7 +1,8 @@
 /**
  * The Agents page on a phone (#996): the counters, then a row for each agent
  * in the order it needs the operator, and a sheet with everything its card
- * says on a wide screen. `agent-rows-model.ts` decides who goes where.
+ * says on a wide screen. `agent-rows-model.ts` decides who goes where. A counter
+ * leads to the first agent it counts, or to the page that lists its tickets.
  */
 import { CircleCheck } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";

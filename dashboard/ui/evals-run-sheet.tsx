@@ -3,7 +3,9 @@
  * and the form in a sheet of its own, so the page opens on the runs. The state,
  * the two sends and the fields are `evals-run-form.tsx`'s, shared with the
  * desktop's card; here is only how a phone lays them out and where an answer
- * shows.
+ * shows. A refusal shows in the sheet's foot. Any other answer closes the sheet
+ * and shows above the runs, as does a refusal that comes after the sheet was
+ * closed.
  */
 import { ChevronRight, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +23,7 @@ import { ArmFields, JudgingFields, RunAnswerLine, RunFormCard, SOURCE_WORDS, Sou
 import { HelpTip } from "./help-tip";
 import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
+import { useOwed } from "./use-owed";
 
 /** The sheet's one record: there is one form. */
 const FORM = "form";
@@ -41,8 +44,9 @@ export const NewRunWaiting = () => <NewRunBar />;
 
 /**
  * The New run form at any width: the desktop's card, or the phone's button and
- * sheet. The form, its sends and their answer are here, over both, so a phone
- * turned on its side keeps an open sheet, and the answer of a send on its way.
+ * sheet. The form, its sends and their answer are here, over both, so closing
+ * the sheet or turning the phone on its side keeps what was typed, and the
+ * answer of a send on its way.
  */
 export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, onOpenForm }: {
   phone: boolean;
@@ -57,48 +61,35 @@ export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, on
 }) {
   const run = useRunForm({ view, setView, project });
   const sheet = useDetailSheet("evals-new-run");
-  const { isOpen, close } = sheet;
+  const { isOpen } = sheet;
   /** `late`: it came with no sheet open to say it, so the page has to. */
   const [answer, setAnswer] = useState<(RunAnswer & { late: boolean }) | null>(null);
   const [folded, setFolded] = useState(false);
-  /** Where to go once the sheet is closed: a started run, or the answer itself, which is above a list that may be scrolled. */
-  const goTo = useRef<{ run: string } | "answer" | null>(null);
   const said = useRef<HTMLDivElement>(null);
+  const { owe, pay } = useOwed();
 
-  // An answer comes long after the render that sent it: the sheet may be closed by then, or the page be on another tab.
-  const now = useRef({ isOpen, mounted: true });
   useEffect(() => {
-    now.current.isOpen = isOpen;
+    if (!isOpen) return;
     // Said and read: the next run starts without it. A refusal stays, in the foot.
-    if (isOpen) setAnswer((last) => (last?.ok ? null : last));
+    setAnswer((last) => (last?.ok ? null : last));
+    pay();
   }, [isOpen]);
-  useEffect(() => {
-    const at = now.current;
-    at.mounted = true;
-    return () => {
-      at.mounted = false;
-    };
-  }, []);
-
-  /** Only now: closing is a step back in the history, after which the router puts the page's scroll back and the sheet its focus. */
-  const onClosed = (): void => {
-    const to = goTo.current;
-    goTo.current = null;
-    if (to === "answer") {
-      if (said.current !== null) scrollToPlace(said.current);
-    } else if (to !== null) onOpenRun(to.run);
-  };
 
   const settle = (next: RunAnswer): void => {
-    const { isOpen: inSheet, mounted } = now.current;
-    setAnswer({ ...next, late: !inSheet });
+    setAnswer({ ...next, late: !sheet.isOn(FORM) });
     if (!next.ok) return;
-    if (next.run !== undefined) setFolded(true);
-    // Unmounted, an open sheet is another form's, and closing it would take that one away.
-    if (inSheet && mounted) {
-      goTo.current = next.run === undefined ? "answer" : { run: next.run };
-      close();
-    } else if (next.run !== undefined) onOpenRun(next.run);
+    const { run: started } = next;
+    if (started !== undefined) setFolded(true);
+    // To the started run, or to the answer itself, which is above a list that may be scrolled.
+    const closing = sheet.leave(() => {
+      if (started !== undefined) pay();
+      else if (said.current !== null) scrollToPlace(said.current);
+    });
+    if (started === undefined) return;
+    // The first good read of the runs draws this form anew, which may be while its sheet slides out.
+    if (closing) owe(() => onOpenRun(started));
+    // From another tab too, where this form is gone: the run opens all the same.
+    else onOpenRun(started);
   };
   const submit = async (): Promise<void> => {
     setAnswer(null);
@@ -136,7 +127,7 @@ export function NewRun({ phone, view, setView, project, onStarted, onOpenRun, on
       ) : (
         <RunFormCard run={run} answer={isOpen ? null : answer} folded={folded} setFolded={setFolded} {...sends} />
       )}
-      <DetailSheet sheet={sheet} find={(name) => (name === FORM ? run : null)} onClosed={onClosed}>
+      <DetailSheet sheet={sheet} find={(name) => (name === FORM ? run : null)}>
         {() => ({
           title: "New run",
           form: true,

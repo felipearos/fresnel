@@ -455,12 +455,12 @@ type Feed<T> = Read<T>;
  * set up shows where its setup stands instead: its reads fail by design until
  * the config lands, which is not an outage.
  *
- * Locally a fresh read says how it is kept fresh: **Live** on the change
- * stream, **Polling** (amber) off it, **Connecting…** before it opens, with the
- * update time in the tooltip. On the remote dashboard "Updated" is when the
- * machine pushed the snapshot, not when the page fetched it, and a snapshot
- * over a minute old says so. A failed read that keeps its data also says when
- * that data is from.
+ * Locally a fresh read says how it is kept fresh: **Live** on the change stream,
+ * **Polling** (amber) off it, **Connecting…** before it opens, with the update
+ * time in the tooltip. On the remote dashboard "Updated" is when the machine
+ * pushed the snapshot, not when the page fetched it, and a snapshot over a minute
+ * old says so, with "· polling" beside it off the stream. A failed read that keeps
+ * its data also says when that data is from.
  */
 function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;
@@ -562,7 +562,8 @@ function LoopCard({ entry, cap }: { entry: DashboardLoop; cap: PullCap | undefin
             <Blobatar
               name={entry.loop}
               className="row-span-2 size-16 self-center"
-              blobatar={{ animate: "always", expression: expressionFor(entry) }}
+              // Still until its card is pointed at (`globals.css`): a page of faces that always move takes about half a core.
+              blobatar={{ animate: "hover", expression: expressionFor(entry) }}
               blobatarRef={gazeRef}
             />
             <CardTitle className="text-lg tracking-tight">
@@ -1682,7 +1683,8 @@ function LoopRun({ entry, nowMs, onDone }: { entry: OverviewLoop; nowMs: number;
  * made once and drawn in one of two forms: cards and Details rows, or on a
  * phone (#1008) a strip of counters and closed rows, under the first screen
  * that `loop-phone.tsx` draws (#1009). An element that is not placed mounts
- * nothing, so making them all costs nothing.
+ * nothing, so making them all costs nothing. When no live reading is attributed
+ * to the loop, the timeline recorded for its run stands in for the activity.
  */
 function LoopSections({
   project,

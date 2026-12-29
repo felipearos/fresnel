@@ -154,3 +154,35 @@
     @apply bg-background text-foreground antialiased;
   }
 }
+
+/*
+ * A face with `animate: "hover"` runs no animation until it, or the card it
+ * is on, is pointed at or holds the keyboard's focus. The library only sets
+ * such a face's amplitude to 0 and keeps its endless animations going, so the
+ * browser styles and lays out every face on every frame, off screen too: with
+ * 14 loops that was about half a core for as long as the page was visible. The
+ * one face at the top of a loop's page, and in a chat the header's face, that of
+ * a chat still empty and that of an answer still running, ask for "always" and
+ * move by design.
+ *
+ * Once left, the animations are paused while the amplitude eases back to 0
+ * (0.4s), so the face returns to its still pose without a jump: eyes open,
+ * the expression kept. At 0 they are dropped, not left paused.
+ */
+.mo-root:not(.mo-always):not(:hover, [data-link-card]:is(:hover, :has(:focus-visible)) *) {
+  animation-name: none;
+  & * {
+    animation-play-state: paused;
+  }
+}
+@container style(--mo-amp: 0) {
+  .mo-root:not(.mo-always) * {
+    animation-name: none;
+  }
+}
+/* A tap leaves `:hover` on, so only a real pointer's device moves a face from its card, as the library does. */
+@media (hover: hover) and (pointer: fine) {
+  [data-link-card]:is(:hover, :has(:focus-visible)) .mo-root {
+    --mo-amp: 1;
+  }
+}

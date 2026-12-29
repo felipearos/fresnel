@@ -1,3 +1,19 @@
+/**
+ * The chat sheet (spec #251): where the chat came from and Stop & fix at the
+ * top, the transcript in the middle, and at the foot the composer with its
+ * Ask/Fix toggle, then Unblock & resume, which drafts a decision for the
+ * operator to edit before it is posted.
+ *
+ * An answer stands under the loop's own creature and name, with its tool calls
+ * folded into a work log that says what they did, a live clock while it runs,
+ * and its time, duration, cost and Copy once it ends. The message box stays
+ * typeable while the agent answers: only sending waits, and it says why.
+ *
+ * It only draws. The rules are `chat-model.ts`'s, the state and the requests
+ * `chat.tsx`'s, and the prompt card and message parts come from
+ * `components/ai-elements/`. It is a chunk of its own because of its Markdown
+ * renderer, so only `chat.tsx` may import it, and only on demand (#119).
+ */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,

@@ -222,6 +222,18 @@ describe("bounded observer reads", () => {
     expect(worktreeReport(alias, clock)?.report.worktree).toBe(root);
   });
 
+  it("reports a long log's last activity without reading the whole of it", () => {
+    const root = repo(); writeState(root);
+    const line = (text: string) => JSON.stringify({ type: "text", part: { text }, ralph_run: "run", ralph_iteration: 1, ralph_stage: "executor", ralph_received_at: new Date(clock.nowMs).toISOString() }) + "\n";
+    const log = join(root, ".ralph/logs/iter-1.events.jsonl");
+    writeFileSync(log, line("early ".repeat(100)).repeat(400) + line("newest"));
+    vi.mocked(readFileSync).mockClear();
+    const [report] = snapshot(root, clock).loops;
+    expect(report).toMatchObject({ timelineExists: true, lastActivity: { label: "text — newest" } });
+    expect(vi.mocked(readFileSync).mock.calls.map(([path]) => String(path))).not.toContain(log);
+    expect(worktreeReport(root, clock)?.report).toEqual(report);
+  });
+
   it.each(["missing", "foreign", "unreadable"])("preserves %s state and liveness reconciliation", (problem) => {
     const root = repo();
     if (problem === "foreign") writeState(root, state("/different/worktree"));

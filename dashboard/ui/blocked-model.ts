@@ -31,7 +31,6 @@ import type {
   ParkReason,
   PullStatusView,
   StuckReason,
-  TicketFactsView,
 } from "../contracts";
 
 export interface StuckGroups {
@@ -78,10 +77,6 @@ export function stuckGroups(view: Pick<FrontierView, "stuckReasons">, loops: rea
  * interface, which typechecks for every caller that only reads two of them.
  */
 export const noStuckGroups = (): StuckGroups => ({ parked: [], migration: [], doctor: [], other: [] });
-
-/** Each stuck ticket's reason by number, for the rows that only carry a label. */
-export const stuckReasonsByNumber = (view: FrontierView): Map<number, StuckReason> =>
-  new Map(view.stuckReasons.map((reason) => [reason.number, reason]));
 
 /**
  * The short word a badge shows for a stuck ticket.
@@ -243,7 +238,8 @@ function names(text: string, subject: string): boolean {
   return at !== -1 && !/^\d/.test(text.slice(at + subject.length));
 }
 
-const alive = (loop: ActorLoop): boolean => loop.supervisor === "alive";
+/** Whether its supervisor runs. */
+export const alive = (loop: ActorLoop): boolean => loop.supervisor === "alive";
 
 const you = (because: NextActor["because"], line: string): NextActor => ({ who: "you", name: "You", running: null, line, because });
 const waiting = (because: NextActor["because"], line: string): NextActor => ({ who: "wait", name: "Waiting", running: null, line, because });
@@ -391,101 +387,9 @@ export interface TicketActor {
   actor: NextActor | null;
 }
 
-/**
- * Who acts next on every open ticket of a project, by number: whatever part of
- * the view names it, so the three lists of what waits for the operator start
- * from the same tickets. `pulls` is null when the PRs are unknown, or close
- * another tracker's tickets. `facts` says which tickets are assigned to the
- * operator; without it none is.
- */
-export function ticketActors(
-  view: FrontierView,
-  pulls: readonly PullStatusView[] | null | undefined,
-  loops: readonly ActorLoop[],
-  nowMs: number,
-  facts?: readonly TicketFactsView[] | null,
-): Map<number, TicketActor> {
-  const tickets = new Map<number, ActorTicket & Pick<TicketActor, "number" | "title" | "repo">>();
-  const closed = new Set<number>();
-  const ticket = ({ number, title, repo }: { number: number; title: string | null; repo?: string }) => {
-    const found = tickets.get(number) ?? {
-      number,
-      title: title ?? "",
-      stuck: null,
-      reason: undefined,
-      human: null,
-      detail: null,
-      claim: null,
-      behind: false,
-      pull: undefined,
-    };
-    if (repo !== undefined) found.repo ??= repo;
-    tickets.set(number, found);
-    return found;
-  };
-  const visit = (node: FrontierView["tree"][number]["roots"][number]): void => {
-    if (node.state === "done") closed.add(node.number);
-    else {
-      const found = ticket(node);
-      found.stuck ??= node.stuck;
-      found.human ??= node.human;
-      if (node.human === "no-repository") found.detail ??= node.detail;
-      found.behind ||= node.state === "blocked";
-    }
-    node.children.forEach(visit);
-  };
-  for (const { spec, roots } of view.tree) {
-    if (spec !== null && spec.state === "done") closed.add(spec.number);
-    else if (spec !== null && spec.state !== null) {
-      const found = ticket(spec);
-      found.stuck ??= spec.stuck;
-      found.behind ||= spec.state === "blocked";
-    }
-    roots.forEach(visit);
-  }
-  for (const entry of view.inFlight) ticket(entry).claim = entry;
-  for (const entry of view.blocked) {
-    const found = ticket(entry);
-    found.stuck ??= entry.stuck;
-    found.behind = true;
-  }
-  for (const entry of view.stuck) ticket(entry).stuck ??= entry.label;
-  for (const entry of view.human) {
-    const found = ticket(entry);
-    found.human ??= entry.reason;
-    found.detail ??= entry.detail ?? null;
-  }
-  for (const entry of view.stuckReasons) ticket(entry).reason = entry;
-  for (const { number, mine } of facts ?? []) {
-    const found = tickets.get(number);
-    if (found !== undefined && mine) found.mine = true;
-  }
-  for (const pull of pulls ?? []) {
-    const found = tickets.get(pull.issue);
-    if (found !== undefined && pull.state !== "merged") found.pull = pull;
-  }
-  return new Map(
-    [...tickets.values()]
-      .filter((entry) => !closed.has(entry.number))
-      .map((entry) => [
-        entry.number,
-        {
-          number: entry.number,
-          title: entry.title,
-          stuck: entry.stuck,
-          reason: entry.reason,
-          human: entry.human,
-          detail: entry.detail,
-          ...(entry.repo === undefined ? {} : { repo: entry.repo }),
-          actor: whoActs(entry, loops, nowMs),
-        },
-      ]),
-  );
-}
-
 /** The tickets that wait on the operator, in number order: what the three lists hold. */
-export const yours = (actors: ReadonlyMap<number, TicketActor>): (TicketActor & { actor: NextActor })[] =>
-  [...actors.values()]
+export const yours = (tickets: Iterable<TicketActor>): (TicketActor & { actor: NextActor })[] =>
+  [...tickets]
     .filter((entry): entry is TicketActor & { actor: NextActor } => entry.actor?.who === "you")
     .sort((a, b) => a.number - b.number);
 

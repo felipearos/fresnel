@@ -5193,6 +5193,12 @@ names, or by its age for a log with another name, so a loop with no log yet
 normally costs one directory listing (#1205). A run id that does not end in a
 start time and a pid is looked for in every log.
 
+`loop-state.ts status` needs only the last activity of each log, so it parses
+the log's last 64 KB and searches the bytes before them for a later receipt
+time. When the tail does not prove the answer (no activity of the run in it, or
+a later one before it) it parses a larger tail, and in the end the whole log.
+`observe.ts` and `timeline.ts` use every event and always parse the whole log.
+
 Use the timeline to correlate stages and the failure record to distinguish a
 runner denial, provider outage, timeout, or model-level stop. Absence of a signal
 is unknown state, not successful execution. A turn that ends in an error of its
@@ -6146,6 +6152,16 @@ cleared from that store, under the rule `abandon` follows above — a pid
 missing on this host says nothing about a holder on another one, so a reader
 of those leases still honours their expiry. A role that registers no store,
 which is every coder and triager, reads no file and takes no lock.
+
+The small JSON records that loops, gates and the dashboard's commands share
+(the host lease, the blockers, the parks, the gate verdicts, each role's store,
+the eval inbox, a local tracker's file, the push devices, the project list) are each changed under a lock file beside
+them, held for milliseconds. A process killed while it holds one leaves the file
+behind. The next change waits until that file is 10 seconds old, clears it and
+goes on; it gives up only after 20 seconds, so nobody has to delete such a lock
+by hand. An alert that is out of its own time budget waits less, and leaves the
+change to the next send. The rules are in `loop/locked-file.ts`. The claim lock
+below is another kind, with rules of its own.
 
 The heartbeat's pulse breaks a `next-tasks-claim.lock` whose holder pid is
 dead, or that is empty (or unreadable) and older than two minutes, and says so

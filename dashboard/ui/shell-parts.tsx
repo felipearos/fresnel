@@ -1,3 +1,9 @@
+/**
+ * The small display helpers the shell, the loop controls and many other views
+ * draw with: the tone of a status word and its colours, a loop's face, the
+ * status and role badges, the observer's reading, and ages. Kept apart from
+ * `app.tsx` so `controls.tsx` and the rest never import the shell back.
+ */
 import {
   happy,
   idle,

@@ -85,7 +85,8 @@ export interface PluginDoctorState {
 /**
  * Asks the plugin doctor once for the loop, as soon as the page has `wanted`
  * it. The page holds this and `PluginDoctor` only draws it, so a panel that
- * comes and goes (a phone's fold) asks nothing again and loses no answer.
+ * comes and goes (a phone's fold) asks nothing again and loses no answer. It
+ * does not wait for that fold to open: the answer is what the closed row says.
  */
 export function usePluginDoctor({ loop, plugins, wanted }: { loop: string; plugins: readonly string[] | null; wanted: boolean }): PluginDoctorState {
   const [view, setView] = useState<DoctorView | null>(null);

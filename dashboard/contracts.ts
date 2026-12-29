@@ -3,11 +3,10 @@
  *
  * Nothing here imports ralph TypeScript but the types of three rule leaves
  * (house rule 3), which the compiler erases. The shapes below are the
- * *narrowed* copies of what the runtime's JSON actually contains: the adapter
- * is the only code that knows the CLI names, flags and raw JSON, and it hands
- * the aggregation these types. That is what makes the GUI extractable — move
- * the files, repoint the adapter, and the projection above the seam is
- * unchanged.
+ * *narrowed* copies of what the runtime's JSON actually contains: the adapters
+ * are the only code that knows the CLI names, flags and raw JSON, and they hand
+ * the pages these types. That is what makes the GUI extractable — move the
+ * files, repoint the adapters, and the projection above the seam is unchanged.
  *
  * The unions are declared as runtime arrays plus a type derived from them so
  * the adapter can validate JSON against the same list the type is built from;
@@ -3267,6 +3266,14 @@ export interface NotificationsView {
   unread: number;
   /** Present only when the request asked for a page; a server that does not page leaves it out. */
   page?: NotificationsPage;
+}
+
+/**
+ * `GET /api/notifications/unread`: how many alerts are unread, the `unread` of
+ * `NotificationsView` without the feeds, for a page that draws only the number.
+ */
+export interface UnreadAlertsView {
+  unread: number;
 }
 
 export const HISTORY_SOURCES = ["command", "signal", "repair"] as const;

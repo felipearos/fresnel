@@ -1,6 +1,6 @@
 /**
  * An in-app link the router follows in place, for a page whose hrefs are
- * strings its models build (the All projects floor): those cannot be typed
+ * strings its models build (the All projects floor, a phone's bar): those cannot be typed
  * `<Link to>`s, so without this a click reloads the whole page. Like a router
  * link it preloads its page on hover and focus (#739), through the target
  * route's loader; `usePreloadHref` does the same for the shell's other plain

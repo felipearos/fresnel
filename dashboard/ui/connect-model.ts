@@ -2,7 +2,8 @@
  * The Connect form a Verifier or Sentinel sheet shows while the base branch
  * has no block for it: the few settings that say where the agent looks,
  * which the rules form cannot set. Every rule is left at its default, so a
- * connected agent starts in observe mode.
+ * connected agent starts in observe mode. A verifier needs the production URL,
+ * a deploy source and Sentry's two slugs, a sentinel the slugs alone.
  *
  * The checks here are the plain-words face of `loop/project-config.ts`'s
  * `verifierProblems` / `sentinelProblems` for these keys; the server judges

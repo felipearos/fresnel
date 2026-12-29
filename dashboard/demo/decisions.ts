@@ -157,6 +157,7 @@ export const DEMO_DECISIONS: DemoDecisions = {
   ),
   "GET /api/stream": refuse("The live event stream comes from running loops; the demo's pages refresh from its simulated clock instead."),
   "GET /api/notifications": DEMO_WORLD_READS["GET /api/notifications"],
+  "GET /api/notifications/unread": DEMO_WORLD_READS["GET /api/notifications/unread"],
   "POST /api/notifications/read": DEMO_CONTROL_WRITES["POST /api/notifications/read"],
 
   // The loop controls (#103), answered on the bad day.

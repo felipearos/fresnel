@@ -44,6 +44,7 @@ import {
   promptsRead,
   SLOW_POLL_MS,
   streamUrl,
+  unreadAlertsRead,
   usageRead,
 } from "./reads";
 
@@ -116,6 +117,8 @@ describe("named reads", () => {
       "/api/p/loggd/notifications?offset=15&limit=15&unread=1",
     );
     expect(notificationsRead(null)).toEqual({ url: "/api/notifications", intervalMs: POLL_MS });
+    expect(unreadAlertsRead("loggd")).toEqual({ url: "/api/p/loggd/notifications/unread", intervalMs: POLL_MS });
+    expect(unreadAlertsRead(null)).toEqual({ url: "/api/notifications/unread", intervalMs: POLL_MS });
     expect(loopNotificationsRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/notifications", intervalMs: POLL_MS });
     expect(loopNotificationsRead(null, "rafa")).toEqual({ url: "/api/loops/rafa/notifications", intervalMs: POLL_MS });
     expect(loopHistoryRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/history", intervalMs: POLL_MS });

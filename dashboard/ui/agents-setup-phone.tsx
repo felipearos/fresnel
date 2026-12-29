@@ -1,7 +1,8 @@
 /**
  * The agents that are being set up, on a phone (#999): a row for each with its
  * next step, and a sheet with what its card holds on a wide screen. The
- * commands are the card's own (`usePendingSetups`).
+ * commands are the card's own (`usePendingSetups`). Merge and Cancel, or Retire,
+ * ask in the sheet's second view, so Back takes the question away.
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";

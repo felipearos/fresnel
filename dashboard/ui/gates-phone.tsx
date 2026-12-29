@@ -28,6 +28,7 @@ import type { DetailSheetControl } from "./use-detail-sheet";
 import { useDraftRowIds } from "./use-draft-row-ids";
 import { useGateCommands, type GateRun } from "./use-gate-run";
 import { useTimeFormat } from "./use-reads";
+import { useRowRemoval } from "./use-row-removal";
 
 type Gate = SettingsDraft["gates"]["gates"][number];
 type GateCommands = ReturnType<typeof useGateCommands>;
@@ -80,16 +81,7 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
     if (!sheet.isOpen && field instanceof HTMLElement && field.closest("[data-detail-sheet]") !== null) field.blur();
   }, [sheet.isOpen]);
 
-  /** The id of the gate to take off once its sheet is gone, or it would say that its gate left the list. */
-  const removing = useRef<string | null>(null);
-  const remove = () => {
-    const at = removing.current === null ? -1 : draftIds.indexOf(removing.current);
-    removing.current = null;
-    if (at === -1) return;
-    setGates((all) => all.filter((_, index) => index !== at));
-    // Its row had the focus and goes with it.
-    document.querySelector<HTMLElement>("[data-gate-add] button")?.focus({ preventScroll: true });
-  };
+  const remove = useRowRemoval({ sheet, ids: draftIds, drop: (at) => setGates((all) => all.filter((_, index) => index !== at)), add: "[data-gate-add]" });
 
   const gateAt = (index: number, gate: Gate = gates[index]!) => {
     // Locked, a saved gate is drawn as saved: only one of the draft alone is not.
@@ -147,10 +139,7 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
                   type="button"
                   variant="outline"
                   className={cn("h-11", TONE_TEXT.bad)}
-                  onClick={() => {
-                    removing.current = ids[index] ?? null;
-                    sheet.close();
-                  }}
+                  onClick={() => remove(ids[index]!)}
                 >
                   <Trash2 aria-hidden />
                   Remove gate
@@ -265,7 +254,7 @@ export function GatesPhone({ phone, sheet, repo, view, draft, change, problems, 
           </div>
         </div>
       )}
-      <DetailSheet sheet={sheet} find={find} onClosed={remove}>
+      <DetailSheet sheet={sheet} find={find}>
         {(found) => found.sheet()}
       </DetailSheet>
     </>
