@@ -100,7 +100,9 @@ folder by what it does; tests sit beside their sources.
   `locked-file.ts` (the one way to change a JSON record that processes share:
   its lock, breaking one whose holder died, and the whole write; a new store
   uses it and writes no lock of its own, #1254; `locked-stores.test.ts` holds
-  the ones that share state between loops to that, one row each, #1255; only
+  the ones that share state between loops to that, one row each, #1255;
+  `lock-files.test.ts` fails, naming the file, when another module opens a file
+  exclusively, but for a short list with reasons, #1257; only
   `dashboard/projects.ts`, which may not import it, keeps a copy of its rules,
   held to it by `projects/project-list-lock.test.ts`, #1256),
   `loop-state.ts`, `process-start.ts` (whether a recorded pid is still the

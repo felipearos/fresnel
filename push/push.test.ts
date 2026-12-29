@@ -7,7 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { createPublicKey, verify } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -298,16 +298,6 @@ describe("several processes at once", () => {
     const results = join(pushDir(env), "results");
     expect([results, ...readdirSync(results).map((file) => join(results, file))].map(modeOf)).toEqual(["700", "600", "600"]);
     expect(readdirSync(results).sort()).toEqual(devices.map(({ id }) => `${id}.json`).sort());
-  });
-
-  it("are not held by a lock whose holder died", async () => {
-    const env = scratchEnv();
-    mkdirSync(pushDir(env), { recursive: true });
-    const lock = join(pushDir(env), "lock");
-    writeFileSync(lock, "gone");
-    utimesSync(lock, new Date(0), new Date(0));
-    expect((await register(env, browser("phone"))).code).toBe(0);
-    expect(existsSync(lock)).toBe(false);
   });
 });
 
