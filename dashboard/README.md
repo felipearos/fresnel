@@ -2152,7 +2152,7 @@ them, and refuses the writes.
   nobody on it**. A pull request closes GitHub issue numbers, so it counts for
   a card, a stage or what shipped only in a project whose tickets are GitHub
   issues (`readTickets`, below, for the Pipeline; `pullsNameTickets` in
-  `ui/issue-link.ts` for the drawer and the lanes; each asked of the project's
+  `ui/issue-link.ts` for the pull requests the drawer lists and for the lanes; each asked of the project's
   own tracker): on any other tracker a claimed ticket stays in Coding, without that
   pull request's CI waits. A click on a chip
   or card opens the drawer: the side panel's ticket and PR views, and a
@@ -2411,8 +2411,9 @@ them, and refuses the writes.
   requests, and what is tied to a number the backlog does not hold. The tree wins
   over the flat lists, and a ticket the tree has closed is closed. Pull requests
   count only on GitHub, with the roster known. The factory's Pipeline and Needs
-  you read it. The Backlog and the side panel take only the next actor from it
-  (`ticketActors`) and join the rest themselves, and the floor's lanes
+  you read it, and so do the rows of the side panel, the card's drawer and the
+  floor's ticket sheet (`ticketRows`). The Backlog takes only the next actor from it
+  (`ticketActors`) and joins the rest itself, and the floor's lanes
   (`factory-model.ts`) match merged pull requests themselves. A new fact about a ticket goes in there.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
