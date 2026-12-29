@@ -156,7 +156,11 @@ describe.each(forms)("$form", ({ take }) => {
     expect(second.token).not.toBe(first.token);
   });
 
-  it.skipIf(process.getuid?.() === 0)("fails at once, with the reason, in a read-only directory", async () => {
+  it.skipIf(process.getuid?.() === 0).each([
+    { left: "no lock", leave: () => {} },
+    { left: "a dead holder's lock", leave: () => leaveLock("dead", 11_000) },
+  ])("fails at once, with the reason, in a read-only directory with $left", async ({ leave }) => {
+    leave();
     fs.chmodSync(dir, 0o500);
     const started = Date.now();
     await expect(take(() => {})).rejects.toMatchObject({ code: "EACCES" });

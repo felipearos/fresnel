@@ -63,8 +63,10 @@ function breakStale(lock: string, mine: string): boolean {
     const same = readFileSync(moved, "utf8") === token && statSync(moved).mtimeMs === mtimeMs;
     if (!same) linkSync(moved, lock);
     return same;
-  } catch {
-    // Released, or cleared by another waiter: wait for the next turn.
+  } catch (error) {
+    // Released, or cleared by another waiter: wait for the next turn. Anything
+    // else (a folder that became read-only) no wait would cure.
+    if (errno(error) !== "ENOENT" && errno(error) !== "EEXIST") throw error;
     return false;
   } finally {
     rmSync(moved, { force: true });
