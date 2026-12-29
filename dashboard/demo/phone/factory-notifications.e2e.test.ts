@@ -32,7 +32,7 @@ phoneSuite(SCREEN, () => {
       await sheet(page).waitFor({ state: "detached" });
     };
 
-    type Host = Window & { __refuse: string | null; __view: Partial<PushView> | null; __sent: { action: string }[] };
+    type Host = Window & { __refuse: string | null; __view: Partial<PushView> | null; __sent: { action: string }[]; __hold: Promise<void> | null; __release: () => void };
     const steer = (page: Page, next: Partial<Pick<Host, "__refuse" | "__view">>) => page.evaluate((set) => void Object.assign(window, set), next);
 
     /** The demo answers the changes itself; this says no in its place, or has its next read say something else. */
@@ -41,7 +41,7 @@ phoneSuite(SCREEN, () => {
       try {
         await context.addInitScript(() => {
           const at = window as unknown as Host;
-          Object.assign(at, { __refuse: null, __view: null, __sent: [] });
+          Object.assign(at, { __refuse: null, __view: null, __sent: [], __hold: null });
           let inner = window.fetch;
           const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
             const { pathname } = new URL(String(input instanceof Request ? input.url : input), location.href);
@@ -51,6 +51,7 @@ phoneSuite(SCREEN, () => {
             }
             if (!pathname.endsWith("/api/push/devices")) return inner(input, init);
             at.__sent.push(JSON.parse(String(init!.body)) as { action: string });
+            await at.__hold;
             return at.__refuse === null ? inner(input, init) : Response.json({ error: "PushRefused", message: at.__refuse }, { status: 409 });
           };
           Object.defineProperty(window, "fetch", { configurable: true, get: () => wrapped, set: (next: typeof fetch) => void (inner = next) });
@@ -249,6 +250,28 @@ phoneSuite(SCREEN, () => {
         await sheet(page).waitFor({ state: "detached" });
         await body(page).getByText("Removed Work desktop.").waitFor();
         await row(page, DESKTOP).waitFor({ state: "detached" });
+      });
+    });
+
+    it("leaves the next device's sheet open when the removal of the one before it is answered", async () => {
+      await withHost(async (page) => {
+        await opened(page, DESKTOP);
+        await button(sheet(page), "Remove…").tap();
+        await page.evaluate(() => {
+          const at = window as unknown as Host;
+          at.__hold = new Promise((resolve) => (at.__release = resolve));
+        });
+        await button(sheet(page), "Remove it").tap();
+        await button(sheet(page), "Removing…").waitFor();
+        await closed(page);
+        await opened(page, PHONE);
+        const name = await sheet(page).getByRole("heading").innerText();
+        await page.evaluate(() => (window as unknown as Host).__release());
+        await body(page).getByText("Removed Work desktop.").waitFor();
+        await row(page, DESKTOP).waitFor({ state: "detached" });
+        await still(page);
+        expect(await sheet(page).getAttribute("data-state")).toBe("open");
+        expect(await sheet(page).getByRole("heading").innerText()).toBe(name);
       });
     });
 

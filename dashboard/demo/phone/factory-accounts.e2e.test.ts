@@ -63,12 +63,14 @@ phoneSuite(SCREEN, () => {
             }
             const body = JSON.parse(String(init.body)) as Registry["__sent"][number];
             at.__sent.push(body);
+            // The harness writes the directory's account first: a read meanwhile has it among neither.
+            const taking = body.action === "add" && at.__refuse === null ? view!.detected.find((entry) => entry.configDir === body.dir) : undefined;
+            if (taking !== undefined) taking.registeredAs = body.name;
             await at.__hold;
             if (at.__refuse !== null) return Response.json({ ok: false, message: at.__refuse, view });
             const { accounts, detected } = view!;
             if (body.action === "add") {
               const found = detected.find((entry) => entry.configDir === body.dir);
-              if (found !== undefined) found.registeredAs = body.name;
               accounts.push({ name: body.name, configDir: body.dir!, loggedIn: found?.loggedIn ?? false, email: found?.email ?? null, organization: found?.organization ?? null, limitedUntil: null });
             }
             if (body.action === "remove") accounts.splice(accounts.findIndex((account) => account.name === body.name), 1);
@@ -252,6 +254,56 @@ phoneSuite(SCREEN, () => {
       });
     });
 
+    const hold = (page: Page) =>
+      page.evaluate(() => {
+        const at = window as unknown as Registry;
+        at.__hold = new Promise((resolve) => (at.__release = resolve));
+      });
+    const release = (page: Page) => page.evaluate(() => (window as unknown as Registry).__release());
+
+    it("keeps the sheet of a login being registered when a read has it among neither the found ones nor the accounts", async () => {
+      await withRegistry(async (page) => {
+        await unfold(page);
+        await page.locator('[data-record^="claude-account:found:"]').filter({ hasText: "robin@example.org" }).tap();
+        await still(page);
+        await hold(page);
+        await button(sheet(page), "Register").tap();
+        await button(sheet(page), "Registering…").waitFor();
+        // Left and come back to, the page reads at once: its own poll is a minute away.
+        await page.evaluate(() => {
+          for (const state of ["hidden", "visible"]) {
+            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+            document.dispatchEvent(new Event("visibilitychange"));
+          }
+        });
+        await page.locator('[data-record^="claude-account:found:"]').filter({ hasText: "robin@example.org" }).waitFor({ state: "detached" });
+        await still(page);
+        expect(await sheet(page).getAttribute("data-state")).toBe("open");
+        expect(await sheet(page).getByText("This is no longer in the list.").count()).toBe(0);
+        await release(page);
+        await sheet(page).getByRole("heading", { name: "work", exact: true }).waitFor();
+        await sheet(page).getByText("Added work").waitFor();
+      });
+    });
+
+    it("leaves the next account's sheet open when the removal of the one before it is answered", async () => {
+      await withRegistry(async (page) => {
+        await opened(page, "account:backup");
+        await button(sheet(page), "Remove…").tap();
+        await hold(page);
+        await button(sheet(page), "Remove backup").tap();
+        await button(sheet(page), "Removing…").waitFor();
+        await closed(page);
+        await opened(page, "account:spare");
+        await release(page);
+        await page.locator("[data-page-body]").getByText("remove backup: done").waitFor();
+        await row(page, "account:backup").waitFor({ state: "detached" });
+        await still(page);
+        expect(await sheet(page).getAttribute("data-state")).toBe("open");
+        expect(await sheet(page).getByRole("heading", { name: "spare", exact: true }).isVisible()).toBe(true);
+      });
+    });
+
     const steer = (page: Page, set: Partial<Pick<Registry, "__refuse" | "__problem" | "__elsewhere">>) => page.evaluate((next) => void Object.assign(window, next), set);
 
     it("goes on by the last good list in an open sheet when the accounts cannot be read again", async () => {
@@ -282,17 +334,14 @@ phoneSuite(SCREEN, () => {
       await withRegistry(async (page) => {
         await opened(page, "account:backup");
         await button(sheet(page), "Remove…").tap();
-        await page.evaluate(() => {
-          const at = window as unknown as Registry;
-          at.__refuse = "an agent holds it";
-          at.__hold = new Promise((resolve) => (at.__release = resolve));
-        });
+        await steer(page, { __refuse: "an agent holds it" });
+        await hold(page);
         await button(sheet(page), "Remove backup").tap();
         await button(sheet(page), "Removing…").waitFor();
         expect(await button(sheet(page), "Cancel").isDisabled()).toBe(true);
         await button(sheet(page), "Back").tap();
         await sheet(page).getByRole("heading", { name: "backup", exact: true }).waitFor();
-        await page.evaluate(() => (window as unknown as Registry).__release());
+        await release(page);
         await sheet(page).getByText("an agent holds it").waitFor();
         expect(await sheet(page).getAttribute("data-state")).toBe("open");
 

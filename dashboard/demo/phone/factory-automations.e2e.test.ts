@@ -336,6 +336,7 @@ phoneSuite(SCREEN, () => {
         await sheetOf(page).waitFor({ state: "detached" });
         const answer = bodyOf(page).getByRole("status").getByText(`Deleted “${name}”.`, { exact: true });
         await inSight(answer);
+        await expect.poll(() => page.evaluate(() => document.activeElement?.id), { timeout: RENDER_TIMEOUT_MS }).toBe("automations-answer");
         expect((await boxOf(answer)).y).toBeLessThan((await boxOf(tabOf(page, "Automations"))).y);
         await countOf(rows(page), count - 1);
         await countOf(rowOf(page, name), 0);
@@ -361,6 +362,31 @@ phoneSuite(SCREEN, () => {
       );
     });
 
+    it("leaves the next automation's sheet open when the delete of the one before it is answered", async () => {
+      await onAutomations(
+        SCREENS[1],
+        async (page) => {
+          await rows(page).first().waitFor();
+          const [gone, next] = ["Nightly flake hunt", "Resume them after the deploy window"];
+          await openRow(page, rowOf(page, gone));
+          await sheetOf(page).getByRole("button", { name: "Delete", exact: true }).tap();
+          await sheetOf(page).getByRole("heading", { name: `Delete “${gone}”?`, exact: true }).waitFor();
+          await act(page, "Delete");
+          await expect.poll(() => sentBy(page), { timeout: RENDER_TIMEOUT_MS }).toHaveLength(1);
+          await closeSheet(page);
+          await openRow(page, rowOf(page, next));
+          await meet(page, { writes: "real" });
+          await page.getByRole("list", { name: "Notifications" }).getByText(`Deleted “${gone}”.`, { exact: true }).waitFor();
+          // Drawn under the sheet, so that whatever the read would close is closed by now.
+          await countOf(rowOf(page, gone), 0);
+          await still(page);
+          expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
+          expect(await sheetOf(page).getByRole("heading", { name: next, exact: true }).isVisible()).toBe(true);
+        },
+        { writes: "hold" },
+      );
+    });
+
     it("goes from a sheet to that automation's runs, and Back does not open the sheet again", async () => {
       await onAutomations(
         SCREENS[1],
@@ -373,6 +399,7 @@ phoneSuite(SCREEN, () => {
           await sheetOf(page).waitFor({ state: "detached" });
           await expect.poll(() => tabOf(page, "Runs").getAttribute("aria-selected"), { timeout: RENDER_TIMEOUT_MS }).toBe("true");
           expect(await searchOf(page).inputValue()).toBe(name);
+          await expect.poll(() => page.evaluate(() => document.activeElement?.id), { timeout: RENDER_TIMEOUT_MS }).toBe("automations-top");
           await runRows(page).first().waitFor();
           await showAll(page);
           expect(await marksOf(runRows(page))).toEqual(runs.filter(({ automationName }) => automationName === name).map(({ id }) => `automation-run:${id}`));

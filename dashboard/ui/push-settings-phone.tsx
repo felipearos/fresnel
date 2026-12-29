@@ -87,11 +87,6 @@ export function DevicesOnPhone({
   const entries = view === null ? [] : devicesByNeed(view, own);
   const kinds = view?.kinds;
   const shown = sheet.isOpen ? sheet.record : null;
-  /** What is in front now, for an answer that comes later. */
-  const showing = useRef({ shown, view: sheet.view });
-  useEffect(() => {
-    showing.current = { shown, view: sheet.view };
-  }, [shown, sheet.view]);
 
   // On the way out of the form, by any door, and out of the sheet.
   const { tidy } = edits;
@@ -109,19 +104,17 @@ export function DevicesOnPhone({
     if (tested !== null || refusedTest) outcomes.current?.scrollIntoView({ block: "nearest" });
   }, [tested, refusedTest]);
 
-  // Removed from another page: nothing is left to say or to do. Not before a read says so.
-  const { close } = sheet;
-  const gone = shown !== null && view !== null && !entries.some(({ id }) => id === shown);
+  /** Undefined until a read says which devices there are. */
+  const find = (id: string): ListedDevice | null | undefined => (view === null ? undefined : (entries.find((entry) => entry.id === id) ?? null));
+  /** An answer goes with the sheet it was read in, but not with one that closed because its device was removed elsewhere: that refusal was read by nobody. */
+  const seen = (id: string): void => {
+    if (find(id) !== null) onSeen(id);
+  };
+  const latestSeen = useRef(seen);
   useEffect(() => {
-    if (gone) close();
-  }, [gone, close]);
-
-  /** An answer goes with the sheet it was read in, but not with one that closed by itself: a refusal because the device is gone was read by nobody. */
-  const leave = useRef({ gone, onSeen });
-  useEffect(() => {
-    leave.current = { gone, onSeen };
+    latestSeen.current = seen;
   });
-  useEffect(() => (shown === null ? undefined : () => void (!leave.current.gone && leave.current.onSeen(shown))), [shown]);
+  useEffect(() => (shown === null ? undefined : () => latestSeen.current(shown)), [shown]);
 
   const locked = busy !== null || disabled;
   /** Shows a view of the sheet, or goes back from one: what was answered before is about something else by then. */
@@ -166,7 +159,7 @@ export function DevicesOnPhone({
               disabled={busy !== null || (disabled && !mine)}
               onClick={() => {
                 void onRemove(id, name, id).then((removed) => {
-                  if (removed && showing.current.shown === id) sheet.close();
+                  if (removed && sheet.isOn(id)) sheet.close();
                 });
               }}
             >
@@ -191,7 +184,7 @@ export function DevicesOnPhone({
     const noProject = noProjectLeft(patch);
     const canSave = patch !== null && !noProject && !locked;
     const backOut = (): void => {
-      if (showing.current.shown === id && showing.current.view === CHOOSE) sheet.back();
+      if (sheet.isOn(id, CHOOSE)) sheet.back();
     };
     return {
       title: `Alerts for ${device.name}`,
@@ -408,7 +401,7 @@ export function DevicesOnPhone({
           )}
         </div>
       )}
-      <DetailSheet sheet={sheet} find={(id) => (view === null ? undefined : (entries.find((entry) => entry.id === id) ?? null))}>
+      <DetailSheet sheet={sheet} find={find} whenGone="close">
         {deviceSheet}
       </DetailSheet>
     </>
