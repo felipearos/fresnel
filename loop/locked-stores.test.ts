@@ -6,8 +6,8 @@
  * pinned here. A store that moves onto the module gets a row; the small host
  * records that only call `changeLocked` have nothing of their own to hold to it.
  *
- * `push/store.ts` has no row: its lock covers a folder of devices and not one
- * record. Its shorter wait is held by `push/push.test.ts` ("ends at its budget
+ * `push/store.ts` has cases of its own below and no row: its lock covers a
+ * folder of devices and not one record. Its shorter wait is held by `push/push.test.ts` ("ends at its budget
  * when a gone device cannot be removed"). That no store makes a lock file of
  * its own, that one included, is held by `lock-files.test.ts`.
  */
@@ -23,6 +23,7 @@ import * as hostLease from "../claims/host-lease";
 import * as parks from "../claims/park-store";
 import * as clerk from "../clerk/store";
 import * as evalInbox from "../evals/eval-inbox";
+import { pushDir, PushError, renameDevice, removeDevice } from "../push/store";
 import * as reviewer from "../reviewer/store";
 import * as sentinel from "../sentinel/store";
 import { createLocalTracker } from "../tracker/local";
@@ -161,5 +162,32 @@ describe.each(ROWS)("$source", ({ source, fileIn = (home) => join(home, "store.j
     expect(code).toMatch(/from "[./]+\/(?:loop\/)?locked-file"/);
     // Both ways, so that a reason nobody needs any more is not left on its row.
     expect(/\b(?:openSync|renameSync|linkSync|writeFileSync)\b/.test(code)).toBe(ownWrite !== undefined);
+  });
+});
+
+describe("push/store.ts", () => {
+  const id = "0123456789abcdef";
+  let env: Record<string, string>;
+  let lock: string;
+
+  beforeEach(() => {
+    env = { XDG_CONFIG_HOME: dir };
+    lock = join(pushDir(env), "lock");
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "another");
+  });
+
+  it("goes on after the command that held the lock was killed", async () => {
+    vi.useFakeTimers();
+    // No such device: the answer comes from inside the lock and needs no real one.
+    const settled = expect(renameDevice(id, "phone", env)).resolves.toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settled;
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("says that the list is locked, in words that may be shown, when its wait is spent", async () => {
+    await expect(removeDevice(id, env, 0)).rejects.toThrow(new PushError("the device list is locked by another command; try again"));
+    expect(readFileSync(lock, "utf8")).toBe("another");
   });
 });

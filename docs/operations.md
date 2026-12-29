@@ -6155,7 +6155,7 @@ which is every coder and triager, reads no file and takes no lock.
 
 The small JSON records that loops, gates and the dashboard's commands share
 (the host lease, the blockers, the parks, the gate verdicts, each role's store,
-the push devices, the project list) are each changed under a lock file beside
+the eval inbox, a local tracker's file, the push devices, the project list) are each changed under a lock file beside
 them, held for milliseconds. A process killed while it holds one leaves the file
 behind. The next change waits until that file is 10 seconds old, clears it and
 goes on; it gives up only after 20 seconds, so nobody has to delete such a lock

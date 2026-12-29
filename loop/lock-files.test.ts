@@ -32,7 +32,7 @@ const EXCEPTIONS: Record<string, string> = {
   "claims/claim-lease.ts": "takes that same claim lock for the leases, so it keeps to its rules",
   "reviewer/review.ts": "one review run of a head at a time, for as long as the panel takes: a second one is refused and does not wait",
   "evals/evals-proposals.ts": "one re-judge of a proposal at a time, for as long as the judge takes: a second one is refused and does not wait",
-  "triage/gate.ts": "one hand-off pass of the triager at a time: a gate that finds another at it skips its own",
+  "triage/gate.ts": "one hand-off, split-spec or re-queue pass at a time: a gate that finds another at it skips its own",
   "automations/automations.ts": "a tick goes through every recorded run under it, so it is broken when its holder is gone or after a minute, not after seconds",
   "records/journal-cache.ts": "gives up early on purpose and reads git itself: a miss costs one read",
 };

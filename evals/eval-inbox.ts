@@ -94,7 +94,8 @@ export function readInbox(project: string): InboxEntry[] {
  * Run `critical` under the lock beside `path`: an agent may add while the
  * dashboard dismisses, and each is a read-modify-write. `critical` may be
  * async, so a caller holding a lock on another path (the proposals, #874) can
- * await an inbox add inside its own section.
+ * await an inbox add inside its own section; that section still has to end
+ * within the 10 seconds after which its lock is another process's to break.
  */
 export async function withLock<T>(path: string, critical: () => T | Promise<T>): Promise<T> {
   mkdirSync(dirname(path), { recursive: true });
