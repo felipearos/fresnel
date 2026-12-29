@@ -121,6 +121,7 @@ import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import type { Place } from "../claims/loop-turn";
 import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
+import { loadProjectConfig } from "../loop/project-config";
 import type { Unread } from "../loop/gate-blind";
 import { failureReason, runProbe, type ProbeRun } from "../loop/probe-run";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
@@ -131,6 +132,19 @@ import { planIdentity, planLocation } from "./plan";
 import { claimsHere, parentsHere, repoScopeOf } from "./repo-route";
 import { isRateLimited, retryPolicy, unreadOf } from "./github-rate-limit";
 import { forgetStandDown, standDown } from "./quota-stand-down";
+import {
+  MARK_ARGS,
+  MARK_TIMEOUT_MS,
+  ORDER_ENV,
+  backlogKey,
+  backlogPath,
+  codeStamp,
+  loadBacklog,
+  parseMark,
+  type BacklogFacts,
+  type BacklogOrder,
+  type BacklogTicket,
+} from "./shared-backlog";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -916,17 +930,19 @@ function frontierArgs(fences: PlanFences, role: Role, dryRun: boolean, exclude: 
   return args;
 }
 
-async function runFrontier(args: string[], limits: ProbeLimits): Promise<FrontierOutcome> {
-  const { ok, stdout, reason } = await runProbe("bun", args, { timeoutMs: limits.frontierMs });
+async function runFrontier(args: string[], limits: ProbeLimits, order?: BacklogOrder): Promise<FrontierOutcome> {
+  // In the environment, not a flag: a pinned frontier that predates it ignores it and reads live.
+  const env = order === undefined ? undefined : { ...process.env, [ORDER_ENV]: JSON.stringify(order) };
+  const { ok, stdout, reason } = await runProbe("bun", args, { timeoutMs: limits.frontierMs, env });
   return frontierOutcome(ok, stdout, reason);
 }
 
-async function probeFrontier(fences: PlanFences, role: Role, limits: ProbeLimits): Promise<FrontierOutcome> {
+async function probeFrontier(fences: PlanFences, role: Role, limits: ProbeLimits, order?: BacklogOrder): Promise<FrontierOutcome> {
   // `--dry-run` is what keeps every poll read-only, and it is not an
   // optimisation: without it each poll would claim a ticket the supervisor may
   // never spawn for. Never remove it from this call site — the one claim the
   // gate takes is `claimFrontier`'s, at report time, under `--claim` only.
-  return runFrontier(frontierArgs(fences, role, true), limits);
+  return runFrontier(frontierArgs(fences, role, true), limits, order);
 }
 
 /**
@@ -1270,14 +1286,15 @@ async function probeOpenIssues(limits: ProbeLimits): Promise<Answer<OpenIssue[]>
     limits,
   );
   if (value === null) return { value, reason };
-  const open = value.map((issue) => ({
-    number: issue.number,
-    body: issue.body,
-    labels: namesOf(issue.labels, "name"),
-    assignees: namesOf(issue.assignees, "login"),
-  }));
-  return { value: open, reason: null };
+  return { value: value.map(openIssueOf), reason: null };
 }
+
+const openIssueOf = (issue: GhOpenIssue): OpenIssue => ({
+  number: issue.number,
+  body: issue.body,
+  labels: namesOf(issue.labels, "name"),
+  assignees: namesOf(issue.assignees, "login"),
+});
 
 /** What the census's `gh issue list` returns; label and assignee shapes are not trusted. */
 interface GhOpenIssue {
@@ -1372,8 +1389,14 @@ export async function probe(
 export async function probeForClaim(
   role: Role,
   limits: ProbeLimits,
-  options: { recover?: RecoverClaim; standDown?: () => Promise<string | null> } = {},
+  options: {
+    recover?: RecoverClaim;
+    standDown?: () => Promise<string | null>;
+    /** What `probeWaiting` hands on. With `facts`, the answer counts only when it is "nothing to do". */
+    backlog?: { order: BacklogOrder; facts?: BacklogFacts };
+  } = {},
 ): Promise<{ verdict: Verdict; claim: ClaimContext | null }> {
+  const shared = options.backlog?.facts;
   const failures: ReadFailures = {};
   // An undetermined verdict is one a failed read left open. With no failure the
   // fault was local (Git): the reads before it answered, so nothing is unread.
@@ -1389,7 +1412,8 @@ export async function probeForClaim(
   const reasons: ProbeReasons = {};
   let prs: PullRequest[] | null = null;
   if (asks) {
-    ({ value: prs, reason: reasons.prs } = await probePullRequests(limits));
+    ({ value: prs, reason: reasons.prs } =
+      shared === undefined ? await probePullRequests(limits) : { value: shared.pulls.slice(0, PR_LIMIT), reason: null });
     // Pull requests are GitHub's whatever the tracker.
     if (prs === null) failures.prs = unreadOf("GitHub", reasons.prs ?? "");
     const shepherd = shepherdVerdict(prs, loop);
@@ -1415,7 +1439,9 @@ export async function probeForClaim(
   // work: only live ones short-circuit, the rest fall through to the frontier.
   // A claiming gate re-leases each one first (#275); a refused one is dropped,
   // and with none left the gate goes on as if the label had not been there.
-  const labelled = await probeOpenClaims(loop, limits);
+  // A backlog cut at its bound may be missing an old claim, which the list by label still finds.
+  const labelled =
+    shared === undefined || shared.openCut ? await probeOpenClaims(loop, limits) : { value: claimsIn(shared, loop), reason: null };
   reasons.claims = labelled.reason;
   if (labelled.value === null) failures.claims = unreadOf(trackerName(), labelled.reason ?? "", labelled.throttle);
   const live = liveClaims(labelled.value, prs, loop) ?? null;
@@ -1447,7 +1473,7 @@ export async function probeForClaim(
   }
 
   const fences = await readPlanFences(limits);
-  const { pick, rateLimit: frontierRateLimit, reason: unreadFrontier } = await probeFrontier(fences, role, limits);
+  const { pick, rateLimit: frontierRateLimit, reason: unreadFrontier } = await probeFrontier(fences, role, limits, options.backlog?.order);
   reasons.frontier = unreadFrontier;
   if (pick === null) {
     // A Linear or Jira frontier reads GitHub's pull requests too: with those
@@ -1457,6 +1483,10 @@ export async function probeForClaim(
   }
   if (frontierRateLimit !== null) {
     return plain(decide({ prs, pick, claims, localRecovery, frontierRateLimit }, loop, role));
+  }
+  // A shared reading offered what the live look at the ticket refused: it is out of date, so it settles nothing.
+  if (shared !== undefined && pick !== null && pick.obstructed.length > 0) {
+    return plain({ work: false, undetermined: true, why: "the shared reading of the backlog is out of date" });
   }
   if (pick !== null && pick.ticket !== null) {
     const probes: Probes = { prs, pick, claims, localRecovery, reasons };
@@ -1473,7 +1503,8 @@ export async function probeForClaim(
     return plain(decide({ prs, pick, claims, localRecovery, reasons }, loop, role));
   }
 
-  const { value: open, reason: unreadCensus, throttle } = await probeOpenIssues(limits);
+  const { value: open, reason: unreadCensus, throttle }: Answer<OpenIssue[]> =
+    shared === undefined ? await probeOpenIssues(limits) : { value: shared.open.map(({ issue }) => openIssueOf(issue)), reason: null };
   if (open === null) {
     failures.frontier = unreadOf(trackerName(), unreadCensus ?? "", throttle);
     const why = `the open-issue census could not be read${because(unreadCensus)}`;
@@ -1500,6 +1531,72 @@ export async function probeForClaim(
     role,
   ));
 }
+
+/** This loop's open claims in a shared reading, as `probeOpenClaims` lists them. */
+const claimsIn = (facts: BacklogFacts, loop: LoopName): ClaimedIssue[] =>
+  facts.open
+    .filter(({ issue }) => namesOf(issue.labels, "name").some((name) => name.toLowerCase() === `${loop}-wip`))
+    .map(({ issue }) => ({ number: issue.number }));
+
+/** The shared reading a poll may use, and what it may keep in its place. Null: neither, so the poll reads live. */
+async function askBacklog(code: string): Promise<{ facts: BacklogFacts | null; ticket: BacklogTicket; settled: boolean; askedAt: number } | null> {
+  // GitHub alone, and one repository: a keyed tracker has no mark, and with several the pull requests are another's (#924).
+  if (probeTracker() !== "github") return null;
+  try {
+    const root = projectRoot();
+    const { repo } = loadProjectConfig(root);
+    const key = backlogKey({ env: process.env, repo, identity: planIdentity(root), code });
+    const askedAt = Date.now();
+    const asked = await runProbe("gh", MARK_ARGS, { timeoutMs: MARK_TIMEOUT_MS });
+    const answer = asked.ok ? parseMark(asked.stdout) : null;
+    if (answer === null) return null;
+    const ticket = { path: backlogPath(key, root), key, mark: answer.mark };
+    return { facts: loadBacklog(ticket, { now: askedAt }), ticket, settled: answer.settled, askedAt };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `probeForClaim` for a poll of a waiting loop, which asks GitHub for the
+ * backlog only when it changed since a loop of this host last read it
+ * (`frontier/shared-backlog.ts`).
+ *
+ * A shared reading may only say that there is nothing to do. Work, or a doubt,
+ * is asked again live: the reading can be a little old, and a session started
+ * for a pull request that has merged since costs more than the read it saves.
+ */
+export async function probeWaiting(
+  role: Role,
+  limits: ProbeLimits,
+  options: {
+    recover?: RecoverClaim;
+    standDown?: () => Promise<string | null>;
+    /** `codeStamp` of the code this gate runs. */
+    code: string;
+  },
+): Promise<Probed> {
+  const { code, ...live } = options;
+  const asked = await askBacklog(code);
+  if (asked === null) return probeForClaim(role, limits, live);
+  const { facts, ticket, settled, askedAt } = asked;
+  if (facts !== null) {
+    // Without `recover`, which writes, and `standDown`: this answer costs none of the quota.
+    const { verdict } = await probeForClaim(role, limits, { backlog: { order: { ...ticket, do: "use", askedAt }, facts } });
+    if (!verdict.work && !("undetermined" in verdict)) return { verdict, claim: null, sharing: true };
+  }
+  const probed = await probeForClaim(role, limits, settled ? { ...live, backlog: { order: { ...ticket, do: "keep", askedAt } } } : live);
+  return { ...probed, sharing: true };
+}
+
+/**
+ * The wait of a loop that shares its reading: the interval, give or take a
+ * tenth. The loop that finds the reading out of date is seconds slower than the
+ * ones it saves the work, so on a fixed interval it slides back onto the next
+ * loop, and loops that poll together race for the same ticket.
+ */
+const spreadWait = (intervalSeconds: number, random: () => number = Math.random): number =>
+  Math.max(1, Math.round(intervalSeconds * (0.9 + random() * 0.2)));
 
 /**
  * The line the gate ends on when an operator command is waiting, printed for
@@ -1538,12 +1635,22 @@ export interface FrontierGateHooks {
   beforePoll?: () => Promise<void>;
 }
 
+/** What a dry run came to. `sharing`: it went through `probeWaiting`'s shared reading, used or made. */
+export interface Probed {
+  verdict: Verdict;
+  claim: ClaimContext | null;
+  sharing?: true;
+}
+
 /** Everything one coder poll reads or does outside itself, injectable so its suite runs in process. */
 export interface CoderPollDeps {
   /** `--claim` was passed: only the supervisor's gate claims. */
   claiming: boolean;
-  /** The read-only dry run (`probeForClaim`). `askAnyway`: whatever the GitHub quota says (#1003). */
-  probe: (askAnyway: boolean) => Promise<{ verdict: Verdict; claim: ClaimContext | null }>;
+  /**
+   * The read-only dry run (`probeForClaim`). `askAnyway`: whatever the GitHub quota says (#1003).
+   * `waiting`: this loop has waited out a poll already and holds nothing, so a shared reading will do (`probeWaiting`).
+   */
+  probe: (askAnyway: boolean, waiting: boolean) => Promise<Probed>;
   /** The real `--take-one` (`claimFrontier`). */
   claim: (context: ClaimContext) => Promise<Verdict>;
   /** The #771 hold record (`readHeld`). */
@@ -1555,7 +1662,7 @@ export interface CoderPollDeps {
   holdBudgetHours: number;
   throttleCapSeconds: number;
   now: () => Date;
-  /** `rateLimitWaitSeconds`' jitter. */
+  /** The jitter of `rateLimitWaitSeconds` and `spreadWait`. */
   random?: () => number;
   log: (line: string) => void;
 }
@@ -1611,7 +1718,7 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
 
   const once = async (context: PollContext): Promise<PollAnswer> => {
     await beforePoll();
-    const probed = await deps.probe(false);
+    const probed = await deps.probe(false, false);
     const wait = turnFor(context, probed.verdict);
     if (wait !== null) return { kind: "idle", reason: wait };
     if (!deps.claiming || probed.claim === null) return answered(probed.verdict);
@@ -1641,7 +1748,8 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     // any claim: a held subject must not be claimed, which is why the claim
     // waits for a "report" rather than riding on every poll.
     const held = deps.readHeld();
-    const { verdict: probed, claim } = await deps.probe(waitedForTurn);
+    // The first poll after an iteration reads live: what that iteration merged may have freed a ticket.
+    const { verdict: probed, claim, sharing } = await deps.probe(waitedForTurn, context.poll > 1 && (held === null || held.released));
     waitedForTurn = false;
     const now = deps.now();
     let decision = holdDecision(probed, held, now, deps.holdBudgetHours);
@@ -1694,7 +1802,10 @@ export function coderPoll(deps: CoderPollDeps): (context: PollContext) => Promis
     const verdict = decision === "hold" && held !== null ? holdingVerdict(probed, held) : polled;
     const throttled = "rateLimited" in verdict && verdict.rateLimited === true;
     throttledStreak = throttled ? throttledStreak + 1 : 0;
-    if (!throttled) return { kind: "idle", reason: verdict.why, ...unreadIn(probed) };
+    if (!throttled) {
+      const spread = sharing ? { waitSeconds: spreadWait(context.intervalSeconds, deps.random) } : {};
+      return { kind: "idle", reason: verdict.why, ...spread, ...unreadIn(probed) };
+    }
     const waitSeconds = rateLimitWaitSeconds(
       {
         streak: throttledStreak,
@@ -1784,13 +1895,20 @@ export async function runFrontierGate(argv: string[], hooks: FrontierGateHooks =
   // Once, outside the poll: see `intakeRole`.
   const role = intakeRole(currentLoopName());
   const limits = probeLimits(process.env);
+  // Now, while the files on disk are still the code this process runs. Unreadable, nothing is shared.
+  let code: string | null = null;
+  try {
+    code = codeStamp(RALPH_HOME);
+  } catch {
+    // A checkout in the middle of an update: every poll of this gate reads live.
+  }
   const probeOptions = recovering ? { recover: recoverClaim } : {};
   const deps: CoderPollDeps = {
     claiming,
-    probe: async (askAnyway) => {
+    probe: async (askAnyway, waiting) => {
       // Not for a single ask: its "nothing to do" ends an ungated run as completed.
       const held = once || askAnyway ? {} : { standDown: () => standDown({ root }) };
-      const probed = await probeForClaim(role, limits, { ...probeOptions, ...held });
+      const probed = await (waiting && code !== null ? probeWaiting(role, limits, { ...probeOptions, ...held, code }) : probeForClaim(role, limits, { ...probeOptions, ...held }));
       // Work is a break in the stand-down. Not after a single ask, which may be a hand-run check.
       if (!once && probed.verdict.work) await forgetStandDown({ root });
       return probed;

@@ -75,7 +75,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   claimLease,
@@ -119,7 +119,8 @@ import { censusIssue, type Census, type HostClaims } from "./census";
 import { escapeKey, identityOf, readReferences, relationsOf, type DroppedReference, type ProjectIdentity } from "./relations";
 import { planIdentity } from "./plan";
 import { capText, claimedTickets, countOpen, isFull, readCapPulls, type CapCount, type CapPull } from "./pr-cap";
-import { provenance } from "./pull-requests";
+import { provenance, type PullRequest } from "./pull-requests";
+import { backlogOrder, codeStamp, loadBacklog, saveBacklog, type BacklogFacts, type BacklogOrder } from "./shared-backlog";
 import { BACKLOG_READ_TIMEOUT_MS, COMMAND_TIMEOUT_MS, CommandError, CommandStoppedError, ghText, type GhCall } from "../tracker/command";
 import {
   classifyDependencyFailure,
@@ -4778,8 +4779,33 @@ export async function readGithubCensus(
     claims: HostClaims;
     /** Set in a project of several repositories (#924): every issue read then names its repository. */
     home?: IssueHome;
+    /** A reading another loop made under the same mark (`frontier/shared-backlog.ts`): GitHub is not asked. */
+    facts?: BacklogFacts;
+    /** Handed what was read, for the loops that ask next. */
+    keep?: (facts: BacklogFacts) => void;
   },
 ): Promise<Census> {
+  const { home } = io;
+  const facts = io.facts ?? (await readGithubFacts(identity, io));
+  if (io.facts === undefined) io.keep?.(facts);
+  const claimsOn = await readClaims(io.claims, facts.open.map(({ issue }) => issue.number));
+  return {
+    identity,
+    open: facts.open.map(({ issue, ...blockers }) => censusIssue(issue, { ...blockers, ...claimsOn(issue.number) })),
+    closed: facts.closed,
+    openPrs: facts.openPrs,
+    foreignStates: new Map(facts.foreignStates),
+    openCut: facts.openCut,
+    ...(home !== undefined && elsewhereIn(home) ? { pullsElsewhere: true } : {}),
+    repos: repoScopeOf(projectRoot()),
+  };
+}
+
+/** The half of `readGithubCensus` that asks GitHub, and nothing this host keeps. */
+async function readGithubFacts(
+  identity: ProjectIdentity,
+  io: Parameters<typeof readGithubCensus>[1],
+): Promise<BacklogFacts> {
   const { home } = io;
   const read = async <T>(args: string[]): Promise<T> => JSON.parse(await io.gh(args)) as T;
   const openIssues = readOpenIssuesWithBlockers(io, home?.issues);
@@ -4815,7 +4841,7 @@ export async function readGithubCensus(
   // this census. A reference or a parent's PR is seen only here, and the
   // display reads only here — so a truncated census is reported rather than
   // absorbed.
-  const pullRequests = read<{ number: number; closingIssuesReferences: LinkedNumber[]; body?: string | null }[]>([
+  const pullRequests = read<(PullRequest & { closingIssuesReferences: LinkedNumber[] })[]>([
     "pr",
     "list",
     "--state",
@@ -4823,14 +4849,16 @@ export async function readGithubCensus(
     "--limit",
     String(OPEN_PR_CENSUS_LIMIT),
     "--json",
-    "number,closingIssuesReferences,body",
-  ]).then((prs) =>
-    prs.map(({ number, closingIssuesReferences, body }): OpenPullRequest => {
+    // The gate's own fields only for a reading that is kept: they cost a second point of the quota.
+    `number,closingIssuesReferences,body${io.keep === undefined ? "" : ",isDraft,labels,headRefName"}`,
+  ]).then((prs) => ({
+    openPrs: prs.map(({ number, closingIssuesReferences, body }): OpenPullRequest => {
       const references = parseBodyReferences(body, home).map((n) => ({ number: n }));
       const closing = home === undefined ? closingIssuesReferences : linkedIn(closingIssuesReferences, home.issues);
       return { number, closingIssuesReferences: closing, ...(references.length > 0 ? { references } : {}) };
     }),
-  );
+    pulls: prs.map(({ number, isDraft, body, labels, headRefName }): PullRequest => ({ number, isDraft, body, labels, headRefName })),
+  }));
 
   const issuesWithBlockers = openIssues.then(async ({ raw, natives, foreignNatives, truncated }) => {
     const [issues, foreignStates] = await Promise.all([
@@ -4845,22 +4873,12 @@ export async function readGithubCensus(
   });
   // Attach handlers to every branch immediately, including dependencies. A
   // failed census must not leave a later API rejection unhandled.
-  const [{ issues, foreignStates, truncated }, closed, openPrs] = await Promise.all([
+  const [{ issues, foreignStates, truncated }, closed, { openPrs, pulls }] = await Promise.all([
     issuesWithBlockers,
     closedIssues,
     pullRequests,
   ]);
-  const claimsOn = await readClaims(io.claims, issues.map(({ issue }) => issue.number));
-  return {
-    identity,
-    open: issues.map(({ issue, ...blockers }) => censusIssue(issue, { ...blockers, ...claimsOn(issue.number) })),
-    closed,
-    openPrs,
-    foreignStates,
-    openCut: truncated,
-    ...(home !== undefined && elsewhereIn(home) ? { pullsElsewhere: true } : {}),
-    repos: repoScopeOf(projectRoot()),
-  };
+  return { open: issues, closed, openPrs, foreignStates: [...foreignStates], openCut: truncated, pulls };
 }
 
 /** The host's claims on the open issues, as a lookup by issue number. */
@@ -4906,7 +4924,7 @@ export async function readForeignBlockerStates(
  * The census from the project's own tracker: GitHub's exactly as before, or a
  * Linear or Jira project's built from its `Tracker` (felipearos/ralph#333).
  */
-export async function readProjectCensus(): Promise<Census> {
+export async function readProjectCensus(order: BacklogOrder | null = null): Promise<Census> {
   const tracker = frontierTracker();
   const config = loadProjectConfig(projectRoot());
   const identity = identityOf(config);
@@ -4916,8 +4934,25 @@ export async function readProjectCensus(): Promise<Census> {
     nativeBlockers: (ticket) => nativeBlockers(ticket, identity, tracker.issueRepo),
     closedCensus: fileClosedCensusStore(closedCensusPath()),
     claims: hostClaims,
-    ...(tracker.issueRepo === undefined ? {} : { home: { issues: tracker.issueRepo, pulls: config.repo } }),
+    ...(tracker.issueRepo === undefined ? sharedReading(order) : { home: { issues: tracker.issueRepo, pulls: config.repo } }),
   });
+}
+
+/** What a waiting gate's order comes to: the reading to use, or where to keep a new one. Without one, today's live read. */
+function sharedReading(order: BacklogOrder | null): { facts?: BacklogFacts; keep?: (facts: BacklogFacts) => void } {
+  if (order === null) return {};
+  let reader: string;
+  try {
+    reader = codeStamp(dirname(import.meta.dirname));
+  } catch {
+    return {};
+  }
+  const { path, key, mark } = order;
+  if (order.do === "keep") {
+    return { keep: (facts) => saveBacklog({ path, key, mark }, facts, { readAt: order.askedAt, reader }) };
+  }
+  const facts = loadBacklog({ path, key, mark }, { now: Date.now(), reader });
+  return facts === null ? {} : { facts };
 }
 
 /**
@@ -5046,7 +5081,8 @@ async function main(): Promise<void> {
   const censusMs = Date.now();
   let census: Census;
   try {
-    census = await readProjectCensus();
+    // Only a dry run may answer from a shared reading. A claim reads live, whatever it was told.
+    census = await readProjectCensus(asTakeOne && dryRun ? backlogOrder(process.env) : null);
   } catch (error) {
     // Take-one's contract is one line of JSON even when the census itself
     // fails — see the catch below. Before this, a census failure (the

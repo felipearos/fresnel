@@ -156,6 +156,40 @@ describe("the coder's poll on the gate runner", () => {
     expect(asked).toEqual([false, true, false]);
   });
 
+  it("may share a reading from the second poll on, and never while it holds a subject", async () => {
+    const asked: boolean[] = [];
+    let held: HeldVerdict | null = null;
+    const gate = coderGate({
+      claiming: true, probe: async (_askAnyway, waiting) => (asked.push(waiting), { verdict: EMPTY, claim: null }),
+      claim: async () => WORK, readHeld: () => held,
+      parkSweep: () => {}, holdBudgetHours: 48, throttleCapSeconds: 1800, now: () => START, log: () => {},
+    }, 60);
+    const poll = (n: number, once = false) => gate.poll({ once, poll: n, intervalSeconds: 60 });
+    await poll(1);
+    await poll(2);
+    await poll(5, true);
+    held = heldOn(42);
+    await poll(3);
+    held = heldOn(42, { released: true });
+    await poll(4);
+    expect(asked).toEqual([false, true, false, false, true]);
+  });
+
+  it("spreads the waits of loops that share a reading, by a tenth, and leaves every other wait alone", async () => {
+    const waitAfter = async (probed: object, random: number): Promise<number | undefined> => {
+      const gate = coderGate({
+        claiming: true, probe: async () => ({ verdict: EMPTY, claim: null, ...probed }), claim: async () => WORK, readHeld: () => null,
+        parkSweep: () => {}, holdBudgetHours: 48, throttleCapSeconds: 1800, now: () => START, random: () => random, log: () => {},
+      }, 300);
+      const answer = await gate.poll({ once: false, poll: 2, intervalSeconds: 300 });
+      return answer.kind === "idle" ? answer.waitSeconds : undefined;
+    };
+    expect(await waitAfter({ sharing: true }, 0)).toBe(270);
+    expect(await waitAfter({ sharing: true }, 0.5)).toBe(300);
+    expect(await waitAfter({ sharing: true }, 0.999)).toBe(330);
+    expect(await waitAfter({}, 0)).toBeUndefined();
+  });
+
   it("asks for the loop's turn before the claim, with a new ticket's place, and claims nothing without it (#920)", async () => {
     const PLACED: Verdict = { ...WORK, place: [1, 1, 0, 42] };
     for (const once of [true, false]) {

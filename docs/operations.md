@@ -3820,7 +3820,8 @@ work, and the merge steps and the CI wait go on as before.
   the 60 minutes start again. When each loop started is in
   `quota-stand-down.json`, in the same directory.
 - Only projects whose tickets are GitHub issues stand down, and `--once` never
-  does. A quota or a start that cannot be read or written means no stand-down.
+  does. An answer from the shared reading below costs no points, so it is given
+  while the quota is low too. A quota or a start that cannot be read or written means no stand-down.
 - A stand-down is no failed read for the `gate-blind` alert, but it does not end
   a count that has begun, and a pull request or claim list that could not be
   read in the same poll counts as ever. It keeps an active hold, and gives the
@@ -3847,6 +3848,32 @@ timestamp from the future, or a last full read six hours old all fall back to th
 full read and rewrite the file (write-then-rename, so concurrent loops never
 leave a torn one). Deleting the file is always safe. Linear and Jira projects
 read their closed issues as before. See `tracker/closed-census.ts`.
+
+**Waiting loops share one reading of the backlog** (`frontier/shared-backlog.ts`).
+From its second poll on, a waiting coder or triager first asks GitHub what
+changed last: the five most recently updated issues and pull requests, one REST
+call and no GraphQL points. If a loop of the same project on this host has read
+the backlog since that change, its reading answers, and the 7 or so points of a
+poll are not spent.
+
+- A shared reading can only say that there is nothing to do. Whatever else it
+  shows (a ticket, the loop's own pull request or claim, a doubt) is asked again
+  live, and a claim always reads live. The first poll after an iteration, `--once`
+  and a loop that holds a verdict (#771) read live too.
+- A new ticket, a label, an edit, a comment, a close or a merge is seen by the next poll,
+  as before. GitHub does not stamp a blocker link that is added or removed, a
+  blocker closed in another repository, or a deleted issue: those can stay
+  unseen for up to 10 minutes, and the loop's poll after that.
+- The reading is `<git-common-dir>/ralph-shared-backlog.<key>.json`. The key
+  covers the repository, the GitHub account and the harness code, so loops that
+  differ in one never share. There is no lock: loops that find it out of date
+  together each read for themselves. Missing, damaged, too old or not writable,
+  it means a live read. Deleting it is always safe.
+- Nothing is kept within 10 seconds of a change, so that GitHub's servers agree
+  on it first. A backlog that changes every half minute gains nothing.
+- Loops that share wait their poll interval give or take a tenth, so
+  that they do not drift onto the same moment and race for a ticket.
+- Linear and Jira projects, and a project of several repositories, read as before.
 
 The open issues are read newest first and stop at 500 (`OPEN_ISSUE_CENSUS_LIMIT`
 in `tracker/github.ts`). When more remain, the frontier prints `warning: the
