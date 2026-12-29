@@ -99,7 +99,9 @@ folder by what it does; tests sit beside their sources.
   `run-log.ts` (every run's start and end with its version, and the CLI that lists them),
   `locked-file.ts` (the one way to change a JSON record that processes share:
   its lock, breaking one whose holder died, and the whole write; a new store
-  uses it and writes no lock of its own, #1254),
+  uses it and writes no lock of its own, #1254; only `dashboard/projects.ts`,
+  which may not import it, keeps a copy of its rules, held to it by
+  `projects/project-list-lock.test.ts`, #1256),
   `loop-state.ts`, `process-start.ts` (whether a recorded pid is still the
   process that recorded it), `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.

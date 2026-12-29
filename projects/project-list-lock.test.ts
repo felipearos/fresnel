@@ -66,11 +66,11 @@ afterEach(() => {
 });
 
 const sides = [
-  { side: "the project store", edit: () => drop("dropped"), after: ["kept"] },
-  { side: "the dashboard's registry", edit: () => add("added"), after: ["kept", "dropped", "added"] },
+  { side: "the project store", edit: () => drop("dropped"), after: ["kept"], held: "is held by another process; try again" },
+  { side: "the dashboard's registry", edit: () => add("added"), after: ["kept", "dropped", "added"], held: "is held by another process" },
 ];
 
-describe.each(sides)("$side", ({ edit, after }) => {
+describe.each(sides)("$side", ({ edit, after, held }) => {
   it("lands an edit made just after a writer was killed holding the lock", () => {
     leaveLock("dead");
     const started = Date.now();
@@ -128,7 +128,7 @@ describe.each(sides)("$side", ({ edit, after }) => {
     // Taken again and again by live writers: it never grows old.
     leaveLock("alive", -3_600_000);
     const started = Date.now();
-    expect(edit).toThrow(`${lock} is held by another process`);
+    expect(edit).toThrow(expect.objectContaining({ message: `${lock} ${held}` }));
     expect(Date.now() - started).toBeGreaterThanOrEqual(20_000);
     expect(fs.readFileSync(lock, "utf8")).toBe("alive");
     expect(listed()).toEqual(["kept", "dropped"]);

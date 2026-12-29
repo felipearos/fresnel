@@ -292,6 +292,11 @@ function takeLock(lock: string, token: string): boolean {
  * then looked at: another waiter may have cleared it and taken its own since
  * this one was judged stale, and that one is made again with its own token. The
  * time is compared too, because a process on older code leaves the file empty.
+ *
+ * The harness links the moved file back instead. Making it again needs no write
+ * call the read-only guard does not already allow here, and costs little: a
+ * holder that had not written its token yet, or that releases in between,
+ * leaves a lock behind that is cleared as stale.
  */
 function breakStaleLock(lock: string, mine: string): boolean {
   const moved = `${lock}.${mine}`;
@@ -320,8 +325,8 @@ function breakStaleLock(lock: string, mine: string): boolean {
 
 /**
  * Run `body` holding the registry's lock file, shared with every process. The
- * wait holds the server's only thread: up to 10 seconds, once, after a writer
- * was killed, where the edit used to fail.
+ * wait holds the server's only thread: about 10 seconds, once, after a writer
+ * was killed, where the edit used to fail, and 20 at most.
  */
 function withLock<T>(file: string, body: () => T): T {
   const lock = `${file}.lock`;

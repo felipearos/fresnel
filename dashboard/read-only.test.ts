@@ -1608,7 +1608,8 @@ describe("the adapter's command surface is read-only", () => {
     // A dead writer's is moved aside before it is deleted (#1256).
     expect(text.match(/writeSync\(|renameSync\([^)]*\)/g)).toEqual(["writeSync(", "renameSync(temp, file)", "renameSync(lock, moved)"]);
     expect(text.match(/unlinkSync\([^)]*\)/g)).toEqual(["unlinkSync(temp)", "unlinkSync(lock)", "unlinkSync(moved)", "unlinkSync(lock)"]);
-    expect(text.match(/openSync\([^)]*"wx"\)/g)).toEqual(['openSync(lock, "wx")']);
+    expect(text.match(/writeWhole\([^)]*\)/g)).toEqual(["writeWhole(fd: number, text: string)", "writeWhole(fd, text)", "writeWhole(fd, token)"]);
+    expect(text.match(/openSync\([^)]*\)/g)).toEqual(['openSync(temp, "w", 0o644)', 'openSync(lock, "wx")']);
   });
 
   it("keeps the host settings to their own file, with no subprocess", () => {
