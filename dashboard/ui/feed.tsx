@@ -461,7 +461,12 @@ const openedFrom = (sheet: DetailSheetControl, alerts: readonly NotificationView
   },
 });
 
-/** The sheet a phone's row opens: the whole alert, what it is about a tap away, and the way through the rest of its list. */
+/**
+ * The sheet a phone's row opens: the whole alert, what it is about a tap away,
+ * and the way through the rest of its list. Opening an alert never marks it
+ * read, nor does Next. A mark that is taken goes on to the next unread alert of
+ * the list, and closes the sheet when none is left after it.
+ */
 function AlertSheet({
   sheet,
   alerts,

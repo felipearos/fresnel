@@ -967,9 +967,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   refreshes the cache, #729). `reason` is
   `approval`, `blocked` or `errored`. A project that cannot be read is
   `unknown` with its `problem`, never a failed response. `sleep` is
-  `{ since, why, until }` while the project is asleep (the rail's moon), null awake,
-  and absent when the sleep CLI could not be read; it is cached with the
-  health, and a sleep or wake from the page drops that cache. Served at the
+  `{ since, why, until }` while the project is asleep, null awake, and absent
+  when the sleep CLI could not be read; it is cached with the health, and a sleep or wake from the page drops that cache. Served at the
   top level, not per project.
 - `GET /api/projects/sources` — `{ home, cloneParent, checkouts: [{ path,
   registered }] }`: the checkouts the add dialog offers and the folder a clone
@@ -1005,15 +1004,13 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
 - `GET /api/setup/defaults` — `{ project, config, detected, checksSeen,
   checksRead, gatesFrom, envFiles }`: the pre-filled candidate; which of repo,
   owner and base branch git and gh supplied; the checks the base branch
-  reported, and whether they could be read at all (an unread list never
-  preselects merging without CI); where the gates came from; and the root's
-  dotenv files with whether git ignores each (names only).
+  reported, and whether they could be read at all; where the
+  gates came from; and the root's dotenv files with whether git ignores each (names only).
 - `POST /api/setup/secrets/test` — `{ runner: "doppler", project? }` →
   `{ ok, workplace, projects, configs?, configsError? }` or `{ ok: false, reason, message }`:
   what the host's `doppler` CLI is signed in to. `{ runner: "1password" }` →
   `{ ok, account, vaults }`: who the host's `op` is signed in as and the vaults
-  it sees, each `{ id, name }` (the picker writes a vault by id when the config
-  refuses its name) (`op whoami`, `op vault list`; never an item or a value, #166). A
+  it sees, each `{ id, name }` (`op whoami`, `op vault list`; never an item or a value, #166). A
   whoami that says signed out while the vault list answers is the desktop
   app's integration: `ok`, with an empty `account`.
   Local only; no token crosses it.
@@ -1141,8 +1138,7 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   false when there was none. Takes no token. Local only, POST only.
 
   The Connectors page's Add connector modal connects and disconnects Linear,
-  Jira, Doppler and 1Password through these two routes, drawing the same cards and forms
-  as project setup (`ui/connector-forms.tsx`). Linear and Jira store their
+  Jira, Doppler and 1Password through these two routes. Linear and Jira store their
   credential on Connect, then open the setup PR writing the tracker block;
   Doppler and 1Password open the PR writing the secrets runner. Disconnect opens the PR
   taking the block out (`{ tracker: null, from: "linear" | "jira" }` or
@@ -1152,13 +1148,14 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   rather than taking out the new one. For Linear and Jira an opened or
   already open PR keeps the stored credential, since running loops still read
   the tracker until it merges and they restart; only when that PR is refused
-  as nothing to change (the base branch reads no Linear or Jira tracker) does
+  as nothing to change (the base branch reads no Linear or Jira tracker), or
+  when the change was saved to the project's own file with no PR, does
   Disconnect ask to remove the credential, and the remove route refuses too
   while the project's checkout config still names Linear or Jira (pull the
   base branch and restart the loops first) or cannot be read. Any other
   refusal or failure keeps it. A chosen card that is not connected
-  (credential missing, Doppler signed out) shows Disconnect beside Add, and so
-  does a Linear or Jira the config no longer names whose credential is still
+  (credential missing, Doppler signed out) can be disconnected too, and so
+  can a Linear or Jira the config no longer names whose credential is still
   stored (`stored: true` on the connector), so a leftover token can be
   removed. A stored credential of one tracker, chosen or not (a setup PR still
   open), holds the other's Add, and `tracker.ts connect-save` refuses to
@@ -1166,8 +1163,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `.ralph/config.json` for a loop to read, may switch it: its save passes
   `connect-save --replace`, and Disconnect removes the credential there.
 
-  The modal's Custom section holds **Create with agent** (#167): an app name
-  and a Slot open the chat sheet as a fresh session, `POST /api/chat`
+  **Create with agent** (#167) has an agent write a Custom connector: an app name
+  and a Slot start a fresh session, `POST /api/chat`
   `{ create: { app, slot } }`. The server first reads the lineup: when its
   default orchestrator is not a `claude` model it can run (another runner, no
   orchestrator model, an unreadable lineup) the chat is refused, 409
@@ -1207,11 +1204,10 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   locale, config dirs and `claude`'s own), and its transcript sits beside the
   clone (`<clone>.chat-<id>.jsonl`), not inside it, so the agent's own
   test runs never see it change. Such a chat has no loop: `/mode`,
-  `/stop-and-fix` and `/handback` answer 409 `CreateChat`. While one exists
-  the page shows its button, which reopens the sheet; a new press (asking
-  first if its agent is answering) or leaving the page ends it. The worktree
-  stays after the chat ends, since its branch is the agent's work; remove it
-  with `git worktree remove` once the PR is in.
+  `/stop-and-fix` and `/handback` answer 409 `CreateChat`. Starting
+  another or leaving the page ends it. The clone, a directory under
+  `~/.local/share/ralph/connector-worktrees`, stays after the chat ends, since its branch is the agent's work; delete
+  that directory once the PR is in.
 
 - `GET /api/automations` — `AutomationsView`: every automation (its spec, its
   next slot as `automations.ts` computes it, its last run), the newest runs
@@ -1230,43 +1226,24 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   answer is the run as it starts. Each of these runs one verb of
   `automations.ts` (`save`, `remove`, `enable` / `disable`, `run`); local only.
 
-The Automations page (Factory Settings, `/settings/automations`, `ui/automations.tsx`) draws
-them: an Automations tab grouped Active and Paused, a Runs tab with the last
-day's and week's successes and failures, and the editor that creates or edits
-one, from scratch or a template. The editor is a dialog; under 768 px it is a
-full-height sheet of one column (#1046), with the timezone, grace, precheck and
-worktree folded into "More options", which opens by itself when a save fails on
-one of them. Only Cancel or a save closes the sheet; Escape and a tap outside do
-not. The page opens on every automation; its filter narrows it to one project or
-the factory-wide ones. Under 768 px both tabs are rows (#1047,
-`ui/automations-phone.tsx`): a failed automation first, then a missed one, then
-the soonest next run, with the paused ones in a closed fold, ten rows before
-"Show all". Each tab has a strip of counters, taken after the filter and the
-search, and a tap on one keeps just the rows it counts; failed and missed count
-active automations only. A row opens a sheet with all its table shows. An
-automation's sheet has Run now, Pause or Resume, and Edit in its foot, and
-Delete apart, which asks in the sheet's second view. The answer shows in the
-sheet, or in a toast when the sheet is closed; a deleted one is named over the
-list. On a phone the "Factory · applies to every project" chip of all four
-Factory sections is behind the header's help button. The demo answers
-the read with a fixed fortnight of automations, a run in every status among
-them, and refuses the writes.
+The Automations page that sends these is in Factory Settings, `/settings/automations`.
 
 ### Agents
 
-- `GET /api/agents` — `{ project, baseBranch, pending, problem }`: the agents
-  whose worktree exists but whose name the project's roster does not list yet
-  — worktrees whose `.ralph/loop-name` is outside the main checkout's `loops`.
-  Each is `pending-merge` until `origin/<baseBranch>` names it, then `ready`,
-  with its roster PR (`gh pr list --head ralph-roster/add-<name>`). A `ready`
-  agent whose supervisor is alive has been started and is left out, however
-  stale the main checkout's branch is. The base branch is as last fetched —
-  every running loop fetches each iteration, and a Start fetches first — except
-  when a roster PR reads as merged and that ref does not list its agent yet:
-  then this read fetches the base branch, at most once a minute per PR. It moves
-  only `origin/<baseBranch>`, never a checkout. Each agent's roster PR is looked
-  up at most once a minute per process (#939), since the page polls this read
-  and every loop shares the same GitHub limit; "no PR" is reused too, a failed
+- `GET /api/agents` — `{ project, baseBranch, pending, roster, problem }`: the
+  roster as `{ name, role }`, and in `pending` the agents whose worktree exists
+  but whose name the project's roster does not list yet — worktrees whose
+  `.ralph/loop-name` is outside the main checkout's `loops`. Each is
+  `pending-merge` until `origin/<baseBranch>` names it, then `ready`, with its
+  roster PR (`gh pr list --head ralph-roster/add-<name>`). A `ready` agent whose
+  supervisor is alive has been started and is left out, however stale the main
+  checkout's branch is. The base branch is as last fetched — every running loop
+  fetches each iteration, and a Start fetches first — except when a roster PR
+  reads as merged and that ref does not list its agent yet: then this read
+  fetches the base branch, at most once a minute per PR. It moves only
+  `origin/<baseBranch>`, never a checkout. Each agent's roster PR is looked up
+  at most once a minute per process (#939), since the page polls this read and
+  every loop shares the same GitHub limit; "no PR" is reused too, a failed
   lookup is not. Adding an agent, opening its PR again, merging it and
   cancelling it from the dashboard show on the next read; checks, mergeability
   and a merge or close made on GitHub can show up to a minute late. Merge and
@@ -1279,45 +1256,43 @@ them, and refuses the writes.
   (`onRepo`, from `gh label list`), then the repository's labels no loop
   needs (`usedBy: []`). `onRepo` is `null` when the repository's labels could
   not be read; `problems` also warns when `gh label list` returned its full
-  200, since a label past them reads as missing. Read-only; the Labels page
-  shows it, with the `gh label create` remedy beside a missing label. Not
-  relayed by the remote dashboard.
+  200, since a label past them reads as missing. Read-only. Not relayed by the
+  remote dashboard.
 - `GET /api/settings` — `{ project, checkout: { path, addedAt }, worktreesDir,
   worktreesDefault, defaultWorktreesDir, config, problems, worktrees,
-  worktreesProblem }`: the Settings page's read-only overview (`settings.ts`).
+  worktreesProblem }`: the project's settings, read-only (`settings.ts`).
   `worktreesDir` is the folder new agent worktrees go in, `worktreesDefault`
   whether the project names none of its own, and `defaultWorktreesDir` where
   they would go without one. `config` (repo, owner, base branch, display name,
-  and the `gates` as `{ name, command }` and `requiredChecks`, in the config's
-  order) is null when `.ralph/config.json` fails validation, and
-  `problems` then lists every problem `project-config` named. Each worktree
-  carries its branch, its loop (the one its loop record names, else its
-  `loop-name`, as the dashboard attributes loops) and a `use`: `unowned` when
-  the Reconciliation page lists it (orphaned, prunable or unattributed) or no
-  roster loop owns it, `in-use` when its supervisor is alive or cannot be
-  seen, `idle` when it is dead.
+  merge rule, and the `gates` as `{ name, command }`, `requiredChecks`,
+  `refuseFiles` and `worktreeSetup` steps, in the config's order) is null when
+  `.ralph/config.json` fails validation, and `problems` then lists every problem
+  `project-config` named. Each worktree carries its branch, its loop (the one
+  its loop record names, else its `loop-name`, as the dashboard attributes
+  loops) and a `use`: `unowned` when the Reconciliation page lists it (orphaned,
+  prunable or unattributed) or no roster loop owns it, `in-use` when its
+  supervisor is alive or cannot be seen, `idle` when it is dead.
   `worktrees` is null, with `worktreesProblem`, when git or loop-state could
-  not be read. `settingsPrs` is the Settings page's PR strip: the project's
-  settings PRs (`gh pr list --search "head:ralph-roster/project-settings-
-  base:<baseBranch>"`: up to 50 open ones, asked for on their own so merged
-  ones never crowd them out, and the 20 newest in any state; the branch
-  carries no project, so another project on the same repository is told
-  apart by its base, which the answer is filtered on again; reused for a minute and forgotten after a
-  proposal), every open one and those merged in the last day, as `{ number,
-  title, url, state, mergedAt }`; null when the config or gh could not be
-  read. Relayed as the `settings` snapshot.
+  not be read. `settingsPrs` is the project's settings PRs (`gh pr list --search
+  "head:ralph-roster/project-settings- base:<baseBranch>"`: up to 50 open ones,
+  asked for on their own so merged ones never crowd them out, and the 20 newest
+  in any state; the branch carries no project, so another project on the same
+  repository is told apart by its base, which the answer is filtered on again;
+  reused for a minute and forgotten after a proposal), every open one and those
+  merged in the last day, as `{ number, title, url, state, mergedAt }`; null
+  when the config or gh could not be read. Relayed as the `settings` snapshot.
 - `GET /api/settings/prompts` — `{ fragments: [{ kind, path, text, missing,
   problem }], renders: [{ role, loop, prompt, error }], problems }`: the
-  Settings page's read-only Prompts section (`settings-prompts.ts`). One
+  project's prompts, read-only (`settings-prompts.ts`). One
   fragment per path the config names (`promptFragment`, `coderFragment`,
   `plan`), read from the checkout holding the config; `missing` when the file
   is absent, `problem` when it cannot be read or resolves outside the
   checkout. One render per distinct roster role, as the first roster loop
   holding it, through `models/models.ts --render-prompt --role <role>`: exactly what
   the harness hands a session of that role. A missing fragment or a failed
-  render is drawn, never a failed request. GET only. Relayed as the `prompts`
-  snapshot, at the `config` cadence, so a hot relayed project spawns one
-  render per role every 30 s.
+  render is part of the answer, never a failed request. GET only. Relayed as the
+  `prompts` snapshot, at the `config` cadence, so a hot relayed project spawns
+  one render per role every 30 s.
 - `?repo=<key>` (#928): in a project of several repositories, `GET
   /api/settings`, `GET /api/settings/prompts`, `POST /api/settings/project`, the
   gate runs and their stop, `GET /api/settings/suggestions` and the worktree
@@ -1344,9 +1319,8 @@ them, and refuses the writes.
   at the first gate that does not pass (a loop does not hand work off past a
   red gate); the run's `sequence` lists each gate's state (`queued`,
   `running`, `passed`, `failed`, `timeout`, `stopped`, `skipped`), its own
-  start, duration and exit code (a row's timer counts from the gate's start), and the tail marks where each gate's output starts. A config
-  with no gates is 404. Both are local-only: the remote page lists the gates
-  from the `settings` snapshot and offers no Run.
+  start, duration and exit code, and the tail marks where each gate's output
+  starts. A config with no gates is 404. Both are local-only.
 - `POST /api/settings/gates/stop` — stop the project's run in flight: the
   gate's whole process group gets SIGTERM, then SIGKILL past a grace, and
   the run settles `stopped` (Run all skips the gates it had not reached).
@@ -1354,7 +1328,7 @@ them, and refuses the writes.
   only when the stop is what ended the run, false when nothing was running
   or the gate had already exited and passed. Local-only.
 - `GET /api/settings/suggestions` — `{ packageManager, install, gates,
-  envFiles, checks, checksProblem }`, what the Settings page offers to add
+  envFiles, checks, checksProblem }`, what the project's settings could add
   (`settings-suggestions.ts`): the package manager the main checkout's
   lockfile names and its frozen install (`yarn install --immutable` for Yarn
   2+, told by a `.yarnrc.yml` or a `packageManager` of `yarn@2` or later), the
@@ -1370,27 +1344,25 @@ them, and refuses the writes.
   Each part is empty on its own failure. Local-only, never collected.
 - `GET /api/settings/worktrees/check?folder=` — `{ folder, problem,
   willCreate, staying }`: the registry's verdict on a worktrees folder as the
-  save would give it, writing nothing, for the Settings page to show while the
-  operator types, and how many agent worktrees sit in the current folder and
-  stay there (paths compared resolved, so a symlink or trailing slash counts
-  right; null when git could not list them). A registry that cannot be read
-  is the answer's `problem`, never a 500. Local-only.
+  save would give it, writing nothing, and how many agent worktrees sit in the
+  current folder and stay there (paths compared resolved, so a symlink or
+  trailing slash counts right; null when git could not list them). A registry
+  that cannot be read is the answer's `problem`, never a 500. Local-only.
 - `POST /api/settings/worktrees` `{ folder: string | null }` — set the
   project's agent worktrees folder in the project registry, or clear it back
-  to the default with `null`, from the Settings page's Agent worktrees form.
-  Answers `{ project, worktreesDir, worktreesDefault, defaultWorktreesDir }`.
-  The registry refuses, as `409 WorktreesRefused` with its reason, a folder
-  that is relative, cannot be created or written, sits inside any registered
-  checkout (the project's own included) or is another project's folder, and
-  any write while `RALPH_DASHBOARD_ROOTS` makes the registry read-only; a body
-  without a string or null `folder` is a 400. Existing worktrees stay where
-  they are: only Add agent and Create checkout after the change use it.
-  Local-only, never relayed: a path only means something on this machine.
+  to the default with `null`. Answers `{ project, worktreesDir,
+  worktreesDefault, defaultWorktreesDir }`. The registry refuses, as `409
+  WorktreesRefused` with its reason, a folder that is relative, cannot be
+  created or written, sits inside any registered checkout (the project's own
+  included) or is another project's folder, and any write while
+  `RALPH_DASHBOARD_ROOTS` makes the registry read-only; a body without a string
+  or null `folder` is a 400. Existing worktrees stay where they are: only Add
+  agent and Create checkout after the change use it. Local-only, never relayed:
+  a path only means something on this machine.
 - `POST /api/settings/worktrees/cleanup` `{ paths: string[], confirm: true }`
   — remove git's registration of each listed worktree whose directory is gone
-  (a stale registration makes `git worktree add` refuse that path), from the
-  Settings page's Clean up worktrees control. Each path is judged on its own
-  (`worktree-cleanup.ts`) and answers
+  (a stale registration makes `git worktree add` refuse that path). Each path is
+  judged on its own (`worktree-cleanup.ts`) and answers
   `{ project, outcome: "done" | "refused", pruned, skipped, why }`. It skips,
   with the reason, a registration git does not offer to prune (an orphaned,
   locked worktree is left for a hand, and every one is listed whether sent or
@@ -1400,10 +1372,10 @@ them, and refuses the writes.
   checkout on a volume that is not mounted reads as gone: `git worktree lock`
   it to keep it out of the cleanup. Local-only, never relayed: it changes
   this host's git.
-- `POST /api/settings/project` `{ displayName?, baseBranch?, gates?, requiredChecks?, refuseFiles?, worktreeSetup? }` — propose the
-  project's display name and/or base branch, from the Settings page's Edit
-  form (the Worktree setup section sends `worktreeSetup` as complete steps,
-  written to the config with its defaults left out; `[]` clears them). Only the keys that differ from `origin/<baseBranch>`'s config are
+- `POST /api/settings/project` `{ displayName?, baseBranch?, gates?, requiredChecks?, refuseFiles?, worktreeSetup? }` — propose
+  any of these project settings as a config PR (`worktreeSetup` is the complete
+  list of steps, written to the config with its defaults left out; `[]` clears
+  them). Only the keys that differ from `origin/<baseBranch>`'s config are
   proposed (an unchanged Save is refused "nothing to change"), validated by
   `project-config --set-project --at origin/<baseBranch>` (the values as JSON
   on stdin) before origin is asked anything; the commit is built and pushed as
@@ -1416,37 +1388,34 @@ them, and refuses the writes.
   it needs the same change. The PR targets the current base, and its body says
   to restart the loops after the merge (for a base-branch change: stop, check
   out the new base in each loop worktree, start).
-  `{ outcome: "proposed" | "reused", pr } | { outcome: "refused" |
-  "pr-failed", why }`; a refusal pushed nothing. Relayed by the remote
-  dashboard as `settings-propose` (9B): the remote function refuses a
-  malformed body with the same parser (`parseProjectEdit` in
-  `command-requests.ts`, which drops the relay's own `id` and `via` stamps),
-  and the machine runs this route as it does locally, so the remote page can
-  only ever propose a config PR, validated the same way; nothing it sends
-  merges the PR or writes the checkout. Its TTL is 5 min. Like every relayed
-  body it is at most 4096 bytes with the stamps (`RELAYED_COMMAND_BODY_MAX_BYTES`):
-  the remote page says so beside an edit past it and offers no Review, so it is
-  proposed in parts or from the local page. Its duplicate window matches the
-  whole edit, not a loop and action: a double click is one command, and a
-  different edit within 3 s is its own. A store created
-  before it needs `remote/migrations/20261201-settings-propose-command.sql`.
-  Every other Settings write (gate runs, the worktrees folder, cleanup) and
-  the suggestions and folder-check reads stay local-only.
-- `POST /api/agents` `{ name }` — Add agent. The name is checked against the
-  roster rules by `project-config --add-loop <name> --at origin/<baseBranch>`
-  after a fetch; then `git worktree add
+  `{ outcome: "proposed" | "reused", pr, warnings } | { outcome: "refused" |
+  "pr-failed", why }`; `warnings` says what the edit may get wrong, such as a
+  new required check nothing has reported, and a refusal pushed nothing. Relayed
+  by the remote dashboard as `settings-propose` (9B): the remote function
+  refuses a malformed body with the same parser, and the machine runs this route
+  as it does locally, so the remote page can only ever propose a config PR,
+  validated the same way; nothing it sends merges the PR or writes the checkout.
+  Its TTL is 5 min. Like every relayed body it is at most 4096 bytes with the
+  stamps (`RELAYED_COMMAND_BODY_MAX_BYTES`): an edit past it is proposed in
+  parts or from the local page. Its duplicate window matches the whole edit, not
+  a loop and action: a double click is one command, and a different edit within
+  3 s is its own. A store created before it needs
+  `remote/migrations/20261201-settings-propose-command.sql`. Every other
+  Settings write (gate runs, the worktrees folder, cleanup) and the suggestions
+  and folder-check reads stay local-only.
+- `POST /api/agents` `{ name, role? }` — Add agent, a coder without a `role`.
+  The name is checked against the roster rules by `project-config --add-loop
+  <name> --at origin/<baseBranch>` after a fetch; then `git worktree add
   ~/.local/share/ralph/workspaces/<project>/<name>-loop origin/<baseBranch>` in the main
   checkout, `.ralph/loop-name` and `.ralph/logs` written, and a PR adding the
   name to `loops`. The path is only where a NEW agent goes: an existing loop is
   found through `git worktree list` and its `.ralph/loop-name`, wherever its
   worktree lives, so loops made under the old `~/orca/workspaces/` keep
   working until they are moved.
-  The PR's commit is built on `origin/<baseBranch>` in a private index
-  (`read-tree`, `hash-object`, `update-index`, `write-tree`, `commit-tree`)
-  and pushed as `ralph-roster/add-<name>`, so no working tree is touched and
-  nothing lands on the base branch. `{ name, worktree, outcome: "added" |
-  "pr-failed" | "refused", status, pr, labels, setup, why }`; a refusal
-  created nothing.
+  The PR's commit is built on `origin/<baseBranch>` in a private index and
+  pushed as `ralph-roster/add-<name>`, so no working tree is touched and nothing
+  lands on the base branch. `{ name, worktree, outcome: "added" | "pr-failed" |
+  "refused", status, pr, labels, setup, why }`; a refusal created nothing.
   In a project of several repositories (#927, `crew.ts`) this and the next three
   act on each of them: a worktree in every one the role works in (the triager,
   the clerk and the sentinel only at home), in
@@ -1475,9 +1444,8 @@ them, and refuses the writes.
   after every step, comes back as `setup`
   on both answers (null when no steps are configured). A setup that did not
   pass makes Create checkout `incomplete`; Add agent still opens its roster PR
-  and says in `why` that the setup needs a hand. With no steps, both behave
-  exactly as before. Readiness step 9 reads an `installsDependencies` step's
-  record instead of `node_modules`.
+  and says in `why` that the setup needs a hand. Readiness step 9 reads an
+  `installsDependencies` step's record instead of `node_modules`.
 - `POST /api/agents/setup` `{ name }` — Rerun setup: the same steps again in
   `name`'s existing worktree. Refused, running nothing, when the config has no
   steps, when no worktree is `name`, for the main checkout, when its directory
@@ -1485,10 +1453,9 @@ them, and refuses the writes.
   already runs there (one setup per worktree at a time, across requests). `{ name, worktree, outcome: "passed"
   | "failed" | "refused", setup, why }`. Local-only, never relayed.
 - `POST /api/agents/delete` `{ name, confirm: true, deleteLabels? }` — Retire
-  a roster loop (its page) or Cancel a new agent (its card).
-  Refused while its supervisor is alive or cannot be seen (the `loop-state`
-  read restart and Resume work use), while a worktree setup runs in it, and
-  for the main checkout. Otherwise
+  a roster loop or Cancel a new agent. Refused while its supervisor is alive or
+  cannot be seen (the `loop-state` read restart and Resume work use), while a
+  worktree setup runs in it, and for the main checkout. Otherwise
   `git worktree remove <path>` — never `--force`, so git itself refuses a
   worktree with changes — and, when the base branch lists the name, a PR
   removing it (`ralph-roster/remove-<name>`). For a new agent the base branch
@@ -1505,7 +1472,7 @@ them, and refuses the writes.
 - `GET /api/agents/progress?name=<name>` — Add agent's per-step record
   (`worktree`, `setup`, `labels`, `pr`, each `waiting | running | done |
   failed | skipped` with a one-line `detail`), kept in memory for the latest
-  run of that name, so the dialog can show its steps while the `POST` runs.
+  run of that name, to follow it while the `POST` runs.
   `{ progress: null }` before any run. Local-only.
 - `POST /api/agents/merge` `{ name, confirm: true }` — squash-merge a new
   agent's open roster PR (`gh pr merge --squash`, never `--admin`: required
@@ -1513,7 +1480,7 @@ them, and refuses the writes.
   base branch: the lookup skips forks, whose branch names are predictable. `{ name, outcome: "merged" | "refused",
   pr, why }`. The roster PR lookup on `GET /api/agents` carries the PR's
   `checks` (`passing | pending | failing | none`) and `mergeable` from the
-  same `gh pr list` call, so the card offers Merge only when it can go.
+  same `gh pr list` call.
 - `POST /api/agents/labels` `{ name }` — create a new agent's missing labels
   again. `POST /api/agents/roster-pr` `{ name, role }` — open its roster PR
   again: from the branch Add agent already pushed when only `gh pr create`
@@ -1527,17 +1494,15 @@ them, and refuses the writes.
 - `GET /api/agents/verifier` — `{ baseBranch, rostered, configured, rules,
   pending, configChanges }`: the verifier's rules as `origin/<baseBranch>`'s
   `verifier` block spells them (`project-config --json --at
-  origin/<baseBranch>`, after a fetch; a key the block leaves out is absent,
-  and the form shows its default), whether a roster loop has the verifier
+  origin/<baseBranch>`, after a fetch; a key the block leaves out is absent
+  and has its default), whether a roster loop has the verifier
   role, the open rules PR (head `ralph-roster/verifier-rules-*`), if any, and
-  how a save lands (`commit` or `pr`, the config's `configChanges`). The
-  Verifier sheet reads it. The open-PR lookup is a `gh pr list` (~3 s), so a
-  successful answer is kept for a minute per process (#65); a save writes
-  through (its own fresh check, and the PR it opens), so only a PR opened or
-  closed outside the dashboard waits that minute out. An unreadable list is
-  never kept and answers `pending: null`. With `?pending=skip` the lookup is
-  not made at all and `pending` is `null`: the agent card's Off line reads it
-  that way, on every cold load.
+  how a save lands (`commit` or `pr`, the config's `configChanges`). The open-PR
+  lookup is a `gh pr list` (~3 s), so a successful answer is kept for a minute
+  per process (#65); a save writes through (its own fresh check, and the PR it
+  opens), so only a PR opened or closed outside the dashboard waits that minute
+  out. An unreadable list is never kept and answers `pending: null`. With
+  `?pending=skip` the lookup is not made at all and `pending` is `null`.
 - `POST /api/agents/verifier` `{ rules }` — save new verifier rules.
   `project-config --set-verifier --at origin/<baseBranch>` (the rules as JSON
   on stdin) replaces only the block's rules (`enabled`, `windowHours`,
@@ -1580,19 +1545,19 @@ them, and refuses the writes.
   false` (what a disconnect writes) counts as missing: connecting again
   replaces its connection keys and switches it back on, its rules kept (#160).
   A verifier block is refused even switched off: nothing disconnects one.
-- `POST /api/agents/sentinel` `{ disconnect: true }` — the Add connector
-  modal's Sentry or PostHog Disconnect (#160, #163): `project-config --disconnect-sentinel --at
-  origin/<baseBranch>` sets `sentinel.enabled` to `false`, every other key and
-  the roster entry kept (removing a rostered sentinel's role would turn a
-  running loop into another role). Always a PR on a
+- `POST /api/agents/sentinel` `{ disconnect: true }` — disconnect
+  the sentinel's Sentry or PostHog (#160, #163): `project-config
+  --disconnect-sentinel --at origin/<baseBranch>` sets `sentinel.enabled` to
+  `false`, every other key and the roster entry kept (removing a rostered
+  sentinel's role would turn a running loop into another role). Always a PR on a
   `ralph-roster/sentinel-rules-*` branch; refused when the base has no block,
   when it is already off, and while a rules PR is open. Answers as a rules save.
 - `GET /api/agents/sentinel` — `{ baseBranch, rostered, configured, rules,
   pending, configChanges }`: the sentinel's rules as `origin/<baseBranch>`'s
   `sentinel` block spells them, whether a roster loop has the sentinel role,
   the open rules PR (head `ralph-roster/sentinel-rules-*`), if any, and how a
-  save lands. The Sentinel sheet reads it; the open-PR lookup is cached and
-  skippable (`?pending=skip`, the agent card's read) as for the verifier.
+  save lands. The open-PR lookup is cached and skippable (`?pending=skip`) as
+  for the verifier.
 - `POST /api/agents/sentinel` `{ rules }` — save new sentinel rules, as the
   verifier's POST does: `project-config --set-sentinel --at origin/<baseBranch>`
   replaces only `enabled`, `lookbackHours`, `minEvents`, `minUsers`,
@@ -1603,17 +1568,14 @@ them, and refuses the writes.
 - `GET /api/agents/reviewer` — `{ baseBranch, rostered, configured, rules,
   pending, configChanges }`, the sentinel's read for the `reviewer` block
   (loggd#3618); head `ralph-roster/reviewer-rules-*`. No block is a reviewer on
-  its defaults, so the sheet shows the form, never a Connect. The Reviewer
-  sheet (the header's Agents menu, listed only when a reviewer is rostered) reads it.
+  its defaults, so there is nothing to connect.
 - `POST /api/agents/reviewer` `{ rules }` — save new reviewer rules, as the
   sentinel's POST does: `project-config --set-reviewer` replaces the whole
   block's rules, `enabled`, `mode`, `settleMinutes`, `maxPerDay`, `skipAuthors`,
-  `skipBranchPrefixes` and `docsPattern` (#293). The sheet edits the two lists
-  one entry per line and the pattern as a regular expression, starts from the
-  project's own values so a save that changes only the mode keeps them, and
-  refuses a pattern that does not compile in the harness's words
-  (`loop/reviewer-rules.ts`). Not relayed by the remote dashboard.
-- `GET /api/sentinel` — the Sentinel panel: `{ rostered, rules, issues,
+  `skipBranchPrefixes` and `docsPattern` (#293), so a key left out goes back to
+  its default. A `docsPattern` that does not compile as a regular expression is
+  refused (`loop/reviewer-rules.ts`). Not relayed by the remote dashboard.
+- `GET /api/sentinel` — what the sentinel has seen: `{ rostered, rules, issues,
   problem }`, the checkout's sentinel rules with their defaults filled in and
   `sentinel/issues.ts --json`'s view of the issue store (each issue's state,
   counts, ticket, attempts and mode, the draft's title, and today's filed count
@@ -1621,9 +1583,9 @@ them, and refuses the writes.
   no loop is a sentinel; a store it cannot read is `problem`, never an error
   response. A snapshot, so the remote dashboard serves it too: the view carries
   no draft body and no reporter evidence.
-- `GET /api/reviewer` — the Reviewer panel (#293): `{ rostered, rules, pulls,
-  problem }`, the checkout's reviewer rules with their defaults filled in (its
-  `maxPerDay` is the cap today's count is read against) and
+- `GET /api/reviewer` — what the reviewer has done (#293): `{ rostered, rules,
+  pulls, problem }`, the checkout's reviewer rules with their defaults filled in
+  (its `maxPerDay` is the cap today's count is read against) and
   `reviewer/pulls.ts --json`'s view of the pull store: one row per pull
   request with its title, head, state, skip reason, attempts, the posted
   review's inline and outside-the-diff counts and id, and the draft's reviewer
@@ -1632,16 +1594,15 @@ them, and refuses the writes.
   `problem`, never an empty list. A snapshot, relayed like the Sentinel's: no
   finding's text is in it.
 
-- `GET /` — the shell. It fetches the JSON below and renders one card per
-  loop, refreshing every 5 seconds — or, while the project's change stream
-  (`/api/stream`, below) is open, at once on each change and otherwise only
-  every 60 seconds. Its script and stylesheet are served under
-  content-hashed paths next to it.
+- `GET /` — the shell. It fetches the JSON below, refreshing every
+  5 seconds — or, while the project's change stream (`/api/stream`, below) is
+  open, at once on each change and otherwise only every 60 seconds. Its script
+  and stylesheet are served under content-hashed paths next to it.
 - `GET /loops/:name` — the shell again; the page routes client-side to that
   loop's detail view, so deep links and reloads work.
 - `GET /api/loops` — the overview: `{ generatedAt, loops, reconciliation,
-  unattributed, ownership, frontier, following, tracker }`, sent as compact
-  JSON. `loops` carries exactly the project's roster (`loops` in its
+  unattributed, ownership, frontier, following, tracker, plugins }`, sent as
+  compact JSON. `loops` carries exactly the project's roster (`loops` in its
   `.ralph/config.json`) in roster order, each with its `claims`; each
   `presence.recent` keeps only its newest 5 rows, with `recentTotal` the full
   count. The frontier carries no `tree`, no `prs` and no `trails`, and there is no
@@ -1661,19 +1622,15 @@ them, and refuses the writes.
   for it, and any that could not be read, with why.
   Each loop's Codex token breakdown combines live orchestrator events with
   ledger records from all stages, without counting checkpoints twice. Codex
-  tokens have no reported dollar cost; a loop with no Codex records shows an
-  explicit empty state.
+  tokens have no reported dollar cost.
 - `GET /api/lineup?loop=`, `POST /api/lineup/preview`, `POST /api/lineup/edit`,
   `POST /api/lineup/save`, `GET /api/roots` — the lineup editor's routes,
   documented in [`../lineup/README.md`](../lineup/README.md). Each project's
   handler is pinned to that project's keys in `models.json`: it serves the
-  project's view and a save writes back those keys and no others. The page's
-  Reviewers section (`ui/lineup-reviewers.tsx`, `ui/lineup-reviewers-model.ts`,
-  #293) edits the `reviewers` panel of the loop's block and of the `default`
-  it shows; a panel's `models.ts --validate` problems are listed beside it.
+  project's view and a save writes back those keys and no others.
 - `GET /api/jav`, `POST /api/jav/save` — Jav difficulty routing for the
-  project (`../jav.ts`, reached by CLI through `jav-adapter.ts`, run with the
-  project's `RALPH_PROJECT` and `RALPH_PROJECT_ID`). The read is a loud CLI
+  project (`../models/jav.ts`, reached by CLI through `jav-adapter.ts`, run with
+  the project's `RALPH_PROJECT` and `RALPH_PROJECT_ID`). The read is a loud CLI
   read, so a failure is a `JavError`; the save runs the same injected
   executor with the candidate on stdin. The read returns
   `{ path, exists, project, own, config, problems, loops, reserved }`, where
@@ -1682,15 +1639,12 @@ them, and refuses the writes.
   `models/jav.ts --save` validates it against the project's roster before writing it
   under the project's key, leaving every other block as it was. A refused
   candidate gets a 400 `{ error: "JavInvalid", message, valid, problems }`
-  with every problem, and the file is left untouched. The
-  overview's **Agents** menu opens the form over both (**Difficulty routing**),
-  whose empty state offers one-click easy/medium/hard labels that every coder
-  takes.
+  with every problem, and the file is left untouched.
 - `GET /api/sleep`, `POST /api/sleep` — the project's sleep: one marker in
   the repo's git common directory that every loop of the project reads at its
   iteration boundary. Asleep, each loop finishes its current iteration, then
   waits before the next until the project is woken. Both routes run the
-  harness's `../project-sleep.ts` (`status`, `sleep` or `wake`, with `--json`)
+  harness's `../loop/project-sleep.ts` (`status`, `sleep` or `wake`, with `--json`)
   through `project-sleep-adapter.ts`, in the project's registered checkout
   with `RALPH_STATE_ROOT` set to it, and answer `{ asleep, since, why, by,
   until, problem }`. The POST takes `{ "asleep": true, "why"?: "<one line>",
@@ -1702,33 +1656,22 @@ them, and refuses the writes.
   without a `Z` or offset, one not in the future, or one sent with a wake.
   A malformed body is a 400 `ControlRequestError`; a CLI that
   failed or printed something unreadable is a 200 view with `problem` set,
-  never a 500. Local only: the remote dashboard answers both with its 403 and
-  the remote page shows no toggle. The top bar's moon (**Sleep project**)
-  asks for confirmation first, with a **Wake** choice (when I wake it, in
-  1/4/8 h, tomorrow at 08:00, or at a picked time) built in the global Time
-  zone setting's zone, which the dialog names with the resulting instant;
-  **Wake project** does not, and while asleep a strip under the top bar reads
-  "Asleep since <time> — <why> — wakes Mon 7 Dec, 08:00 · in 3 h 20 m" (the
-  rail tile's tooltip too). Past the wake time the project reads awake at the
-  next poll with no click.
+  never a 500. Local only: the remote dashboard answers both with its 403.
+  Past the wake time the project reads awake at the next poll with no click.
 - `POST /api/learnings/file` — files one learning as a ticket now. Takes
   `{ "slug": "<entry slug>", "scope": "project" | "harness" }` and runs the
-  harness's `../findings.ts file <slug> --scope <scope>` through
+  harness's `../review/findings.ts file <slug> --scope <scope>` through
   `learnings-file-adapter.ts`, in the project's registered checkout with
   `RALPH_JOURNAL_HOME` set to the harness checkout the page reads the
   learnings from. Answers `{ slug, url, problem }`: `url` is the ticket, null
   with no `problem` when the entry was published as queued instead. A refusal
   (a ticket already named, missing evidence, no such entry) is a `problem`,
-  answered 200. Local only: on the remote page the row says "no ticket" where
-  File ticket would be. The button sits in the row's last column, and that
-  cell then reads the outcome: "Filed #n" (with a check icon), "Queued" (an
-  hourglass) or "Couldn't file · Retry" (the open entry says why). An entry
-  already queued keeps "Queued"
-  in its row and offers **File now** inside the open entry.
+  answered 200. Local only.
 - `GET /api/controls` — every roster loop's control view from one runtime
   read, `{ loops: { <loop>: <control view> } }`, each view exactly what the
-  per-loop route below answers. The overview's loop cards read this one route
-  instead of one per loop (#615); the remote snapshot carries it as `controls`.
+  per-loop route below answers. A page that shows several loops reads this one
+  route instead of one per loop (`ui/loop-control.ts`, #615); the remote
+  snapshot carries it as `controls`.
 - `GET /api/loops/:name/control` — one loop's read-only control view, or 404
   for a name off the roster: `{ loop, generatedAt, present, worktree, run,
   loopStatus, status, channel, hold, blocked, stop, commands, pendingApprovals,
@@ -1766,8 +1709,8 @@ them, and refuses the writes.
   moved (#729): `dashboard` when the snapshot's hash moves, which also names
   `controls` and `agents`; `controls`, `control/<loop>` and `history/<loop>`
   when a file in a loop's `.ralph/control` (or its `inbox/`, `processed/`)
-  or its `.ralph/logs/controls.json` changes; `notifications` for
-  `notifications.jsonl` and the read marks; `history/<loop>` for
+  changes, and the first two alone when its `.ralph/logs/controls.json` does;
+  `notifications` for `notifications.jsonl` and the read marks; `history/<loop>` for
   `plugin-doctor.jsonl`; `agents` when the common dir's `worktrees/` or
   `FETCH_HEAD` moves. Those file keys need no recompute and go out on their
   own 250 ms debounce. `_/health` is another registered project's health
@@ -1799,21 +1742,21 @@ them, and refuses the writes.
   the wait again later, backing off.
 - `POST /api/chat` — `{ "loop": "ralph", "ticket": 252 }` (the ticket is
   optional) opens an **unblocker chat** (`chat.ts`, spec #251) with the agent
-  that hit the block: `{ id, session, source, why }`. `session` is the session
-  the chat will fork — for a halt, the one named by the iteration log in the
-  loop's `stopReason`; for a ticket, the one behind the newest iteration log
-  that records a block of it. Both are resolved through the SUPERVISOR log,
-  `.ralph/logs/supervisor-<run>.log`, whose `=== <Loop> iteration N/M (<ts>)
-  session <uuid> ===` header is the only place the id is written; an iteration
-  that ran several sessions resolves to its last. `session` is null with a
-  `why` when there is nothing to resume — no stop reason, no log that records
-  the block, an iteration a non-claude runner orchestrated, or several runs
-  that opened an iteration in the same second and so share one iteration log —
-  and the chat then starts fresh. The runner is read from the lineup the
-  iteration's OWN supervisor announced, bounded by the run banner above it: a
-  supervisor log is appended to across restarts, and one on this host carries
-  1,972 lineups. 404 for a loop off the roster, 409 for one with no
-  checkout.
+  that hit the block: `{ id, session, source, why, outline, create }`.
+  `outline` names the sections of evidence the first turn will send. `session`
+  is the session the chat will fork — for a halt, the one named by the
+  iteration log in the loop's `stopReason`; for a ticket, the one behind the
+  newest iteration log that records a block of it. Both are resolved through the
+  SUPERVISOR log, `.ralph/logs/supervisor-<run>.log`, whose `=== <Loop>
+  iteration N/M (<ts>) session <uuid> ===` header is the only place the id is
+  written; an iteration that ran several sessions resolves to its last.
+  `session` is null with a `why` when there is nothing to resume — no stop
+  reason, no log that records the block, an iteration a non-claude runner
+  orchestrated, or several runs that opened an iteration in the same second and
+  so share one iteration log — and the chat then starts fresh. The runner is
+  read from the lineup the iteration's OWN supervisor announced, bounded by the
+  run banner above it: a supervisor log is appended to across restarts. 404 for
+  a loop off the roster, 409 for one with no checkout.
 
   `{ "create": { "app": "Acme CRM", "slot": "ci" } }` instead opens a
   **Create with agent** chat (#167, the Connectors section above): a fresh
@@ -1843,15 +1786,17 @@ them, and refuses the writes.
   through its own one-shot run of the same redactor, with the same fail-closed
   checks, BEFORE `claude` is started; a redactor that complains, drops or adds
   a line, or does not finish in 30 seconds withholds the chat and no turn
-  runs. Every turn runs in **Ask mode** (`ASK_MODE` in `chat.ts`), and every
-  layer of it was probed with `claude -p`:
+  runs. A loop's chat runs its turns in **Ask mode** (`ASK_MODE` in `chat.ts`)
+  until it is switched to Fix, and every layer of it was probed with
+  `claude -p`:
   - `--tools Read,Grep,Glob,Bash` mounts nothing else.
   - The file tools are confined to two roots, the worktree (cwd) and
     `$RALPH_HOME` (`--add-dir`). There is no bare `Read` allow rule, so
     `dontAsk` refuses any path outside them.
   - `--allowedTools` is only the `gh issue view`, `gh pr view`,
-    `gh pr checks`, `git log`, `git diff`, `git show` and
-    `bun $RALPH_HOME/ci/bk-log.ts` prefixes.
+    `gh pr checks`, `git log`, `git diff`, `git show`,
+    `bun $RALPH_HOME/ci/bk-log.ts` and
+    `bun $RALPH_HOME/tracker/tracker.ts view` prefixes.
   - `--disallowedTools Edit,Write,NotebookEdit`.
   - `--settings` denies every `Read(...)` path in
     `runners/claude-executor-settings.json` (read at run time; a turn is withheld if
@@ -1859,8 +1804,8 @@ them, and refuses the writes.
     `CHAT_READ_DENY` paths. It also sets `blockReadsOutsideWorkingDirectories`
     and denies the shell commands that print file contents (`SHELL_READERS`:
     `cat`, `grep`, `rg`, `sed`, `git grep`, …). Claude Code auto-approves
-    those as read-only, and `grep -r SECRET .` printed a denied `.env` before
-    they were denied. It denies `--output` (`ASK_WRITE_FLAGS`) too: the
+    those as read-only, and `grep -r SECRET .` would otherwise print a
+    denied `.env`. It denies `--output` (`ASK_WRITE_FLAGS`) too: the
     allowlisted `git log --output=<file>` writes.
   - `--permission-mode dontAsk` with `--permission-prompts none` means
     anything else is denied in the stream (`permission_denied`) rather than
@@ -1913,8 +1858,8 @@ them, and refuses the writes.
     - `$RALPH_HOME`;
     - the git dirs a linked worktree keeps outside itself, so `git log` works;
     - the chat's private temp dir, `/tmp/ralph-chat-<id>`, set through
-      `CLAUDE_CODE_TMPDIR`. The CLI's shared temp root held other sessions'
-      files, which were readable before this;
+      `CLAUDE_CODE_TMPDIR`, because the CLI's shared temp root holds other
+      sessions' files;
     - for Fix only, `~/.bun`.
 
     The `Read(...)` denies apply inside the sandbox too: `grep -r` and a
@@ -1924,10 +1869,11 @@ them, and refuses the writes.
     It cannot deny the worktree root, because bwrap writes its mask files
     there and a read-only cwd fails every command, so writes in the worktree
     root are refused by `dontAsk` and `ASK_WRITE_FLAGS`. The network allowlist
-    is empty. The ticket's three `gh` reads and `ci/bk-log.ts` are
-    `excludedCommands`: they run outside the sandbox, still only when the
-    allowlist approves them, because `gh` needs its token file
-    (`~/.config/gh`), which the sandbox rightly hides from everything else.
+    is empty. The ticket's three `gh` reads, `ci/bk-log.ts` and
+    `tracker/tracker.ts view` are `excludedCommands`: they run outside the
+    sandbox, still only when the allowlist approves them, because `gh`
+    needs its token file (`~/.config/gh`), which the sandbox rightly hides from
+    everything else.
   - **Fix writes** only in the worktree, its own git dir (the index) and the
     private temp dir. Writes elsewhere under `/tmp` and to `~` fail. There is
     no network. `bun run typecheck` and a scoped `bunx vitest run` pass inside
@@ -1999,7 +1945,8 @@ them, and refuses the writes.
        and a hidden `<!-- ralph:operator-decision chat=<id> -->` marker, on
        the chat's ticket (the one it was opened on, else the halted loop's
        own; `ticket` in `GET /api/chat/:id`).
-    3. `label` — `<loop>-blocked` removed, when `gh issue view` shows it.
+    3. `label` — `<loop>-blocked` removed, when `gh issue view` (or, for
+       tickets kept outside GitHub, `tracker/tracker.ts view`) shows it.
     4. `journal` — an entry (`**Outcome: unblocked by the operator.**`)
        drafted as `.ralph/logs/journal-draft-<stamp>-<n|none>-chat-<id>.md`
        and published by `records/publish-journal.ts`, with `RALPH_JOURNAL_HOME` set
@@ -2040,14 +1987,12 @@ them, and refuses the writes.
   `confirmed`, `done`, `already`, `skipped`, `refused`, `failed`); a
   `draft`/`done` event's text is the agent's summary and a
   `decision`/`confirmed` one's the summary the operator confirmed, and every
-  other's says what the step did or why it stopped. The UI (#256,
-  `ui/chat.tsx` over `ui/chat-model.ts`) draws `mode`, `stop`, `handback` and
-  `withheld` as status lines and badges the turn after each `fix-turn`. Every byte has crossed the
-  same `runners/runner-failure.ts redact` filter the live pane uses, and fails closed
-  the same way: stderr from the filter, the filter exiting, or a line count
-  that does not match withholds the chat and stops the turn. The count is made
-  complete by sending an end marker through the filter, so it waits on the
-  filter's flush rather than racing it.
+  other's says what the step did or why it stopped. Every byte of `seed` and
+  `agent` has crossed the same `runners/runner-failure.ts redact` filter the
+  live pane uses, and fails closed the same way: stderr from the filter, the
+  filter exiting, or a line count that does not match withholds the chat and
+  stops the turn. The count is made complete by sending an end marker through
+  the filter, so it waits on the filter's flush rather than racing it.
 - `GET /api/chat/:id` — the chat and everything said in it: `session` (the one
   it forked FROM), `fork` (the one later turns resume, once announced),
   `mode` (`ask` or `fix`), `stopping` (a Stop & fix is waiting on the
@@ -2077,14 +2022,13 @@ them, and refuses the writes.
   dropped. A feed with nothing in it says why in `problem`: `missing` (nothing
   raised yet), `unreadable`, or `no-checkout`. Always a 200 for a roster loop.
 - `GET /api/notifications` — every loop's feed, `recent` (the newest 50 across
-  them) and the total `unread`. The overview draws it as the **Notifications**
-  panel. With `?offset=&limit=` (limit at most 100), plus any of `unread=1`,
-  `loop`, `kind` and `q` (words matched in the subject, body, kind, loop and
+  them) and the total `unread`. With `?offset=&limit=` (limit at most 100), plus
+  any of `unread=1`, `loop`, `kind` and `q` (words matched in the subject, body, kind, loop and
   ticket), `recent` is that page of the filtered alerts instead, and `page`
   says where it sits: `total` matching, `all` and `unread` over every alert
-  the feeds hold, and the `loops` and `kinds` among them for the filter bar.
-  The panel asks for 15 at a time; a server that leaves `page` out (the demo,
-  the remote snapshot) gets filtered and paged on the page itself.
+  the feeds hold, and the `loops` and `kinds` among them to filter by. A server
+  that leaves `page` out (the demo, the remote snapshot) gets filtered and
+  paged on the page itself.
 - `GET /api/notifications/unread` — `{ unread }`, the number of the read above
   without its feeds, which are about a megabyte. A phone draws it on every page
   (`ui/unread-alerts.ts`). `unreadIn` (`records.ts`) counts it straight from the
@@ -2096,9 +2040,7 @@ them, and refuses the writes.
   newest unread alert's time, so one raised meanwhile stays unread. The mark is
   `.ralph/control/notifications-read.json` in the loop's checkout; it only moves
   forward, and it records nothing but what the operator has seen. The
-  route asks for no confirmation; the Notifications page asks before it marks
-  every loop's alerts, and a loop's own page does not. Client errors are the
-  control route's kinds.
+  route asks for no confirmation. Client errors are the control route's kinds.
 - `GET /api/loops/:name/history` — the loop's audit history, `{ loop,
   generatedAt, entries, runs, problems }`, newest first, at most 100. `runs` is
   `{ runs, problem }`: the loop's last 50 runs from `.ralph/logs/runs.jsonl`
@@ -2111,7 +2053,7 @@ them, and refuses the writes.
   `failedCheck`, `needs-reconfirmation` when it named a replaced run,
   `survived`, or `pending` when it signalled and recorded no
   ending, with the `signals` sent) and `repair`s (each repair and Fix all from
-  `.ralph/logs/plugin-doctor.jsonl`; diagnoses stay in the Fix panel). Each
+  `.ralph/logs/plugin-doctor.jsonl`; its diagnoses are not listed). Each
   carries `detail` — the recorded answer, so a refusal says why: the lease that
   has not expired, the run that replaced the one it named, the check that failed
   — and `reason`, the operator's own, with `run`, `via` and `issue`. A record
@@ -2128,52 +2070,24 @@ them, and refuses the writes.
   `iterations` since the claim, from the speed ledger in the git common
   directory (`loop/speed.ts`), its `waits` (each CI or merge wait on its open
   PR, from the `pr-wait-*.json` results in every root's and loop worktree's
-  `.ralph/logs`), and `bounces`, the CI waits that came back red. It is
+  `.ralph/logs`), and `bounces`, the CI waits that came back red (null
+  when the pull requests could not be read). It is
   filesystem reads only, rebuilt per snapshot rather than kept with the
-  census, and the Pipeline view's chip tooltips draw it; a right click on a
-  chip opens its actions (open the ticket, the PR or the failed build, go to
-  the agent or the project, copy the number or links). The Pipeline's column
-  headers sum each stage's health across projects (ready and held, the oldest
-  claim, failing PRs and CI time, merges per hour); a click anywhere on a
-  project row opens it into cards (one row at a time, a click outside folds
-  it), its queue split into ready next and held by why. Each column of an open
-  row scrolls on its own, and a click on a list's "+n more" shows the whole
-  list in place ("Show fewer" folds it). A card is three
-  lines: the number, the first label that says what the ticket is about
-  (`cardLabel`) and the time on it; the title; and where it stands, in one line
-  (`cardStatus`, which follows `whoActs`). Red is only for a ticket that stays
-  stopped until a person moves: the operator's own blocked ones ("Blocked, needs
-  you"), the ones that hold others up ("holds up 3"), and the ones nobody has.
-  One a medic, or its own loop, will take by itself is amber. Above the
-  table, on anything wider than a phone, two lists hold
-  those tickets from every project (`stoppedTickets`), the ones in most others'
-  way first: **Waiting on you** (blocked for the operator, handed to them, or
-  assigned to them on the tracker, but not one they put on `hold`) and **Stuck,
-  nobody on it**. A pull request closes GitHub issue numbers, so it counts for
-  a card, a stage or what shipped only in a project whose tickets are GitHub
-  issues (`readTickets`, below, for the Pipeline; `pullsNameTickets` in
-  `ui/issue-link.ts` for the pull requests the drawer lists and for the lanes;
-  each asked of the project's own tracker): on any other tracker a claimed ticket
-  stays in Coding, without that pull request's CI waits. A click on a chip
-  or card opens the drawer: the side panel's ticket and PR views, and a
-  Pipeline tab with what went wrong (`ticketWrong`: no agent for hours, a queue
-  timeout, CI reds and their checks), the PR on one line on the clock from the
-  claim (CI runs and merge-queue waits where they fell, a tick where each new
-  try began, and a pulsing tail for its live state since its last record), the
-  trail and the ticket's label edits in words
-  (`labelSteps`: `<loop>-wip` on is a claim, `<loop>-blocked` on a block);
-  Left and Right (wrapping), Home and End move between its tabs. `view` carries `ready` (one staffing group per
+  census. `view` carries `ready` (one staffing group per
   entry, with its spec and the ticket it offers), `occupied`, `specs`,
   `inFlight` (with the claiming `loop` when a `-wip` label names one),
   `blocked` (with `blockers`, and `foreignBlockers`, each `{ reference,
   state: open|closed|unreadable, reason? }`, for an issue in another
   repository, #577; a frontier older than that sends no field, which reads
-  as none, and tree nodes carry it the same way), `gates`, `stuck`, `stuckReasons`, `untriaged`
-  and `triage`; it is
+  as none, and tree nodes carry it the same way), `gates`, `stuck`, `stuckReasons`, `untriaged`,
+  `triage`, `tree` (the same backlog grouped by spec), `human` (the open tickets that
+  wait on the operator, each with its `reason`), `dropped` (those with a `## Blocked by`
+  or `## Parent` reference that does not count as an edge) and, in a project with a cap on
+  open pull requests, `cap`; it is
   null with a `problem` when the tracker could not be read and no read ever
   had. A refresh that fails after a good one serves that last census again:
   `readAt` stays its time, `problem` says why the refresh failed and
-  `failedAt` when, and the Backlog panel marks it stale. The census runs with
+  `failedAt` when. The census runs with
   `RALPH_FRONTIER_RATE_LIMIT_BUDGET_SECONDS=0`, so a GitHub throttle fails at
   once with its reason instead of sleeping past the adapter's timeout; the
   next read past the TTL retries it. Past the TTL the kept census is served at
@@ -2189,7 +2103,7 @@ them, and refuses the writes.
   larger. A missing bucket is a contract error, never a zero. `stuckReasons`
   has one entry per ticket carrying a `<loop>-blocked` label: `kind` is
   `migration` (the code is done and a person must apply a migration),
-  `other`, or `unknown` (no block record on the ticket, or its comments could
+  `ci-flake` (parked on a flaky test, the ci-doctor's to clear), `other`, or `unknown` (no block record on the ticket, or its comments could
   not be read), with the loop's `reason`, the `pr` and the `migration` file
   it names. `claims/block-reason.ts` reads them from the ticket's comments, one
   `gh issue view` per stuck ticket. Each entry also carries `park` (#776/#777):
@@ -2197,38 +2111,46 @@ them, and refuses the writes.
   and whether it has `expired` or been escalated, or `null` when no park names
   the ticket (a frontier older than #776 sends no field, which reads as `null`).
   Beside the census the same read carries `prs`, one PR standing per ticket
-  for the backlog's chips (an open PR's also has its `labels`, `branch` and
+  (an open PR's also has its `labels`, `branch` and
   `waitsOn`, the PR it waits for, from the store's `medicWaits`; an absent one
   is unknown), and `pulls`: every open PR, newest first, with its
   `title`, check `state`, `draft`, `head` branch, `author`, `review` decision,
   `additions`/`deletions`, the tickets it `closes` and `updatedAt`, from the
-  same open `gh pr list` read. Either is null when that read failed. The
-  project page's **side panel** (`ui/side-panel.tsx`, toggled from the header
-  or with `]`; `/` searches the list shown, Escape goes back from a ticket or
-  PR to its list) lists the tracker's open tickets (the spec trees', then any in
-  flight or waiting for you outside them) and these PRs, each opening
-  as its own tab. On the tabs, Left and Right move (wrapping), Home and End
-  jump to the first and last, and Delete or Backspace closes the tab; a tab's
-  close button shows on the active tab, on hover or focus, and always on a
-  touch screen. The panel sits in a shadcn `Resizable` split that opens at 480px,
-  keeps between 360px and 600px, and leaves the page at least 420px.
-  The panel and its toggle appear only on the pages that draw tickets or PRs
-  (`PANEL_PAGES` in `ui/side-panel-model.ts`: the agents, a loop's page, the
-  backlog, CI, notifications, ownership, reconciliation and the gallery at `/states`), and there only where the page
-  and the panel both fit at their minimums beside the sidebar. The page still scrolls the window; the
-  panel sticks under the header. The PR list is capped at `gh`'s
-  `OPEN_PULLS_LIMIT` (200), and says so when it is full. A PR
+  same open `gh pr list` read. Either is null when that read failed, and
+  `pullsProblem` says why the read of `pulls` failed. The PR list is capped at `gh`'s
+  `OPEN_PULLS_LIMIT` (200), in each repository. A PR
   is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
-  Linear or Jira project the panel shows the two lists without linking them.
-  A PR's tab (`ui/pull-detail.tsx`, its own lazily loaded chunk) reads the
-  PR in full from `GET /api/pull?number=N` and has three tabs, as T3 Code's PR
-  panel does (T3's AI-written **Guide** tab is left out): **Summary** (checks, review decision, reviewers with their
+  Linear or Jira project the two are not linked.
+  The read is one tracker census, so the
+  adapter serves it from a 60-second cache and `readAt` says how old the
+  picture is. The hosted copy answers from the relayed snapshot.
+  **A project of several repositories** (#925, `repositories.ts`): when the
+  checkout's git common directory holds the project marker, the adapter reads
+  the project file itself (`projectFileOf`, held to the harness's own reader by
+  `contract-parity.test.ts`), runs the frontier and both `gh pr list` reads in
+  every repository's clone, and joins them (`joinFrontiers`). Every report counts
+  the whole backlog, so a ticket is in the answer once, with the standing its own
+  repository's report gives it (its `repo` key); one with no clear repository
+  waits for the operator (`human`, reason `no-repository`). `prs` and `pulls` rows carry `repo` unless
+  they are the home repository's, and so do `GET /api/pull` and
+  `/api/pull/diff` (`&repo=web`; 404 for a key the project does not have).
+  `frontier.repos` lists the repositories, home first, each with the `problem` of
+  its latest read and `staleSince` while an earlier one is shown: one that cannot
+  be read costs only its own rows. `ciHealthOf` is
+  each other repository's CI health. The project
+  goes by the name in its file.
+  An agent is one row (#927, `crew-view.ts`): `supervisors` has its supervisor in
+  each repository. Start, stop, restart and the controls go to each
+  supervisor, and their answers carry `repos: [{ repo, ok, outcome, why }]`.
+  With one repository none of these fields is sent.
+- `GET /api/pull?number=N`: one PR in full, for the side panel's PR tab: its
+  checks, review decision, reviewers with their
   verdicts, labels, assignees, mergeability, the tickets it closes, the
-  description, every check and every comment and review thread), **Timeline**
+  description, every comment and review thread, and its timeline
   (commits, comments, reviews, labels, review requests, renames, force-pushes,
-  references, merge and close, oldest first) and **Code** (the patch from
-  `GET /api/pull/diff?number=N`, read only when that tab opens, file by file
-  with review threads on their lines). Both routes are local-only and served
+  references, merge and close, oldest first).
+- `GET /api/pull/diff?number=N`: the PR's patch, read only when the tab's Code
+  part opens. Both routes are local-only (the hosted copy answers 403) and served
   through the route registry by the PR feature group, `pull-detail-group.ts`,
   over `pull-detail-adapter.ts`, whose
   `PULL_DETAIL_SURFACE` is four read-only argv: `gh pr view --json …`,
@@ -2236,74 +2158,54 @@ them, and refuses the writes.
   for the issue timeline and the review comments, each with the PR number
   appended, run in the project's checkout. Reads of one number in flight are
   shared and an answer is reused for 3s; the open tab re-reads every 30s. A failed timeline or review comments read
-  costs that part only, and the part says so with the reason in its own place:
-  the Timeline tab, and for the review comments the Summary's Comments section
-  and the Code tab, which still draws the patch. The Timeline tab and the
-  Comments section then show no count. A PR or a patch `gh` could not read at
-  all is a 502, so the page keeps the last good one. The header draws a status
-  badge only from what was read; when no title was, it shows the number, as
-  the ticket tab's does.
-  One function, `check-reading.ts`, reads
+  costs that part only: it is null, with the reason in `problems`. A `number`
+  that is not a PR number is a 400. A PR or a patch `gh` could not read at
+  all is a 502, so the page keeps the last good one.
+- **How a check reads.** One function, `check-reading.ts`, reads
   each check for the backlog's PR state, the roster and setup banners, the
-  setup counts and this tab, so they cannot disagree about one. Its rules are
+  setup counts and the PR tab, so they cannot disagree about one. Its rules are
   the harness's (`ci/pr-wait.ts`): cancelled, timed out and stale are failed;
   neutral and skipped are not; a value it does not know is still running. A
   cancelled Buildkite build reaches GitHub as a failure, and reads as one.
   The one exception is a failed Mergify queue rule (`Rule: <name> (queue)`)
   while `Mergify Merge Queue` runs: it is left over from an earlier queue run,
-  so this tab lists it as failed but nothing counts it (`readStanding`, #930).
+  so the PR tab lists it as failed but nothing counts it (`readStanding`, #930).
   Once the queue has given the PR back, it counts.
-  A ticket's tab reads the ticket in full from `GET /api/ticket?number=N`,
+- `GET /api/ticket?number=N`: one ticket in full, for the side panel's ticket tab,
   open or closed: its state (and how it closed), labels, assignees, author,
-  description, comments and the PRs tied to it (the open PRs that close it,
-  the backlog's newest PR for it, merged ones included, and any PR the
-  tracker links), each opening as a PR tab. The census still supplies the
-  open ticket's group, agent and why. The route is local-only, served by
+  description, comments and the PRs its tracker links. The route is
+  local-only (the hosted copy answers 403), served by
   `ticket-detail-group.ts` over `ticket-detail-adapter.ts`, whose
   `TICKET_DETAIL_SURFACE` is one read-only argv, `tracker/tracker.ts view
   --json --history` with the number appended, so it works on GitHub, Linear,
   Jira and local trackers alike. `--history` adds `labelEvents`, every label
   put on or taken off (the tracker's optional `labelHistory`, GitHub's issue
-  events today), or null where the tracker keeps none. A comment holding only
-  the loops' hidden `<!-- ralph:… -->` markers is left out of the list, which
-  says how many it left out.
-  **Open in**, in the ticket's header (`ui/open-ticket-in.tsx`), takes it to
-  another app. **T3 Code** is a `t3code://new` link: a new thread with the
-  ticket in its composer, not sent, in the project of that repository. The
-  other entries are the apps the machine's plugins can open a ticket in:
-  `GET /api/ticket/openers` lists them when the menu opens, and
-  `POST /api/ticket/open` `{ "number": 72, "opener": "<plugin>" }` opens one and
-  answers `{ problem }`, null when it opened. Both are local-only, served by
+  events today), or null where the tracker keeps none.
+  Reads are shared and reused as a PR's are, and the open tab re-reads every 30s.
+  A `number` that is not a ticket number is a 400, and a ticket the tracker
+  could not read a 502 with its reason.
+- `GET /api/ticket/openers`: the apps the machine's plugins can open a ticket in,
+  `{ openers, problem }`, each opener with its `id`, `title` and `mark`. It is
+  read when the **Open in** menu opens.
+- `POST /api/ticket/open` `{ "number": 72, "opener": "<plugin>" }` opens the
+  ticket in one and
+  answers `{ problem }`, null when it opened. A malformed body is a 400
+  (`ControlRequestError`), and a ticket the tracker could not read a 502. Both are
+  local-only (the hosted copy answers 403), served by
   `ticket-open-group.ts` over `ticket-open-adapter.ts`, which runs
-  `plugins/ticket-openers.ts`; the ticket's address and title are read here
-  from its number. The remote page shows T3 Code alone, and a phone no menu.
-  A ticket or PR number elsewhere on the project's pages (`ui/panel-link.tsx`)
-  opens its tab here on a plain click; Ctrl+click (⌘ on a Mac) opens the
-  tracker's or GitHub's page, and a right click offers both with their keys.
-  A closed ticket or a merged PR opens a full tab too, read on demand. On a page
-  without the panel the number is a plain link out.
-  **A project of several repositories** (#925, `repositories.ts`): when the
-  checkout's git common directory holds the project marker, the adapter reads
-  the project file itself (`projectFileOf`, held to the harness's own reader by
-  `contract-parity.test.ts`), runs the frontier and both `gh pr list` reads in
-  every repository's clone, and joins them (`joinFrontiers`). Every report counts
-  the whole backlog, so a ticket is drawn once, with the standing its own
-  repository's report gives it (its `repo` key); one with no clear repository is
-  under For you, with what to do on its row. `prs` and `pulls` rows carry `repo` unless
-  they are the home repository's, and so do `GET /api/pull` and
-  `/api/pull/diff` (`&repo=web`; 404 for a key the project does not have).
-  `frontier.repos` lists the repositories, home first, each with the `problem` of
-  its latest read and `staleSince` while an earlier one is shown: one that cannot
-  be read is named above the backlog and costs only its own rows. `ciHealthOf` is
-  each other repository's CI health, which the CI page shows one at a time. The
-  backlog's rows wear their repository and can be filtered by it, and the project
-  goes by the name in its file.
-  An agent is one row (#927, `crew-view.ts`): `supervisors` has its supervisor in
-  each repository, and the row is drawn from the one with a ticket in hand, else the
-  one past its gate, else one that stopped and wants a look. Start, stop, restart and the controls go to each
-  supervisor, and their answers carry `repos: [{ repo, ok, outcome, why }]`.
-  With one repository none of these fields is sent and nothing here is drawn.
-  **A ticket and a PR have an address** (#862): every page that carries the
+  `plugins/ticket-openers.ts` for at most 160 seconds; the ticket's address and
+  title are read here from its number. **Open in** also offers **T3 Code**, which
+  is a `t3code://new` link and no route: a new thread with the
+  ticket in its composer, not sent, in the project of that repository.
+- **The side panel** (`ui/side-panel.tsx`) lists the tracker's open tickets and the
+  open PRs beside the page, and opens each as a tab of its own. It is toggled from
+  the header or with `]`. The panel and its toggle are only on the pages that draw
+  tickets or PRs (`PANEL_PAGES` in `ui/side-panel-model.ts`), and there only where
+  the page and the panel both fit at their minimums beside the sidebar. A ticket or
+  PR number on such a page is a `PanelLink` (`ui/panel-link.tsx`): a plain click
+  opens its tab, Ctrl+click (⌘ on a Mac) opens the tracker's or GitHub's page, and a
+  right click offers both. On a page without the panel the number is a plain link out.
+- **A ticket and a PR have an address** (#862): every page that carries the
   panel takes `?ticket=<number>` or `?pull=<number>`, such as
   `/p/loggd/?ticket=184` or `/p/loggd/loops/rafa?pull=1407`, cold or from inside
   the app. A number that is not a positive whole one is ignored; with both, the
@@ -2311,97 +2213,12 @@ them, and refuses the writes.
   once that tab is closed, another is shown, or the panel loses its room. In a
   project of several repositories `?pull=12&repo=web` names the repository by its
   key, and without `repo` it is the home one's. Where the panel does not fit, as
-  on a phone, it is a full-screen sheet with a Close button instead, and the
+  on a phone, it is a full-screen sheet instead, and the
   numbers on the page open that sheet too. A tapped number adds a history entry,
   so Back closes the sheet; what the sheet itself links to takes its place, and
   so does a ticket opened with `leavesSheet` from a detail sheet (Phone pieces). On
   the hosted dashboard the details are not relayed (the reads answer 403), so
-  the tab or sheet shows what the snapshot holds (title, state, loop, checks,
-  the PRs or tickets tied to it) and a link to the tracker or GitHub.
-  Under 768 px the sheet has an order of its own (#1015): one bar with the
-  number, Refresh and Close, and a foot (`ui/open-bar.tsx`) that opens the
-  linked pull request or ticket and the tracker's or GitHub's page. A ticket
-  there (`ui/ticket-phone.tsx`, decided in `ui/ticket-phone-model.ts`) opens
-  with its title, where it stands and who acts next, in the Backlog's words;
-  then its pull requests, its description, its latest comment with the earlier
-  ones behind a tap, and the rest in a closed Details fold. When the full read
-  is missing one notice says why, with Try again after a failure. A pull request
-  there (`ui/pull-phone.tsx`, decided in `ui/pull-phone-model.ts`, #1016) is one
-  scroll under tabs that stay. It opens with its title, its state and who acts
-  next on the ticket it closes, then **In the way**: a row for each thing that
-  stops it from merging, or one row that says where it stands. A tap on a
-  checks or review row opens those checks or the comments. Below are the
-  description, the checks with the failed and running ones first, the comments
-  and a closed Details fold. The Comments fold (`ui/pull-comments-phone.tsx`,
-  #1017) opens by itself when changes were requested, or to say that the review
-  comments could not be read; closed, it names who spoke last and when. It holds
-  the latest comment, the earlier ones behind a tap, then a row for each review
-  thread, the outdated ones last, which opens in place on its folder, its quoted
-  lines, wrapped, and its replies. The Timeline tab (`ui/pull-timeline-phone.tsx`,
-  #1018) starts at the newest event and holds ten until "Show all"; a run of
-  commits is one line that opens, and a long comment or review is cut to three
-  lines. The Code tab (`ui/pull-code-phone.tsx`, #1018) opens as the list of
-  files, all closed, each with its folder, its size and its count of threads. An
-  open file keeps its name under the tabs, wraps its lines under their own
-  indent beside one number (the old one on a removed line), and holds its
-  threads between them. `Code` in `ui/pull-detail.tsx` reads the patch for both
-  widths. Without the full read **In the way** comes from the
-  backlog, which then says "Checks passed", never "Ready to merge". What the
-  two share is in `ui/phone-parts.tsx`. A tablet or a narrow window keeps the
-  panel's look.
-  The read is one tracker census, so the
-  adapter serves it from a 60-second cache and `readAt` says how old the
-  picture is. The overview draws it as the **Backlog** panel, its stuck tickets in
-  four groups: tickets under a live park that something else will end
-  ("parked: waiting for …" with the budget left; a model-free probe watches
-  them, so nobody here acts yet), migration blocks, blocks waiting on the
-  ci-doctor (`kind: "ci-flake"` on a project with a ci-doctor, which unparks
-  those itself, so nobody here acts on them), and everything else, headed
-  "waits for you". A park is live until it expires, is escalated, or its budget
-  passes the snapshot's own clock; a spent one is a person's again, so it falls
-  back to the migration group or to "waits for you". So does a live park only a
-  person can end (`hold-lifted`, `label-removed`): the probe watches it, but
-  somebody has to take the label off.
-  On a phone the top of the panel is two lines (#1001): the warnings as one
-  (`backlogNotes` in `ui/backlog-model.ts`: "No new claims: 6 of 6 open · +2",
-  heaviest first, and a tap shows each whole) and the counts as a
-  `SummaryStrip`, what waits for the operator first. A count opens the section
-  it goes to, and clears the search first. The key to the marks is behind the
-  header's `?`, and "Read 1m ago" is the last line of the page.
-  Under the strip is one row (#1006, `ui/backlog-search-phone.tsx`): the search
-  box and a Filter button (`FilterSheet`), whose sheet holds Repository (in a
-  project of several), Show (By spec only) and Group by. Each filter that is on
-  is a chip under the row (`activeBacklogFilters` in `ui/backlog-model.ts`), and
-  a tap takes that one off; Group by hides nothing, so it is none. While the
-  search has text, For you and Waiting are not drawn, and the folds with a match
-  are open with every match in them, in both views. By state cuts its lists with
-  `searchStateRows`, and a search there adds a fold **Not queued** for the open
-  tickets and specs that no list has. When nothing matches, "Show everything" clears the search, Show
-  and the repository.
-  Below that (#1002, `ui/backlog-phone.tsx`) **For you** takes the place of the
-  stuck panels: record rows under Needs a migration, Stuck, Pull requests and To
-  decide (`forYouGroups`), five at first. The stuck tickets somebody else moves
-  on are in the closed **Waiting, not on you** (`waitingRows`), so each stuck
-  ticket is in one of the two. A row opens a sheet with all the page knows of
-  the ticket (`ticketFacts` in `ui/backlog-facts.ts`), what a desktop keeps in
-  hover text included, and with Open ticket, Open PR, Ask and Send to.
-  By spec is folds there too (#1004, `ui/backlog-tree-phone.tsx`): one closed
-  fold per spec with its progress in a line (`treeProgress`: "#4140 · 3 open ·
-  2 done · 1 ready"), then Standalone and Finished specs, ten at first. Inside,
-  the spec's own row and then its tickets, 12 px in per level and 24 at most.
-  A row wears one mark (`ticketMark`) and says one fact (`rowFact`: what waits
-  for you, else what blocks or holds it, else who works on it), both in
-  `ui/backlog-model.ts`, and opens the same sheet. A blocker in the sheet that
-  has a row closes the sheet and goes to it, opening its fold and clearing a
-  search or a filter that hides it.
-  By state is folds of the same rows (#1005, `ui/backlog-state-phone.tsx`, from
-  `stateRows`): Ready now, In flight, Occupied, Blocked, and Specs and stuck
-  when there are any, all closed, each with its count and ten rows before "Show
-  all". A ready group keeps
-  its spec's heading, a row in flight says who works on the ticket and where its
-  pull request stands (`inFlightFact`), and the tickets that gate others end
-  Blocked under a heading of their own, with a triangle in place of their mark. The strip's ready, in flight, blocked and occupied open their fold and
-  go to it, from either view.
+  the tab or sheet shows what the snapshot holds and a link to the tracker or GitHub.
 - **A project's tickets** (#1248). `readTickets` in `ui/ticket-read.ts`
   joins the parallel lists of the backlog read by ticket number.
   It takes the read, which tracker the tickets live in and the roster (null for
@@ -2418,15 +2235,14 @@ them, and refuses the writes.
   (`factory-model.ts`) match merged pull requests themselves. A new fact about a ticket goes in there.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
-  and `ui/actor-line.tsx` draws it.
-  The Pipeline's cards and their drawer, the Backlog's rows and the side
-  panel's ticket rows show its answer, with "You" filled in. The three lists of
-  what waits for the operator (the Backlog's **For you**, the factory's **Needs
-  you**, for every project, and the side panel's **Needs you**), and the By spec
-  tree's **For you** filter, are the
+  and `ui/actor-line.tsx` draws it wherever a page shows one ticket's answer. The
+  lists of what waits for the operator (the Backlog's **For you**, the factory's
+  **Needs you**, for every project, and the side panel's **Needs you**), and the By
+  spec tree's **For you** filter, are the
   tickets whose answer is "you" (`yours`), so they hold the same ones; only the
-  factory's leaves out a `held` ticket, a decision already made. The first row
-  that matches decides:
+  factory's leaves out a `held` ticket, a decision already made. A park is live
+  until it expires, is escalated, or its budget passes the snapshot's own clock.
+  The first row that matches decides:
 
   | # | The ticket | Who acts |
   | --- | --- | --- |
@@ -2462,10 +2278,7 @@ them, and refuses the writes.
   or output this dashboard does not know is `view: null` with the reason in
   `problem`, never an error for the snapshot. Once a view has read, a refresh
   that fails keeps serving it with the reason in `problem` and `failedAt`
-  saying when, until a later read succeeds. The project page draws it as the
-  **Following** panel: watches in progress with their next check-in, finished
-  verdicts (with what the watch's mode did to them), what observe mode held
-  back, and the criteria marked not verifiable live. Without a verifier the
+  saying when, until a later read succeeds. Without a verifier the
   field is absent and the CLI never runs.
 - The snapshot also carries `ciHealth` — `{ readAt, view, problem }`, the
   ci-doctor's store as the dashboard reads it. Its source is three filesystem
@@ -2492,26 +2305,7 @@ them, and refuses the writes.
   wrong-version store folds to an EMPTY view, because the store is a cache the
   next scan rebuilds and a project whose doctor has never run has nothing to
   report. `view` is null only when the checkout's `.git` could not be read at
-  all, and `problem` then says so. The overview draws it on its own **CI health**
-  page (`/ci`), which says so in place of the panel on a project that staffs
-  no ci-doctor.
-  On a phone the page opens with `ui/ci-health-phone.tsx` (#1030) in place of
-  the four tiles: the repository picker with each main's colour, main's block
-  (its colour, its age and which doctor holds the worst open regression), the
-  counters, and "Needs you" (the open incidents and what was handed to a
-  person, each ticket once). Under it are two closed folds (#1031) in place of
-  the "Needs attention" card, each absent when its list is empty: **Tests** (8
-  rows, then "Show all N"; the kind is in the filter sheet, and the search shows
-  above 12 cases) and **Parked tickets**. Then three more folds in place of the
-  other cards (#1032): **Cost**, **History** (the 14-day chart, then the
-  reverts) and **The doctors**, with today's retries; for another repository of
-  the project, whose doctors are not known here, that one is **Retries**. The
-  chart is one slider: a touch, a slide or an arrow key picks a day, and the line
-  above it says that day's numbers. The incident and handed-off counters go to
-  "Needs you"; each of the others opens its fold. Every row opens the page's one
-  detail sheet. What all of this says, its order and its colours are in
-  `ui/ci-health-model.ts`; the cost figures and the chart's legend, lines and
-  bars, which a wider screen draws too, are in `ui/ci-health-shared.tsx`.
+  all, and `problem` then says so. The **CI health** page (`/ci`) draws it.
   `lostTime.minutes` is an ESTIMATE from median red-BUILD wall time, not the
   per-job time it stands for: nothing in the store persists a job duration, so
   every surface that prints it says so.
@@ -2676,193 +2470,43 @@ them, and refuses the writes.
   kinds as `/api/control`.
 - Everything else is 404; any other method is 405.
 
-On the loop page, the header offers **Start** for a loop with no live
-supervisor, and **Pause** and **Stop** split buttons for a live one: the left
-half acts after this iteration, the chevron offers "after this phase" (for a
-role with phases), and Stop's chevron also holds **Right now** (Stop now) and
-**Restart with current lineup**. Stop, Stop now, Restart and giving a ticket
-back all confirm in one dialog that says what happens in plain words, shows
-what stays in the worktree (from the checkout report, read when the dialog
-opens), takes an optional reason and folds the mechanics under "Technical
-details"; only its confirm button sends `"confirm": true`. Restart's dialog
-warns when the checkout is dirty or mid-ticket. A pause hold's panel carries
-**Resume**; an approval hold's reads "<loop> is waiting for you" with
-**Continue** (and, when the gate before that phase is still armed, "Continue
-and stop asking before <phase>", which approves and then disarms it),
-**Stop loop** (deny: the run ends as blocked) and, at a phase boundary,
-**Redo <phase>**. **Ask me before** shows one pill per phase; a click arms or
-disarms the gate before it. A loop that stopped `failed` whose supervisor
-reads as dead shows a **Failed** panel with its reason, **Retry & start**
-(records the linked attempt, then starts the loop only if the retry was
-applied or already had been) and **Start without retry**. A loop stopped by Stop now shows a
-"stopped mid-ticket" panel in place of Start: the iteration and ticket, then
-the branch, uncommitted changes and unpushed commits from the checkout report,
-with **Pick up where it left off** (Resume work) and **Give #n back…**
-(release). A **Tickets stuck on this loop** notice lists each other run's
-expired claim (sent as abandon; not while the supervisor's liveness is
-unknown) and — once the supervisor is dead — each of the run's own claims,
-lapsed or not (sent as release), each with **Give back…**. The right-click
-menu on a loop card offers the same actions in the same words, state first,
-and opens the same dialog. Every command names the run the page last
-observed; a `needs-reconfirmation` result says "The loop restarted since this
-page loaded" and offers **Send to the new run** instead of resending it. A
-channel command's answer reads as what it does ("Pausing after this
-iteration…", "Will pause after this iteration") and gives way to the state it
-led to once the control view shows it (a pause to the Paused panel). Saving a
-lineup that changes the orchestrator offers **Save & restart now** beside
-**Save for next start**, and while the run that read the previous lineup
-keeps going the page says so, with **Restart now…**. The last answer — the
-recorded outcome, the start report, or restart's stop confirmation, start
-result or halt reason — is shown beside the control view: a degraded or
-unreachable channel, a stop still pending, deferred and given-up commands,
-and the recorded command history.
+The hosted copy relays the control, start, restart, Stop now and Resume work commands to the machine, serves the
+checkout report as a snapshot, and refuses `/api/doctor`: the doctor runs on the local dashboard only.
 
-Beside them, **Notifications** lists the loop's alerts newest first — kind,
-subject, ticket, iteration, time, the redacted body, and a chip per channel that
-says whether it got it and why not — with **Mark read**. **History** lists what
-operators did to the loop, newest first: each command, Stop now and plugin
-repair with its outcome, the operator's reason, the recorded answer and, for a
-refused Stop now, the check that failed. The **Notifications** page shows the
-newest alerts across every loop, and its **Mark all N read** asks first, saying
-how many are high priority. On a phone an alert is a row of two lines (#1020):
-its subject, then the loop, the ticket, a short age and "not delivered" when a
-channel failed. A tap opens a sheet with the whole alert, where it was sent, and
-buttons to its pull request (the one a push about it opens), its ticket and its
-loop. Under them the sheet marks the alert read and goes on (#1022). A loop has
-one read mark, a time, so the button says which older alerts go with it ("Mark
-read with 4 older from jax"), and a line above it how many of those are high
-priority. After a mark the sheet moves to the next unread alert of the list it
-was opened from, and closes when none is left after it; **Next** moves without marking,
-and opening an alert never marks it. A failed mark, the wait for a remote
-machine and why a button is disabled are lines above the button.
+What the page adds to these routes, on every screen:
 
-On a phone the loop page has these controls in an action bar and its Controls sheet
-instead (`ui/loop-bar-model.ts`, `ui/loop-bar.tsx`; #1010, below).
+- Start is offered for a loop with no live supervisor, pause and stop for a live one. The choice of a phase
+  boundary, and of a gate before a phase, is there only for a role with phases.
+- Stop, Stop now, Restart and giving a ticket back all confirm in one dialog that says what happens in plain
+  words, shows what stays in the worktree (from the checkout report, read when the dialog opens) and takes an
+  optional reason; only its confirm button sends `"confirm": true`. Denying an approval hold ends the run as
+  blocked: a phone asks first, a wider screen sends it at once.
+- An approval hold can be approved and the gate before that phase disarmed in one go: it approves and then
+  disarms. At a phase boundary, the phase just finished can be run again (`retry-phase`).
+- A loop that stopped `failed` whose supervisor reads as dead can be started with or without a retry. With one,
+  the page records the linked attempt, then starts the loop only if the retry was applied or already had been.
+- A loop stopped by Stop now is not offered a plain Start: it is picked up where it left off (`resume-work`) or
+  its ticket is given back (`release`).
+- Each other run's expired claim can be given back (sent as `abandon`; not while the supervisor's liveness is
+  unknown) and, once the supervisor is dead, each of the run's own claims, lapsed or not (sent as `release`).
+- Every command names the run the page last observed, except start and Resume work. A `needs-reconfirmation`
+  result is never resent by itself: the operator sends it again, to the new run.
+- A lineup save that changes the orchestrator applies only when the loop next starts. While the run that read the
+  previous lineup keeps going the page says so, and offers the restart.
 
-On a phone the **Notifications** page has no pager (#1021): it opens on the
-unread alerts of high priority, with the other unread ones and those already read
-folded under them, 8 of each until **Show all** (50 more at a time in a long
-feed). A new alert of high priority opens its section again if it was closed. A search, or a loop, a kind or
-"Unread" picked under **Filter**, gives one flat list instead, built from the
-loops' feeds the page already has; the mark button is hidden meanwhile, since it
-marks every alert. With no records, each panel says so; a record that
-cannot be read is a sentence in its panel, never a failed page.
+A loop has one read mark for its alerts, a time, so marking an alert read marks the loop's older ones too.
+Opening an alert never marks it. Marking every loop's alerts read asks first, saying how many are high priority.
+With no records, a panel says so; a record that cannot be read is a sentence in its panel, never a failed page.
 
-When a plugin is enabled for the project or the host, the loop page shows a **Fix** panel
-per plugin: its checks in order, whether each passed and what failed, a button
-for each repair a failed check offers (the default one first, as the primary
-button), **Fix N checks** (Fix all, counting the failing checks it gets
-through before one with no default repair, where it stops), **Re-check**, and the loop's repair history. What a repair or
-Fix all did is said on the check it touched ("Fixed · <repair>", "Repair
-failed: …"); why a Fix all stopped is the card's description. Turning the
-plugin off is not a per-check repair: the card's footer offers it once
-("Not using <plugin> here?") behind a confirm dialog. The history lists
-repairs and Fix all runs by label with how long ago, a Fix all's own repairs
-nested under it, and folds the diagnosis every page load records into one
-"+N check-ups" line. While the first diagnosis runs, a "Checking the <plugin>
-plugin…" line holds the place. Plugins are off by default, and with none
-enabled there is no panel. The remote page cannot ask the doctor: for a
-project whose config enables a plugin (the snapshot's `plugins`) it says in one
-line that checks and repairs run on the local dashboard, and otherwise shows
-nothing. The loop's controls never go through a plugin, so they work whatever
-the panel says.
+Plugins are off by default, and with none enabled for the project or the host there is no plugin panel. The loop
+page asks the doctor for a diagnosis once each time it opens, and each one is recorded in the loop's repair
+history. Fix all repairs the failing checks in order, each with its default repair, and stops at the first that
+has none. Turning the plugin off is never part of it, and asks first. The remote page cannot ask the doctor: for a
+project whose config enables a plugin (the snapshot's `plugins`) it says that checks and repairs run on the local
+dashboard, and otherwise shows nothing. The loop's controls never go through a plugin, so they work whatever the
+doctor says.
 
-A loop card's face is still until the card is pointed at or holds the keyboard's
-focus, and still again after: its expression says the loop's state either way.
-`animate: "hover"` alone only makes a face look still, and keeps its endless
-animations going; the rules at the end of `ui/globals.css` drop them. Faces that
-all move at once cost about half a core for as long as the page is visible
-(measured with 14 loops). The one face of a loop's page and those of an open chat
-move all the time, by design.
-
-The overview adds claim chips and a runner-failure line to each loop card, the
-machine-wide **Ownership** table (contested tickets are also counted in the
-summary; on a phone it is groups of rows, below), and unattributed loop records
-under Reconciliation. The loop page is
-built for a glance: its header and controls, any alert that needs the
-operator (stop reason, runner failure, state problem), the current phase, four
-numbers (iteration, this ticket's cost, the last 7 days' cost, context used)
-and the **Issues** table. Everything else sits under **Details**, one row per
-topic, each closed until opened (the choice is remembered per browser):
-**Activity** (agents and the step feed), **Raw log** (the live iteration log,
-whose stream opens only while the row is open), **Notifications**, **Control
-history** (control record and audit history), **Runs** (every start of the loop
-with its harness version and how it ended; the version it is on now is also a
-badge beside the loop's name), **Run** (progress, tokens,
-identity, live presence, claims, journal, worktree actions, raw record) and
-**Cost**. The page falls back to the run's `timeline` when observe's presence
-cannot be attributed to the loop.
-
-On a phone the first screen answers for the loop (#1009). Its head is a small
-face, the status, the role and the ticket; the name is in the frame's header, the
-harness version is the summary of Runs and the branch is in Run. Under it is one
-notice in full, the first that applies: it waits for you, failed, was
-interrupted, is paused, has no checkout, then what the control record and the
-observer say, and last how it ended. A failure is told once, with the retry
-schedule in one line and the runner's record behind **What the runner said**. The
-other notices are one line each. A tap on a line, or on **More**, opens the
-detail sheet with the full text and the notice's buttons. Then comes **Now**, or
-**Last seen** when the loop is not running: the phase, its segments and the last
-action. Data whose last read failed is said by the frame's one line, the
-controls' read included.
-`ui/loop-notices-model.ts` decides the order and the words, and
-`ui/loop-phone.tsx` draws them.
-
-The sections under it are rows on a phone (#1011), five of each (two of Run's
-journal) until **Show all**, and a tap on a row opens its sheet with every field
-and action the desktop shows. **Issues** starts with the running one.
-**Activity** has its agents and then the newest stage first. **Plugins** is a
-row per plugin with how many checks failed; its checks, repairs and history are
-in the sheet, and turning it off is apart at the sheet's end, behind a question.
-**Repositories** keeps the Create checkout button in the section and the path in
-the sheet. **Notifications** has its filters in a filter sheet. **Raw log** is
-one line on the connection and a log of 60% of the screen, which follows its
-end, stops when scrolled up and goes back with **Jump to the end**. **Cost** is
-four figures, then its tasks and its models. **Run** says in one line that the
-live reading agrees with the record, or lists only the values that differ, and
-its raw record starts closed. Each section is at most a screen and a half long
-as it opens.
-
-The commands are in a bar of their own there, above the bottom bar and always in
-sight (#1010). It holds the one action the loop's state asks for: **Pause**,
-**Continue**, **Resume**, **Retry & start**, **Pick up where it left off** or
-**Start**. A loop that waits for your answer also has **Stop loop…**, apart from
-Continue. **Controls** opens a sheet with the rest: a pause after this
-iteration or after this phase, what else the state offers (Redo, Continue and
-stop asking, Start without retry), a row per phase under **Ask me before**,
-**Models**, the restart, **Give #n back…**, and the stops last, under a heading
-of their own. Every stop asks first, Stop loop included, and so do the restart
-and a give back. The notice in the page does not repeat the bar's buttons; its
-sheet, which covers the bar, has them. What became of the last command is one
-line above the buttons: a tap opens all of it, and **Dismiss** takes it away.
-Until the controls are read, Pause is off and the line above it says so. A wider
-screen keeps the buttons in the header.
-
-Two rows of the Controls sheet open a sheet of their own (#1012). **Models** has a closed row
-per stage with its tool and model, and a dot when it has a change not saved; a
-tap opens its fields in place, one stage at a time. The reviewers come next, then
-the tool versions and **Refresh models**. The save bar is one line and its
-buttons, always at the sheet's foot; a change to the orchestrator has two ways to
-save there, and Discard is then its icon. **Ask <loop>** opens the chat, under the
-agent card's rule: the loop is stopped or halted, or a chat exists, and then the
-row says **Answering…**, **New answer** or **Continue chat**. The page holds the
-chat, so turning the phone keeps it.
-
-The rest of the page has another order there too (#1008): a summary strip in
-place of the four numbers, and then every section as a closed fold with one line
-of its state: Activity, Issues, Repositories, Plugins, Notifications, Raw log,
-Cost, Runs, Control history, Run. A section that does not apply to the loop has
-no row. The strip counts the repositories with no checkout and the plugins to
-fix, then gives the context in percent, the cost of 7 days and of this ticket,
-and the iteration, without those that are zero or unknown; a tap on one opens
-the fold it counts. How each fold was left is kept per loop for the browser's
-session. Only Repositories opens by itself, when the loop has a checkout but
-none of its repositories can take work:
-each has no checkout, cannot be seen, failed or is blocked. One that is only not
-running does not count, since Start brings it back. The plugin check still runs
-once when the page opens, as its answer is the row's summary.
-`ui/loop-folds-model.ts` decides the order, the summaries and the counters, and
-`ui/loop-folds.tsx` draws them.
+The loop page falls back to the run's `timeline` when observe's presence cannot be attributed to the loop.
 
 A roster loop with no discoverable checkout is reported as `unknown`, not as a
 healthy loop. Orphaned/prunable checkouts are reported under `reconciliation`,
@@ -3751,63 +3395,37 @@ dispatcher drops the others before decoding. Their answers are raw
 bun x vitest run dashboard
 ```
 
-The runtime adapter suites (`adapter.test.ts`, `adapter-claims.test.ts`,
-`adapter-performance.test.ts`, `adapter-timeline-failure.test.ts`,
-`adapter-per-loop-cache.test.ts`, `adapter-ref-cache.test.ts`,
-`adapter-quota.test.ts`) spawn
-nothing: `adapter-script.ts` builds a scripted world on the recording executor
+The runtime adapter suites (`adapter.test.ts` and the `adapter-*.test.ts` that call no
+`subprocessSuite`) spawn nothing: `adapter-script.ts` builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test
 overrides one surface and asserts on the recorded invocations, so it tests the
 adapter, not the CLIs. The real ralph CLI, against a fake `git` and `gh` on
-PATH and scratch worktrees (`fixtures.ts`), stays where a suite still runs it:
-`adapter-runtime-reads.test.ts` (the CLI-to-narrower contract, the run-scoped
-timeline and runner-failure reads, and a read-only frontier census) and
-`adapter-cli-reads.test.ts`, and the subprocess HTTP suite (`server.test.ts`). Suites that drive a module through an injected executor
+PATH and scratch worktrees (`fixtures.ts`), stays where a suite still runs it, such as
+`adapter-runtime-reads.test.ts`, `adapter-cli-reads.test.ts` and the subprocess
+HTTP suite (`server.test.ts`). Suites that drive a module through an injected executor
 script and inspect it with `recording-executor.ts`: answers by matcher (fixed,
 computed, or a throw for the `guarded()` path) and one ordered log of every
-call. `cli-read.test.ts` drives
-the CLI read module's policies and cache that way on a fake clock;
-`harness-ask.test.ts` drives `createHarness`'s invocation and every way a
-command can fail, so an adapter's suite keeps only its own argv and narrow;
-`adapter-cli-reads.test.ts` drives the frontier, Following and PR-status reads
-through `createRalphAdapter` with a recording executor beside the real CLI
-fixture; `models/jav.test.ts` and `intake-adapter.test.ts` drive the Jav read and
-save and the intake reads, degrades and TTL with one;
-`process-executor.test.ts` runs the real process executor against
-`sh` (timeout, missing binary, stdin closed). Usage is
+call. `harness-ask.test.ts` drives `createHarness`'s invocation and every way a
+command can fail, so an adapter's suite keeps only its own argv and narrow. Usage is
 read by the real `usage/usage.py` from a scratch `HOME` transcript, and the journal
 from a real scratch git repository standing in for the harness. The HTTP routes are
 driven in-process: `server-handler.test.ts` hands each `Request` to
 `composeServer` with its Executor factory returning one recorder over
 `adapter-script.ts`'s scripted world, so a case's fixture describes runtime
 state and nothing fake sits on PATH. `server.test.ts` spawns the actual Bun
-server only for what the entrypoint alone can show (its header lists the
-cases), and `compose.test.ts` pins the wiring itself — which surface's
-commands run under which time limit — with the real adapters over
-recording executors; `preview-compose.test.ts`
-drives the preview's no-process composition the same way. `dev.test.ts`
-spawns the real server with `dev.ts --target` in front of it and pins the
-proxy's transparency: both refusals, no CORS grant, a stream's first bytes, a
-response held past Bun's idle timeout, and the SPA fallback;
-`dev-config.test.ts` pins `dev.ts`'s arguments, environment and Vite config
-without starting anything. `app-install.e2e.test.ts` opens the design preview in
-Chromium and checks that it reads the manifest without an error and that the
-icons survive a platform's mask. `read-only.test.ts` pins the command surface and proves the handlers
+server only for what the entrypoint alone can show. What each suite pins is in
+its own header.
+
+`read-only.test.ts` pins the command surface and proves the handlers
 never invoke a write path. It also pins the exec boundary (#640): an
 adapter owns its `Executor`, or asks through `createHarness`, so outside the adapter modules (`adapter.ts`,
-`*-adapter.ts`, `cli-read.ts`, `executor.ts`, `reconcile.ts`, whose adapter
-factory shares the reconciler's module, and the test-only
-`recording-executor.ts`) no module imports the executor port, names an
+`*-adapter.ts` and the few others its `isAdapter` names) no module imports the executor port, names an
 `Executor` or calls a `*Invocation(` builder. `server.ts`, the composition
-root, imports only `createProcessExecutor` of the port and calls it in one
-place: the `executor:` dependency it hands `composeServer`. `compose.ts`, the
-composition, takes the port's `Executor` type alone, binds each executor it is
-given once, and names it after that only as an `exec:`, an adapter factory's or
-`createHarness`'s. An adapter that runs harness commands and still handles the
+root, makes the process executors in one place, and `compose.ts`, the composition, only hands
+each one on. An adapter that runs harness commands and still handles the
 bun path or reads their error output itself is on that suite's closed list with
-its reason (`BY_ITSELF`, #1272); a new one asks through `createHarness`. The route, lifecycle, dispatch, doctor and
-reconcile suites script their executor with `recording-executor.ts` too.
+its reason (`BY_ITSELF`, #1272); a new one asks through `createHarness`.
 
 ### Phone width
 
@@ -3889,8 +3507,7 @@ tab of Automations is, in its own test). The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
 one, by its name in `sheets` (`"/ sheet verifier"`,
 `"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
-suite, and so does one for something that is gone. The first numbers are the
-lengths of the day the check was added, rounded up to the next half screen. A
+suite, and so does one for something that is gone. A
 line only goes down: the ticket that shortens a page lowers it, to a tenth of a
 screen at the finest (`"/notifications"` is 1.3), and none is raised to let a
 page grow.
@@ -3901,8 +3518,7 @@ sections of the settings: a new one goes in a screen's `pages`, with a line in i
 its own fonts, so the letters do not depend on the host's. Those fonts are
 latin only: an arrow (`→`) still comes from the host, and a line that wraps for
 it makes a page a few px longer there. So a page within a few px of its number
-takes the next number up, as one did when they were all halves (`"/evals tab Proposals"` was 5888 px with one host's
-fonts and 5920 px with Liberation alone, around a budget of 5908; CI was over).
+takes the next number up.
 
 `ui/phone.css` holds the phone rules of the frame, of the controls in its
 dialogs and side sheets, and of the marked pages. All of it sits inside media
@@ -3945,8 +3561,8 @@ nothing at 768 px or wider. A page tells the frame what it needs to:
 | an intro | `<PageProse text="…">` | the text is behind the `?` in the header (`PageHelpButton`); a tab with an intro of its own changes it |
 | other help, such as the key to its marks | `<PageHelp>` around a node that is a constant of its module | it is behind the `?` too, and nowhere on the page |
 | a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
-| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already, and Labels has a line of its own that opens the reason |
-| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; the harness notice folds more than its words, so it takes `ONE_LINE` alone |
+| a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
+| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; a notice that folds more than its words takes `ONE_LINE` alone |
 
 The footer's "Refreshes every 5 seconds" is in the help text there too.
 The page body (`data-page-body`) holds the one gutter, 16 px a side and 12 px
@@ -3977,7 +3593,7 @@ project's pages, and the header's title the sections. Alerts carries the unread
 count, which the sheet shows too (a read of its own, `/api/notifications/unread`), and Agents a dot while a loop awaits an
 approval, stopped on an error or is blocked (`needsOperator`,
 `ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects has
-the same bar with places of its own (#1028, "All projects on a phone" below).
+the same bar with places of its own (#1028).
 Intake has no bar, and none is drawn while a field has the keyboard open. While
 a form holds unsent changes (`draftHeld`, `ui/unsaved-text.ts`) a tap that would
 lose them asks first.
@@ -3986,10 +3602,9 @@ A page adds to it from anywhere in its tree:
 
 - `<ActionBar label="…">`: the page's own buttons, 44 px high, above the bar and
   always in sight; it stays while the bar gives way to the keyboard. On a phone
-  only, so a page draws its wider form itself. A loop's page has one (#1010), and
-  the gallery at `/states` an example.
+  only, so a page draws its wider form itself. The gallery at `/states` has an example.
 - `<BarPlaces places={…} />`: other places than the five, for as long as it is
-  mounted, also on a page that has no bar. All projects gives its views this way.
+  mounted, also on a page that has no bar.
   A place can carry a count or a dot; the dot is amber, or red with `tone: "bad"`.
 
 `PhoneDock` measures both into `--dock`, and `ui/phone.css` keeps that much free
@@ -4019,7 +3634,7 @@ measures and drives them there.
   facts, and optionally a status (an icon and its word), a value at the right, a
   face at the left, an indent and a thin bar. With `onOpen` the whole row is one
   button, at least 44 px high, that opens a sheet; with `href` it is a link to a
-  page. `second` is a line two the page lays out itself, as the intake's rows do.
+  page. `second` is a line two the page lays out itself.
   A row whose text may be cut must have one of them: there is no `CutText`
   in a row, the sheet or the page shows the whole. `strong` is for a title
   that is a name, or a record nobody has read; with `firstGives` the first fact is the one cut, so the ones
@@ -4114,269 +3729,27 @@ groups that filter: `one` is off at its `rest` choice, `many` with none chosen,
 and a `sort` never counts. `onClosed` runs after the sheet is gone and the page's
 scroll is put back, which is when a page may move it. `onClear` is one call for
 all of them; it takes off the page's search too, so that Clear brings back every
-result, and leaves the order, which hides none. The Intake page's keeps the
-search (#1071), which stays in sight beside the button. `onClear` is optional: a
-sheet that only sorts has nothing to clear, and leaves it out. `icon` replaces
-the button's filter mark, as Métricas does for its **Ordenar** (#1072). Keep the filters in the page's state, not in its
-address: closing the sheet is a step back in the history, to the address from
-before the picks. The words are set with `texts`, together with the sheet's own.
+result, and leaves the order, which hides none. It may keep a search that stays
+in sight beside the button. `onClear` is optional: a sheet that only sorts has
+nothing to clear, and leaves it out. `icon` replaces the button's filter mark,
+for a sheet that does not filter. Keep the filters in the page's state, not in
+its address: closing the sheet is a step back in the history, to the address
+from before the picks. The words are set with `texts`, together with the sheet's own.
 What counts as on is in `ui/filter-sheet-model.ts`.
 
-Learnings (`ui/learnings-phone.tsx`) opens on a summary strip (#1062): each counter keeps the
-entries it counts, `open` is the whole list, and `fixed` opens the Fixed fold, where each problem
-shows in full. `phoneCounters` and `standingFilter` in `ui/learnings-model.ts` decide the counts and
-when a filter that a refresh emptied goes back to `open`. Loading, nothing learned, none open and
-learnings that could not be read each have a shape or a sentence of their own. It uses the
-rows and the sheet (#1061): a row per open entry, 10 and then "Show all N", and a sheet
-with the whole entry and its one action. What
-the row says and which action the sheet offers are `phoneRow` and `sheetAction`
-in `ui/learnings-model.ts`. The outcome of a filing is kept by entry on the
-page, so it outlives the sheet; from `md` up the page draws its own list, where
-an entry opens in place.
-
-Evals (`ui/evals-run-sheet.tsx`) keeps its New run form in the sheet (#1052), behind one
-button in the `ActionBar` of the Runs tab, off until the first read answers.
-`useRunForm` in `ui/evals-run-form.tsx` is the form's state and its two sends, and the
-field groups there are drawn by the sheet and by the desktop's card alike. `NewRun`
-holds that state over both, so closing the sheet or turning the phone on its side keeps
-what was typed and the answer of a send on its way. An arm is one
-line (`armLine`, `ui/evals-model.ts`) that opens its fields, and by itself when it has a
-problem. The estimate and both buttons are in the foot, where a refusal shows too; any
-other answer closes the sheet and shows above the runs, as does a refusal that arrives
-after the sheet was closed. The page goes to that answer, or to the started run, with the
-sheet's `leave`. The tabs have an order of their own on a phone (Runs,
-Inbox, Proposals, Test set, Suggestions), in the document too, so the focus follows it.
-
-The runs under that button are rows (`ui/evals-runs-phone.tsx`, #1053): every run that is
-going, then the last 5 that ended and "Show all N". An ended row's title is the short answer
-(`runAnswer`) and its one mark says whether to trust it (`runMark`); both word the same
-`runDecision` as the desktop's sentence, and a failed guardrail always comes before a win. The
-sheet has every section of the desktop's card, as blocks and folds. What the sheet
-and the card draw alike is in `ui/evals-run-parts.tsx`. The plot has a drawing of
-its own (`PhoneQualityCostChart`), one unit to a pixel, where each mark has a number and a list says
-the rest; `ui/evals-plot-model.ts` keeps the numbers clear of each other. A run link and a fresh start open the
-sheet once the list has the run, wait 15 seconds for it, and then the page says that it is not in
-the list yet; another tab, a run's row or the New run form calls that off. A stop asks once, and its
-answer, like the improver's, is held by the page until the sheet that showed it is closed
-(`ui/use-run-sends.tsx`).
-
-A case of the run is the sheet's second view (`ui/evals-case-phone.tsx`, #1054), so Back finds the
-run where it was left. It has the contested line, then a fold per arm: the arms the panel contested
-are open, and a closed one says its outcome, gates, held-out and mean score (`caseArmFacts`). The
-scores are a grid of the sheet's width, a line per judge and a column per axis. `I disagree` is in the
-foot and opens its form at the end of the text above it, where a keyboard leaves it room to scroll. A
-verdict half written, or on its way, is held by the page (`useVerdicts`), so it is still there after Back.
-
-Inbox, Proposals and Suggestions are rows with a sheet each on a phone (#1055): `ui/evals-inbox-phone.tsx`,
-`ui/evals-proposals-phone.tsx` and `ui/evals-suggestions-phone.tsx`. The screen's own file keeps the read, its
-states and the desktop's table or cards. Inbox and Suggestions show 8 rows, then "Show all N". Proposals come by
-what they need (`proposalGroups`, `ui/evals-model.ts`): Ready for a PR and Waiting on you, 5 rows each, then Being
-tested and Settled, closed. The one action is in the foot: `Start` under the expected usage with `Dismiss` apart
-from it, `Open PR` or the way to the tab where the next step waits, and `Add to test set`, which opens the form as
-the sheet's second view. `useListSheet` (`ui/evals-list-parts.tsx`) is what they share: an action that takes its
-record off the list closes the sheet and its answer shows above the list (under a ticket the sheet stays, and the
-list is read again at once), as does any answer that comes after the
-sheet was closed, and a run link closes the sheet before
-the run's own opens, since a sheet never opens on a sheet. A fresh judge or analyst prompt is under Being tested:
-its re-judge is a command on the machine, so nothing waits in the Inbox. A proposal whose run was dismissed from
-the Inbox is under Settled; only the reason the CLI words says so (`wasDismissed`).
-
-The Test set (`ui/evals-set-phone.tsx`, #1056) first says what it needs: a strip without zeros (suggested, to
-calibrate, saturated, then the noise floor, which is there when fresh too, since it is also the way to measure),
-the improver's suggestions and the cases to calibrate, 3 rows each, the setup checklist closed to "2 of 4 done"
-(open by itself only under 5 cases, and closed again at 5), and then the cases, 8 rows. Saturated filters the cases. One sheet
-(`evals-set`) holds a case, a suggestion and the two forms, each under a record name of its own, so a sheet never
-opens on a sheet. Edit and Attach check are a case's second view, and what was typed there is held by the page; the form says so
-when the case was changed elsewhere meanwhile. The sheet and its answers are `useListSheet`'s, as in the lists above. A
-case stays in the list after Keep and Retire, so its sheet stays and says the answer. The form fields that this
-sheet and the desktop's page draw alike are in `ui/evals-set-parts.tsx`.
-
-Labels (`ui/labels-phone.tsx`) uses the rows, the fold and the sheet (#1058): a
-headline that says how many labels are missing and how many loops that stops,
-the missing labels, then "Could not be read", "On the repository" ("Not checked"
-when the repository's labels could not be read) and "Other labels", all closed.
-The sheet has what a missing label stops, every loop that needs the label, by
-role, and one action: "Copy command" for a missing label, "Open on GitHub" for
-any other. It closes when a read no longer has its label. While a label is
-missing, the action bar opens a sheet with every create command and "Copy all"
-(#1059). The headline counts a loop once, and leaves out a coder for the two
-labels it only reads to pick work (`cannotStart`). It does count a loop for a
-label its start check creates itself (`CREATED_LABELS` in `roles/roles.ts`),
-which stops it only when that create fails. A failed refresh is the page's own
-line, which opens the reason, not the frame's. The lists and the words are in
-`ui/labels-model.ts`; from `md` up the page keeps its two cards.
-
-Reconciliation (`ui/reconciliation-phone.tsx`) uses the rows and the sheet
-(#1067): how many leftovers there are, then Orphaned, Prunable and Unattributed,
-each with a line that says what it means, all open and 5 rows long until "Show
-all". A row is named by its folder, with the parent folder, or why no loop owns
-the record, under it. The sheet has the whole path, what to do about that state, and "Copy
-path"; nothing is removed from here. It closes when a read no longer has its
-entry. With prunable entries, an action bar ("Clean up N in Settings") and the
-main action of their sheets lead to the Clean up panel of the project's
-Worktrees settings (#1068), which on a phone is the amber row (#1042): the address ends in `#clean-up`, and
-`useCleanUpArrival` in `ui/settings.tsx` goes to the panel once. The list has
-the entries of every repository of the project, so when the one Settings opens
-on has none it looks in the others; with nothing to clean up in any, the page
-stays at its top. A sheet's link names its path (`#clean-up=<path>`) and lands on
-the repository that lists it. The groups and the words are in `ui/reconciliation-model.ts`;
-from `md` up the page keeps its table. The copy button is `ui/copy-foot.tsx`,
-which the Labels sheet uses too.
-
-The Factory's Claude accounts (`ui/claude-accounts-phone.tsx`) use the strip, the
-rows, the fold and the sheet (#1048): the registry's problems, "1 out of usage", "1 not
-logged in" and "5 found", then the accounts, out of usage first, then not logged in, then
-available. An account's sheet has every field and the action its state asks for ("Try
-again now", or "Log in…" with "Copy command"), and Remove, which asks in the same
-sheet with one group of agents for each outcome (`removalGroups`). What a command
-answered stays in the sheet, or stands over the list when the sheet is closed; "Register
-all found" answers under the list. While the accounts cannot be read, an open sheet goes
-on by the last good list and says so. The logins found on the machine
-are in a closed fold, each with a sheet to rename and register it. That sheet, and the one of
-"New account", becomes the account's own once a read has it, so the login is the next
-tap. The order, the counts and the words are in `ui/claude-accounts-model.ts`; from
-`md` up the page keeps its table. On the remote page the section says "Local
-dashboard only". On a phone the Factory's sections say "applies to every project"
-behind the header's help button.
-
-Ownership (`ui/ownership-phone.tsx`) puts the tickets in four folds (#1064):
-Contested and Unknown, open, then Expired and Active, closed (Active is open when
-it is the only one). A row is the ticket's title, then who has it in words. Its
-sheet has every claim with its times and evidence, a button to each of two loops
-at most, the contending ones first (another is a link in its claim, or under
-Working when it has none; a loop the project does not list is only text), and
-"Open ticket". It follows its ticket at each read and keeps the last facts of
-one that left the list, where its links still work. While a source cannot be read
-it calls no ticket gone. Above the folds a strip counts the tickets of each status,
-and a tap opens that fold (#1065). A source that could not be read is named in one
-line over the strip. "No contested tickets." is said only when both were read and
-there are tickets; with none, the page says so, and that this may be incomplete
-when a source is down. How a fold was left is kept for the browser's session, but a new contested
-ticket opens Contested again. The groups and the words are in `ui/ownership-model.ts`;
-from `md` up `ui/ownership.tsx` draws the table.
-
-### The Agents page on a phone
-
-`ui/agents-phone.tsx` draws the page under 768 px (#996); wider, it is the cards
-of `ui/app.tsx`. `ui/agent-rows-model.ts` gives each agent its group, its place
-and its two lines, from the overview, its control view and the cap:
-
-- *Needs you*: held for a decision, failed, failed and retrying, orphaned,
-  interrupted, blocked, stale, unknown, paused, in that order and the oldest
-  first. Twelve show before "Show all N".
-- *Running*: the others with a live supervisor, coders first. Six show.
-- *Not running*: completed, idle, and those with no checkout, in a closed fold.
-
-A counter of the strip goes to the first agent it counts, or to the page that
-lists its tickets. A tap on a row opens a sheet with every fact of the card,
-uncut (`ui/loop-parts.tsx` holds the parts both draw); a long press opens the
-card's menu. The rows wait for the control views for four seconds at most, so a
-read that hangs hides nobody.
-
-The sheet ends in a foot under the thumb (#997): the one main action of the
-agent's state, "More" and "Open page". `ui/agent-actions-model.ts` decides all of
-it. `menuOf` is the long-press menu as data, which the card, the row and "More"
-all draw, so none can offer what another does not; "More" lists it flat, with
-what ends or gives up something last. `Controls` draws the two apart, with
-`part="menu"` on the row and `part="foot"` in the sheet, and both ask before
-Stop loop, which a card sends at once. A command's answer shows above the
-buttons. When the sheet is closed before it is read, the row's second line says
-so (`waitingLine`) until the sheet is opened or the agent shows what the command
-promised. When commands are off, the foot says why in words.
-
-What must outlive a row or the sheet is kept by the page, by agent: the state of
-its controls (`useControlsMemories`), since a command often moves its agent to
-another group while its answer is still out, and its chat (`KeptTalk`), since
-closing the sheet is not the end of a conversation.
-
-Under the agents, `ui/support-folds.tsx` draws Triage, Following, Sentinel and
-Reviewer as closed folds (#998). What each closed line says is decided in the
-panel's own model (`triageLine`, `followingLine`, `sentinelLine`,
-`reviewerLine`): a full cap, an overdue check-in or a failure is in amber, and a
-panel whose read failed opens by itself and says why. A list shows five rows
-before "Show all N", and a row opens a sheet with every field of the wide
-screen's row; a triage unit opens its ticket. The panels' own files
-(`ui/triage.tsx`, `ui/following.tsx`, `ui/sentinel-panel.tsx`,
-`ui/reviewer-panel.tsx`) keep the wide cards and decide when a panel is absent,
-so a field added to a card goes into the fold's sheet too.
-
-An agent that is still being set up is a row in *Setting up*, after Needs you,
-with its next step (`nextStepLine`, #999). `ui/agents-setup-phone.tsx` draws the
-rows and their sheet: the steps, the roster PR and its checks, the setup output,
-the next step in the foot, and Cancel or Retire under "More". Merge and Cancel ask
-in the sheet's second view, so Back takes the question away. `AgentsAdmin` loads
-on demand, so the page never waits inside it: it keeps the reads, the commands'
-state (`usePendingSetups` of `ui/agent-setup.tsx`, by agent, which the card uses
-too), the sheet and the Add agent dialog, and draws the rows in the place the
-page leaves for them (`rowsAt`). Turning the device keeps an open dialog. On a phone that
-dialog opens no keyboard by itself, names the taken names only on a clash, and
-scrolls between its steps and its foot. The demo has no
-agent being set up, so `sheets` has no row for this sheet: the suite answers the two
-reads itself (`withSetup`). Model updates is a closed fold, whose line is
-`updatesLine`.
-
-### All projects on a phone
-
-Under 768 px `/factory` has no tabs. Its bottom bar holds its three views and a
-menu (#1028): **Overview, Agents, Pipeline, More**. A tap on another view opens it
-at its top. A tap on the chosen one goes back to its top and changes nothing else,
-so Pipeline keeps its stage. Overview has a red dot while its Needs you list has
-rows, and none before the projects are read.
-
-**More** opens the sidebar's sheet with a menu of its own (`ui/floor-menu.tsx`):
-All projects, every project by its full name, Add project and Settings. A project
-says in words how many of its agents are stopped, whether it is asleep, and when it
-could not be read or is not set up. A tap
-on one opens its Agents page, with the usual five places in the bar. Settings
-opens the Factory's General page. Add project closes the
-sheet and opens its dialog. `AppSidebar` (`ui/app.tsx`) holds that dialog beside
-the sheet, not in it: what is in the sheet is unmounted when it closes, and the
-dialog would go with it.
-
-The Overview is `ui/floor-phone.tsx`, with its rules
-in `ui/floor-phone-model.ts` (#1024): the strip of counters; **Needs you**, the
-stopped agents of every project with the longest stopped first, then the tickets
-that wait on a person, by reason; one row per project with one status; and the
-projects with no agent running, folded. A stopped agent's row opens its loop
-page. A reason's row opens a sheet with its tickets, and a project's a sheet with
-what its desktop card shows, Open project, and Sleep or Wake. A failed read
-is one amber line that opens to the reasons. A project's tickets are a read of
-their own (`tickets` of `ProjectRead`): while they are unread the page neither
-counts them nor says that nothing waits.
-
-**Agents** is `ui/floor-agents.tsx`, with its rules in `ui/floor-agents-model.ts`
-(#1025). It stands in for the desktop's Inbox, Matrix and Lanes: one list of every
-agent of every project, grouped by State, Project or Role, a choice kept for the
-browser's session. Each group folds, and one of more than eight agents shows eight
-until Show all. By state, Stopped and Working start open; by project and by role,
-only a group with a stopped agent does. A row says the agent's state and when it
-was last seen, and opens its loop page. The strip's working, waiting on CI and
-idle counters open the list by state, at the group they count. A project that
-could not be read says so, and why, when grouped by project. The page remembers
-one view for both widths: Matrix, Lanes or Timeline opens Agents on a phone, Inbox
-opens the Overview, and Agents opens the Matrix on a desktop. Only a tap changes
-what is remembered.
-
-**Last 2 hours** (#1027) is the desktop's Timeline as a closed fold at the end of
-Agents (`ui/floor-history.tsx`). Its line says since when the page has seen the
-agents. Open, it draws a 32 px line per agent with its bar, eight until Show all,
-the clock marks and the colour key. A tap on a line opens a sheet with every
-stretch the bar draws, newest first: phase, ticket, from, to and how long, with a
-link to the loop page. The history is this browser's own polls, recorded whichever
-view is open.
-
-**Pipeline** is `ui/floor-pipeline.tsx`, with its rules in
-`ui/floor-pipeline-model.ts` (#1026), over the same rows as the desktop's table.
-Four choices on top, Queued, Coding, PR and CI and Shipped, each with its count;
-the bar opens it on PR and CI, the strip's queued and shipped counters on theirs.
-Under them the stage's line of health, then a fold per project with tickets there.
-A project with a failing or stuck ticket, or a stopped agent on one, comes first
-and starts open; with none, the first project does. A row says the ticket's title,
-number, agent and where it stands in words, what went wrong first, five until Show
-all. Queued keeps the desktop's groups, Shipped the bars of the last 24 hours, and
-Coding ends with the agents that hold no ticket. A row opens the ticket in the
-detail sheet: the phone's own ticket view and its trail as two tabs, and what the
-desktop's right click offers as buttons at the foot. A pull request it links to
-opens over it, and Back returns. The strip's queued count takes in the triager's
-queue and leaves out what is stuck or waits on a person, so it differs from the
-Queued stage's.
+- `CopyFoot` (`ui/copy-foot.tsx`): the foot of a sheet whose record leaves the page as
+  text, a button that copies it and says whether it did. The sheet's body must show the
+  same text, selectable, for when the copy is refused. A better action goes first in the
+  row, as `main`.
+- `useListSheet` (`ui/evals-list-parts.tsx`): the sheet of a list whose action takes its
+  record off the list. Call `settled` when it did: the sheet closes and the answer shows
+  above the list (under a ticket the sheet stays, and the list is read again at once). Call
+  `stays` when the record is still there: the sheet says the answer, or the page does when
+  it was closed before the answer came. The page draws `answer` above its list.
+- What must outlive a sheet is held by the page, by record: what was typed, a command on its
+  way and an answer nobody has read. `useRunSends` (`ui/use-run-sends.tsx`) holds one
+  command's sends that way, and `useControlsMemories` (`ui/controls.tsx`) the state of each
+  loop's controls.
+- A sheet never opens on a sheet. Forms and records that lead to each other share one sheet,
+  each under a record name of its own, or are its second view; a link to another sheet's
+  record closes this one first, with `leave`.

@@ -68,6 +68,11 @@ export function codexTokens(models: ModelSpendView[]): TokenTotals {
   return totals;
 }
 
+/**
+ * One loop's Codex tokens, apart from its costs because Codex reports none. A loop
+ * with no Codex records still gets the section, which then says so; on a phone
+ * (`loop-cost-phone.tsx`) it is left out.
+ */
 function CodexUsage({ models }: { models: ModelSpendView[] }) {
   const tokens = codexTokens(models);
   const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;

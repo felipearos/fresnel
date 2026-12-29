@@ -404,8 +404,9 @@ export const CHAT_COMMAND = {
  *     carries NO bare `Read`/`Grep`/`Glob`. A bare `Read` rule is what let the
  *     first draft read `/etc/hostname`, and with it `~/.ssh`. That departs from
  *     #253's list, which named them, on purpose.
- *   - `--allowedTools` is the rest of #253's list verbatim: the `gh`, `git` and
- *     `ci/bk-log.ts` prefixes. Anything else is DENIED rather than prompted
+ *   - `--allowedTools` is the rest of #253's list verbatim, the `gh`, `git` and
+ *     `ci/bk-log.ts` prefixes, plus `tracker/tracker.ts view` for a ticket kept
+ *     outside GitHub (#339). Anything else is DENIED rather than prompted
  *     (`dontAsk` and `--permission-prompts none` in `CHAT_COMMAND.args`), so
  *     `echo x > f` comes back in the stream's `permission_denials` and the turn
  *     carries on.
@@ -651,8 +652,8 @@ export interface SandboxRoots {
  * the allowlist, and `ASK_WRITE_FLAGS` closes the allowlist's one write
  * (`git log --output=`). The network allowlist is EMPTY: `gh` needs its token file
  * (`~/.config/gh`), which the home mask rightly hides from every sandboxed
- * command, so the ticket's three `gh` reads and `ci/bk-log.ts` are
- * `excludedCommands` instead: they run outside the sandbox, still only when
+ * command, so the ticket's three `gh` reads, `ci/bk-log.ts` and
+ * `tracker/tracker.ts view` are `excludedCommands` instead: they run outside the sandbox, still only when
  * the allowlist approves them, and a call chaining anything else onto one
  * stays sandboxed (the CLI's rule: every command in the call must match).
  * Opening `github.com` to every sandboxed command would have meant opening

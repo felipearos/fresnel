@@ -1,8 +1,10 @@
 /**
  * The Automations page on a phone (#1047): one row per automation or run, the
  * ones that went wrong first, and a sheet for each with all the desktop's
- * tables have and the actions under the thumb. The order, the counts and the
- * marks are `automations-model.ts`'s; the editor is `automations.tsx`'s.
+ * tables have and the actions under the thumb. Paused automations wait in a
+ * fold until a search or a counter asks for them. Delete stands apart from the
+ * other actions and asks in the sheet's second view. The order, the counts and
+ * the marks are `automations-model.ts`'s; the editor is `automations.tsx`'s.
  */
 import { ChevronRight, CircleAlert, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -363,6 +365,7 @@ export interface AutomationSheetsControl {
   /** The last answer about the automation on show. */
   answer: Said;
   act: (path: CommandPath, automation: AutomationView, body: object, done: string) => Promise<void>;
+  /** The sheet closes with what it was about, so a deletion is said over the list, or in a toast when the sheet was closed before. */
   remove: (automation: AutomationView) => Promise<void>;
   /** Says what came of an action: in its automation's sheet, or in a toast when that is closed, since the page may be scrolled anywhere. */
   tell: (automation: { id: string; name: string }, said: NonNullable<Said>) => void;

@@ -1,4 +1,9 @@
 // @vitest-environment node
+/**
+ * The Jav routes over a fake adapter, the narrowing, and the adapter itself: its read, its save and
+ * their failures over a recording executor, then both once more against the real `models/jav.ts`.
+ * Last, that the page's stranded-label warning and the harness's validator agree.
+ */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";

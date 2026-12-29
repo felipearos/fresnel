@@ -479,7 +479,8 @@ export interface BacklogFilter {
 
 /**
  * The filters that are not at their default. By state does not read `show`, so
- * there it hides nothing and is not named.
+ * there it hides nothing and is not named. Nor is Group by, which only chooses
+ * between the two views.
  */
 export function activeBacklogFilters({ repo, show, mode }: { repo: string; show: TreeShow; mode: "tree" | "buckets" }): BacklogFilter[] {
   const filters: BacklogFilter[] = [];

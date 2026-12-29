@@ -1055,8 +1055,9 @@ interface DisconnectProps {
  * a PostHog key the sentinel no longer reads is removed alone, no PR.
  * Linear and Jira: the config PR taking the tracker out, keeping the stored
  * credential while it is open; only when the base branch already reads no
- * Linear or Jira tracker is the credential removed. Doppler and 1Password: the
- * PR alone, there is no token. Vercel, Netlify and Buildkite: the stored token
+ * Linear or Jira tracker, or the project's own file took the change with no
+ * PR, is the credential removed. Doppler and 1Password: the PR alone, there is
+ * no token. Vercel, Netlify and Buildkite: the stored token
  * removed. Slack and Discord: the PR switching it off, keeping the stored
  * settings while it is open; only when the base branch already has it off
  * are they removed. GitHub Actions: a notice, no request.

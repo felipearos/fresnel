@@ -171,7 +171,7 @@ export function repliesWord(thread: Pick<PullThreadView, "comments">): string {
   return `${replies} ${replies === 1 ? "reply" : "replies"}`;
 }
 
-/** The folded comments: how many, who spoke last, and whether they start open. */
+/** The folded comments: how many, who spoke last, and whether they start open, as they do once changes were requested. */
 export function commentsFold(
   detail: Pick<PullDetailView, "comments" | "threads" | "review">,
   nowMs: number,
