@@ -107,6 +107,8 @@ describe("areas", () => {
     ["usage/usage-guard.ts", "the supervisor", SUPERVISOR_DOCS],
     ["runners/claude-account.ts", "the supervisor", SUPERVISOR_DOCS],
   ])("asks for the doc of %s, which is %s (#1249)", (path, area, areaDocs) => {
+    // A row whose file has moved would go on passing over a path nobody can change.
+    expect(existsSync(join(ROOT, path)), `${path} is gone: name where it is now`).toBe(true);
     expect(reminders([{ path, added: false }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([`${area} changed (\`${path}\`) but ${areaDocs} did not`]);
   });
 
@@ -137,9 +139,11 @@ describe("areas", () => {
   }
 
   it("has no entry that covers nothing in the checkout, so a move cannot silence one (#1249)", () => {
-    const run = spawnSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const run = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     expect(run.status, run.stderr).toBe(0);
-    const files = run.stdout.split("\0").filter(Boolean);
+    // The working tree and not the index alone: a move that is not staged yet
+    // leaves its old path in the index and its new one out of it.
+    const files = run.stdout.split("\0").filter((path) => path !== "" && existsSync(join(ROOT, path)));
     expect(files).toContain("tools/docs-sync.ts");
     expect(deadEntries(AREAS, files)).toEqual([]);
   });
@@ -153,11 +157,10 @@ describe("areas", () => {
   it("lists every role's own folder in the role area", () => {
     const listed = AREAS.find((area) => area.name === "a role")!.code;
     const missing = ROLES.flatMap((role) => {
-      // The coder has no folder of its own: its gate is in `frontier/`, which
-      // the supervisor's area covers.
-      if (role === "coder") return [];
-      // Both, because they can differ: the triager's gate is in `triage/`.
-      const folders = new Set([`${role}/`, `${dirname(roleDescriptor(role).intakeGate)}/`]);
+      // Both, because they can differ: the triager's gate is in `triage/`. Not
+      // the coder's gate, which is in `frontier/`: the supervisor's area covers it.
+      const folders = new Set([`${role}/`]);
+      if (role !== "coder") folders.add(`${dirname(roleDescriptor(role).intakeGate)}/`);
       return [...folders]
         .filter((folder) => existsSync(join(ROOT, folder)) && !listed.includes(folder))
         .map((folder) => `${role}: ${folder}`);

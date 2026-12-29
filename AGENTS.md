@@ -255,7 +255,8 @@ folder by what it does; tests sit beside their sources.
 - `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
   Code Stop hook in `.claude/settings.json` (reminds an interactive session
   once when it changed code but not the doc that describes it) and the
-  dead-link check `docs-sync.test.ts` runs over every Markdown file.
+  dead-link check `docs-sync.test.ts` runs over every Markdown file; the same
+  suite fails when a path in its `AREAS` table no longer covers a file (#1249).
   `name-guard.ts` is the pre-push hook that refuses a push naming a client
   (house rule 5); install it in every clone a loop pushes from with
   `bun tools/name-guard.ts --install`.
