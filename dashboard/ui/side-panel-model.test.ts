@@ -203,6 +203,7 @@ describe("the ticket list", () => {
 
   it("makes its own choices where a ticket says a thing twice", () => {
     const MERGED: PullStatusView = { issue: 41, pr: 812, state: "merged", draft: false, mergedAt: null };
+    const OPEN: PullStatusView = { ...MERGED, issue: 43, pr: 813, state: "green" };
     const read = view([node(41, "blocked", { detail: "held by #45", otherBlockers: [7] }), node(42, "blocked", { otherBlockers: [8] })], {
       inFlight: [
         { number: 40, title: "a spec", repo: "api", loop: "rafa", claim: "rafa-wip", queued: true },
@@ -212,15 +213,15 @@ describe("the ticket list", () => {
       human: [{ number: 40, title: "a spec", reason: "held" }],
     });
     read.tree[0]!.spec = { number: 40, title: "a spec", state: "in-flight", detail: "the tree's words", stuck: null, blockers: [6] };
-    const rows = new Map(rowsOf(read, [MERGED]).map((row) => [row.number, row]));
+    const rows = new Map(rowsOf(read, [MERGED, OPEN, { ...MERGED, issue: 43 }]).map((row) => [row.number, row]));
     // The queue's blockers over the tree's, the tree's detail, and a merged pull request where none is open.
     expect(rows.get(41)).toMatchObject({ blockers: [9, 7], detail: "held by #45", pull: { pr: 812, state: "merged" }, spec: { number: 40, title: "a spec" } });
     expect(rows.get(42)).toMatchObject({ blockers: [8], detail: null, pull: null });
     // A spec is a ticket of its own, never a person's to answer, and in no one repository.
     expect(rows.get(40)).toMatchObject({ state: "in-flight", loop: "rafa", blockers: [6], detail: "the tree's words", human: null, spec: null });
     expect(rows.get(40)).not.toHaveProperty("repo");
-    // Outside the tree the claim is all there is to say.
-    expect(rows.get(43)).toMatchObject({ detail: "rafa-wip", repo: "api", blockers: [] });
+    // Outside the tree the claim is all there is to say. An open pull request comes before a merged one.
+    expect(rows.get(43)).toMatchObject({ detail: "rafa-wip", repo: "api", blockers: [], pull: { pr: 813 } });
   });
 });
 
