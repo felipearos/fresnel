@@ -113,6 +113,8 @@ folder by what it does; tests sit beside their sources.
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
   The coder's gate is one poll (`coderPoll`) on the gate runner, which the
   triager's gate (`triage/gate.ts`) wraps with its hand-off pass (#323).
+  `next.ts` runs `next-tasks.ts` from `origin/main`, out of the copy
+  `kept-tree.ts` keeps per commit for every loop of the host.
   `census.ts` is the backlog as one value, made by the GitHub and the keyed
   reader alike, with every fact on its issue; the loops, the plan apply and the
   simulation get a frontier only by asking `frontierOf` of one (#612).

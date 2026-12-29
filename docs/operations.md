@@ -3257,6 +3257,18 @@ reviewer, CI doctor, PR medic, clerk, verifier and sentinel run uncapped, since
 the gate spawns nothing without work and each iteration has its own token cap.
 `RALPH_MAX_ITERATIONS` overrides it for one launch, `0` meaning no cap.
 
+`frontier/next.ts` runs the frontier from the harness's `origin/main`, not from
+the checkout: each run fetches, asks git which commit `origin/main` is, and runs
+that commit's code. The code itself is kept per commit in
+`${XDG_CACHE_HOME:-~/.cache}/ralph/frontier/` (`frontier/kept-tree.ts`), about
+2 MB each, and shared by every loop of the host, so git reads the ~60 modules
+once per commit instead of on every poll. Every file is checked against its hash
+before a run, and a damaged tree is rebuilt. A tree is removed when it was last
+used over an hour ago and no running process names it, each time a new one is
+built. When the folder cannot be written, or git fails half way through a build,
+the run makes a temp copy instead, as every run once did. The folder is safe to
+delete while no loop is polling.
+
 Run bare, `frontier/next.ts` assigns every READY NOW ticket to the project's
 owner, which is the operator's bulk claim. Inside a loop session (`RALPH_RUN_ID`
 set, which `ralph.sh` exports) a run that is neither `--take-one` nor

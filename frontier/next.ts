@@ -35,6 +35,7 @@ import { constants, tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 
 import { RALPH_HOME, projectRoot } from "../loop/paths";
+import { keptTree, keptTreesDir, openCommit } from "./kept-tree";
 
 const PAYLOAD = "frontier/next-tasks.ts";
 const LOCAL_FLAG = "--local";
@@ -150,11 +151,13 @@ async function observe(root: string, pinnedSource: string): Promise<{
   aheadCommits: boolean;
 }> {
   const localSource = await readFile(join(root, PAYLOAD), "utf8").catch(() => null);
+  // Settles it whatever the history says, so git is not asked: this is every poll of a loop.
+  if (localSource === pinnedSource) return { identical: true, dirty: false, aheadCommits: false };
   // `--quiet` exits non-zero on a difference; HEAD covers staged and unstaged.
   const dirty = !(await succeeds(["diff", "--quiet", "HEAD", "--", PAYLOAD], root));
   const ahead = await gitOrNull(["log", "--oneline", "origin/main..HEAD", "--", PAYLOAD], root);
   return {
-    identical: localSource === pinnedSource,
+    identical: false,
     dirty,
     aheadCommits: ahead === null ? true : ahead.trim() !== "",
   };
@@ -218,9 +221,10 @@ export function candidatePaths(importer: string, specifier: string): string[] {
 export async function materialise(
   source: string,
   read: (path: string) => Promise<string | null>,
-): Promise<{ dir: string; file: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "ralph-next-"));
-  const written = new Set<string>();
+  into?: string,
+): Promise<{ dir: string; file: string; files: ReadonlyMap<string, string> }> {
+  const dir = into ?? (await mkdtemp(join(tmpdir(), "ralph-next-")));
+  const written = new Map<string, string>();
 
   const write = async (repoPath: string, contents: string): Promise<void> => {
     const target = join(dir, repoPath);
@@ -229,7 +233,7 @@ export async function materialise(
     // Marked written BEFORE recursing, which is what makes two modules that
     // import each other terminate rather than recurse until the stack gives
     // out. Marked after, the cycle never sees itself.
-    written.add(repoPath);
+    written.set(repoPath, contents);
     for (const specifier of relativeImports(contents)) {
       for (const candidate of candidatePaths(repoPath, specifier)) {
         // Both `break`s end the search for THIS specifier, and both mean the
@@ -248,7 +252,21 @@ export async function materialise(
   };
 
   await write(PAYLOAD, source);
-  return { dir, file: join(dir, PAYLOAD) };
+  return { dir, file: join(dir, PAYLOAD), files: written };
+}
+
+/** `commit`'s copy, from the trees kept on this host (`frontier/kept-tree.ts`), or null when there is no using those. */
+function keptCopy(root: string, commit: string): Promise<string | null> {
+  return keptTree(keptTreesDir(), commit, async (into) => {
+    const files = await openCommit(root, commit, GIT_TIMEOUT_MS);
+    try {
+      const source = await files.read(PAYLOAD);
+      if (source === null) throw new Error(`${commit} has no ${PAYLOAD}`);
+      return (await materialise(source, files.read, into)).files;
+    } finally {
+      files.close();
+    }
+  });
 }
 
 /**
@@ -288,18 +306,28 @@ async function main(): Promise<void> {
   // Best effort: an unreachable remote leaves the previous origin/main in
   // place, which is still closer to current than an arbitrary branch.
   if (!forcedLocal) await succeeds(["fetch", "--quiet", "origin", "main"], root);
+  // Asked on every poll, after the fetch: a kept tree is only ever the answer
+  // for the commit `origin/main` names now, never a reason to run an older one.
+  const commit = forcedLocal
+    ? null
+    : ((await gitOrNull(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"], root))?.trim() ?? null);
+  const kept = commit === null ? null : await keptCopy(root, commit);
+  const pin = commit ?? "origin/main";
   // Unreadable is its own state, not "developing": conflating them told the
   // user their branch edits the tool when the network was simply down.
   const pinnedSource = forcedLocal
     ? null
-    : await gitOrNull(["show", `origin/main:${PAYLOAD}`], root);
+    : kept !== null
+      ? await readFile(join(kept, PAYLOAD), "utf8").catch(() => null)
+      : await gitOrNull(["show", `${pin}:${PAYLOAD}`], root);
 
   const developing =
     pinnedSource === null ? false : isDeveloping(await observe(root, pinnedSource));
+  // Only without a kept tree, and then thrown away after the run.
   const pinned =
-    pinnedSource === null || developing
+    pinnedSource === null || developing || kept !== null
       ? null
-      : await materialise(pinnedSource, (path) => gitOrNull(["show", `origin/main:${path}`], root));
+      : await materialise(pinnedSource, (path) => gitOrNull(["show", `${pin}:${path}`], root));
 
   const state: SourceState = {
     forcedLocal,
@@ -311,7 +339,8 @@ async function main(): Promise<void> {
   const note = explain(source, state);
   if (note !== null) console.error(`\x1b[2m${note}\x1b[0m`);
 
-  const target = source === "pinned" && pinned !== null ? pinned.file : join(root, PAYLOAD);
+  const pinnedFile = kept !== null ? join(kept, PAYLOAD) : pinned?.file;
+  const target = source === "pinned" && pinnedFile !== undefined ? pinnedFile : join(root, PAYLOAD);
   try {
     process.exitCode = await run(target, rest, project);
   } finally {
