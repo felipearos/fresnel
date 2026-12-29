@@ -36,6 +36,12 @@ ticket, `<loop>-blocked` when it is stuck on one, `<loop>-done` once its work
 is merged, or handed to the merge queue or to a person to merge.
 _Avoid_: status labels, claim tags
 
+**Next actor**:
+Who has to act before a ticket can move: the operator, a loop, another person,
+something it waits for, or nobody. Every page of the dashboard gives the same
+one for a ticket. None is named for a ticket that is ready or moving by itself.
+_Avoid_: owner, assignee (the tracker's own field)
+
 ## Connectors
 
 **Connector**:

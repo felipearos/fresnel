@@ -37,7 +37,6 @@ import {
   stuckWord,
   type NextActor,
   type TicketActor,
-  ticketActors,
   yours,
 } from "./blocked-model";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -114,6 +113,7 @@ import {
   withoutBlocked,
 } from "./backlog-model";
 import { closedFacts, ticketFacts } from "./backlog-facts";
+import { ticketActors } from "./ticket-read";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
 import { focusFilterButton, PhoneSearch, PhoneSearchLoading } from "./backlog-search-phone";
 import { PhoneStates, type StateList, useStateJump } from "./backlog-state-phone";

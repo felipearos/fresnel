@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { FrontierTreeGroup, FrontierTreeNode, FrontierView, ParkReason, PullStatusView, StuckReason } from "../contracts";
 import { closedFacts, type FactSources, ticketFacts } from "./backlog-facts";
 import { type BacklogLoop, HUMAN_TITLE } from "./backlog-model";
-import { ticketActors } from "./blocked-model";
+import { ticketActors } from "./ticket-read";
 import { setTrackerLinks } from "./issue-link";
 import { setRepositories } from "./repositories";
 
