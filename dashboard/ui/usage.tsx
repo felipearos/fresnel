@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronDown, RotateCw, TriangleAlert } from "lucide-react";
 
@@ -33,7 +33,6 @@ import {
   codexTotal,
   exactTokens,
   loopsByCost,
-  matchingTasks,
   NO_ISSUE_MEANS,
   PENDING_MEANS,
   projectsByCost,
@@ -49,9 +48,11 @@ import { usePreloadHref } from "./in-app-link";
 import { IssueLink } from "./label";
 import { Loading, SkeletonTable } from "./loading";
 import { PageProse } from "./page-frame";
-import { paginate } from "./pager-model";
 import { FacetSelect, Pager, SearchBox } from "./pager";
+import { ReadNote } from "./read-note";
+import { tablePage, TASKS_PER_PAGE } from "./task-list-model";
 import { useDetailSheet } from "./use-detail-sheet";
+import type { TaskList } from "./use-task-list";
 import { useTimeFormat } from "./use-reads";
 import { Tip } from "./tip";
 
@@ -288,22 +289,12 @@ function IssueCell({ task, repoUrl }: { task: TaskCostView; repoUrl: string | nu
   );
 }
 
-/** Rows a page of the task table draws. */
-const TASKS_PER_PAGE = 10;
-
 /** The first stages the factory's blue carries; any past these share the muted grey. */
 const STAGE_COLORS = ["var(--factory-wait)", "var(--factory)", "var(--status-done)", "var(--status-info)"];
 
-/** Each stage's colour, in the order the stages first appear, so a stage keeps its colour down the table. */
-function stageColors(tasks: readonly TaskCostView[]): Map<string, string> {
-  const colors = new Map<string, string>();
-  for (const task of tasks) {
-    for (const stage of task.stages) {
-      if (!colors.has(stage.stage)) colors.set(stage.stage, STAGE_COLORS[colors.size] ?? "var(--muted-foreground)");
-    }
-  }
-  return colors;
-}
+/** Each stage's colour, in the order the whole list first names the stages, so a stage keeps its colour on every page. */
+const stageColors = (stages: readonly string[]): Map<string, string> =>
+  new Map(stages.map((stage, index) => [stage, STAGE_COLORS[index] ?? "var(--muted-foreground)"]));
 
 function StageSplit({ task, colors }: { task: TaskCostView; colors: Map<string, string> }) {
   const total = task.stages.reduce((sum, stage) => sum + Math.max(0, stage.costUsd), 0);
@@ -333,56 +324,47 @@ function TaskTable({
   showLoop,
   nowMs,
 }: {
-  tasks: TaskCostView[];
+  tasks: TaskList;
   repoUrls: Record<string, string | null>;
   showLoop: boolean;
   nowMs: number;
 }) {
   const tf = useTimeFormat();
-  const [query, setQuery] = useState("");
-  const [loop, setLoop] = useState<string | null>(null);
-  const [at, setAt] = useState(0);
-  const colors = useMemo(() => stageColors(tasks), [tasks]);
-  if (tasks.length === 0) return <p className="text-sm text-muted-foreground">No task has reported a cost yet.</p>;
-  // A column every row leaves empty is noise: it shows only when a task has unpriced tokens.
-  const unpriced = tasks.some((task) => task.unpricedTokens > 0);
-  const loops = [...new Set(tasks.map((task) => task.loop))].sort();
-  const matching = matchingTasks(tasks, query, loop);
-  const shown = paginate(matching, at, TASKS_PER_PAGE);
-  // A new filter starts from the first page: the reader is looking for something else now.
-  const search = (next: string) => {
-    setQuery(next);
-    setAt(0);
-  };
-  const pick = (next: string | null) => {
-    setLoop(next);
-    setAt(0);
-  };
+  const { slice, waiting, reset } = tasks;
+  const { query, loop } = tasks.chosen;
+  // `unpriced`: a column every row leaves empty is noise, so it shows only when a task has unpriced tokens.
+  const { all, total, loops, unpriced } = slice.page;
+  const colors = stageColors(slice.page.stages);
+  // The table opens on its first page each time it is come back to.
+  useEffect(() => reset, [reset]);
   const filtered = query !== "" || loop !== null;
+  if (all === 0 && !filtered) return <p className="text-sm text-muted-foreground">No task has reported a cost yet.</p>;
+  const shown = tablePage(slice, tasks.drawn.at);
   const columns = 5 + (showLoop ? 1 : 0) + (unpriced ? 1 : 0);
   return (
     <div className="space-y-2">
       {/* Kept while a filter is on, so a refresh that shrinks the list never hides the way to clear it. */}
-      {(tasks.length > TASKS_PER_PAGE || filtered) && (
+      {(all > TASKS_PER_PAGE || filtered) && (
         <div className="flex flex-wrap items-center gap-2">
-          <SearchBox value={query} onChange={search} placeholder="Issue, stage or model" label="Search tasks" />
+          <SearchBox value={query} onChange={(next) => tasks.filter({ query: next })} placeholder="Issue, stage or model" label="Search tasks" />
           {showLoop && (loops.length > 1 || loop !== null) && (
             <FacetSelect
               label="Loop"
               every="All loops"
               value={loop}
               options={loops.map((name) => ({ value: name }))}
-              onChange={pick}
+              onChange={(next) => tasks.filter({ loop: next })}
             />
           )}
-          {filtered && (
+          {filtered && !waiting && (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {taskCountText(matching.length, tasks.length)}
+              {taskCountText(total, all)}
             </span>
           )}
         </div>
       )}
-      <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4">
+      {tasks.rows !== null && <ReadNote {...tasks.rows} />}
+      <div className="-mx-5 overflow-x-auto border-t max-md:-mx-4" aria-busy={waiting}>
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -467,7 +449,7 @@ function TaskTable({
             </span>
           ))}
         </span>
-        <Pager page={shown} onPage={setAt} noun="tasks" className="ml-auto" />
+        <Pager page={shown} onPage={tasks.toPage} noun="tasks" className="ml-auto" />
       </div>
     </div>
   );
@@ -733,12 +715,14 @@ function Breakdown({
 export function UsageOverview({
   project,
   report,
+  tasks,
   repoUrls,
   navigate,
   onRefresh,
 }: {
   project: string;
   report: ProjectUsageReport;
+  tasks: TaskList;
   repoUrls: Record<string, string | null>;
   navigate: (path: string) => void;
   onRefresh?: () => void;
@@ -778,7 +762,7 @@ export function UsageOverview({
     : all
       ? [{ value: "projects", label: "Projects", count: account.projectSpend.length }]
       : [
-          { value: "tasks", label: "Tasks", count: report.tasks.length },
+          { value: "tasks", label: "Tasks", count: tasks.slice.page.all },
           { value: "loops", label: "Loops", count: report.loops.length },
         ];
   tabs.push({ value: "models", label: "Models", count: ov.models.length }, { value: "days", label: "Days", count: ov.activeDays.length });
@@ -850,9 +834,9 @@ export function UsageOverview({
         />
       )}
       {pending === null && phone && (
-        <PhoneTables ref={tables} tabs={tabs} tab={tab} onTab={setTab} range={range} report={report} scope={shownScope} ov={ov} sheet={costSheet} nowMs={nowMs} />
+        <PhoneTables ref={tables} tabs={tabs} tab={tab} onTab={setTab} range={range} report={report} scope={shownScope} ov={ov} sheet={costSheet} nowMs={nowMs} tasks={tasks} />
       )}
-      <PhoneTablesSheet report={report} scope={shownScope} ov={ov} sheet={costSheet} nowMs={nowMs} repoUrls={repoUrls} />
+      <PhoneTablesSheet report={report} scope={shownScope} ov={ov} sheet={costSheet} nowMs={nowMs} repoUrls={repoUrls} tasks={tasks} />
       {pending === null && !phone && (
         <Breakdown
           tabs={tabs}
@@ -867,7 +851,7 @@ export function UsageOverview({
           }}
         >
           {{
-            tasks: <TaskTable tasks={report.tasks} repoUrls={repoUrls} showLoop nowMs={nowMs} />,
+            tasks: <TaskTable tasks={tasks} repoUrls={repoUrls} showLoop nowMs={nowMs} />,
             loops: <LoopSpendTable loops={report.loops} navigate={navigate} />,
             ...(account === undefined ? {} : { projects: <ProjectSpendTable account={account} /> }),
             models: <ModelBreakdown ov={ov} />,
@@ -1009,10 +993,9 @@ export function UsageLoading() {
 }
 
 /** One loop's usage: its spend and what each of its tasks cost. A phone draws `loop-cost-phone.tsx`. */
-export function LoopUsage({ report, loop, repoUrl }: { report: UsageReport; loop: string; repoUrl: string | null }) {
+export function LoopUsage({ report, tasks, loop, repoUrl }: { report: UsageReport; tasks: TaskList; loop: string; repoUrl: string | null }) {
   const nowMs = Date.parse(report.generatedAt);
   const spend = report.loops.find((entry) => entry.loop === loop);
-  const tasks = report.tasks.filter((task) => task.loop === loop);
   return (
     <Card className="gap-4 py-5 shadow-none md:col-span-2">
       <CardHeader className="px-5">

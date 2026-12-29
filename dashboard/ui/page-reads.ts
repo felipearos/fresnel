@@ -10,6 +10,7 @@
  * per-loop fallback, the setup defaults): a prefetch has no data to read it
  * from. Nothing behind a click either (a sheet, a dialog, a tab).
  */
+import { firstUsageAsk } from "../usage-tasks";
 import { FIRST_ALERT_PAGE } from "./feed-model";
 import type { Screen } from "./route-tree";
 import {
@@ -65,7 +66,7 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
       return [agentsRead(project), sentinelRead(project), reviewerRead(project)];
     case "loop":
       return [
-        usageRead(project),
+        usageRead(project, firstUsageAsk(screen.name)),
         loopNotificationsRead(project, screen.name),
         loopHistoryRead(project, screen.name),
         // The activity feed's full rows (#67): the overview caps them.
@@ -81,7 +82,7 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
     case "notifications":
       return [notificationsRead(project, FIRST_ALERT_PAGE)];
     case "usage":
-      return [usageRead(project)];
+      return [usageRead(project, firstUsageAsk(null))];
     case "evals":
       return [evalsRead(project), evalSetRead(project)];
     case "settings":

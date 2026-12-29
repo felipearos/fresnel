@@ -23,6 +23,7 @@
  *   per instance (Supabase Free egress is 5 GB a month). A key the machine can
  *   no longer read keeps answering its last body, with the reason in
  *   `x-ralph-snapshot-problem`, so the page can say the data is old (#622).
+ *   The usage snapshot is cut to the tasks a request asks for (`usage-tasks.ts`).
  * - **Derived** routes parse a stored body and project it exactly as
  *   `server.ts` does.
  * - **Command** routes check the request, insert one `ralph.command` row and
@@ -47,6 +48,7 @@
 import { gunzipSync } from "node:zlib";
 
 import {
+  type ProjectUsageReport,
   GLOBAL_SNAPSHOT_PROJECT,
   jsonbTextBytes,
   RELAYED_COMMAND_BODY_MAX_BYTES,
@@ -81,6 +83,7 @@ import {
   type RouteRow,
   type RouteWorld,
 } from "../route-table";
+import { parseUsageAsk, usageAnswer, type UsageAsk } from "../usage-tasks";
 import { clientOf, createIntakeGate, type IntakeGate } from "./intake-auth";
 
 /**
@@ -138,11 +141,11 @@ export const DEFAULT_VERSION_WAIT_MS = 25_000;
 /** How often a version-wait re-reads: a push reaches a waiting page within about this long. */
 export const VERSION_POLL_MS = 500;
 /**
- * A page asks for its live reads' keys: five, plus two per loop
+ * A page asks for its live reads' keys: six, plus two per loop
  * (`liveReads` in `ui/use-reads.ts`). Room for 250 loops; past this a
  * request is refused and the page polls, so it bounds only abuse.
  */
-export const VERSION_KEYS_MAX = 505;
+export const VERSION_KEYS_MAX = 506;
 /** A snapshot key's shape (`dashboard`, `_/health`, `control/<loop>`, …): no whitespace, bounded. */
 const VERSION_KEY = /^\S{1,120}$/;
 /** One `viewer` write per project per instance per this long. */
@@ -453,6 +456,21 @@ export function createRemoteHandler({
     });
   };
 
+  /** The pushed usage report cut to what the page asks for, as the local server cuts its own. */
+  const serveUsage = async (project: string, key: SnapshotKey, ask: UsageAsk): Promise<Response> => {
+    const read = await readSnapshot(project, key);
+    if (read instanceof Response) return read;
+    await touchViewer(project);
+    let body: string;
+    try {
+      body = JSON.stringify(usageAnswer(read.parse() as ProjectUsageReport, ask));
+    } catch {
+      // A body this version cannot cut goes out whole: the page cuts it itself.
+      return serveSnapshot(project, key);
+    }
+    return new Response(body, { status: 200, headers: { "content-type": "application/json; charset=utf-8", ...snapshotHeaders(read) } });
+  };
+
   const serveDerived = async (
     project: string,
     key: SnapshotKey,
@@ -744,7 +762,11 @@ export function createRemoteHandler({
   const answerOf = (row: RouteRow): RemoteAnswer => {
     switch (row.kind) {
       case "snapshot":
-        return ({ params, search }, project) => serveSnapshot(project, snapshotKeyOf(row, params, search));
+        return ({ params, search }, project) => {
+          const key = snapshotKeyOf(row, params, search);
+          const ask = key === "usage" ? parseUsageAsk(search) : null;
+          return ask === null ? serveSnapshot(project, key) : serveUsage(project, key, ask);
+        };
       case "derived":
         return ({ loop, search }, project) => serveDerived(project, row.source, PROJECTIONS[row.projection], { loop, search });
       case "output":

@@ -351,3 +351,81 @@ it("reads long UTF-8 lines across bounded chunks and defers a trailing partial l
   writeFileSync(file, 'replacement\n');
   expect(readAppended(cache, file, (value) => value)).toEqual(['replacement']);
 });
+
+describe("what a write to the logs moved", () => {
+  const target = (events: string[], rows: string[] = []) => {
+    const root = worktree(events, rows);
+    const logs = join(root, ".ralph", "logs");
+    const ask = (name: string) => [{ loop: "rafa", path: join(logs, name) }];
+    return { root, logs, targets: [{ loop: "rafa", worktree: root }], stream: ask("iter-a-1.events.jsonl"), costs: ask("usage-ledger.tsv"), ask };
+  };
+  const STILL = { loops: [], plan: false };
+  const OWN = { loops: ["rafa"], plan: false };
+
+  it("is the loop's for a run, a session or a ledger row, the plan's for a rate reading, and nothing for the words between", () => {
+    const { targets, stream, costs } = target([init("s", 1, ago(2))], [ledger("s", ago(2), "coder", "claude-opus-5", [1, 1, 0, 0, 0])]);
+    const reader = createUsageReader();
+    reader.read(targets);
+    reader.moved([...stream, ...costs]);
+    const wrote = (line: string) => {
+      appendFileSync(stream[0]!.path, `${line}\n`);
+      return reader.moved(stream);
+    };
+    expect(reader.moved([...stream, ...costs])).toEqual(STILL);
+    expect(wrote(JSON.stringify({ type: "assistant", message: "words" }))).toEqual(STILL);
+    expect(wrote(result("r1", "orchestrator", "s", 1, ago(1), 2))).toEqual(OWN);
+    expect(wrote(init("s2", 2, ago(1)))).toEqual(OWN);
+    expect(wrote(rate(ago(1), { rateLimitType: "five_hour", utilization: 0.4, resetsAt: 1 }))).toEqual({ loops: [], plan: true });
+    appendFileSync(costs[0]!.path, `${ledger("s", ago(1), "coder", "claude-opus-5", [1, 1, 0, 0, 0])}\n`);
+    expect(reader.moved(costs)).toEqual(OWN);
+    expect(reader.moved([...stream, ...costs])).toEqual(STILL);
+  });
+
+  it("still says so when a page's own read took the line in first", () => {
+    const { targets, stream } = target([init("s", 1, ago(2))]);
+    const reader = createUsageReader();
+    reader.read(targets);
+    reader.moved(stream);
+    appendFileSync(stream[0]!.path, `${result("r1", "orchestrator", "s", 1, ago(1), 2)}\n`);
+    // Another page opened between the write and the question.
+    reader.read(targets);
+    expect(reader.moved(stream)).toEqual(OWN);
+    expect(reader.moved(stream)).toEqual(STILL);
+  });
+
+  it("waits for the end of a line still being written", () => {
+    const { targets, stream } = target([init("s", 1, ago(2))]);
+    const reader = createUsageReader();
+    reader.read(targets);
+    reader.moved(stream);
+    const line = result("r1", "orchestrator", "s", 1, ago(1), 2);
+    appendFileSync(stream[0]!.path, line.slice(0, 40));
+    expect(reader.moved(stream)).toEqual(STILL);
+    appendFileSync(stream[0]!.path, `${line.slice(40)}\n`);
+    expect(reader.moved(stream)).toEqual(OWN);
+  });
+
+  it("takes a log that shrank, was replaced or went away as moved, once, and skips lines it cannot parse", () => {
+    const { targets, stream } = target([init("s", 1, ago(2)), result("r1", "orchestrator", "s", 1, ago(1), 2)]);
+    const reader = createUsageReader();
+    reader.read(targets);
+    reader.moved(stream);
+    appendFileSync(stream[0]!.path, "{not json}\n\u0000\u0000\n");
+    expect(reader.moved(stream)).toEqual(STILL);
+    writeFileSync(stream[0]!.path, `${init("s", 1, ago(2))}\n`);
+    expect(reader.moved(stream)).toEqual({ loops: ["rafa"], plan: true });
+    rmSync(stream[0]!.path);
+    expect(reader.moved(stream).loops).toEqual(["rafa"]);
+    expect(reader.moved(stream)).toEqual(STILL);
+  });
+
+  it("knows nothing of a log it never read, so a new one counts, and so does a delegated runner's total", () => {
+    const { targets, ask, logs } = target([]);
+    const reader = createUsageReader();
+    reader.read(targets);
+    expect(reader.moved(ask("iter-a-9.events.jsonl"))).toEqual(STILL);
+    writeFileSync(join(logs, "iter-a-9.events.jsonl"), `${init("s9", 9, ago(1))}\n`);
+    expect(reader.moved(ask("iter-a-9.events.jsonl"))).toEqual(OWN);
+    expect(reader.moved(ask("coder-1.usage"))).toEqual(OWN);
+  });
+});

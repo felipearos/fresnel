@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { pageReads } from "./page-reads";
+import { firstUsageAsk } from "../usage-tasks";
 import { FIRST_ALERT_PAGE } from "./feed-model";
 import {
   agentsRead,
@@ -41,11 +42,11 @@ const BODY: [Screen, string[], string[]?][] = [
   [{ page: "agents" }, ["/api/p/acme-widgets/agents", "/api/p/acme-widgets/sentinel", "/api/p/acme-widgets/reviewer"]],
   [
     { page: "loop", name: "rafa" },
-    ["/api/p/acme-widgets/usage", "/api/p/acme-widgets/loops/rafa/notifications", "/api/p/acme-widgets/loops/rafa/history", "/api/p/acme-widgets/loops/rafa"],
+    ["/api/p/acme-widgets/usage?offset=0&limit=50&only=rafa", "/api/p/acme-widgets/loops/rafa/notifications", "/api/p/acme-widgets/loops/rafa/history", "/api/p/acme-widgets/loops/rafa"],
   ],
   // The first page of the merged feed: the server pages it (a remote ignores the query).
   [{ page: "notifications" }, ["/api/p/acme-widgets/notifications?offset=0&limit=15"]],
-  [{ page: "usage" }, ["/api/p/acme-widgets/usage"]],
+  [{ page: "usage" }, ["/api/p/acme-widgets/usage?offset=0&limit=50"]],
   // The remote does not relay labels; its page draws "local only".
   [{ page: "labels" }, ["/api/p/acme-widgets/labels"], []],
   // Top level, not under the project, and local only like labels.
@@ -105,7 +106,8 @@ describe("pageReads", () => {
         agentsRead(P),
         sentinelRead(P),
         reviewerRead(P),
-        usageRead(P),
+        usageRead(P, firstUsageAsk(null)),
+        usageRead(P, firstUsageAsk("rafa")),
         loopNotificationsRead(P, "rafa"),
         loopHistoryRead(P, "rafa"),
         loopPanelRead(P, "rafa"),
