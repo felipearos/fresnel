@@ -2734,6 +2734,10 @@ A module says what it does, why and its limits in its own header comment. This i
   `ui/use-reads.ts` binds it to React. The floor and the shell share one entry for the current project, so it costs
   one request a tick. Hovering or focusing an in-app link runs its route's loader, which reads the page ahead through
   the same cache.
+- **An unchanged answer is a 304.** The local page sends the tag of the answer it holds, and `not-modified.ts` replies
+  with the new read times alone when nothing else moved. The page keeps the same object, so it draws nothing again,
+  and hands it out anew once a minute so ages keep moving. A request without a tag (the bridge, `curl`) is answered
+  in full, and the hosted function gives no tag.
 - **The change stream.** `snapshot-stream.ts` sends the keys whose answer moved (`dashboard`, `controls`,
   `control/<loop>`, `notifications`, `history/<loop>`, `agents`, and `_/health` for the other projects), `liveReads`
   in `ui/use-reads.ts` maps each to the reads it refreshes, and `ui/live-stream.ts` drives them. On the hosted page
@@ -2761,6 +2765,7 @@ A module says what it does, why and its limits in its own header comment. This i
 | `adapter.ts` | Reads the runtime snapshot: roster, loops, claims, backlog, journal, learnings |
 | `cli-read.ts`, `executor.ts` | How a harness command is run, narrowed, kept and degraded |
 | `runtime-reads.ts`, `issue-list-cache.ts`, `per-loop-cache.ts`, `control-status-cache.ts` | What is kept between reads, and what drops it |
+| `not-modified.ts`, `read-times.ts` | The 304 of a read the page already holds, and the read times it carries |
 | `aggregate.ts`, `overview.ts`, `crew-view.ts` | The pure projections of a snapshot: the dashboard, the overview's cut, an agent of several repositories |
 | `control-view.ts` | A loop's holds, stops, recent commands, approvals and deferrals |
 | `records.ts`, `records-adapter.ts` | The notification feed and the audit history, and the feed's read mark |

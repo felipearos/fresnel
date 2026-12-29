@@ -36,11 +36,21 @@
  */
 import { QueryClient, QueryObserver, type Query, type QueryCacheNotifyEvent } from "@tanstack/query-core";
 
+import { NO_TAG, READ_TIMES_HEADER, withReadTimes } from "../read-times";
 import { snapshotAtOf, snapshotProblemOf, STALE_AFTER_MS } from "./remote-model";
 import { SessionEndedError, type PageSession } from "./session-model";
 
 /** How long a URL nobody reads keeps its data: as long as the page would still call it fresh. */
 export const KEEP_ALIVE_MS = STALE_AFTER_MS;
+
+/**
+ * How long an answer the server says is unchanged stays on screen as the same
+ * object, so nothing is drawn again for it. Then it is handed out anew with its
+ * latest times: the pages count ages from them ("3 min ago"), and an idle
+ * page's ages must keep moving. A minute, the finest age the pages promise, and
+ * what a read already waits while the change stream is healthy.
+ */
+export const RESHOW_MS = 60_000;
 
 export type Read<T> =
   | { state: "loading" }
@@ -78,6 +88,8 @@ export interface ReadStoreDeps {
   visibility?: ReadVisibility;
   /** The session `fetch` goes through, which refuses every read once ended. Absent = one that never ends. */
   session?: Pick<PageSession, "ended" | "onChange">;
+  /** Whether the server answers a held tag with a 304 (`../not-modified.ts`): the local one does. Absent = every read is asked in full. */
+  tags?: boolean;
 }
 
 export interface ReadStore {
@@ -97,8 +109,12 @@ export interface ReadStore {
    * `refresh` and `livePoll` together are the seam the server's change stream
    * drives (#724, `live-stream.ts`): an event refreshes the read it names, and
    * a healthy stream slows that read's poll to a fallback.
+   *
+   * An asked-for refresh always hands out a new read, unchanged answer or not:
+   * a form waits for the read after its save. The stream asks for no one, so
+   * its event draws nothing when the answer turns out the same.
    */
-  refresh(url: string): void;
+  refresh(url: string, by?: "page" | "stream"): void;
   /**
    * While `intervalMs` is non-null, the URL polls at that interval whatever
    * its subscribers ask: the change stream is healthy, so the poll is only a
@@ -111,6 +127,12 @@ export interface ReadStore {
   livePoll(url: string, intervalMs: number | null): void;
   /** Whether a read for the URL is on the wire now; false for a URL nobody reads. Listeners hear when it turns true and when it settles. */
   inFlight(url: string): boolean;
+  /**
+   * When the URL's data was last read, or confirmed unchanged, by the layer's
+   * clock; null before its first answer. Listeners hear it move. It is newer
+   * than a kept read's `at` (`RESHOW_MS`), so what says "Updated" asks this.
+   */
+  checkedAt(url: string): number | null;
 }
 
 /** One shared constant so every unread URL, and the binding's null target, returns the same object. */
@@ -148,6 +170,10 @@ interface Snapshot {
   /** Why the machine can no longer read what `data` came from (#622); null when `data` is its current answer. */
   problem: string | null;
   at: number;
+  /** The server's tag for `data`; null when it gave none. Kept with the whole body it names, so a half-read answer leaves none. */
+  tag: string | null;
+  /** The server said that the page held this answer already. */
+  unchanged: boolean;
 }
 
 /** A failed read, as the query function throws it: the state carries it to the `error` snapshot. */
@@ -194,6 +220,10 @@ interface Entry {
   liveIntervalMs: number | null;
   /** When the last read settled, by the layer's clock; null before the first. */
   settledAt: number | null;
+  /** When `read` was handed out; earlier than its latest check while the answer stays the same. */
+  shownAt: number | null;
+  /** The page asked for the next answer itself, so it is handed out even if unchanged. */
+  asked: boolean;
   /** The last read failed because the session had ended. */
   signedOut: boolean;
   /** Drops the observer that holds the query in the cache while anyone reads it; null with no subscriber. */
@@ -242,7 +272,7 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
   function entryOf(url: string): Entry {
     let entry = entries.get(url);
     if (entry === undefined) {
-      entry = { read: LOADING, subscribers: new Set(), timer: undefined, hasTimer: false, verifying: false, inFlight: false, queued: false, liveIntervalMs: null, settledAt: null, signedOut: false, release: null };
+      entry = { read: LOADING, subscribers: new Set(), timer: undefined, hasTimer: false, verifying: false, inFlight: false, queued: false, liveIntervalMs: null, settledAt: null, shownAt: null, asked: false, signedOut: false, release: null };
       entries.set(url, entry);
     }
     return entry;
@@ -278,7 +308,14 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
     if (entry.hasTimer || entry.inFlight) return;
     const interval = intervalOf(entry);
     if (interval === null) return;
-    arm(url, entry, interval);
+    arm(url, entry, untilReshow(entry, interval));
+  }
+
+  /** `interval`, cut short for a read kept on screen since an earlier answer, so its ages never stand still for longer than RESHOW_MS. */
+  function untilReshow(entry: Entry, interval: number): number {
+    if (entry.shownAt === null || entry.shownAt === entry.settledAt) return interval;
+    const left = entry.shownAt + RESHOW_MS - deps.clock.now();
+    return left > 0 ? Math.min(interval, left) : interval;
   }
 
   function arm(url: string, entry: Entry, interval: number): void {
@@ -355,7 +392,10 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
     entry.inFlight = false;
     entry.signedOut = signedOut;
     entry.settledAt = deps.clock.now();
+    if (read !== entry.read) entry.shownAt = entry.settledAt;
     entry.read = read;
+    // A refresh queued behind this read is answered by the next one.
+    if (!entry.queued) entry.asked = false;
     notify(entry);
     // Nobody reads it (they left while it was on the wire): the newest data
     // stays cached for a returning reader, but nothing polls a URL nobody reads.
@@ -417,7 +457,12 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
           });
           return;
         }
-        settle(url, entry, { state: "ready", data: snapshot.data, at: new Date(snapshot.at), snapshotAt: snapshot.snapshotAt });
+        if (snapshot.unchanged && keepsShowing(entry, snapshot)) {
+          settle(url, entry, entry.read);
+          return;
+        }
+        if (snapshot.unchanged) reshowOthers(entry);
+        settle(url, entry, readyRead(snapshot));
         return;
       }
       case "error": {
@@ -436,6 +481,37 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       }
       default:
         return;
+    }
+  }
+
+  /** Whether an unchanged answer leaves the read on screen as it is. A clock stepped back hands it out. */
+  function keepsShowing(entry: Entry, snapshot: Snapshot): boolean {
+    if (entry.asked || entry.read.state !== "ready" || entry.shownAt === null) return false;
+    const shown = snapshot.at - entry.shownAt;
+    return shown >= 0 && shown < RESHOW_MS;
+  }
+
+  const readyRead = (snapshot: Snapshot): Read<unknown> => ({
+    state: "ready",
+    data: snapshot.data,
+    at: new Date(snapshot.at),
+    snapshotAt: snapshot.snapshotAt,
+  });
+
+  /**
+   * Hands out every other read kept on screen with its latest times too. In
+   * one tick React draws them all at once, and they then fall due together, so
+   * the five-second reads cost one redraw a minute between them. A read that
+   * itself polls by the minute has nothing newer to hand out, and draws alone.
+   */
+  function reshowOthers(shown: Entry): void {
+    for (const [url, entry] of entries) {
+      if (entry === shown || entry.subscribers.size === 0 || entry.read.state !== "ready") continue;
+      const latest = client.getQueryData<Snapshot>([url]);
+      if (latest === undefined || !latest.unchanged || latest.at <= entry.read.at.getTime()) continue;
+      entry.read = readyRead(latest);
+      entry.shownAt = deps.clock.now();
+      notify(entry);
     }
   }
 
@@ -492,17 +568,41 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
 
   deps.session?.onChange(onSessionChange);
 
-  /** The read itself; a failure throws a ReadError. */
-  async function read(url: string): Promise<Snapshot> {
-    let response: Response;
+  /** One request; `tag` names the answer the page holds, NO_TAG that it holds none, null asks as before tags. */
+  async function ask(url: string, tag: string | null): Promise<Response> {
     try {
-      response = await deps.fetch(url, {
+      // `no-store` keeps the operator's data out of the browser's cache, on
+      // disk, so the tag is sent from the page's own memory, and a 304 comes
+      // back here rather than being answered by the browser.
+      return await deps.fetch(url, {
         cache: "no-store",
         credentials: "same-origin",
-        headers: { accept: "application/json" },
+        headers: { accept: "application/json", ...(tag === null ? {} : { "if-none-match": tag }) },
       });
     } catch (error) {
       throw new ReadError(error instanceof Error ? error.message : String(error), null, error instanceof SessionEndedError);
+    }
+  }
+
+  /** The held answer again, with the times of the read that confirmed it; null when the 304 does not fit it. */
+  function confirmed(held: Snapshot | null, response: Response): Snapshot | null {
+    if (held === null || held.tag === null || response.headers.get("etag") !== held.tag) return null;
+    const timed = withReadTimes(held.data, response.headers.get(READ_TIMES_HEADER));
+    return timed === null ? null : { ...held, data: timed.data, at: deps.clock.now(), unchanged: true };
+  }
+
+  /** The read itself; a failure throws a ReadError. */
+  async function read(url: string): Promise<Snapshot> {
+    // Only a polled read names what it holds: a one-shot feeds a form, which wants the answer itself.
+    const entry = entries.get(url);
+    const polled = entry !== undefined && intervalOf(entry) !== null;
+    const held = polled ? (client.getQueryData<Snapshot>([url]) ?? null) : null;
+    let response = await ask(url, deps.tags === true ? (held?.tag ?? NO_TAG) : null);
+    if (response.status === 304) {
+      const same = confirmed(held, response);
+      if (same !== null) return same;
+      // Not a 304 this page can use: ask in full, once, as before tags.
+      response = await ask(url, null);
     }
     if (!response.ok) throw new ReadError(await readFailureMessage(response), response.status);
     let data: unknown;
@@ -516,6 +616,8 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       snapshotAt: snapshotAtOf(response.headers),
       problem: snapshotProblemOf(response.headers),
       at: deps.clock.now(),
+      tag: deps.tags === true ? response.headers.get("etag") : null,
+      unchanged: false,
     };
   }
 
@@ -599,9 +701,10 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       };
     },
 
-    refresh(url) {
+    refresh(url, by = "page") {
       const entry = entries.get(url);
       if (entry === undefined) return;
+      if (by === "page") entry.asked = true;
       if (entry.subscribers.size === 0) {
         // The change stream says this data changed, and nobody reads it now:
         // the next reader must read at once, not wait out a fresh-looking
@@ -633,7 +736,7 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       if (interval === null) return;
       if (intervalMs !== null) {
         // Slowing down never reads now: the stream says what changes.
-        arm(url, entry, interval);
+        arm(url, entry, untilReshow(entry, interval));
         return;
       }
       // Back to the normal rule: a read already overdue by it goes now.
@@ -646,6 +749,10 @@ export function createQueryReads(deps: ReadStoreDeps): QueryReads {
       const entry = entries.get(url);
       // "False for a URL nobody reads": a read the last reader left behind is nobody's busy flag.
       return entry !== undefined && entry.subscribers.size > 0 && entry.inFlight;
+    },
+
+    checkedAt(url) {
+      return client.getQueryData<Snapshot>([url])?.at ?? null;
     },
 
     prefetch(url) {
