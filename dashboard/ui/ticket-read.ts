@@ -1,9 +1,9 @@
 /**
  * A project's tickets, out of its whole backlog read (#1248). The read holds
  * them as parallel lists (the tree, in flight, blocked, stuck, on a person,
- * the pull requests, the trails, the labels); this is the one place that joins
- * them by number, so two pages cannot disagree about a ticket. A page asks
- * here, then filters and words what it got.
+ * the pull requests, the trails, the labels); this module joins them by number,
+ * so the pages that read it cannot disagree about a ticket. A page asks here,
+ * then filters and words what it got.
  *
  * The one input that is easy to get wrong is the pull requests. Each names the
  * GitHub issues it closes, and those numbers are tickets only where the
@@ -49,8 +49,13 @@ export interface Ticket extends TicketActor, TiedToTicket {
   spec: { number: number; title: string | null } | null;
   /** Who holds it, for a ticket in flight. */
   claim: FrontierView["inFlight"][number] | null;
-  /** The open tickets it waits behind. */
+  /** The open tickets it waits behind, in number order, whichever list says so. */
   blockers: readonly number[];
+  /**
+   * What the blocked list alone gives, in its order: empty for a ticket that is
+   * blocked but not in the loops' queue (one still to be triaged, say).
+   */
+  queueBlockers: readonly number[];
   /** How many open tickets wait on it, straight or through another. */
   frees: number;
 }
@@ -79,10 +84,8 @@ interface Draft extends ActorTicket {
   place: Ticket["place"];
   spec: Ticket["spec"];
   claim: Ticket["claim"];
-  /** From the blocked list, which wins over what the tree draws. */
-  blockers: readonly number[] | null;
-  /** From the tree. */
-  drawnBlockers: readonly number[];
+  blockers: Set<number>;
+  queueBlockers: readonly number[];
   frees: number;
 }
 
@@ -130,8 +133,8 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
       detail: null,
       claim: null,
       behind: false,
-      blockers: null,
-      drawnBlockers: [],
+      blockers: new Set(),
+      queueBlockers: [],
       frees: 0,
       pull: undefined,
     };
@@ -142,7 +145,7 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
     return found;
   };
 
-  const visit = (node: FrontierTreeNode, spec: Ticket["spec"]): void => {
+  const visit = (node: FrontierTreeNode, spec: Ticket["spec"], above: number | null): void => {
     if (node.state === "done") closed.set(node.number, { number: node.number, title: node.title, place: "ticket" });
     else {
       const found = draft(node);
@@ -150,39 +153,44 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
         found.place = "ticket";
         found.state = node.state;
         found.spec = spec !== null && spec.number !== node.number ? spec : null;
-        found.drawnBlockers = node.otherBlockers;
         found.frees = node.frees;
       }
       found.stuck ??= node.stuck;
       found.human ??= node.human;
       if (node.human === "no-repository") found.detail ??= node.detail;
       found.behind ||= node.state === "blocked";
+      for (const number of node.otherBlockers) found.blockers.add(number);
+      // The tree draws a ticket under one that blocks it, and leaves that one out of
+      // `otherBlockers`. The holder of a staffing group blocks nothing.
+      if (above !== null && above !== node.heldBy) found.blockers.add(above);
     }
-    for (const child of node.children) visit(child, spec);
+    for (const child of node.children) visit(child, spec, node.number);
   };
 
   const view = source?.view ?? null;
   for (const { spec, roots } of view?.tree ?? []) {
-    if (spec !== null && spec.state === "done") {
+    // The frontier gives a closed spec its title and no state; one it could not read has neither.
+    if (spec !== null && (spec.state === "done" || (spec.state === null && spec.title !== null))) {
       if (!closed.has(spec.number)) closed.set(spec.number, { number: spec.number, title: spec.title ?? "", place: "spec" });
     } else if (spec !== null && spec.state !== null) {
       const found = draft(spec);
       if (found.place === "outside") {
         found.place = "spec";
         found.state = spec.state;
-        found.drawnBlockers = spec.blockers;
       }
       found.stuck ??= spec.stuck;
       found.behind ||= spec.state === "blocked";
+      for (const number of spec.blockers) found.blockers.add(number);
     }
-    for (const root of roots) visit(root, spec === null ? null : { number: spec.number, title: spec.title });
+    for (const root of roots) visit(root, spec === null ? null : { number: spec.number, title: spec.title }, null);
   }
   for (const entry of view?.inFlight ?? []) draft(entry).claim = entry;
   for (const entry of view?.blocked ?? []) {
     const found = draft(entry);
     found.stuck ??= entry.stuck;
     found.behind = true;
-    found.blockers = entry.blockers;
+    found.queueBlockers = entry.blockers;
+    for (const number of entry.blockers) found.blockers.add(number);
   }
   for (const entry of view?.stuck ?? []) draft(entry).stuck ??= entry.label;
   for (const entry of view?.human ?? []) {
@@ -193,7 +201,7 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
   for (const entry of view?.stuckReasons ?? []) draft(entry).reason = entry;
 
   const open = [...drafts.values()].filter((entry) => !closed.has(entry.number)).map((entry): Ticket => {
-    const { number, title, repo, stuck, reason, human, detail, claim, behind, spec, place, frees } = entry;
+    const { number, title, repo, stuck, reason, human, detail, claim, behind, spec, place, queueBlockers, frees } = entry;
     const ties = tied(number);
     return {
       number,
@@ -207,7 +215,8 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
       human,
       detail,
       claim,
-      blockers: entry.blockers ?? entry.drawnBlockers,
+      blockers: [...entry.blockers].filter((blocker) => !closed.has(blocker)).sort((a, b) => a - b),
+      queueBlockers,
       frees,
       ...ties,
       actor: whoActs({ ...entry, mine: facts.get(number)?.mine ?? false, pull: ties.pull ?? undefined }, loops ?? [], nowMs),

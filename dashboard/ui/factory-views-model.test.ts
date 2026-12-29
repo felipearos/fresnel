@@ -430,6 +430,14 @@ describe("the pipeline", () => {
     });
   });
 
+  it("names no blocker for a ticket outside the loops' queue", () => {
+    const tree = roots({ ...node(1, "ready"), children: [{ ...node(2, "blocked"), otherBlockers: [71] }] });
+    const [row] = pipeline([{ id: "acme", ...snapshot([loop("ralph", "coder", idle)], frontier({ tree })) }], NOW);
+    const chip = row!.columns.queued.find((entry) => entry.number === 2)!;
+    expect(chip.behind).toBeNull();
+    expect(cardStatus(chip, NOW).text).toBe("Blocked behind another ticket");
+  });
+
   it("names a shipped spec by its pull request, not by the spec's title", () => {
     const [group] = roots(node(1, "ready"));
     const spec = { number: 9, title: "a spec", state: "done" as const, detail: null, stuck: null, blockers: [] };

@@ -178,7 +178,7 @@ describe("readTickets, where the lists disagree", () => {
     expect(tickets.get(30)).toMatchObject({ title: "the spec's title", place: "spec", state: "open" });
   });
 
-  it("takes the blockers from the blocked list, then the node, then the spec", () => {
+  it("gathers the blockers from the blocked list, the node and the spec", () => {
     const tickets = read({
       tree: [
         group(
@@ -190,14 +190,37 @@ describe("readTickets, where the lists disagree", () => {
       ],
       blocked: [
         { number: 1, title: "ticket 1", blockers: [70, 71], stuck: null },
-        // Listed with none is an answer, not a gap for the tree to fill.
-        { number: 3, title: "ticket 3", blockers: [], stuck: null },
       ],
     });
     expect(tickets.get(1)?.blockers).toEqual([70, 71]);
     expect(tickets.get(2)?.blockers).toEqual([72]);
-    expect(tickets.get(3)?.blockers).toEqual([]);
+    expect(tickets.get(3)?.blockers).toEqual([74]);
     expect(tickets.get(30)?.blockers).toEqual([73]);
+    // Only the list's own: the queue does not hold the other three.
+    expect([1, 2, 3, 30].map((number) => tickets.get(number)?.queueBlockers)).toEqual([[70, 71], [], [], []]);
+  });
+
+  it("counts the ticket one is drawn under as a blocker, but not the holder of its group, nor a closed one", () => {
+    const tickets = read({
+      tree: [
+        group(
+          null,
+          node(10, "ready", { children: [node(12, "blocked", { otherBlockers: [71, 5] }), node(13, "occupied", { heldBy: 10 })] }),
+          node(5, "done"),
+        ),
+      ],
+    });
+    expect(tickets.get(12)?.blockers).toEqual([10, 71]);
+    expect(tickets.get(13)?.blockers).toEqual([]);
+  });
+
+  it("takes the first label and repository of two flat lists that differ", () => {
+    const tickets = read({
+      inFlight: [{ number: 1, title: "ticket 1", repo: "api", loop: null, claim: "PR #101", queued: true }],
+      blocked: [{ number: 1, title: "ticket 1", repo: "web", blockers: [], stuck: "rafa-blocked" }],
+      stuck: [{ number: 1, title: "ticket 1", label: "medi-blocked" }],
+    });
+    expect(tickets.get(1)).toMatchObject({ repo: "api", stuck: "rafa-blocked" });
   });
 
   const HEADING = group(spec(30, { blockers: [73] }), node(1, "ready"));
@@ -208,7 +231,7 @@ describe("readTickets, where the lists disagree", () => {
   ])("reads a number that is both a heading and a ticket as a ticket, %s", (_order, tree) => {
     const tickets = read({ tree });
     expect(tickets.open.filter((ticket) => ticket.number === 30)).toHaveLength(1);
-    expect(tickets.get(30)).toMatchObject({ place: "ticket", state: "in-flight", blockers: [71], spec: { number: 40, title: "spec 40" } });
+    expect(tickets.get(30)).toMatchObject({ place: "ticket", state: "in-flight", blockers: [71, 73], spec: { number: 40, title: "spec 40" } });
   });
 
   it("names the group's spec on every ticket under it, nested ones too", () => {
@@ -237,14 +260,15 @@ describe("readTickets, where the lists disagree", () => {
     expect(tickets.closed(2)).toBeUndefined();
   });
 
-  it("gives a closed spec as closed, and its open tickets as open", () => {
-    const tickets = read({ tree: [group(spec(30, { state: "done" }), node(1, "ready"))] });
+  // The frontier says a spec is closed by a title with no state.
+  it.each(["done", null] as const)("gives a closed spec (state %s) as closed, and its open tickets as open", (state) => {
+    const tickets = read({ tree: [group(spec(30, { state }), node(1, "ready"))] });
     expect(tickets.closed(30)).toEqual({ number: 30, title: "spec 30", place: "spec" });
     expect(tickets.open.map((ticket) => ticket.number)).toEqual([1]);
   });
 
   it("makes no ticket of a spec that was not read", () => {
-    const tickets = read({ tree: [group(spec(30, { state: null }), node(1, "ready"))] });
+    const tickets = read({ tree: [group(spec(30, { state: null, title: null }), node(1, "ready"))] });
     expect(tickets.open.map((ticket) => ticket.number)).toEqual([1]);
     expect(tickets.get(30)).toBeUndefined();
     expect(tickets.closed(30)).toBeUndefined();

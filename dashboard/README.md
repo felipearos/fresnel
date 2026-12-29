@@ -2149,7 +2149,9 @@ them, and refuses the writes.
   assigned to them on the tracker, but not one they put on `hold`) and **Stuck,
   nobody on it**. A pull request closes GitHub issue numbers, so it counts for
   a card, a stage or what shipped only in a project whose tickets are GitHub
-  issues (`readTickets`, below, given each project's own tracker): on any other tracker a claimed ticket stays in Coding, without that
+  issues (`readTickets`, below, for the Pipeline; `pullsNameTickets` in
+  `ui/issue-link.ts` for the drawer and the lanes; each asked of the project's
+  own tracker): on any other tracker a claimed ticket stays in Coding, without that
   pull request's CI waits. A click on a chip
   or card opens the drawer: the side panel's ticket and PR views, and a
   Pipeline tab with what went wrong (`ticketWrong`: no agent for hours, a queue
@@ -2398,8 +2400,8 @@ them, and refuses the writes.
   pull request stands (`inFlightFact`), and the tickets that gate others end
   Blocked under a heading of their own, with a triangle in place of their mark. The strip's ready, in flight, blocked and occupied open their fold and
   go to it, from either view.
-- **A project's tickets** (#1248). `readTickets` in `ui/ticket-read.ts` is the
-  one place that joins the parallel lists of the backlog read by ticket number.
+- **A project's tickets** (#1248). `readTickets` in `ui/ticket-read.ts`
+  joins the parallel lists of the backlog read by ticket number.
   It takes the read, which tracker the tickets live in and the roster (null for
   either while it is not known), and gives each open ticket with its state,
   spec, next actor, claim, blockers, what it frees, pull request, trail and
@@ -2407,8 +2409,9 @@ them, and refuses the writes.
   requests, and what is tied to a number the backlog does not hold. The tree wins
   over the flat lists, and a ticket the tree has closed is closed. Pull requests
   count only on GitHub, with the roster known. The factory's Pipeline and Needs
-  you read it. The Backlog and the side panel still pass it their lists through
-  `ticketActors`. A new fact about a ticket goes in there.
+  you read it. The Backlog and the side panel take only the next actor from it
+  (`ticketActors`) and join the rest themselves, and the floor's lanes
+  (`factory-model.ts`) match merged pull requests themselves. A new fact about a ticket goes in there.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it.

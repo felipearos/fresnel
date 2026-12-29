@@ -38,8 +38,9 @@ _Avoid_: status labels, claim tags
 
 **Next actor**:
 Who has to act before a ticket can move: the operator, a loop, another person,
-something it waits for, or nobody. Every page of the dashboard gives the same
-one for a ticket. None is named for a ticket that is ready or moving by itself.
+something it waits for, or nobody. "Nobody" means its pull request is red and no
+one is on it. A ticket that is ready, or whose pull request is green or in
+tests, needs no one and has no next actor.
 _Avoid_: owner, assignee (the tracker's own field)
 
 ## Connectors

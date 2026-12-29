@@ -723,7 +723,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
         act: ticket?.actor ?? null,
         labels,
         frees: ticket?.frees ?? 0,
-        behind: behindOf(ticket?.blockers ?? []),
+        behind: behindOf(ticket?.queueBlockers ?? []),
         aside: ticket !== undefined && isAside(ticket),
         ...over,
       };
