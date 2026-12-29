@@ -23,6 +23,8 @@ export interface ProbeOptions {
   timeoutMs: number;
   /** How long a child gets to end after SIGTERM before SIGKILL. */
   graceMs?: number;
+  /** The child's whole environment; this process's when left out. */
+  env?: NodeJS.ProcessEnv;
 }
 
 type Redactor = (text: string) => string;
