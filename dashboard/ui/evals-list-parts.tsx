@@ -1,8 +1,8 @@
 /**
  * What the Inbox, Proposals, Suggestions and, on a phone, Test set screens of
  * Evals share: the words of an answer, drawn alike at both widths, and on a
- * phone (#1055) the hold on the sheet a row opens. That one is of the screen and not of the sheet, since
- * an answer can come after the sheet is closed.
+ * phone (#1055) where an answer goes: in the sheet a row opens, or above the list. That one is of the screen
+ * and not of the sheet, since an answer can come after the sheet is closed.
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -58,66 +58,43 @@ export const PhoneRows = ({ children }: { children: ReactNode }) => (
  */
 export function useListSheet(id: string, refresh: () => void) {
   const sheet = useDetailSheet(id);
-  const { isOpen, record, close } = sheet;
+  const { isOpen, record, isOn, leave } = sheet;
   const [said, setSaid] = useState<{ line: ReactNode; turn: number } | null>(null);
   /** A line of its own for each answer: the same words twice would change nothing on the page, and not be announced. */
   const say = (line: ReactNode): void => setSaid((last) => ({ line, turn: (last?.turn ?? 0) + 1 }));
   const line = useRef<HTMLDivElement>(null);
-  /** What to do once the sheet is closed. Not before: closing is a step back in the history, after which the router puts the page's scroll back. */
-  const next = useRef<(() => void) | null>(null);
-
-  // An answer comes long after the render that sent it: the sheet may be closed by then, or on another record, or the page on another tab.
-  const now = useRef<{ open: string | null; mounted: boolean }>({ open: null, mounted: true });
   useEffect(() => {
-    now.current.open = isOpen ? record : null;
     // Said and read: what is opened next is not what it was about.
     if (isOpen) setSaid(null);
   }, [isOpen, record]);
-  useEffect(() => {
-    const at = now.current;
-    at.mounted = true;
-    return () => {
-      at.mounted = false;
-    };
-  }, []);
 
-  const leave = (then: () => void): void => {
-    next.current = then;
-    close();
-  };
-  const onClosed = (): void => {
-    const then = next.current;
-    next.current = null;
-    then?.();
-  };
   /** The action took `about` off the list. `then` goes on from there; without it the page goes to the answer. */
   const settled = (about: string, answer: ReactNode, then?: () => void): void => {
-    const { open, mounted } = now.current;
-    if (!mounted) return refresh();
-    if (open === about) {
+    if (isOn(about)) {
       say(answer);
-      leave(() => {
+      const closing = leave(() => {
         // Only now: read before, the list would drop the record under the sheet that slides out.
         refresh();
         if (then !== undefined) then();
         else if (line.current !== null) scrollToPlace(line.current);
       });
+      // Under a ticket the sheet stays, and the list must not wait for it.
+      if (!closing) refresh();
       return;
     }
     refresh();
     // Under another record's sheet the page stays: the operator went on.
-    if (open === null && then !== undefined) then();
-    else say(answer);
+    if (then === undefined || !isOn(null)) say(answer);
+    // Closed, or about to be: a sheet still on its way out is waited for.
+    else if (!leave(then)) then();
   };
   /** The record stays, and the sheet that asked says the answer. Closed since, it cannot, so the page does. */
   const stays = (about: string, answer: ReactNode): void => {
     refresh();
-    if (now.current.open !== about) say(answer);
+    if (!isOn(about)) say(answer);
   };
   return {
     sheet,
-    leave,
-    onClosed,
     settled,
     stays,
     /** Goes above the list. */

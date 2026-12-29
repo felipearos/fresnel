@@ -332,6 +332,43 @@ phoneSuite(SCREEN, () => {
       });
     });
 
+    it("read the list again at once when an action is answered under a ticket, and say so once the sheet is closed", async () => {
+      await onList(SCREENS[0], "inbox", async (page) => {
+        await answerWrite(page, "/evals/inbox/dismiss", { ok: true, removed: "x" }, true);
+        await openRow(page, listed(page, "inbox").first());
+        await button(page, "Dismiss").tap();
+        await button(page, "Confirm dismiss").tap();
+        await button(page, "Dismissing…").waitFor();
+        // Evals draws no ticket of its own (`PANEL_PAGES`), so this writes the entry a link in a sheet leaves over it.
+        await page.evaluate(() => {
+          const { state } = window.history;
+          window.history.pushState({ ...state, __TSR_index: (state.__TSR_index ?? 0) + 1, detailSheetCovered: true, panelOverPage: true }, "", "?ticket=4160");
+        });
+        await page.evaluate(() => {
+          const seen = window as Window & { __reads?: number };
+          seen.__reads = 0;
+          // A hidden page polls nothing, so a read is the action's own.
+          Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+          const real = window.fetch;
+          window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+            if (new URL(input instanceof Request ? input.url : String(input), location.href).pathname.endsWith("/evals/inbox")) seen.__reads! += 1;
+            return real(input, init);
+          }) as typeof window.fetch;
+        });
+        await letAnswer(page);
+        await expect.poll(() => page.evaluate(() => (window as Window & { __reads?: number }).__reads), { timeout: RENDER_TIMEOUT_MS }).toBeGreaterThan(0);
+        // The late answer took no step back: that one would have closed the ticket.
+        await still(page);
+        expect(new URL(page.url()).search).toBe("?ticket=4160");
+        expect(await sheetOf(page).count()).toBe(1);
+        await page.goBack();
+        await expect.poll(() => new URL(page.url()).search, { timeout: RENDER_TIMEOUT_MS }).toBe("");
+        await sheetOf(page).getByRole("button", { name: "Close" }).tap();
+        await closed(page);
+        await page.locator("[data-page-body]").getByText("Dismissed. It leaves the inbox.", { exact: true }).waitFor();
+      });
+    });
+
     it("group the proposals by what they need", async () => {
       await onList(SCREENS[1], "proposals", async (page) => {
         const lists = page.locator("[data-page-body] [data-slot=record-list]");

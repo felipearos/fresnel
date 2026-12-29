@@ -33,7 +33,7 @@ export function SuggestionsPhone({ phone, rows, onChanged }: {
   onChanged: () => void;
 }) {
   const tf = useTimeFormat();
-  const { sheet, onClosed, settled, stays, answer } = useListSheet("evals-suggestions", onChanged);
+  const { sheet, settled, stays, answer } = useListSheet("evals-suggestions", onChanged);
   const adds = useRunSends<EvalSetWriteResult>("/api/evals/set/add");
   /** The forms as edited, by PR: Back, or a closed sheet, must not lose what was typed. */
   const [forms, setForms] = useState<ReadonlyMap<string, CaseAddForm>>(new Map());
@@ -99,7 +99,6 @@ export function SuggestionsPhone({ phone, rows, onChanged }: {
         find={(id) => (rows === undefined ? undefined : (rows.find((row) => suggestionLabel(row) === id) ?? null))}
         onClosed={() => {
           if (sheet.record !== null) adds.forget(sheet.record);
-          onClosed();
         }}
       >
         {(row) => ({
