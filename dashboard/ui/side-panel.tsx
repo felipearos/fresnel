@@ -378,6 +378,7 @@ export function Detail({
   project,
   tab,
   repoUrl,
+  tracker,
   data,
   joined,
   tickets,
@@ -390,6 +391,8 @@ export function Detail({
   project: string;
   tab: AddressTab;
   repoUrl: string | null;
+  /** The project's tracker; the page's own when absent. Null is GitHub, as in a snapshot that names none. */
+  tracker?: TrackerLinkView | null;
   data: FrontierRead | null;
   /** The project's tickets as `readTickets` joins them, for what `tickets`, the panel's rows, leave out. */
   joined: Tickets | null;
@@ -417,6 +420,7 @@ export function Detail({
         loop={row !== null && tickets !== null ? loopOfPull(row, tickets, linked) : null}
         tickets={linked ? tickets : null}
         repoUrl={repoUrl}
+        tracker={tracker}
         linked={linked}
         open={open}
         alone={alone}
@@ -431,6 +435,7 @@ export function Detail({
     row: tickets?.find((row) => row.number === tab.number) ?? null,
     doneTitle: joined?.closed(tab.number)?.title ?? null,
     repoUrl,
+    tracker,
     pulls: linked ? pulls : null,
     status: ties?.pull ?? ties?.landed ?? null,
     open,

@@ -16,7 +16,7 @@
  */
 import type { DashboardLoop, DashboardOverview, FrontierRead, LoopRole } from "../contracts";
 import { since } from "./backlog-model";
-import { hrefOn, issueHref, kindOn } from "./issue-link";
+import { hrefOn, kindOn, refOn } from "./issue-link";
 import { pullHref } from "./repositories";
 import { readTickets, type Ticket, type Tickets } from "./ticket-read";
 
@@ -55,7 +55,7 @@ export interface AgentCell {
 /** An agent's hover card: what it is on, its last event and why it stopped, each absent when it has none. */
 export interface AgentHover {
   role: LoopRole;
-  /** `#n` and the ticket's title when the loop knows it. */
+  /** The ticket's number as its project's tracker writes it, and its title when the loop knows it. */
   ticket: string | null;
   case: string | null;
   phase: string | null;
@@ -156,13 +156,14 @@ export function agentState(
   return "idle";
 }
 
-export function agentCell(id: string, loop: DashboardLoop, nowMs: number): AgentCell {
+/** `tracker`: the loop's own project's, not the page's: the floor draws several projects at once. */
+export function agentCell(id: string, loop: DashboardLoop, tracker: DashboardOverview["tracker"], nowMs: number): AgentCell {
   const state = agentState(loop);
   const busy = state === "working" || state === "waiting" || state === "blocked";
   const age = loop.lastEvent === null ? null : since(loop.lastEvent.at, nowMs);
   const hover: AgentHover = {
     role: loop.role,
-    ticket: busy && loop.issue !== null ? `#${loop.issue}${loop.issueTitle ? ` ${loop.issueTitle}` : ""}` : null,
+    ticket: busy && loop.issue !== null ? `${refOn(tracker, loop.issue)}${loop.issueTitle ? ` ${loop.issueTitle}` : ""}` : null,
     case: busy && loop.case !== null ? loop.case.subject : null,
     phase: state === "working" ? loop.phase : null,
     last: loop.lastEvent === null ? null : (loop.lastEvent.detail ?? loop.lastEvent.name),
@@ -257,7 +258,7 @@ function triagerCells(id: string, dashboard: DashboardOverview): Cell[] {
 }
 
 /** What each running loop holds right now, in its own lane. */
-function heldCells(id: string, loops: readonly DashboardLoop[], repoUrl: string | null): Cell[] {
+function heldCells(id: string, { loops, tracker }: DashboardOverview, repoUrl: string | null): Cell[] {
   return loops.flatMap((loop): Cell[] => {
     if (loop.role === "coder" || !isRunning(loop)) return [];
     if (loop.case !== null) {
@@ -268,7 +269,7 @@ function heldCells(id: string, loops: readonly DashboardLoop[], repoUrl: string 
         title: loop.case.subject,
         state: "working",
         why: `${loop.loop} is on this ${loop.case.kind} case`,
-        url: loop.case.issue === null ? null : issueHref(repoUrl, loop.case.issue),
+        url: loop.case.issue === null ? null : hrefOn(tracker, repoUrl, loop.case.issue),
       }];
     }
     if (loop.issue === null) return [];
@@ -279,7 +280,7 @@ function heldCells(id: string, loops: readonly DashboardLoop[], repoUrl: string 
       title: loop.issueTitle ?? `#${loop.issue}`,
       state: "working",
       why: `${loop.loop} is working it`,
-      url: issueHref(repoUrl, loop.issue),
+      url: hrefOn(tracker, repoUrl, loop.issue),
     }];
   });
 }
@@ -300,13 +301,13 @@ export function factoryFloor(projects: readonly ProjectRead[], nowMs: number): F
     for (const loop of dashboard.loops) {
       const lane = lanes.get(loop.role)!;
       lane.agents += 1;
-      lane.agentCells.push(agentCell(id, loop, nowMs));
+      lane.agentCells.push(agentCell(id, loop, dashboard.tracker, nowMs));
       if (isRunning(loop)) lane.running += 1;
     }
     const byNumber = (a: Cell, b: Cell) =>
       (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER) || STATE_ORDER[a.state] - STATE_ORDER[b.state];
     lanes.get("coder")!.cells.push(...coderCells(id, dashboard, frontier, repoUrl, nowMs).sort(byNumber));
-    const held = heldCells(id, dashboard.loops, repoUrl);
+    const held = heldCells(id, dashboard, repoUrl);
     const triager = lanes.get("triager")!;
     triager.cells.push(...held.filter((cell) => cell.key.startsWith(`${id}:triager:`)), ...triagerCells(id, dashboard));
     for (const role of ["ci-doctor", "pr-medic"] as const) {

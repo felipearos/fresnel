@@ -275,6 +275,8 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
     const detail = {
       project,
       repoUrl: loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null,
+      // Null, not absent, when its snapshot names none: absent is the page's own, the project last opened.
+      tracker: trackerOf(project) ?? null,
       data: frontier,
       joined,
       tickets: joined !== null && frontier?.view ? ticketRows(joined) : null,

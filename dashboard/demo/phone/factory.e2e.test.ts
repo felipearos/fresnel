@@ -6,7 +6,7 @@
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 
-import type { Dashboard } from "../../contracts";
+import type { Dashboard, FrontierRead, TicketDetailView } from "../../contracts";
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { SHOWCASE_ID } from "../page-context";
 import { auditPage, budgetLine, verdict } from "../phone-audit";
@@ -860,6 +860,209 @@ phoneSuite(SCREEN, () => {
         } finally {
           await context.close();
         }
+      });
+
+      describe("a ticket's own tracker, whichever project was opened last (#1364)", () => {
+        interface Tied {
+          number: number;
+          blocker: number;
+          spec: number;
+        }
+        type Told = Window & { __linear: Tied & { asks: number } };
+        /** Each opened while the other is the project the page opened last. The Linear one's numbers follow the demo's clock: \`steered` picks them. */
+        const CASES = [
+          { project: SHOWCASE_ID, last: "pocket", tied: { number: 4123, blocker: 4120, spec: 4144 } as Tied | null, prefix: "#", site: "GitHub", page: "https://github.com/example-org/kitchen-sink/issues/", pictures: true },
+          { project: "pocket", last: SHOWCASE_ID, tied: null as Tied | null, prefix: "POC-", site: "Linear", page: "https://linear.app/example-org/issue/POC-", pictures: false },
+        ];
+        const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+        /** Who wrote the ticket, who has it and who commented. */
+        const people = (project: string): string[] => ["author", "assignee", "commenter"].map((what) => `${project}-${what}`);
+
+        /**
+         * Gives each case's ticket its people. The demo's Linear project has no
+         * ticket behind another and none that waits on a person, so three of one
+         * spec's are made so. The Jira project's tracker gets no pages to link,
+         * as a local one has none. Every other read is the demo's own.
+         */
+        async function steered(context: BrowserContext): Promise<void> {
+          await context.addInitScript((cases) => {
+            let real = window.fetch;
+            const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+              const { pathname, searchParams } = new URL(input instanceof Request ? input.url : String(input), location.href);
+              if (pathname === "/api/p/ledger-api/loops") {
+                const body = await (await real.call(window, input, init)).json();
+                return Response.json({ ...body, tracker: { ...body.tracker, link: null } });
+              }
+              const [, project, read] = /^\/api\/p\/([^/]+)\/(ticket|frontier)$/.exec(pathname) ?? [];
+              const found = cases.find((each) => each.project === project);
+              if (found === undefined) return real.call(window, input, init);
+              if (read === "ticket") {
+                const { number } = found.tied ?? (window as unknown as Told).__linear;
+                if (Number(searchParams.get("number")) !== number) return real.call(window, input, init);
+                const at = new Date().toISOString();
+                const [author, assignee, commenter] = found.people as [string, string, string];
+                const detail: TicketDetailView = {
+                  number,
+                  ref: `${found.prefix}${number}`,
+                  title: "A ticket with people",
+                  body: "Its text.",
+                  state: "open",
+                  status: null,
+                  closedAs: null,
+                  closedAt: null,
+                  labels: [],
+                  assignees: [assignee],
+                  author,
+                  url: null,
+                  pullRequests: [],
+                  comments: [{ author: commenter, body: "A comment.", at }],
+                  labelEvents: null,
+                  readAt: at,
+                };
+                return Response.json(detail);
+              }
+              const body = (await (await real.call(window, input, init)).json()) as FrontierRead;
+              if (found.tied === null) {
+                const free = (body.view?.tree ?? []).map(({ spec, roots }) => ({ spec, roots: roots.filter((node) => node.state === "ready" && node.human === null && node.children.length === 0) }));
+                const { spec, roots } = free.find((group) => group.spec !== null && group.roots.length >= 3)!;
+                const [blocker, ticket, asks] = roots as [(typeof roots)[number], (typeof roots)[number], (typeof roots)[number]];
+                ticket.otherBlockers = [blocker.number];
+                asks.human = "needs-info";
+                (window as unknown as Told).__linear = { number: ticket.number, blocker: blocker.number, spec: spec!.number, asks: asks.number };
+              }
+              return Response.json(body);
+            };
+            Object.defineProperty(window, "fetch", { configurable: true, get: () => answer, set: (next: typeof window.fetch) => { real = next; } });
+          }, CASES.map((each) => ({ ...each, people: people(each.project) })));
+        }
+
+        /** Opens a stage's ticket, wherever it is folded away. */
+        async function openTicket(page: Page, project: string, number: number): Promise<Locator> {
+          const row = page.locator(`[data-record="floor-ticket:${project}:${number}"]`);
+          await page.waitForFunction(
+            ({ panel, record }) => {
+              if (document.querySelector(`[data-record="${record}"]`) !== null) return true;
+              for (const button of document.querySelectorAll<HTMLElement>(`${panel} h3 > button[aria-expanded="false"], ${panel} [data-slot="record-list"] > button[aria-expanded="false"]`)) button.click();
+              return false;
+            },
+            { panel: PANEL, record: `floor-ticket:${project}:${number}` },
+            { timeout: RENDER_TIMEOUT_MS, polling: "raf" },
+          );
+          return openSheet(page, row);
+        }
+
+        it.each(CASES)("writes and links what a $site ticket's sheet names, and its people's pictures", async ({ project, last, tied, prefix, site, page: address, pictures }) => {
+          const context = await stillPhone();
+          try {
+            await steered(context);
+            const asked: string[] = [];
+            await context.route(/^https:\/\/github\.com\/[^/]+\.png/, async (route) => {
+              asked.push(new URL(route.request().url()).pathname.replace(/^\/|\.png$/g, ""));
+              await route.fulfill({ contentType: "image/png", body: PIXEL });
+            });
+            const page = await context.newPage();
+            page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+            await open(page, `/p/${last}`);
+            await open(page, "/factory");
+            await toPipeline(page, SCREENS[0].width);
+            await chooseStage(page, "Queued", SCREENS[0].width);
+            const { number, blocker, spec } = tied ?? (await page.evaluate(() => (window as unknown as Told).__linear));
+            const sheet = await openTicket(page, project, number);
+            await sheet.getByText("Blocked by").waitFor();
+            await sheet.getByRole("button", { name: `${prefix}${blocker}`, exact: true }).waitFor();
+            await sheet.getByRole("button", { name: `under ${prefix}${spec}`, exact: true }).waitFor();
+            await sheet.getByRole("button", { name: /^Details/ }).tap();
+            const under = sheet.locator("dl").getByRole("button", { name: new RegExp(`^${prefix}${spec} \\S`) });
+            await under.waitFor();
+
+            const own = people(project);
+            for (const login of own) await sheet.getByText(login, { exact: true }).first().waitFor();
+            if (pictures) await expect.poll(() => own.filter((login) => !asked.includes(login)), { timeout: RENDER_TIMEOUT_MS }).toEqual([]);
+
+            await under.tap();
+            await sheet.getByRole("button", { name: "Back" }).waitFor();
+            const link = sheet.locator("[data-open-bar]").getByRole("link", { name: `Open on ${site}`, exact: true });
+            await link.waitFor();
+            expect(await link.getAttribute("href")).toBe(`${address}${spec}`);
+            // Last, so that a picture would have been asked for by now.
+            if (!pictures) expect(asked.filter((login) => own.includes(login))).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        });
+
+        it("writes a GitHub pull request's tickets as GitHub does, after a Linear project", async () => {
+          const context = await stillPhone();
+          try {
+            const page = await context.newPage();
+            page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+            await open(page, "/p/pocket");
+            await open(page, "/factory");
+            await toPipeline(page, SCREENS[0].width);
+            const sheet = await openTicket(page, SHOWCASE_ID, 4102);
+            await sheet.locator(ROW).first().tap();
+            await sheet.getByRole("tab", { name: "Summary" }).waitFor();
+            await sheet.locator("[data-open-bar]").getByRole("button", { name: "Ticket #4102", exact: true }).waitFor();
+            await sheet.getByRole("button", { name: /^Details/ }).tap();
+            await sheet.locator("dl").getByRole("button", { name: "#4102", exact: true }).waitFor();
+          } finally {
+            await context.close();
+          }
+        });
+
+        it("writes the numbers beside an agent's and a reason's links as their project's tracker does", async () => {
+          const linked = /^POC-(\d+)/;
+          const address = (words: string): string => `https://linear.app/example-org/issue/${linked.exec(words)![0]}`;
+          const wide = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }));
+          try {
+            await steered(wide);
+            const page = await wide.newPage();
+            page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+            await open(page, ofProject("/"));
+            await open(page, "/factory");
+            const agent = page.locator('a[href^="https://linear.app/"]').filter({ hasText: linked }).first();
+            const words = (await agent.innerText()).trim();
+            expect(await agent.getAttribute("href")).toBe(address(words));
+            await agent.hover();
+            await page.locator('[data-slot="tooltip-content"]').getByText(linked).first().waitFor();
+            await page.mouse.move(0, 0);
+
+            // Without a page to link, the agent's ticket keeps its number.
+            const unlinked = page.locator("li").filter({ has: page.locator('a[href^="/p/ledger-api/loops/"]') }).getByText(/^LED-\d+$/).first();
+            await unlinked.waitFor();
+            expect(await unlinked.evaluate((words) => words.closest("a"))).toBeNull();
+
+            const waits = `POC-${await page.evaluate(() => (window as unknown as Told).__linear.asks)}`;
+            for (const reason of await page.getByRole("button", { name: /waits on its reporter/ }).all()) await reason.click();
+            const ticket = page.getByRole("link", { name: waits, exact: true });
+            await ticket.waitFor();
+            expect(await ticket.getAttribute("href")).toBe(address(waits));
+          } finally {
+            await wide.close();
+          }
+
+          const narrow = await stillPhone();
+          try {
+            await steered(narrow);
+            const page = await narrow.newPage();
+            page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+            await open(page, ofProject("/"));
+            await open(page, "/factory");
+            await page.getByRole("button", { name: /^Show all \d+$/ }).first().tap();
+            const reason = await openSheet(page, page.locator(ROW).filter({ hasText: "1 ticket waits on its reporter" }).filter({ hasText: "pocket" }));
+            const waits = `POC-${await page.evaluate(() => (window as unknown as Told).__linear.asks)}`;
+            const ticket = reason.getByRole("link", { name: new RegExp(`^${waits} `) });
+            await ticket.waitFor();
+            expect(await ticket.getAttribute("href")).toBe(address(waits));
+            await backOut(page);
+
+            const agent = (await openSheet(page, projectRow(page, "pocket"))).getByRole("link", { name: linked }).first();
+            await agent.waitFor();
+            expect(await agent.getAttribute("href")).toBe(address((await agent.innerText()).trim()));
+          } finally {
+            await narrow.close();
+          }
+        });
       });
     });
 
