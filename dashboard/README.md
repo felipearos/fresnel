@@ -532,8 +532,10 @@ as `[{ id, path, addedAt, source, worktrees? }]`. `worktrees` is the folder the
 project's new agent worktrees are created in, as `<agent>-loop` (#693); absent,
 they go in `~/orca/workspaces/<project>`. It is host-local, which is why it
 lives here and never in `.ralph/config.json`. Every dashboard process on the machine
-shares it; writes (`projects.ts`) take a lock file and commit by temp-file
-rename, so concurrent writers never corrupt it. A project's id is its repo's
+shares it, and so does the harness, which takes a repository off it when that
+joins a project; writes (`projects.ts`) take a lock file and commit by temp-file
+rename, so concurrent writers never corrupt it. A lock left by a killed writer
+is cleared once it is 10 seconds old, and an edit waits up to 20 for its turn. A project's id is its repo's
 directory name: a linked worktree such as `~/.local/share/ralph/workspaces/loggd/ralph-loop`
 belongs to `loggd`.
 

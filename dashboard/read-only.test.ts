@@ -1604,8 +1604,10 @@ describe("the adapter's command surface is read-only", () => {
   it("keeps the project registry to its own file, with no subprocess", () => {
     const text = source("projects.ts");
     expect(text).not.toMatch(/child_process|execFile|spawn|appendFileSync|rmSync|process\.kill/);
-    // Every write goes through the atomic writer; the only other file touched is the lock.
-    expect(text.match(/writeSync\(|renameSync\(/g)).toEqual(["writeSync(", "renameSync("]);
+    // The list is written by the atomic writer alone; the only other file touched is the lock.
+    // A dead writer's is moved aside before it is deleted (#1256).
+    expect(text.match(/writeSync\(|renameSync\([^)]*\)/g)).toEqual(["writeSync(", "renameSync(temp, file)", "renameSync(lock, moved)"]);
+    expect(text.match(/unlinkSync\([^)]*\)/g)).toEqual(["unlinkSync(temp)", "unlinkSync(lock)", "unlinkSync(moved)", "unlinkSync(lock)"]);
     expect(text.match(/openSync\([^)]*"wx"\)/g)).toEqual(['openSync(lock, "wx")']);
   });
 
