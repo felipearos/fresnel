@@ -29,7 +29,7 @@ export function InboxPhone({ phone, rows, history, onChanged, onOpenRun }: {
   onOpenRun: (id: string) => void;
 }) {
   const tf = useTimeFormat();
-  const { sheet, onClosed, settled, stays, answer } = useListSheet("evals-inbox", onChanged);
+  const { sheet, settled, stays, answer } = useListSheet("evals-inbox", onChanged);
   const starts = useRunSends<EvalInboxWriteResult>("/api/evals/inbox/start");
   const dismissals = useRunSends<EvalInboxWriteResult>("/api/evals/inbox/dismiss");
 
@@ -74,7 +74,6 @@ export function InboxPhone({ phone, rows, history, onChanged, onOpenRun }: {
             starts.forget(sheet.record);
             dismissals.forget(sheet.record);
           }
-          onClosed();
         }}
       >
         {(row) => ({

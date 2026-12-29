@@ -3,10 +3,11 @@
  * (`detail-sheet-model.ts`), and the steps through it. `detail-sheet.tsx`
  * draws it.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 
-import { openStep, rowMark, sheetCovered, sheetEntry, sheetState, stepsOut, viewStep, type SheetEntry, type SheetStep } from "./detail-sheet-model";
+import { openStep, rowMark, sheetCovered, sheetEntry, sheetState, viewStep, type SheetStep } from "./detail-sheet-model";
+import { sheetHold } from "./sheet-hold";
 
 export interface DetailSheetControl {
   /** Which sheet of the page this is. */
@@ -24,6 +25,25 @@ export interface DetailSheetControl {
   back: () => void;
   /** Leaves the sheet from any view; nothing while a ticket lies over it. */
   close: () => void;
+  /**
+   * Whether the sheet has `record` on show now: in any view, or with `view` in
+   * the first (`null`) or a named one. `isOn(null)`: the page is there and the
+   * sheet shows nothing. For an answer that comes late: it is true to the
+   * moment from any closure, and false for everything once the page is gone.
+   * Under a ticket the sheet still has its record; once told to close, it has none.
+   */
+  isOn: (record: string | null, view?: string | null) => boolean;
+  /**
+   * `close`, and `then` once the sheet is gone and the page has its scroll and
+   * focus back. Returns whether the sheet is closing: on false (a ticket lies
+   * over it, it is not open, it is on its way to the first view, the page is
+   * gone) `then` is dropped, and it is dropped too when the sheet opens again
+   * first. So `then` is for moving on the page or focusing something, never
+   * for work that must happen: a page keeps its answer before it leaves.
+   */
+  leave: (then?: () => void) => boolean;
+  /** For `DetailSheet` alone, which calls it when the sheet is away and the focus is back on the page. */
+  gone: () => void;
   /** What a `RecordRow` that opens `record` takes. */
   row: (record: string) => { onOpen: () => void; record: string };
 }
@@ -72,55 +92,57 @@ export function useDetailSheet(id: string): DetailSheetControl {
     [router],
   );
   /** Off the history itself: a second tap comes before the page has drawn the first. */
-  const now = useCallback(() => {
-    const found = sheetEntry(router.history.location.state);
-    return found?.sheet === id ? found : null;
-  }, [router, id]);
+  const hold = useMemo(() => sheetHold(id, { state: () => router.history.location.state, go: (delta) => router.history.go(delta) }), [router, id]);
 
-  /** Back lands a moment after it is asked for, and a second press before then would leave the page. */
-  const leaving = useRef(false);
-  useEffect(() => {
-    leaving.current = false;
-  }, [entry]);
+  const isOpen = entry !== null && !waits;
+  // Layout effects: they come before the effects of what the page draws, and one of those may ask for a step.
+  useLayoutEffect(() => {
+    hold.mounted(true);
+    return () => hold.mounted(false);
+  }, [hold]);
+  // Before `landed`: it asks whether the sheet was told to close before it was drawn.
+  const opening = entry?.opening;
+  useLayoutEffect(() => {
+    if (isOpen) hold.drew();
+  }, [hold, isOpen, opening]);
+  useLayoutEffect(() => {
+    hold.landed();
+  }, [hold, entry]);
 
   useEffect(() => {
+    // An entry rewritten while a step leaves it would read as that step landing.
+    if (hold.moving()) return;
     if (entry !== null && entry.opening === shown.opening && shown.record !== null && entry.record !== shown.record) {
       step(openStep(entry, id, shown.record, entry.opening));
     }
-  }, [entry, shown, id, step]);
+  }, [entry, shown, id, step, hold]);
 
   const open = useCallback(
     (record: string) => {
-      const at = now();
-      if (at === null) step(openStep(null, id, record, Date.now()));
-      else setShown((last) => ({ ...last, record }));
+      if (hold.entry() === null) {
+        step(openStep(null, id, record, Date.now()));
+        return;
+      }
+      hold.swapped(record);
+      setShown((last) => ({ ...last, record }));
     },
-    [now, step, id],
+    [hold, step, id],
   );
   const show = useCallback(
     (view: string) => {
       // After what `open` pushed in the same turn: the router's history joins two
       // pushes of one turn into one entry, and Close would then go back too far.
       queueMicrotask(() => {
-        const at = now();
-        if (at !== null && !leaving.current) step(viewStep(at, view));
+        const at = hold.entry();
+        if (at !== null && !hold.moving()) step(viewStep(at, view));
       });
     },
-    [now, step],
+    [hold, step],
   );
-  const leave = useCallback(
-    (steps: (entry: SheetEntry) => number) => {
-      const at = now();
-      // Under a ticket (an action that ended late): the step back would close the ticket instead.
-      if (at === null || leaving.current || sheetCovered(router.history.location.state)) return;
-      leaving.current = true;
-      router.history.go(-steps(at));
-    },
-    [now, router],
-  );
-  const back = useCallback(() => leave(() => 1), [leave]);
-  const close = useCallback(() => leave(stepsOut), [leave]);
+  const close = useCallback(() => {
+    hold.leave();
+  }, [hold]);
   const row = useCallback((record: string) => ({ onOpen: () => open(record), record: rowMark(id, record) }), [open, id]);
 
-  return { id, isOpen: entry !== null && !waits, record: shown.record, view: entry?.view ?? null, open, show, back, close, row };
+  return { id, isOpen, record: shown.record, view: entry?.view ?? null, open, show, back: hold.back, close, isOn: hold.isOn, leave: hold.leave, gone: hold.gone, row };
 }
