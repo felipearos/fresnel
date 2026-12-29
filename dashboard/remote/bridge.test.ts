@@ -114,7 +114,7 @@ function machine(over: { evalsExec?: Executor } = {}) {
     cost: 1.5,
     down: null as "refused" | "5xx" | null,
     /** Local path → what answers it instead of the handler; a factory that throws is a fetch that failed. */
-    fail: new Map<string, () => Response>(),
+    fail: new Map<string, () => Response | Promise<Response>>(),
     calls: [] as { at: number; path: string }[],
     /** Runs as each local read reaches the server, before it answers. */
     onCall: null as ((path: string) => void) | null,
@@ -299,7 +299,7 @@ interface Rig {
   callsSince(at: number): string[];
 }
 
-async function rig({ evalsExec, ...over }: Partial<BridgeOptions> & { redact?: Redactor; evalsExec?: Executor } = {}): Promise<Rig> {
+async function rig({ evalsExec, partMs, ...over }: Partial<BridgeOptions> & { redact?: Redactor; evalsExec?: Executor; partMs?: number } = {}): Promise<Rig> {
   clock.t = Date.parse("2026-10-09T00:00:00.000Z");
   const m = machine({ evalsExec });
   const store = await createTestStore();
@@ -321,7 +321,7 @@ async function rig({ evalsExec, ...over }: Partial<BridgeOptions> & { redact?: R
   const streams = fakeStreams();
   const bridge = createBridge({
     store: bridgeStore,
-    local: { base: "http://127.0.0.1:8791", fetch: m.fetchLocal, home: m.f.root, redact: over.redact ?? identity },
+    local: { base: "http://127.0.0.1:8791", fetch: m.fetchLocal, home: m.f.root, redact: over.redact ?? identity, partMs },
     now: () => clock.t,
     random: () => 0.5,
     instance: "bridge-a",
@@ -453,14 +453,23 @@ describe("a heartbeat beside a slow read (#621)", () => {
     return { reached, free };
   }
 
-  /** A bridge whose first full read is stuck on `usage`, its body already made. */
-  async function reading() {
-    const r = await rig();
+  /** Real time, for what is on the wire to land; what it waits for is a predicate, never the time. */
+  const landed = async (done: () => Promise<boolean> | boolean): Promise<void> => {
+    while (!(await done())) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  /** A bridge whose first full read is stuck on `usage`, its body already made, and every other key pushed. */
+  async function reading(over: Parameters<typeof rig>[0] = {}) {
+    const r = await rig({ partMs: 20, ...over });
     const read = holdOne(r.m.local, USAGE);
     const tick = r.bridge.tick();
     await read.reached;
+    await landed(async () => (await r.rows()).length === FULL.length - 1);
+    const pushed = sent(r, SQL.push).length;
     return {
       r,
+      /** The push statements sent since the read got stuck. */
+      pushes: (): number => sent(r, SQL.push).length - pushed,
       /** Let the read answer, and wait for the tick that made it. */
       async answer(): Promise<void> {
         read.free();
@@ -486,14 +495,16 @@ describe("a heartbeat beside a slow read (#621)", () => {
   };
 
   it("keeps the lease through a 60 s read, writes what it read, and does not read it all again", async () => {
-    const { r, answer } = await reading();
+    const { r, answer, pushes } = await reading();
     await pass(r, 60);
     expect(sent(r, SQL.heartbeat)).toEqual([0, 15, 30, 45, 60]);
     expect(sent(r, SQL.viewers)).toEqual([0, 15, 30, 45, 60]);
     expect(r.bridge.state().leased).toBe(true);
-    expect(await r.rows()).toEqual([]);
+    // The stuck key holds back itself and nothing else.
+    expect((await r.rows()).map((row) => row.key)).not.toContain("usage");
 
     await answer();
+    expect(pushes()).toBe(1);
     expect((await r.rows()).map((row) => row.key)).toEqual(expect.arrayContaining(["dashboard", "usage", "_/projects"]));
     // The beats started no read of their own.
     expect(r.callsSince(START).sort()).toEqual([...FULL].sort());
@@ -526,18 +537,19 @@ describe("a heartbeat beside a slow read (#621)", () => {
   });
 
   it("writes nothing when another bridge took the lease during the read", async () => {
-    const { r, answer } = await reading();
+    const { r, answer, pushes } = await reading();
+    const before = await r.versions();
     await r.store.lease(600, "bridge-b");
     await pass(r, 20);
     expect(r.bridge.state().leased).toBe(false);
     await answer();
     await pass(r, 20);
-    expect(sent(r, SQL.push)).toEqual([]);
-    expect(await r.rows()).toEqual([]);
+    expect(pushes()).toBe(0);
+    expect(await r.versions()).toEqual(before);
   });
 
   it("drops a read whose lease was lost and regained, and pushes everything afresh", async () => {
-    const { r, answer } = await reading();
+    const { r, answer, pushes } = await reading();
     await r.store.lease(600, "bridge-b");
     await pass(r, 20);
     expect(r.bridge.state().leased).toBe(false);
@@ -547,7 +559,7 @@ describe("a heartbeat beside a slow read (#621)", () => {
 
     r.m.local.cost = 99;
     await answer();
-    expect(sent(r, SQL.push)).toEqual([]);
+    expect(pushes()).toBe(0);
     await pass(r, 1);
     expect(r.callsSince(clock.t).sort()).toEqual([...FULL].sort());
     expect(await usage(r)).toEqual({ version: 1, cost: 99 });
@@ -577,7 +589,7 @@ describe("a heartbeat beside a slow read (#621)", () => {
   });
 
   it("backs its beats off while the store is down during the read, then pushes everything afresh", async () => {
-    const { r, answer } = await reading();
+    const { r, answer, pushes } = await reading();
     r.link.down = true;
     await pass(r, 60);
     expect(r.bridge.state().connected).toBe(false);
@@ -590,7 +602,7 @@ describe("a heartbeat beside a slow read (#621)", () => {
     expect(r.bridge.state()).toMatchObject({ connected: true, leased: true });
     r.m.local.cost = 99;
     await answer();
-    expect(sent(r, SQL.push)).toEqual([]);
+    expect(pushes()).toBe(0);
     await pass(r, 1);
     expect(r.callsSince(clock.t).sort()).toEqual([...FULL].sort());
     expect(await usage(r)).toEqual({ version: 1, cost: 99 });
@@ -612,19 +624,20 @@ describe("a heartbeat beside a slow read (#621)", () => {
   });
 
   it("gives the lease up on release during a read, and writes nothing when the read answers", async () => {
-    const { r, answer } = await reading();
+    const { r, answer, pushes } = await reading();
     expect(await leaseHeld(r)).toBe(true);
     await r.bridge.release();
     expect(await leaseHeld(r)).toBe(false);
     await answer();
     await pass(r, 20);
-    expect(await r.rows()).toEqual([]);
+    expect(pushes()).toBe(0);
+    expect((await r.rows()).map((row) => row.key)).not.toContain("usage");
     expect(sent(r, SQL.heartbeat)).toEqual([0]);
     expect(await leaseHeld(r)).toBe(false);
   });
 
   it("gives the lease up on release during a beat, which cannot take it back", async () => {
-    const { r, answer } = await reading();
+    const { r, answer, pushes } = await reading();
     const beat = holdOne(r.link, SQL.heartbeat);
     clock.t += 15 * SECOND;
     const beating = r.bridge.tick();
@@ -635,7 +648,115 @@ describe("a heartbeat beside a slow read (#621)", () => {
     beat.free();
     await Promise.all([released, beating]);
     expect(await leaseHeld(r)).toBe(false);
-    expect(await r.rows()).toEqual([]);
+    expect(pushes()).toBe(0);
+  });
+
+  it("pushes the live keys first, and reads no more often than one push a round did", async () => {
+    // Long enough that no part goes for the time alone: only for its live keys, and only once.
+    const r = await rig({ partMs: 60_000 });
+    r.bridge.markHot("fixture", "viewer");
+    const read = holdOne(r.m.local, USAGE);
+    const tick = r.bridge.tick();
+    await read.reached;
+    await landed(async () => {
+      const keys = (await r.rows()).map((row) => row.key);
+      return ["_/projects", "dashboard", "controls", "control/ralph"].every((key) => keys.includes(key));
+    });
+    // Three times the live cadence, and a stream event, with the round still out: no key is read twice.
+    r.streams.accept("fixture");
+    await pass(r, 15);
+    r.streams.emit("fixture", "dashboard");
+    await pass(r, 1);
+    expect(r.callsSince(START).sort()).toEqual([...FULL].sort());
+    expect((await r.rows()).map((row) => row.key)).not.toContain("usage");
+
+    read.free();
+    await tick;
+    // A second full push is not owed, and the live cadence starts from the round's end.
+    const ended = clock.t;
+    await pass(r, 4);
+    const early = r.callsSince(ended + 1);
+    // The stream's event came after `dashboard` was read, so it still counts.
+    expect(early).toEqual(["/api/p/fixture/dashboard"]);
+    await pass(r, 1);
+    expect(r.callsSince(clock.t)).toEqual(expect.arrayContaining(["/api/p/fixture/controls", "/api/p/fixture/loops/ralph/control"]));
+    expect(r.callsSince(clock.t)).not.toContain(USAGE);
+  });
+
+  it("counts one failure a round for a key that fails slowly, and marks it after the third", async () => {
+    const r = await rig({ partMs: 5 });
+    await r.run(0);
+    const before = await r.versions();
+    // Late enough to come in a part of its own; nothing here depends on how late.
+    r.m.local.fail.set(USAGE, () => new Promise((_, reject) => setTimeout(() => reject(new TypeError("timed out")), 50)));
+    r.bridge.markHot("fixture", "viewer");
+    await r.run(29 * SECOND);
+    expect(await r.versions()).toEqual(before);
+    await r.run(SECOND);
+    expect((await r.rows()).filter((row) => row.problem !== null)).toEqual([{ project: "fixture", key: "usage", version: 2, problem: "no answer" }]);
+    r.m.local.fail.clear();
+    await r.run(15 * SECOND);
+    expect((await r.rows()).filter((row) => row.problem !== null)).toEqual([]);
+  });
+
+  it("pushes no part before the project list has answered, so a dashboard that went down costs nothing", async () => {
+    const r = await rig({ partMs: 5 });
+    await r.run(0);
+    const before = await r.versions();
+    r.m.local.cost = 99;
+    let fail!: () => void;
+    const failed = new Promise<Response>((resolve) => (fail = () => resolve(new Response("gone", { status: 502 }))));
+    r.m.local.fail.set("/api/projects", () => failed);
+    r.bridge.markHot("fixture", "viewer");
+    clock.t += SECOND;
+    const tick = r.bridge.tick();
+    await landed(() => r.callsSince(clock.t).length === FULL.length);
+    fail();
+    await tick;
+    expect(r.bridge.state().local).toBe("dashboard-down");
+    expect(await r.versions()).toEqual(before);
+  });
+
+  it("drops the rest of a round when the link dies under its first part, and pushes everything once it is back", async () => {
+    const r = await rig({ partMs: 20 });
+    await r.run(0);
+    r.m.local.cost = 99;
+    (r.m.snapshot.loops[0] as unknown as { branch: string }).branch = "ralph/15-other";
+    r.bridge.markHot("fixture", "viewer");
+    const read = holdOne(r.m.local, USAGE);
+    const write = holdOne(r.link, SQL.push);
+    clock.t += SECOND;
+    const tick = r.bridge.tick();
+    await Promise.all([read.reached, write.reached]);
+    r.link.down = true;
+    write.free();
+    await landed(() => !r.bridge.state().connected);
+    r.link.down = false;
+    const statements = r.link.queries.length;
+    read.free();
+    await tick;
+    expect(r.link.queries.length).toBe(statements);
+    expect((await usage(r)).cost).toBe(1.5);
+
+    await pass(r, 5);
+    expect(r.bridge.state()).toMatchObject({ connected: true, leased: true });
+    expect(await usage(r)).toEqual({ version: 2, cost: 99 });
+    expect((await r.versions())["fixture dashboard"]).toBe(2);
+  });
+
+  it("keeps the parts already pushed when the redactor fails on a later one, which is not pushed", async () => {
+    let broken = false;
+    const { r, answer, pushes } = await reading({ redact: async (lines) => (broken ? Promise.reject(new Error("boom")) : [...lines]) });
+    broken = true;
+    await answer();
+    expect(pushes()).toBe(0);
+    expect(r.bridge.state().local).toBe("redactor-degraded");
+    expect((await r.rows()).map((row) => row.key)).not.toContain("usage");
+
+    broken = false;
+    await pass(r, 11);
+    expect(r.bridge.state().local).toBe("ok");
+    expect((await usage(r)).version).toBe(1);
   });
 
   it("starts no read when released during the beat that opens a tick", async () => {

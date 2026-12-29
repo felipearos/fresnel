@@ -136,6 +136,15 @@ about the host (the push devices): when it ends, the next tick reads every
 stream that is refused or drops only makes the bridge slower, and it reopens
 with backoff. Idle projects are never streamed.
 
+It makes one round of reads at a time and pushes it in parts. It asks for the
+project list and the live keys (`dashboard`, `controls`, `control/*`) first and
+pushes them as soon as they have answered; the other keys follow when all of
+them have, or every 5 s with what is in. So a slow `usage` holds back `usage`,
+not the page. The next round starts only when the last read has ended, so the
+live keys wait for a read that hangs (60 s at most) before they are read again,
+and the bridge reads the dashboard no more often than it would with one push a
+round.
+
 When three reads of a key in a row fail, the bridge marks the key with the
 reason (`HTTP 500`, `not JSON`, `no answer`). The hosted page keeps the key's
 last data and says it is old and why. The next good read clears the mark.

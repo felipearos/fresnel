@@ -745,8 +745,9 @@ export interface SnapshotRoute {
 /**
  * Every snapshot the bridge collects, global rows first so the bridge's
  * dashboard-down probe (`SNAPSHOT_ROUTES[0]`) reads `_/projects`, which every
- * dashboard serves; the rest in table order, which is the order the bridge
- * reads and pushes them (`collect.test.ts` pins it).
+ * dashboard serves; the rest in table order (`collect.test.ts` pins it). The
+ * bridge reads and pushes them in this order, but for the live keys, which go
+ * first (`collectParts`).
  */
 export const SNAPSHOT_ROUTES: readonly SnapshotRoute[] = (() => {
   const collected = ROUTE_TABLE.filter((entry) => entry.method === "GET" && entry.collects !== null);
