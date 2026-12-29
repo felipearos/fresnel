@@ -67,7 +67,7 @@ import { commonGitDir, createRalphAdapter, RalphContractError, type RalphAdapter
 import { gatedStart, type AgentsDeps, type ProjectRegistryWrite } from "./agents";
 import type { AgentsFactory } from "./settings-group";
 import { aggregateDashboard } from "./aggregate";
-import { assetCacheControl, buildShell, type Asset } from "./build";
+import { assetCacheControl, type Asset } from "./build";
 import { compressible, createAssetCompressionCache, leaveUncompressed, negotiate, withCompression, type AssetCompressionCache } from "./compression";
 import { configFromEnv, DashboardConfigError } from "./config";
 import type {
@@ -134,6 +134,7 @@ import {
   type StreamForward,
 } from "./snapshot-stream";
 import { hostAllowed, isShellPath, isTopLevelPage, sameSiteWrite, SCOPED_API_PATH, SCOPED_PAGE_PATH } from "./routes";
+import { buildShellApart } from "./shell-build";
 import { accountPlan, mergeDaily, sumSpend } from "./usage";
 import { createLineupAdapter } from "../lineup/adapter";
 import { configFromEnv as lineupConfigFromEnv } from "../lineup/config";
@@ -1152,7 +1153,7 @@ async function main(): Promise<void> {
   // Asking the harnesses takes seconds; warm the answer so the first form
   // opens with its pickers filled rather than waiting on it.
   lineup.catalog().catch(() => undefined);
-  const shell = await buildShell();
+  const shell = await buildShellApart();
   // Read before the page is served, so the page computes each loop's next
   // retry on the very schedule the reconciler below runs.
   const reconciling = reconcileConfigFromEnv(process.env, (line) => console.error(line));
