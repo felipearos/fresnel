@@ -19,10 +19,11 @@
  * and `setAside` keeps what the operator has still to be told.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, copyFileSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { constants, copyFileSync, readFileSync, unlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { emptyShadow, type Progress, type ShadowRecord } from "./apply";
+import { changeLocked, writeRecord } from "../loop/locked-file";
 import type { CodeContextApp } from "../loop/project-config";
 import { sharedStateDir } from "../projects/project-file";
 import type { AttachableFile } from "./files";
@@ -475,13 +476,6 @@ export function readClerkStore(path: string, channel: string): StoreRead {
   }
 }
 
-function writeClerkStore(path: string, store: ClerkStore): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
-}
-
 /**
  * The cursor an unusable store's text still holds, or null. Read off the text,
  * because a store cut short is not JSON; the cursor is one of its first keys,
@@ -513,7 +507,7 @@ function setStoreAside(path: string, store: ClerkStore, problem: string, raw: st
   const cursor = cursorIn(raw);
   const setAside: SetAside = { copy, problem, at, ...(cursor === null ? {} : { cursor }) };
   try {
-    writeClerkStore(path, { ...store, setAside });
+    writeRecord(path, { ...store, setAside });
   } catch (error) {
     // The unusable store is still in place and the next poll copies it again:
     // without this, a full disk would gain a copy per poll.
@@ -523,53 +517,26 @@ function setStoreAside(path: string, store: ClerkStore, problem: string, raw: st
   return setAside;
 }
 
-const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
 /**
- * Read-modify-write under an exclusive lock. The
- * gate and the read CLI both open it, so a write is never half-seen. No network
- * inside the critical section; a lock older than 30s belongs to a process that
- * died holding it and is broken.
+ * Read-modify-write under the store's lock. The gate and the read CLI both open
+ * it, so a write is never half-seen. No network inside the critical section.
  *
  * A store that cannot be read throws out of here with nothing written. One that
  * is unusable is set aside before `critical` runs, so nothing `critical` does,
  * a throw included, can cost the operator the original.
  */
-export async function withClerkStore<T>(path: string, channel: string, critical: (store: ClerkStore, problem: string | null) => T): Promise<T> {
-  const lock = `${path}.lock`;
-  mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try {
-      fd = openSync(lock, "wx");
-    } catch {
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock);
-      } catch {}
-      // Waits past the 30s after which a lock is broken, so a lock left by a
-      // process that died is cleared here rather than costing polls.
-      if (attempt > 700) throw new Error(`the clerk store is locked: ${lock}`);
-      await pause(50);
-      continue;
+export function withClerkStore<T>(path: string, channel: string, critical: (store: ClerkStore, problem: string | null) => T): Promise<T> {
+  return changeLocked(path, () => {
+    const read = readClerkStore(path, channel);
+    const { store } = read;
+    let { problem } = read;
+    if (read.unusable && problem !== null) {
+      store.setAside = setStoreAside(path, store, problem, read.unusable.raw);
+      problem = `${problem}; the file as it was is kept as ${store.setAside.copy}`;
     }
-    try {
-      const read = readClerkStore(path, channel);
-      const { store } = read;
-      let { problem } = read;
-      if (read.unusable && problem !== null) {
-        store.setAside = setStoreAside(path, store, problem, read.unusable.raw);
-        problem = `${problem}; the file as it was is kept as ${store.setAside.copy}`;
-      }
-      const result = critical(store, problem);
-      writeClerkStore(path, store);
-      return result;
-    } finally {
-      closeSync(fd);
-      try {
-        unlinkSync(lock);
-      } catch {}
-    }
-  }
+    const result = critical(store, problem);
+    return { store, result };
+  });
 }
 
 /**

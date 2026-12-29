@@ -40,8 +40,10 @@
  * RALPH_GATE_VERDICT_STORE names another, which is how the tests keep out of
  * this checkout's `.ralph/`. 64 is a usage error.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+
+import { withFileLock, writeRecord } from "../loop/locked-file";
 
 export type HeldKind = "frontier-ticket" | "closable-spec";
 
@@ -119,40 +121,12 @@ export function readHeld(path: string): HeldVerdict | null {
   return { kind, ticket, first, notified, released, reholds };
 }
 
-function writeRecord(path: string, held: HeldVerdict): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ version: 1, ...held }, null, 2)}\n`);
-  renameSync(temp, path);
-}
+const save = (path: string, held: HeldVerdict): void => writeRecord(path, { version: 1, ...held });
 
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
-/**
- * Run `critical` under an exclusive lock file. Each critical section is a few
- * milliseconds; a lock older than 30s belongs to a process that died inside
- * one, and is broken. The attempt cap (about 40s of 50ms waits) outlasts that
- * threshold, so a dead holder's lock is always broken before a waiter gives
- * up; it throws rather than spinning forever.
- */
+/** Every change below reads the record inside the lock, and writes only when it has something to change. */
 async function withLock<T>(path: string, critical: () => T): Promise<T> {
-  const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock); } catch {}
-      if (attempt > 800) throw new Error(`the gate verdict record is locked: ${lock}`);
-      await sleep(50);
-      continue;
-    }
-    try {
-      return critical();
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+  return withFileLock(`${path}.lock`, critical);
 }
 
 /**
@@ -169,10 +143,10 @@ export const writeHeld = (path: string, subject: VerdictSubject, now: Date): Pro
     const held = readHeld(path);
     if (held !== null && sameSubject(held, subject)) {
       if (!held.released) return "same";
-      writeRecord(path, { ...held, released: false, reholds: held.reholds + 1 });
+      save(path, { ...held, released: false, reholds: held.reholds + 1 });
       return held.reholds === 0 ? "reheld" : "same";
     }
-    writeRecord(path, {
+    save(path, {
       kind: subject.kind,
       ticket: subject.ticket,
       first: now.toISOString(),
@@ -192,7 +166,7 @@ export const releaseHeld = (path: string): Promise<"released" | "already" | "abs
     const held = readHeld(path);
     if (held === null) return "absent";
     if (held.released) return "already";
-    writeRecord(path, { ...held, released: true });
+    save(path, { ...held, released: true });
     return "released";
   });
 
@@ -216,7 +190,7 @@ export const markNotified = (path: string): Promise<boolean> =>
   withLock(path, () => {
     const held = readHeld(path);
     if (!held) return false;
-    writeRecord(path, { ...held, notified: true });
+    save(path, { ...held, notified: true });
     return true;
   });
 
