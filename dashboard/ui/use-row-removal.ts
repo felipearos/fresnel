@@ -20,7 +20,7 @@ interface RowRemoval {
 
 /** Closes the sheet and removes the row with this id. */
 export function useRowRemoval({ sheet, ids, drop, add }: RowRemoval): (id: string) => void {
-  const { isOpen, record, leave } = sheet;
+  const { isOpen, record, isOn, leave } = sheet;
   const { owe, pay } = useOwed();
   /** The rows as they are when the sheet is away, not as they were at the tap. */
   const rows = useRef({ ids, drop });
@@ -34,6 +34,8 @@ export function useRowRemoval({ sheet, ids, drop, add }: RowRemoval): (id: strin
   }, [isOpen, record]);
 
   return (id) => {
+    // A second tap while it slides out: what is owed twice is done the first time at once, under the sheet.
+    if (!isOn(record)) return;
     const remove = () => {
       const at = rows.current.ids.indexOf(id);
       if (at !== -1) rows.current.drop(at);

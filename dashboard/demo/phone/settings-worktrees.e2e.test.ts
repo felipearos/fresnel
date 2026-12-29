@@ -220,6 +220,29 @@ phoneSuite(SCREEN, () => {
       });
     });
 
+    it("remove a step once its sheet is away, also after a second tap on the way out", async () => {
+      await onWorktrees(async (page) => {
+        await opened(page, stepRow(page, "codegen"));
+        const early = await button(page, "Remove step").evaluate(async (remove: HTMLElement) => {
+          const sheet = remove.closest("[data-detail-sheet]")!;
+          remove.click();
+          // Drawn between the two, as it is between two taps.
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          remove.click();
+          let seen = false;
+          while (sheet.isConnected) {
+            seen ||= sheet.textContent!.includes("no longer in the list");
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
+          return seen;
+        });
+        expect(early).toBe(false);
+        await stepRow(page, "codegen").waitFor({ state: "detached" });
+        expect(await names(page)).toEqual(["copy-env", "install", "seed-test-database"]);
+        await page.waitForFunction(() => document.activeElement?.matches("[data-step-add] button"));
+      });
+    });
+
     it("add a suggested step in two taps and a custom one by name, and lead back to what is over the limit", async () => {
       await onWorktrees(async (page) => {
         const add = page.getByRole("button", { name: /^Add step/ });

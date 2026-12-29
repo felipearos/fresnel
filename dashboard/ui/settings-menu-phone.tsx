@@ -42,6 +42,7 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
       router.history.push(href);
       window.scrollTo(0, 0);
     };
+    // Still in it: a Back pressed just before landed first, and the tap is let go.
     if (!sheet.leave(go) && sheet.isOn(null)) go();
   };
   const menu = settingsMenu({ place, project, projects, changes });
