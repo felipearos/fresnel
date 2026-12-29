@@ -24,9 +24,10 @@ import { createHandbackAdapter } from "./chat-handback-adapter";
 import type { HandbackFactory } from "./chat-group";
 import type { DashboardConfig } from "./config";
 import type { ProjectSleepView } from "./contracts";
-import { createRalphControlAdapter, type ControlStatusRead } from "./control-adapter";
+import { createRalphControlAdapter } from "./control-adapter";
 import type { Executor } from "./executor";
 import type { ControlsFactory } from "./control-group";
+import { createControlStatusCache } from "./control-status-cache";
 import { readControlStatus } from "./control-view";
 import { createDoctorAdapter } from "./doctor-adapter";
 import type { DoctorFactory } from "./doctor-group";
@@ -174,8 +175,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
       exec: defaultExecutor,
     });
-  const controlStatus = (worktree: string): Promise<ControlStatusRead> =>
-    readControlStatus(controlAdapterFor(worktree));
+  // One cache for the server: the health reads and the control views ask for the same records.
+  const controlStatus = createControlStatusCache({
+    cliDir: config.cliDir,
+    read: (worktree) => readControlStatus(controlAdapterFor(worktree)),
+  });
   const controls: ControlsFactory = ({ worktree }) => ({ adapter: controlAdapterFor(worktree) });
   const lifecycle: LifecycleFactory = ({ worktree, project }) => ({
     control: controlAdapterFor(worktree),

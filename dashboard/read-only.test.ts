@@ -2758,8 +2758,8 @@ describe("only adapters call an Executor (#640)", () => {
 
   it("lets the composition hand each executor it is given to an adapter as `exec:`, and nothing else", () => {
     const text = source(COMPOSITION);
-    // The port for its type alone; the control adapter for a type and its factory.
-    expect(execImportsOf(text).sort(), COMPOSITION).toEqual(["ControlStatusRead", "Executor", "createRalphControlAdapter"]);
+    // The port for its type alone; the control adapter for its factory.
+    expect(execImportsOf(text).sort(), COMPOSITION).toEqual(["Executor", "createRalphControlAdapter"]);
     expect(
       portImportsOf(text).filter((clause) => /\bExecutor\b/.test(clause)),
       COMPOSITION,

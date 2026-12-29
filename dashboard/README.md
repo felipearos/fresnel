@@ -570,7 +570,7 @@ page shows gets the **full snapshot** (`gh` issues, frontier, claims, usage
 tails, timeline), on the page's 5-second poll. Every other project gets a
 **health read** (`health.ts`): the adapter's local read (`loop-state status
 --json` and the cached `project-config --json`) and `controls status --json`
-per roster checkout. It runs no `gh`, and each project is read at most once
+per roster checkout whose control record moved. It runs no `gh`, and each project is read at most once
 every 30 seconds however often the page asks. It yields the switcher's health
 dot — `needs-you`, `degraded` (a loop stale, orphaned or unknown, or its
 control record unreadable), `running`, `idle`, or `unknown` when the project
@@ -3126,6 +3126,21 @@ rule fails, the module is the finding: do not widen the list to pass.
   recording-executor unit tests and the real-poller integration tests
   (`dispatch-channel.test.ts`, with no plugin enabled) are its
   primary seam.
+- `control-status-cache.ts` — the control records the health reads and the
+  control views ask for, one cache for the server. `controls status --json` is
+  a process per loop that prints one small file, so its answer is kept while
+  that file (`.ralph/logs/controls.json`, or the older `orca-controls.json`),
+  the checkout and the CLI's own code are unchanged by a stat stamp taken
+  before the read; a loop whose record moved is read again at once. An
+  unreadable answer is never kept, nor one read within 2 s of the file's last
+  change, and every answer expires after `CONTROL_STATUS_TTL_MS` (30 min).
+  Dispatch and Stop now read the record uncached, through their own adapter. A
+  new input of `controls status --json` must join the stamp:
+  `control-status-cache.test.ts` pins the two it has.
+- `per-loop-cache.ts` — the keep-while-the-stamp-is-unchanged rule that cache
+  and the runtime adapter's per-loop reads share: concurrent callers share one
+  read, and a refused, failed or expired one is dropped. Pure, with an injected
+  clock.
 - `aggregate.ts` — a **pure function** of the adapter's typed view models plus a
   `Clock`. This is the primary test seam and the only place selection logic
   lives: which worktree is the loop, whose run a usage report belongs to, and
