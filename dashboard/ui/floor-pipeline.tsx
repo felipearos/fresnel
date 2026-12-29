@@ -24,7 +24,7 @@ import { ticketsPending } from "./floor-phone-model";
 import { emptyStageLine, FIRST_STAGE, offTicket, readRows, sheetTab, stageLine, type StageProject, stageProjects, STAGES, standsLine, ticketsRead } from "./floor-pipeline-model";
 import { Fold } from "./fold";
 import { InAppLink } from "./in-app-link";
-import { refOn } from "./issue-link";
+import { pullsNameTickets, refOn } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import { RecordList, RecordRow } from "./record-row";
@@ -262,7 +262,7 @@ export function PhonePipeline({ reads, loaded, ids, nowMs, stage, onStage }: Pho
     const read = reads.find(({ id }) => id === project);
     const frontier = read?.frontier ?? null;
     const loops = read?.dashboard?.loops ?? [];
-    const linked = (trackerOf(project)?.kind ?? "github") === "github";
+    const linked = pullsNameTickets(trackerOf(project));
     const refOf = refIn(project);
     const own: AddressTab = { kind: "ticket", number: chip.number };
     const open = (tab: PanelTab) => {

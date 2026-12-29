@@ -271,9 +271,12 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
   );
 }
 
+/** The PR that closes a ticket. A PR names GitHub issues, whose numbers mean nothing on another tracker (#1281). */
+const pullOfTicket = (prs: BacklogClock["prs"], ticket: number): PullStatusView | undefined => (trackerKind() === "github" ? prs?.get(ticket) : undefined);
+
 /** A ticket's PR chip, when its PR standing is known. */
 function TicketPull({ ticket, repoUrl }: { ticket: number; repoUrl: string | null }) {
-  const pull = useContext(Clock).prs?.get(ticket);
+  const pull = pullOfTicket(useContext(Clock).prs, ticket);
   return pull === undefined ? null : <PullChip pull={pull} repoUrl={repoUrl} />;
 }
 
@@ -1142,10 +1145,10 @@ function TreeRow({
   dropped: Map<number, FrontierDroppedReference[]>;
 }) {
   const { nowMs, prs, foreign, actors } = useContext(Clock);
-  const pull = prs?.get(node.number);
+  const pull = pullOfTicket(prs, node.number);
   // A closed ticket's mark says how it closed: merged through a PR, or not.
   const merged = node.state === "done" && pull?.state === "merged";
-  const closedUnmerged = node.state === "done" && prs !== null && !merged;
+  const closedUnmerged = node.state === "done" && prs !== null && trackerKind() === "github" && !merged;
   // In the merge queue is the furthest an open ticket gets, so the mark says
   // it too, not only the chip at the row's end.
   const merging = node.state !== "done" && pull?.state === "queued";
