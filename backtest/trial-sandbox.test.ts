@@ -190,6 +190,9 @@ describe("trial sandbox", () => {
     expect(git(t.origin, f.home, ["config", "receive.autogc"])).toBe("false");
     expect(git(t.origin, f.home, ["config", "maintenance.auto"])).toBe("false");
     expect(git(t.origin, f.home, ["config", "gc.auto"])).toBe("0");
+    // Nor does a commit or a fetch in work leave one writing into it while the trial is removed (#1386).
+    expect(git(t.work, f.home, ["config", "--local", "maintenance.auto"])).toBe("false");
+    expect(git(t.work, f.home, ["config", "--local", "gc.auto"])).toBe("0");
     disposeTrial(t);
   });
 
@@ -249,7 +252,8 @@ describe("trial sandbox", () => {
 
   it("runs the setup command in the base's clone only, never in the work tree", async () => {
     const f = fixture("exit 0", { gates: { test: "test -f ready" } });
-    const t = await buildTrial({ ...f.options, setup: "touch ready" });
+    // The base's clone is removed too: it is ready only when git starts no maintenance in it (#1386).
+    const t = await buildTrial({ ...f.options, setup: "test \"$(git config --local maintenance.auto)\" = false && touch ready" });
     expect(JSON.parse(readFileSync(t.baseRed ?? "", "utf8")).gates).toEqual({ "trial/test": { conclusion: "SUCCESS", failures: [] } });
     expect(existsSync(join(t.work, "ready"))).toBe(false);
     expect(git(t.work, f.home, ["status", "--porcelain"])).toBe("");
@@ -474,6 +478,8 @@ describe("checkBaseBuild (#820)", () => {
 
     // It runs at the base: the committed README is there.
     expect(await checkBaseBuild({ ...common, setup: "test -f README.md" })).toEqual({ ok: true });
+    // Git run by the setup starts no maintenance that could outlive it in a clone about to be removed (#1386).
+    expect(await checkBaseBuild({ ...common, setup: "test \"$(git config --local maintenance.auto)\" = false" })).toEqual({ ok: true });
     const failed = await checkBaseBuild({ ...common, setup: "echo installing; echo 'npm ERR! missing script: ci' >&2; exit 3" });
     expect(failed.ok).toBe(false);
     if (!failed.ok) {

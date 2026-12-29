@@ -25,7 +25,7 @@ import type { GhRunner } from "../clerk/pulls";
 import { matchesGlob } from "../executor-guard/diff-guard";
 import { runCommand } from "../evals/experiments";
 import { WORKFLOW_PATH, type Finding, type LocalReviewOptions, type LocalReviewResult } from "../review/local-review";
-import { scrubbed, shQuote } from "./trial-sandbox";
+import { NO_AUTO_MAINTENANCE, scrubbed, shQuote } from "./trial-sandbox";
 
 export type ReviewScore =
   | { status: "ok"; head: string; counts: { P1: number; P2: number; P3: number }; findings: Finding[]; dir: string; screenshots: string[] }
@@ -106,7 +106,7 @@ type Git = { status: number | null; stdout: string; stderr: string };
 
 /** git in the scoring clone. The scrubbed env keeps a hook's GIT_DIR from pointing it at the harness checkout. */
 function git(cwd: string, args: string[], input?: string): Git {
-  const result = spawnSync("git", args, { cwd, env: scrubbed(), encoding: "utf8", input, maxBuffer: 256 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+  const result = spawnSync("git", [...NO_AUTO_MAINTENANCE, ...args], { cwd, env: scrubbed(), encoding: "utf8", input, maxBuffer: 256 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
   // A timed-out call has a null status (and an ETIMEDOUT error), so it reads as failed.
   return { status: result.error ? null : result.status, stdout: result.stdout ?? "", stderr: (result.stderr || result.error?.message || "").trim() };
 }
@@ -754,7 +754,8 @@ async function scoreRound(runDir: string, config: BacktestConfig, deps: ScoreDep
     const source = config.sources[ticket.repo];
     if (source === undefined) throw new Error(`no scoring source for ${ticket.repo}`);
     const clone = join(scratch, "clone");
-    const cloned = git(scratch, ["clone", "--quiet", "--no-checkout", source, clone]);
+    // Kept in the clone's config: the project's own setup, tests and gates may run git in it too.
+    const cloned = git(scratch, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-checkout", source, clone]);
     if (cloned.status !== 0) throw new Error(`git clone ${source}: ${cloned.stderr}`);
     // Each round keeps its own logs: a repeat's must not overwrite the first trial's judges'.
     const logs = join(runDir, seg, round === undefined ? "scoring-logs" : `scoring-logs-r${round.repeat}`);
@@ -851,7 +852,8 @@ export async function verifyCheck(config: BacktestConfig,
   const scratch = mkdtempSync(join(deps.scratchParent ?? tmpdir(), "backtest-check-"));
   try {
     const clone = join(scratch, "clone");
-    const cloned = git(scratch, ["clone", "--quiet", "--no-checkout", source, clone]);
+    // Kept in the clone's config: the project's own setup, tests and gates may run git in it too.
+    const cloned = git(scratch, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-checkout", source, clone]);
     if (cloned.status !== 0) return both(`git clone ${source}: ${cloned.stderr}`);
     const reference = input.humanPrs.at(-1)?.headRefOid || null;
     if (reference === null) return both("the case has no reference head");
