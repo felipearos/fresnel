@@ -881,13 +881,18 @@ phoneSuite(SCREEN, () => {
         /**
          * Gives each case's ticket its people. The demo's Linear project has no
          * ticket behind another and none that waits on a person, so three of one
-         * spec's are made so. Every other read is the demo's own.
+         * spec's are made so. The Jira project's tracker gets no pages to link,
+         * as a local one has none. Every other read is the demo's own.
          */
         async function steered(context: BrowserContext): Promise<void> {
           await context.addInitScript((cases) => {
             let real = window.fetch;
             const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
               const { pathname, searchParams } = new URL(input instanceof Request ? input.url : String(input), location.href);
+              if (pathname === "/api/p/ledger-api/loops") {
+                const body = await (await real.call(window, input, init)).json();
+                return Response.json({ ...body, tracker: { ...body.tracker, link: null } });
+              }
               const [, project, read] = /^\/api\/p\/([^/]+)\/(ticket|frontier)$/.exec(pathname) ?? [];
               const found = cases.find((each) => each.project === project);
               if (found === undefined) return real.call(window, input, init);
@@ -1022,6 +1027,11 @@ phoneSuite(SCREEN, () => {
             await page.locator('[data-slot="tooltip-content"]').getByText(linked).first().waitFor();
             await page.mouse.move(0, 0);
 
+            // Without a page to link, the agent's ticket keeps its number.
+            const unlinked = page.locator("li").filter({ has: page.locator('a[href^="/p/ledger-api/loops/"]') }).getByText(/^LED-\d+$/).first();
+            await unlinked.waitFor();
+            expect(await unlinked.evaluate((words) => words.closest("a"))).toBeNull();
+
             const waits = `POC-${await page.evaluate(() => (window as unknown as Told).__linear.asks)}`;
             for (const reason of await page.getByRole("button", { name: /waits on its reporter/ }).all()) await reason.click();
             const ticket = page.getByRole("link", { name: waits, exact: true });
@@ -1044,6 +1054,11 @@ phoneSuite(SCREEN, () => {
             const ticket = reason.getByRole("link", { name: new RegExp(`^${waits} `) });
             await ticket.waitFor();
             expect(await ticket.getAttribute("href")).toBe(address(waits));
+            await backOut(page);
+
+            const agent = (await openSheet(page, projectRow(page, "pocket"))).getByRole("link", { name: linked }).first();
+            await agent.waitFor();
+            expect(await agent.getAttribute("href")).toBe(address((await agent.innerText()).trim()));
           } finally {
             await narrow.close();
           }

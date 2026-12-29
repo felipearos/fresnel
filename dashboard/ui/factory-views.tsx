@@ -510,7 +510,10 @@ export function ProjectAgents({ project, nowMs }: { project: ProjectSummary; now
                     <span className="font-mono text-xs">{agent.issueRef}</span> {agent.title}
                   </a>
                 ) : (
-                  <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>{agent.title ?? ""}</span>
+                  // A tracker with no pages to link still has numbers.
+                  <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>
+                    {agent.issueRef !== null && <span className="font-mono text-xs">{agent.issueRef}</span>} {agent.title}
+                  </span>
                 )}
               </Tip>
               <DoingBadge agent={agent} nowMs={nowMs} />
