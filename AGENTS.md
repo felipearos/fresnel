@@ -311,6 +311,8 @@ and `docs/operations.md` the operations manual (5000 lines). Also
 renames or removes a file, a role, a command, a config field or a `RALPH_*`
 setting updates the doc that describes it in the same PR; the Stop hook
 (`tools/docs-sync.ts`, wired in `.claude/settings.json`) reminds an interactive session that has not.
+A dashboard module is described by its own header comment, which changes with
+the code, and `dashboard/README.md` describes what is between modules.
 
 ## House rules
 
