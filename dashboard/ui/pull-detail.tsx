@@ -1321,7 +1321,7 @@ export function TicketDetailPanel({
     : row
       ? { icon: GROUP_ICON[row.group].icon, word: TICKET_GROUP_WORD[row.group], className: cn("border-border", GROUP_ICON[row.group].tone) }
       : { icon: CircleDot, word: "Open", className: "border-status-good/40 bg-status-good/10 text-status-good" };
-  const note = row ? ticketNote(row) : null;
+  const note = row ? ticketNote(row, tracker) : null;
 
   return (
     <>

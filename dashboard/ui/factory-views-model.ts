@@ -694,7 +694,9 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     const trails = new Map((frontier?.trails ?? []).map((trail) => [trail.issue, trail]));
     const trailOf = (number: number) => {
       const trail = trails.get(number);
-      return trail === undefined ? null : chipTrail(trail, nowMs);
+      if (trail === undefined) return null;
+      // The trail's waits are tied to the ticket by the same number; its iterations are its own.
+      return chipTrail(pullsNameTickets(dashboard.tracker) ? trail : { ...trail, waits: [], bounces: null }, nowMs);
     };
     const seen = new Set<number>();
     const onTicket = new Set<string>();

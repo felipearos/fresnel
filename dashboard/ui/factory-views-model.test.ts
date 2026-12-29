@@ -11,6 +11,7 @@ import type {
   ParkReason,
   PullStatusView,
   StuckReason,
+  TicketTrailView,
   TrackerLinkView,
 } from "../contracts";
 import {
@@ -373,7 +374,17 @@ describe("the pipeline", () => {
         prs,
       );
       const dashboard = tracker === undefined ? read.dashboard! : { ...read.dashboard!, tracker };
-      return pipeline([{ id: "acme", ...read, dashboard }], NOW)[0]!;
+      // The server ties PR #120's waits to ticket 12 by the same number.
+      const trails: TicketTrailView[] = [
+        {
+          issue: 12,
+          claimedAt: "2026-10-13T09:00:00Z",
+          iterations: [{ loop: "ralph", iteration: 1, startedAt: "2026-10-13T09:00:00Z", endedAt: null, outcome: null }],
+          waits: [{ pr: 120, mode: "ci", outcome: "red", seconds: 600, failed: ["test"], failedUrl: null, endedAt: "2026-10-13T10:00:00Z" }],
+          bounces: 1,
+        },
+      ];
+      return pipeline([{ id: "acme", ...read, dashboard, frontier: { ...read.frontier!, trails } }], NOW)[0]!;
     };
     const cards = (chips: readonly TicketChip[]) => chips.map((chip) => [chip.number, chip.pr?.number ?? null]);
 
@@ -391,6 +402,17 @@ describe("the pipeline", () => {
     });
     it("ships nothing on a Linear project", () => {
       expect(rowOn(linear).columns.shipped).toEqual([]);
+    });
+
+    it("keeps a Linear ticket's iterations and drops the CI waits of that PR", () => {
+      const claimed = rowOn(linear).columns.coding.find((chip) => chip.number === 12)!;
+      expect(claimed.trail).toMatchObject({ iterations: 1, bounces: null, ciMs: 0 });
+      expect(claimed.trail!.steps.map((step) => step.kind)).toEqual(["iteration"]);
+      expect(ticketWrong(claimed, NOW)).toBeNull();
+    });
+    it("counts that PR's CI waits on GitHub", () => {
+      const inReview = rowOn(undefined).columns.review.find((chip) => chip.number === 12)!;
+      expect(inReview.trail).toMatchObject({ iterations: 1, bounces: 1, ciMs: 600_000 });
     });
 
     it.each<[string, TrackerLinkView | undefined]>([

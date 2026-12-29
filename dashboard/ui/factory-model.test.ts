@@ -186,6 +186,13 @@ describe("the factory floor", () => {
     expect(floor.shipped).toBe(shipped.length);
   });
 
+  it("links a coder lane's ticket on its own project's tracker", () => {
+    const read = snapshot([loop("ralph", "coder")], frontier({ tree: roots(node(7, "ready")) }), []);
+    const tracker: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
+    const floor = factoryFloor([{ id: "acme", ...read, dashboard: { ...read.dashboard!, tracker } }], NOW);
+    expect(floor.lanes[0]!.cells.map((cell) => cell.url)).toEqual(["https://linear.app/acme/issue/ACM-7"]);
+  });
+
   it("gives the other agent types their own lanes, across projects", () => {
     const floor = factoryFloor(
       [

@@ -16,7 +16,7 @@
  */
 import type { DashboardLoop, DashboardOverview, FrontierRead, FrontierTreeNode, LoopRole } from "../contracts";
 import { since } from "./backlog-model";
-import { issueHref, pullsNameTickets } from "./issue-link";
+import { hrefOn, issueHref, pullsNameTickets } from "./issue-link";
 import { pullHref } from "./repositories";
 
 export const CELL_STATES = ["queued", "working", "waiting", "shipped"] as const;
@@ -193,7 +193,7 @@ const STATE_ORDER: Record<CellState, number> = { working: 0, waiting: 1, queued:
 function coderCells(id: string, dashboard: DashboardOverview, frontier: FrontierRead | null, repoUrl: string | null, nowMs: number): Cell[] {
   const view = frontier?.view;
   if (!view) return [];
-  const issueUrl = (number: number) => issueHref(repoUrl, number);
+  const issueUrl = (number: number) => hrefOn(dashboard.tracker, repoUrl, number);
   const working = new Set(dashboard.loops.filter(isRunning).map((loop) => loop.loop));
   const alive = new Set(dashboard.loops.filter((loop) => loop.supervisor === "alive").map((loop) => loop.loop));
   const holder = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));

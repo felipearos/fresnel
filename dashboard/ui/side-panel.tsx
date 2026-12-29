@@ -45,7 +45,7 @@ import { isMobileNow, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ActorChip } from "./actor-line";
 import type { ActorLoop } from "./blocked-model";
-import { issueRef, trackerKind } from "./issue-link";
+import { issueRef, pageTracker, refOn, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import type { Read } from "./query-reads";
@@ -998,11 +998,11 @@ const HUMAN_WORD = {
 } as const;
 
 /** One short line saying why a ticket no loop is on sits where it does. */
-export function ticketNote(row: TicketRow): string | null {
+export function ticketNote(row: TicketRow, tracker: TrackerLinkView | null = pageTracker()): string | null {
   if (row.human === "no-repository" && row.detail !== null) return `${HUMAN_WORD[row.human]}: ${row.detail}`;
   if (row.human !== null) return HUMAN_WORD[row.human];
   if (row.stuck !== null) return `Stuck: ${row.stuck}`;
-  if (row.blockers.length > 0) return `Blocked by ${row.blockers.map(issueRef).join(", ")}`;
+  if (row.blockers.length > 0) return `Blocked by ${row.blockers.map((blocker) => refOn(tracker, blocker)).join(", ")}`;
   return row.detail;
 }
 

@@ -852,6 +852,10 @@ phoneSuite(SCREEN, () => {
               await page.keyboard.press("Escape");
               await drawer.waitFor({ state: "detached" });
             }
+            // The project's own Backlog asks the same question of the same numbers.
+            await open(page, "/p/pocket/backlog");
+            await page.getByText(`POC-${linear.issue}`, { exact: true }).first().waitFor();
+            expect(await page.locator("main").getByText(new RegExp(`#${linear.pr}(?!\\d)`)).count(), `the Backlog's POC-${linear.issue}`).toBe(0);
           }
         } finally {
           await context.close();

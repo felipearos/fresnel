@@ -2150,7 +2150,8 @@ them, and refuses the writes.
   nobody on it**. A pull request closes GitHub issue numbers, so it counts for
   a card, a stage or what shipped only in a project whose tickets are GitHub
   issues (`pullsNameTickets` in `ui/issue-link.ts`, asked of each project's own
-  tracker): on Linear or Jira a claimed ticket stays in Coding. A click on a chip
+  tracker): on any other tracker a claimed ticket stays in Coding, without that
+  pull request's CI waits. A click on a chip
   or card opens the drawer: the side panel's ticket and PR views, and a
   Pipeline tab with what went wrong (`ticketWrong`: no agent for hours, a queue
   timeout, CI reds and their checks), the PR on one line on the clock from the
