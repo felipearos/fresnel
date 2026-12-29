@@ -4938,7 +4938,7 @@ export async function readProjectCensus(order: BacklogOrder | null = null): Prom
   });
 }
 
-/** What a waiting gate's order comes to: the reading to use, or where to keep a new one. Without one, today's live read. */
+/** What a waiting gate's order, or the dashboard's, comes to: the reading to use, or where to keep a new one. Without one, today's live read. */
 function sharedReading(order: BacklogOrder | null): { facts?: BacklogFacts; keep?: (facts: BacklogFacts) => void } {
   if (order === null) return {};
   let reader: string;
@@ -5082,7 +5082,7 @@ async function main(): Promise<void> {
   let census: Census;
   try {
     // Only a dry run may answer from a shared reading. A claim reads live, whatever it was told.
-    census = await readProjectCensus(asTakeOne && dryRun ? backlogOrder(process.env) : null);
+    census = await readProjectCensus(dryRun ? backlogOrder(process.env) : null);
   } catch (error) {
     // Take-one's contract is one line of JSON even when the census itself
     // fails — see the catch below. Before this, a census failure (the

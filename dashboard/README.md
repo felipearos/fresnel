@@ -26,7 +26,7 @@ status --json`, `gh issue list --state open --json …` (or `tracker/tracker.ts 
 --json` on a Linear or Jira project), `gh pr list --state open|merged --json
 …`, `project-config --json`, `usage/usage.py --json --no-record`, `timeline.ts
 --json`, `runners/runner-failure.ts status --json`, `frontier/next-tasks.ts --dry-run
---json`, `verifier/following.ts --json`, `frontier/github-quota.ts --json`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
+--json`, `verifier/following.ts --json`, `frontier/github-quota.ts --json`, `frontier/backlog-mark.ts`, `sentinel/issues.ts --json`, `reviewer/pulls.ts --json`, and `git ls-tree` / `git cat-file
 --batch` / `git show` / `git remote get-url origin` against the harness's
 `origin/main`. Jav reads `models/jav.ts --json`, and its page has one write, `jav.ts
 --save`, the only declared entry outside the read set; the intake page has two
@@ -495,6 +495,24 @@ when that lease was first seen or until that lease is gone; not while the list
 is failing, when the failed refresh's backoff decides the next read and the
 wait resumes once one works. Each lease has its own deadline, so a later claim
 never extends an earlier one's wait.
+
+Most refreshes would bring the same lists again, so they first ask what changed
+last: `frontier/backlog-mark.ts`, one REST call that spends none of the GraphQL
+quota the host's loops share. While its answer stays the same (`marked-reads.ts`):
+
+- the merged pull requests and the open issues are not read again;
+- nor are the open pull requests while none is open. With one open they are read
+  every time: a check that finishes does not move the answer;
+- the frontier still runs, since the claims it shows are this host's, but takes
+  GitHub's half from the reading that waiting loops share, at most 10 minutes
+  old (`frontier/shared-backlog.ts`). A blocker link added or removed can
+  therefore show up to 10 minutes late: GitHub does not stamp it.
+
+Every list is read again after 30 minutes regardless, when the last change is
+less than 10 seconds old, and whenever the question fails or is not answered.
+The issue list's first read, and the one after an operator's write or a moved
+lease, never ask: they read at once. On a project whose tickets are not its one
+repository's own issues, only the two pull request lists gain from this.
 
 While the GitHub quota the host's loops share is low (#1074), these lists are
 read less often, so that what is left goes to the steps that merge. The adapter
@@ -2764,7 +2782,7 @@ A module says what it does, why and its limits in its own header comment. This i
 | `contracts.ts` | The dashboard's own view models, narrowed copies of what the harness prints |
 | `adapter.ts` | Reads the runtime snapshot: roster, loops, claims, backlog, journal, learnings |
 | `cli-read.ts`, `executor.ts` | How a harness command is run, narrowed, kept and degraded |
-| `runtime-reads.ts`, `issue-list-cache.ts`, `per-loop-cache.ts`, `control-status-cache.ts` | What is kept between reads, and what drops it |
+| `runtime-reads.ts`, `issue-list-cache.ts`, `marked-reads.ts`, `per-loop-cache.ts`, `control-status-cache.ts` | What is kept between reads, and what drops it |
 | `not-modified.ts`, `read-times.ts` | The 304 of a read the page already holds, and the read times it carries |
 | `aggregate.ts`, `overview.ts`, `crew-view.ts` | The pure projections of a snapshot: the dashboard, the overview's cut, an agent of several repositories |
 | `control-view.ts` | A loop's holds, stops, recent commands, approvals and deferrals |
