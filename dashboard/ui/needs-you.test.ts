@@ -11,6 +11,7 @@ import { yours } from "./blocked-model";
 import type { ProjectRead } from "./factory-model";
 import { pipeline, projectActors, ticketAsks } from "./factory-views-model";
 import { ticketRows } from "./side-panel-model";
+import { readTickets } from "./ticket-read";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
 const at = (minutes: number): string => new Date(NOW + minutes * 60_000).toISOString();
@@ -177,8 +178,8 @@ const project = (id: string, tracker?: TrackerLinkView): ProjectRead => ({
 const sorted = (numbers: number[]): number[] => [...numbers].sort((a, b) => a - b);
 const asked = (reads: ProjectRead[]): number[] => sorted(ticketAsks(reads, NOW).flatMap((ask) => ask.tickets.map((ticket) => ticket.number)));
 const forYou = (read: ProjectRead): number[] => sorted(forYouRows(projectActors(read, NOW)).map((row) => row.number));
-const panel = (prs: PullStatusView[] | null) => ticketRows(VIEW, prs, LOOPS, NOW);
-const needsYou = (prs: PullStatusView[] | null): number[] => sorted(panel(prs).filter((row) => row.group === "needs-you").map((row) => row.number));
+const panel = (tracker: TrackerLinkView["kind"] = "github") => ticketRows(readTickets({ view: VIEW, prs: PRS }, { tracker, loops: LOOPS, nowMs: NOW }));
+const needsYou = (tracker?: TrackerLinkView["kind"]): number[] => sorted(panel(tracker).filter((row) => row.group === "needs-you").map((row) => row.number));
 
 const HELD = 4;
 const YOURS = [1, 2, 3, HELD, 10, 11, 12, 14, 15, 17, 20, 21, 30];
@@ -187,12 +188,12 @@ describe("the three lists of what waits for the operator", () => {
   it("hold the same tickets, a held one apart", () => {
     const read = project("acme");
     expect(forYou(read)).toEqual(YOURS);
-    expect(needsYou(PRS)).toEqual(YOURS);
+    expect(needsYou()).toEqual(YOURS);
     expect(asked([read])).toEqual(YOURS.filter((number) => number !== HELD));
   });
 
   it("hold what only a person can end, and nothing another agent or a probe has", () => {
-    const lists = [forYou(project("acme")), needsYou(PRS), asked([project("acme")])];
+    const lists = [forYou(project("acme")), needsYou(), asked([project("acme")])];
     for (const list of lists) {
       // The two parks a person ends, and the PR handed to a person to merge.
       expect(list).toEqual(expect.arrayContaining([14, 15, 21]));
@@ -244,7 +245,7 @@ describe("the three lists of what waits for the operator", () => {
     const linear = project("acme", { kind: "linear" } as TrackerLinkView);
     const without = YOURS.filter((number) => number !== 20 && number !== 21);
     expect(forYou(linear)).toEqual(without);
-    expect(needsYou(null)).toEqual(without);
+    expect(needsYou("linear")).toEqual(without);
     expect(asked([linear])).toEqual(without.filter((number) => number !== HELD));
     expect(asked([project("acme", { kind: "github" } as TrackerLinkView)])).toContain(20);
   });
@@ -266,6 +267,6 @@ describe("a blocked ticket with an open pull request", () => {
     const chip = pipeline([project("acme")], NOW)[0]!.columns.review.find((entry) => entry.number === number);
     expect(chip).toMatchObject({ pr: { number: number + 100, state }, held: null, heldKind: null, act });
     expect(forYouRows(projectActors(project("acme"), NOW)).find((row) => row.number === number)?.actor).toEqual(act);
-    expect(panel(PRS).find((row) => row.number === number)).toMatchObject({ state: "in-flight", pull: { pr: number + 100 }, act });
+    expect(panel().find((row) => row.number === number)).toMatchObject({ state: "in-flight", pull: { pr: number + 100 }, act });
   });
 });

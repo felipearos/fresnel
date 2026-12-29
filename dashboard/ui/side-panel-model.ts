@@ -7,9 +7,9 @@
  * tracker's (GitHub, Linear or Jira) without the panel asking which; the PRs
  * from the same open `gh pr list` read that colours the backlog's chips.
  */
-import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TicketFactsView, TreeState } from "../contracts";
-import { type ActorLoop, type NextActor, yours } from "./blocked-model";
-import { ticketActors } from "./ticket-read";
+import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
+import type { NextActor } from "./blocked-model";
+import type { Ticket, Tickets } from "./ticket-read";
 
 /* ------------------------------------------------------------------ sizing */
 
@@ -146,8 +146,6 @@ export interface TicketRow {
   repo?: string;
 }
 
-const repoOf = (ticket: { repo?: string }): { repo?: string } => (ticket.repo === undefined ? {} : { repo: ticket.repo });
-
 function groupOf(state: TreeState, stuck: boolean, act: NextActor | null): TicketGroup {
   if (act?.who === "you") return "needs-you";
   if (state === "blocked" || stuck) return "blocked";
@@ -156,89 +154,40 @@ function groupOf(state: TreeState, stuck: boolean, act: NextActor | null): Ticke
   return "waiting";
 }
 
+function rowOf(ticket: Ticket): TicketRow {
+  const { number, title, state, place, claim, stuck, reason, queueBlockers, otherBlockers, actor: act } = ticket;
+  return {
+    number,
+    title,
+    // A block record alone makes it stuck: its label may not have been read.
+    group: groupOf(state, stuck !== null || reason !== undefined, act),
+    act,
+    state,
+    loop: claim?.loop ?? null,
+    detail: place === "outside" ? (claim?.claim ?? null) : ticket.treeDetail,
+    // The tree gives a spec no reason to wait on a person, and no repository.
+    human: place === "spec" ? null : ticket.human,
+    stuck,
+    blockers: [...(queueBlockers.length > 0 ? queueBlockers : otherBlockers)],
+    spec: ticket.spec,
+    // A ticket can stay open after its pull request merged.
+    pull: ticket.pull ?? ticket.landed,
+    ...(place === "spec" || ticket.repo === undefined ? {} : { repo: ticket.repo }),
+  };
+}
+
 /**
  * Every open ticket the frontier's tree holds, then any in flight outside it,
  * then any of the operator's in neither, so "Needs you" holds the same tickets
- * as the other two lists of them (#942). Once each, grouped and in that order.
- * Closed ones are left out.
+ * as the other two lists of them (#942). Grouped, and in that order within a group.
  */
-export function ticketRows(
-  view: FrontierView,
-  pulls: readonly PullStatusView[] | null | undefined,
-  loops: readonly ActorLoop[],
-  nowMs: number,
-  facts?: readonly TicketFactsView[] | null,
-): TicketRow[] {
-  const actors = ticketActors(view, pulls, loops, nowMs, facts);
-  const loopOf = new Map(view.inFlight.map((ticket) => [ticket.number, ticket.loop]));
-  const blockers = new Map(view.blocked.map((ticket) => [ticket.number, ticket.blockers]));
-  const pullOf = new Map((pulls ?? []).map((pull) => [pull.issue, pull]));
-  /** Who acts on a ticket, and the group that puts it in. A block record alone makes it stuck: its label may not have been read. */
-  const placed = (number: number, state: TreeState, stuck: string | null): Pick<TicketRow, "group" | "act"> => {
-    const found = actors.get(number);
-    const act = found?.actor ?? null;
-    return { group: groupOf(state, stuck !== null || found?.reason !== undefined, act), act };
-  };
-  const seen = new Set<number>();
-  const rows: TicketRow[] = [];
-  for (const group of view.tree) {
-    const spec = group.spec === null ? null : { number: group.spec.number, title: group.spec.title };
-    // A spec is the group's header, not one of its roots, but an open spec is a ticket too.
-    if (group.spec !== null && group.spec.state !== null && group.spec.state !== "done" && !seen.has(group.spec.number)) {
-      seen.add(group.spec.number);
-      rows.push({
-        number: group.spec.number,
-        title: group.spec.title ?? "",
-        ...placed(group.spec.number, group.spec.state, group.spec.stuck),
-        state: group.spec.state,
-        loop: loopOf.get(group.spec.number) ?? null,
-        detail: group.spec.detail,
-        human: null,
-        stuck: group.spec.stuck,
-        blockers: blockers.get(group.spec.number) ?? group.spec.blockers,
-        spec: null,
-        pull: pullOf.get(group.spec.number) ?? null,
-      });
-    }
-    const walk = (node: FrontierView["tree"][number]["roots"][number]): void => {
-      if (node.state !== "done" && !seen.has(node.number)) {
-        seen.add(node.number);
-        rows.push({
-          number: node.number,
-          title: node.title,
-          ...placed(node.number, node.state, node.stuck),
-          state: node.state,
-          loop: loopOf.get(node.number) ?? null,
-          detail: node.detail,
-          human: node.human,
-          stuck: node.stuck,
-          blockers: blockers.get(node.number) ?? node.otherBlockers,
-          spec: spec !== null && spec.number !== node.number ? spec : null,
-          pull: pullOf.get(node.number) ?? null,
-          ...repoOf(node),
-        });
-      }
-      node.children.forEach(walk);
-    };
-    group.roots.forEach(walk);
-  }
-  for (const { number, title, loop, claim, repo } of view.inFlight) {
-    if (seen.has(number)) continue;
-    seen.add(number);
-    const { stuck = null, human = null } = actors.get(number) ?? {};
-    rows.push({
-      number, title, ...placed(number, "in-flight", stuck), state: "in-flight", loop, detail: claim, human, stuck, blockers: [], spec: null,
-      pull: pullOf.get(number) ?? null, ...repoOf({ repo }),
-    });
-  }
-  for (const { number, title, stuck, human, repo } of yours(actors)) {
-    if (seen.has(number)) continue;
-    const state = blockers.has(number) ? "blocked" : "open";
-    rows.push({
-      number, title, ...placed(number, state, stuck), state, loop: null, detail: null, human, stuck, blockers: blockers.get(number) ?? [], spec: null,
-      pull: pullOf.get(number) ?? null, ...repoOf({ repo }),
-    });
-  }
+export function ticketRows({ open }: Tickets): TicketRow[] {
+  const outside = open.filter((ticket) => ticket.place === "outside");
+  const rows = [
+    ...open.filter((ticket) => ticket.place !== "outside"),
+    ...outside.filter((ticket) => ticket.claim !== null),
+    ...outside.filter((ticket) => ticket.claim === null && ticket.actor?.who === "you").sort((a, b) => a.number - b.number),
+  ].map(rowOf);
   return TICKET_GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
 }
 

@@ -34,6 +34,11 @@ export interface TicketContext {
 export interface TiedToTicket {
   /** Its open pull request, with the repository that one is in. */
   pull: PullStatusView | null;
+  /**
+   * The merged pull request that names it. Apart from `pull`, because a merged
+   * one decides nothing about who acts; a list may still show it on a ticket left open.
+   */
+  landed: PullStatusView | null;
   /** How it has gone since its claim. Its waits are its pull request's, so they are left out where those do not count. */
   trail: TicketTrailView | null;
   /** Empty when unknown. */
@@ -56,6 +61,16 @@ export interface Ticket extends TicketActor, TiedToTicket {
    * blocked but not in the loops' queue (one still to be triaged, say).
    */
   queueBlockers: readonly number[];
+  /**
+   * What the tree alone gives, in its order: all but the ticket it is drawn
+   * under, which its place already says. Empty outside the tree.
+   */
+  otherBlockers: readonly number[];
+  /**
+   * The tree's own words on what holds it (the claim, the holder of its group).
+   * Apart from `detail`, which only says what a person has to do. Null outside the tree.
+   */
+  treeDetail: string | null;
   /** How many open tickets wait on it, straight or through another. */
   frees: number;
 }
@@ -86,6 +101,8 @@ interface Draft extends ActorTicket {
   claim: Ticket["claim"];
   blockers: Set<number>;
   queueBlockers: readonly number[];
+  otherBlockers: readonly number[];
+  treeDetail: string | null;
   frees: number;
 }
 
@@ -93,6 +110,7 @@ interface Draft extends ActorTicket {
 function tiedIn(source: TicketSource | null, pullsCount: boolean): Pick<Tickets, "tied" | "merged"> & { facts: ReadonlyMap<number, TicketFactsView> } {
   const prs = pullsCount ? (source?.prs ?? []) : [];
   const pulls = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
+  const landed = new Map(prs.filter((pull) => pull.state === "merged").map((pull) => [pull.issue, pull]));
   const trails = new Map((source?.trails ?? []).map((trail) => [trail.issue, trail]));
   const facts = new Map((source?.tickets ?? []).map((ticket) => [ticket.number, ticket]));
   const trailOf = (number: number): TicketTrailView | null => {
@@ -103,7 +121,12 @@ function tiedIn(source: TicketSource | null, pullsCount: boolean): Pick<Tickets,
   };
   return {
     facts,
-    tied: (number) => ({ pull: pulls.get(number) ?? null, trail: trailOf(number), labels: facts.get(number)?.labels ?? [] }),
+    tied: (number) => ({
+      pull: pulls.get(number) ?? null,
+      landed: landed.get(number) ?? null,
+      trail: trailOf(number),
+      labels: facts.get(number)?.labels ?? [],
+    }),
     merged: prs.filter((pull) => pull.state === "merged"),
   };
 }
@@ -135,6 +158,8 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
       behind: false,
       blockers: new Set(),
       queueBlockers: [],
+      otherBlockers: [],
+      treeDetail: null,
       frees: 0,
       pull: undefined,
     };
@@ -153,6 +178,8 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
         found.place = "ticket";
         found.state = node.state;
         found.spec = spec !== null && spec.number !== node.number ? spec : null;
+        found.otherBlockers = node.otherBlockers;
+        found.treeDetail = node.detail;
         found.frees = node.frees;
       }
       found.stuck ??= node.stuck;
@@ -177,6 +204,8 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
       if (found.place === "outside") {
         found.place = "spec";
         found.state = spec.state;
+        found.otherBlockers = spec.blockers;
+        found.treeDetail = spec.detail;
       }
       found.stuck ??= spec.stuck;
       found.behind ||= spec.state === "blocked";
@@ -201,7 +230,7 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
   for (const entry of view?.stuckReasons ?? []) draft(entry).reason = entry;
 
   const open = [...drafts.values()].filter((entry) => !closed.has(entry.number)).map((entry): Ticket => {
-    const { number, title, repo, stuck, reason, human, detail, claim, behind, spec, place, queueBlockers, frees } = entry;
+    const { number, title, repo, stuck, reason, human, detail, claim, behind, spec, place, queueBlockers, otherBlockers, treeDetail, frees } = entry;
     const ties = tied(number);
     return {
       number,
@@ -217,6 +246,8 @@ export function readTickets(source: TicketSource | null, { tracker, loops, nowMs
       claim,
       blockers: [...entry.blockers].filter((blocker) => !closed.has(blocker)).sort((a, b) => a - b),
       queueBlockers,
+      otherBlockers,
+      treeDetail,
       frees,
       ...ties,
       actor: whoActs({ ...entry, mine: facts.get(number)?.mine ?? false, pull: ties.pull ?? undefined }, loops ?? [], nowMs),

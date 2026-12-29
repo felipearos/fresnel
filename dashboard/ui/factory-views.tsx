@@ -10,7 +10,7 @@ import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPul
 import { createContext, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState, TrackerLinkView } from "../contracts";
+import type { DashboardLoop, LoopRole, Phase, PullState, TrackerLinkView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ActorLine } from "./actor-line";
 import { duration } from "./backlog-model";
-import type { ActorLoop } from "./blocked-model";
 import { copyText } from "./copy-text";
 import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
@@ -49,6 +48,7 @@ import {
   pipeline,
   type ProjectSummary,
   projectSummaries,
+  projectTickets,
   queueGroups,
   type Sample,
   type Segment,
@@ -1742,8 +1742,7 @@ function ChipDrawer({
   chip,
   column,
   project,
-  frontier,
-  loops,
+  read,
   nowMs,
   repoUrl,
   tracker,
@@ -1751,8 +1750,8 @@ function ChipDrawer({
   chip: TicketChip;
   column: StageColumn;
   project: string;
-  frontier: FrontierRead | null;
-  loops: readonly ActorLoop[];
+  /** The card's own project's. */
+  read: ProjectRead | null;
   nowMs: number;
   repoUrl: string | null;
   /** The card's own project's: the table shows several, and the page's is the one of the project last opened. */
@@ -1762,7 +1761,8 @@ function ChipDrawer({
   const base = useId();
   const panelId = `${base}-panel`;
   const linked = pullsNameTickets(tracker);
-  const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs, frontier.tickets) : null;
+  const frontier = read?.frontier ?? null;
+  const tickets = read !== null && frontier?.view ? ticketRows(projectTickets(read, nowMs)) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
   const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
@@ -2143,8 +2143,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
               chip={shown.chip}
               column={shown.column}
               project={drawer.project}
-              frontier={reads.find((read) => read.id === drawer.project)?.frontier ?? null}
-              loops={reads.find((read) => read.id === drawer.project)?.dashboard?.loops ?? []}
+              read={reads.find((read) => read.id === drawer.project) ?? null}
               nowMs={nowMs}
               repoUrl={reads.find((read) => read.id === drawer.project)?.dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null}
               tracker={reads.find((read) => read.id === drawer.project)?.dashboard?.tracker ?? null}

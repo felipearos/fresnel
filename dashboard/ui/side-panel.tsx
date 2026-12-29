@@ -74,6 +74,7 @@ import {
   type TicketGroup,
   type TicketRow,
 } from "./side-panel-model";
+import { readTickets } from "./ticket-read";
 import { TrackerMark } from "./tracker-marks";
 import { Tip } from "./tip";
 import { useFrontier, usePullDetail, useReadBusy, useTicketDetail } from "./use-reads";
@@ -226,18 +227,17 @@ function useKnown(
   nowMs: number | null,
 ): { data: FrontierRead | null; linked: boolean; tickets: TicketRow[] | null } {
   const data = frontier.state === "loading" ? null : frontier.data;
-  // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
   // Until this project's read has named its tracker, the global one may be another project's.
-  const linked = tracker === "known" && trackerKind() === "github";
+  const kind = tracker === "known" ? trackerKind() : null;
   const tickets = useMemo(
     () =>
       data?.view
-        ? // Without the roster a medic at work reads as absent, so the PRs decide nothing until it is in.
-          ticketRows(data.view, linked && loops !== null ? data.prs : null, loops ?? [], nowMs ?? Date.parse(data.readAt), data.tickets)
+        ? ticketRows(readTickets(data, { tracker: kind, loops, nowMs: nowMs ?? Date.parse(data.readAt) }))
         : null,
-    [data, linked, loops, nowMs],
+    [data, kind, loops, nowMs],
   );
-  return { data, linked, tickets };
+  // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
+  return { data, linked: kind === "github", tickets };
 }
 
 export function SidePanel({
