@@ -754,7 +754,8 @@ async function scoreRound(runDir: string, config: BacktestConfig, deps: ScoreDep
     const source = config.sources[ticket.repo];
     if (source === undefined) throw new Error(`no scoring source for ${ticket.repo}`);
     const clone = join(scratch, "clone");
-    const cloned = git(scratch, ["clone", "--quiet", "--no-checkout", source, clone]);
+    // Kept in the clone's config: the project's own setup, tests and gates may run git in it too.
+    const cloned = git(scratch, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-checkout", source, clone]);
     if (cloned.status !== 0) throw new Error(`git clone ${source}: ${cloned.stderr}`);
     // Each round keeps its own logs: a repeat's must not overwrite the first trial's judges'.
     const logs = join(runDir, seg, round === undefined ? "scoring-logs" : `scoring-logs-r${round.repeat}`);
@@ -851,7 +852,8 @@ export async function verifyCheck(config: BacktestConfig,
   const scratch = mkdtempSync(join(deps.scratchParent ?? tmpdir(), "backtest-check-"));
   try {
     const clone = join(scratch, "clone");
-    const cloned = git(scratch, ["clone", "--quiet", "--no-checkout", source, clone]);
+    // Kept in the clone's config: the project's own setup, tests and gates may run git in it too.
+    const cloned = git(scratch, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-checkout", source, clone]);
     if (cloned.status !== 0) return both(`git clone ${source}: ${cloned.stderr}`);
     const reference = input.humanPrs.at(-1)?.headRefOid || null;
     if (reference === null) return both("the case has no reference head");

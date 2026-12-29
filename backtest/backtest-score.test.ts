@@ -329,13 +329,18 @@ describe("scoreBacktest", () => {
     writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$*" >> '${calls}'\nGIT_TRACE='${trace}' exec '${real}' "$@"\n`);
     chmodSync(join(bin, "git"), 0o755);
     const { fetchHumanPr: _stub, ...rest } = deps(f).deps;
+    // A project's setup that fetches runs plain git in a worktree of the clone.
+    const base = judged(f, "fixed");
+    const fetching: BacktestConfig = { ...base, scoring: { ...base.scoring, setup: "git fetch -q origin main" } };
     vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
     try {
-      await scoreBacktest(dir, judged(f, "fixed"), { ...rest, judge: judgeStub(tieAll).factory });
+      await scoreBacktest(dir, fetching, { ...rest, judge: judgeStub(tieAll).factory });
     } finally {
       vi.unstubAllEnvs();
     }
-    const fetches = readFileSync(calls, "utf8").split("\n").filter((line) => / ?fetch --quiet /.test(line));
+    const called = readFileSync(calls, "utf8").split("\n");
+    expect(called).toContain("fetch -q origin main");
+    const fetches = called.filter((line) => / ?fetch --quiet /.test(line));
     expect(fetches.some((line) => line.includes("refs/pull/9/head"))).toBe(true);
     expect(fetches.some((line) => line.includes("arm.bundle"))).toBe(true);
     for (const line of fetches) expect(line).toMatch(/^-c maintenance\.auto=false -c gc\.auto=0 fetch /);

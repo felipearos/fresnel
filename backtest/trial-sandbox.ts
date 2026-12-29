@@ -186,6 +186,8 @@ export function scrubbed(): NodeJS.ProcessEnv {
  * Git's settings for a scratch clone. A fetch or a commit otherwise starts auto
  * maintenance, which detaches, outlives the call and may still be writing into
  * `.git` when the clone is removed: `rmSync` then throws ENOTEMPTY (#1386).
+ * Before the subcommand they hold for that call; after `clone` they are kept in
+ * the new clone's config, and so hold for whatever a project's commands run there.
  */
 export const NO_AUTO_MAINTENANCE = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"] as const;
 
@@ -215,7 +217,7 @@ async function recordBaseRed(root: string, origin: string, base: string, gates: 
   const note = (chunk: string) => { try { writeFileSync(log, chunk, { flag: "a" }); } catch { /* a log is a nicety */ } };
   try {
     // Copies, not hardlinks: a commit-graph write in origin mid-clone fails a hardlinked clone (#594).
-    git(root, ["clone", "--quiet", "--no-hardlinks", "--no-checkout", origin, tree], env);
+    git(root, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-hardlinks", "--no-checkout", origin, tree], env);
     git(tree, ["checkout", "--quiet", "--detach", base], env);
     const bound = options.baseGatesTimeoutMs ?? BASE_GATES_TIMEOUT_MS;
     const deadline = Date.now() + bound;
@@ -274,7 +276,7 @@ export async function checkBaseBuild(options: {
   try {
     try {
       // Copies, not hardlinks, as the base-red clone (#594).
-      git(root, ["clone", "--quiet", "--no-hardlinks", "--no-checkout", resolve(options.source), tree], env);
+      git(root, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-hardlinks", "--no-checkout", resolve(options.source), tree], env);
       git(tree, ["checkout", "--quiet", "--detach", options.base], env);
     } catch (error) {
       return { ok: false, reason: `could not check out the base: ${error instanceof Error ? error.message : String(error)}` };
@@ -402,7 +404,6 @@ async function buildTrialIn(root: string, options: TrialOptions): Promise<Trial>
   // because a pre-push hook could run a gate suite or write into the source.
   git(source, ["push", "--quiet", "--no-verify", origin, `${baseCommit}:refs/heads/${baseBranch}`], env);
   // Copies, not hardlinks: a commit-graph write in origin mid-clone fails a hardlinked clone (#594).
-  // After `clone`, `-c` is kept in the new clone's config, so the trial's own commits and fetches start no maintenance either.
   git(root, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-hardlinks", "--branch", baseBranch, origin, work], env);
 
   const reviewRounds = options.reviewRounds ?? REVIEW_ROUND_CAP;
