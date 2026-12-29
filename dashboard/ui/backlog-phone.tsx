@@ -194,12 +194,6 @@ export interface TicketSheetProps {
 /** The sheet of the ticket a row opened: all the page knows of it, and what can be done. */
 export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
   const sends = useSends();
-  /** The blocker to go to when the sheet has closed: until then it holds the page's scroll and its focus. */
-  const next = useRef<number | null>(null);
-  const showBlocker = (issue: number) => {
-    next.current = issue;
-    sheet.close();
-  };
   const shown = sheet.record === null ? null : issueOf(sheet.record);
   /** The loop that gave up on the ticket on show. */
   const loop = view === null || shown === null ? null : blockingLoop(view, shown, loops.map((entry) => entry.loop));
@@ -215,16 +209,11 @@ export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, 
       <DetailSheet
         sheet={sheet}
         find={(record) => find(issueOf(record), record !== String(issueOf(record)))}
-        onClosed={() => {
-          const issue = next.current;
-          next.current = null;
-          if (issue !== null) onShow(issue);
-        }}
         texts={{ gone: "No longer in the open backlog. Below is how it was last seen.", missing: "No longer in the open backlog." }}
       >
         {(facts) => ({
           title: facts.title || issueRef(facts.number),
-          body: <TicketBody facts={facts} repoUrl={repoUrl} drawn={drawn} onBlocker={showBlocker} />,
+          body: <TicketBody facts={facts} repoUrl={repoUrl} drawn={drawn} onBlocker={(issue) => sheet.leave(() => onShow(issue))} />,
           foot: (
             <TicketFoot
               facts={facts}

@@ -4,7 +4,6 @@
  * `general-phone-model.ts`; the state is the page's (`project-repos.tsx`),
  * because a sheet's content goes when it closes.
  */
-import { useEffect, useRef } from "react";
 import { ExternalLink, Loader2, Plus, Trash2, UserX } from "lucide-react";
 
 import type { ProjectReposView, ProjectRepoView, PullCap } from "../contracts";
@@ -64,13 +63,6 @@ function shownOf(record: string, view: ProjectReposView | null, known: boolean):
 }
 
 export function RepositoriesPhone({ project, phone, sheet, view, problem, count, name, cap, missing, onAdd, onChanged }: RepositoriesPhoneProps) {
-  /** The sheet as it is when an answer comes, which may be on another record by then. */
-  const now = useRef(sheet);
-  useEffect(() => {
-    now.current = sheet;
-  });
-  const isOn = (record: string, view: string | null = null): boolean => now.current.isOpen && now.current.record === record && now.current.view === view;
-
   const removing = sheet.isOpen && sheet.view === REMOVE ? (view?.repos.find((repo) => repoRecord(repo) === sheet.record) ?? null) : null;
   const plan = useChangePlan(removing?.key == null ? null : { action: "remove", key: removing.key });
   const remove = async (repo: ProjectRepoView) => {
@@ -81,14 +73,14 @@ export function RepositoriesPhone({ project, phone, sheet, view, problem, count,
       if (!answer.told) toast({ tone: "error", title: `${repoTitle(repo)} was not removed`, description: noticeText(answer.error), key: "remove-repository" });
       return;
     }
-    if (isOn(repoRecord(repo), REMOVE)) now.current.close();
+    if (sheet.isOn(repoRecord(repo), REMOVE)) sheet.close();
     onChanged();
     toast({ tone: "success", title: `Removed ${repoTitle(repo)}`, key: "remove-repository" });
   };
 
   const save = (record: string, setting: FileSetting) => () => {
     void setting.save().then((saved) => {
-      if (saved && isOn(record)) now.current.close();
+      if (saved && sheet.isOn(record)) sheet.close();
     });
   };
 
@@ -127,7 +119,7 @@ export function RepositoriesPhone({ project, phone, sheet, view, problem, count,
               return missingSheet(missing);
             case "repo":
               return repoSheet({ ...shown, sheet, plan, onRemove: () => void remove(shown.repo), onSetUp: () => {
-                if (isOn(repoRecord(shown.repo), SETUP)) now.current.back();
+                if (sheet.isOn(repoRecord(shown.repo), SETUP)) sheet.back();
                 onChanged();
               } });
           }

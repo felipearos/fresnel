@@ -496,10 +496,10 @@ function AlertSheet({
   const [about, setAbout] = useState<string | null>(null);
   /** What was marked here: the feed can still call it unread when the sheet moves on. */
   const taken = useRef<ReadMarks>([]);
-  // The page as it is once a mark is answered, not as it was at the tap.
-  const live = useRef({ sheet, alerts });
+  // The alerts as they are once a mark is answered, not as they were at the tap.
+  const latest = useRef(alerts);
   useEffect(() => {
-    live.current = { sheet, alerts };
+    latest.current = alerts;
   });
   const mark = async (alert: NotificationView, run: readonly string[]) => {
     const key = alertKey(alert);
@@ -509,12 +509,11 @@ function AlertSheet({
     const error = await send([made]);
     if (error !== null) return setFailures((last) => ({ ...last, [key]: { error } }));
     taken.current.push(made);
-    const now = live.current;
     // Closed meanwhile, or on another alert: the reader has moved on by themselves.
-    if (!now.sheet.isOpen || now.sheet.record !== key) return;
-    const next = nextUnread(key, run, now.alerts, taken.current);
-    if (next === null) now.sheet.close();
-    else now.sheet.open(alertKey(next));
+    if (!sheet.isOn(key)) return;
+    const next = nextUnread(key, run, latest.current, taken.current);
+    if (next === null) sheet.close();
+    else sheet.open(alertKey(next));
   };
   const markFoot = (alert: NotificationView): ReactNode => {
     const key = alertKey(alert);

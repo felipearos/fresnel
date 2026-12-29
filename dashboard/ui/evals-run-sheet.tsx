@@ -16,12 +16,12 @@ import { cn } from "@/lib/utils";
 import type { EvalSetView, EvalsView } from "../contracts";
 import { ActionBar } from "./bottom-bar";
 import { DetailSheet } from "./detail-sheet";
-import { useOwed } from "./evals-list-parts";
 import { armLine, judgingSummary, MAX_ARMS } from "./evals-model";
 import { ArmFields, JudgingFields, RunAnswerLine, RunFormCard, SOURCE_WORDS, SourceField, SourceFields, TRIALS_WAIT, useRunForm, type RunAnswer, type RunFormState } from "./evals-run-form";
 import { HelpTip } from "./help-tip";
 import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
+import { useOwed } from "./use-owed";
 
 /** The sheet's one record: there is one form. */
 const FORM = "form";

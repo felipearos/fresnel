@@ -789,7 +789,7 @@ line counts every use; it lists the strays first, eight and then all. The order
 and the counts are in `ui/settings-model.ts`, the steps' marks and time in
 `ui/worktrees-phone-model.ts`. Both widths share the folder and the clean-up
 (`ui/worktrees-shared.tsx`); a step's sheet shares its fields with a gate's
-(`ui/draft-sheet-parts.tsx`).
+(`ui/draft-sheet-parts.tsx`), and its removal (`ui/use-row-removal.ts`).
 
 On a phone a project's Agents section (`ui/agent-accounts-phone.tsx`, #1043)
 opens on a card per spent account, with who waits, **Switch them** and **Try
@@ -5035,7 +5035,9 @@ instead, so that closing the ticket shows the list. What goes to another
 place on the page calls `sheet.leave(then)`: it closes the sheet and runs `then` once the
 sheet is away and the page has its scroll and focus back. It answers false, and drops
 `then`, when the sheet does not close (a ticket lies over it, or it is not open), so what
-must happen, such as reading the list again, is done then at once. `onClosed` is for what
+must happen, such as reading the list again, is done then at once. `then` is dropped as
+well when the sheet opens again on its way out, or the page goes: `ui/use-owed.ts` keeps
+work that must happen all the same. `onClosed` is for what
 follows every closing. An answer that comes late asks `sheet.isOn(id)` whether its record
 is on show now, from any closure; `isOn(null)` is a page with nothing in this sheet. The
 rules are in `ui/sheet-hold.ts`, tested without a browser. What else rewrites the entry

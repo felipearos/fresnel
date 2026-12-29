@@ -11,6 +11,7 @@ import { CommandNotice } from "./command";
 import type { CommandError, Result } from "./command-model";
 import { scrollToPlace } from "./scroll-to-place";
 import { useDetailSheet } from "./use-detail-sheet";
+import { useOwed } from "./use-owed";
 
 /** A write's answer as the entry's notice: the transport error, the CLI's refusal verbatim, or `done` (given the answer). */
 export function inboxNotice(
@@ -50,18 +51,6 @@ export function openPrNotice(result: Result<EvalOpenPrResult | null, CommandErro
 export const PhoneRows = ({ children }: { children: ReactNode }) => (
   <div data-page-bleed className="[&_[data-slot=fold]>h3>button]:px-4 [&_[data-slot=record-list]>p]:px-4">{children}</div>
 );
-
-/**
- * Work that waits for a sheet to be gone and must happen all the same. What
- * `leave` is given is dropped when the sheet opens again or the page goes
- * first; what is owed here is then done at that moment. Once, whichever comes.
- */
-export function useOwed(): { owe: (work: () => void) => void; pay: () => void } {
-  const [owed, setOwed] = useState<{ work: () => void } | null>(null);
-  // The work is the cleanup: it runs when `pay` clears it, and when the page goes.
-  useEffect(() => owed?.work, [owed]);
-  return { owe: (work) => setOwed({ work }), pay: () => setOwed(null) };
-}
 
 /**
  * The sheet of one of these lists, and where the answer of an action shows
