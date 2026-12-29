@@ -6,6 +6,9 @@
  * A lock is a file beside the record, held for the milliseconds a change
  * takes. Its age alone says that its holder died: a process id would not, since
  * a command in a sandbox has ids of its own and a live holder would look dead.
+ *
+ * `dashboard/projects.ts` keeps a copy of the lock's rules, since it may not
+ * import this: `projects/project-list-lock.test.ts` holds the two together.
  */
 import { randomUUID } from "node:crypto";
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
