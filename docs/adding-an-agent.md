@@ -657,7 +657,9 @@ interval reader and the supervisor checks are the runner's, and a helper it
 needs (`formatDuration`, `supervisorPidFrom`, …) is imported from
 `loop/gate-runner.ts`, never from another role's gate
 (`loop/gate-imports.test.ts` reads the new role's `intakeGate` from
-`roles/roles.ts` and fails otherwise, #326). Its test file runs the shared gate
+`roles/roles.ts` and fails otherwise, #326). The role's folder goes in the role
+area of `AREAS` in `tools/docs-sync.ts`, so that a change to it asks for its
+docs (`tools/docs-sync.test.ts` fails otherwise, #1249). Its test file runs the shared gate
 contract suite (`loop/gate-contract.ts`) against it. An idle answer to a poll
 that could not read its source says so in `unread` (`unreadOf` in
 `frontier/github-rate-limit.ts` builds it, `"not-asked"` is a poll that made no

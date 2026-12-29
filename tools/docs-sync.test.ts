@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { brokenLinks, hook, reminders, staleCommandPaths } from "./docs-sync";
+import { AREAS, type Area, brokenLinks, covers, hook, reminders, staleCommandPaths } from "./docs-sync";
+import { ROLES, roleDescriptor } from "../roles/roles";
 import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 
@@ -85,6 +86,86 @@ describe("reminders", () => {
   it("names a RALPH_ setting the manual does not describe", () => {
     const found = reminders([], ['+const x = env.RALPH_NEW_KNOB ?? "1";', "+env.RALPH_OLD"], docs({ "AGENTS.md": AGENTS, "docs/operations.md": "`RALPH_OLD` does a thing" }));
     expect(found).toEqual(["setting `RALPH_NEW_KNOB` is not described in docs/operations.md"]);
+  });
+});
+
+describe("areas", () => {
+  const ROOT = dirname(import.meta.dirname);
+  const ROLE_DOCS = "`docs/operations.md` and `docs/adding-an-agent.md`";
+  const SETUP_DOCS = "`docs/operations.md` and `README.md`";
+  const SUPERVISOR_DOCS = "`docs/operations.md`";
+
+  it.each([
+    ["roles/roles.ts", "a role", ROLE_DOCS],
+    ["reviewer/gate.ts", "a role", ROLE_DOCS],
+    ["loop/project-config.ts", "project setup", SETUP_DOCS],
+    ["loop/preflight.ts", "project setup", SETUP_DOCS],
+    ["models/models.ts", "the supervisor", SUPERVISOR_DOCS],
+    ["models/models.json", "the supervisor", SUPERVISOR_DOCS],
+    ["models/jav.ts", "the supervisor", SUPERVISOR_DOCS],
+    ["loop/controls.ts", "the supervisor", SUPERVISOR_DOCS],
+    ["usage/usage-guard.ts", "the supervisor", SUPERVISOR_DOCS],
+    ["runners/claude-account.ts", "the supervisor", SUPERVISOR_DOCS],
+  ])("asks for the doc of %s, which is %s (#1249)", (path, area, areaDocs) => {
+    // A row whose file has moved would go on passing over a path nobody can change.
+    expect(existsSync(join(ROOT, path)), `${path} is gone: name where it is now`).toBe(true);
+    expect(reminders([{ path, added: false }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([`${area} changed (\`${path}\`) but ${areaDocs} did not`]);
+  });
+
+  it("covers what is under a folder entry, and only itself for an exact one", () => {
+    expect(covers("roles/", "roles/roles.ts")).toBe(true);
+    expect(covers("roles/", "roles/deep/er.ts")).toBe(true);
+    expect(covers("roles/", "roles.ts")).toBe(false);
+    expect(covers("roles/", "dashboard/roles/x.ts")).toBe(false);
+    expect(covers("start.sh", "start.sh")).toBe(true);
+    expect(covers("start.sh", "start.shx")).toBe(false);
+    expect(covers("start.sh", "start.sh/x")).toBe(false);
+    expect(covers("start.sh", "ops/start.sh")).toBe(false);
+  });
+
+  /** The entries that no file would raise their area's reminder through, as `<area>: <entry>`. */
+  function deadEntries(areas: readonly Area[], files: readonly string[]): string[] {
+    return areas.flatMap((area) =>
+      area.code
+        .filter((entry) => {
+          // The entry alone, so another entry over the same file cannot answer for it.
+          const alone = [{ ...area, code: [entry] }];
+          const raises = (path: string) =>
+            reminders([{ path, added: false }], [], docs({}), alone).some((r) => r.startsWith(`${area.name} changed (`));
+          return !files.some((path) => covers(entry, path) && raises(path));
+        })
+        .map((entry) => `${area.name}: ${entry}`),
+    );
+  }
+
+  it("has no entry that covers nothing in the checkout, so a move cannot silence one (#1249)", () => {
+    const run = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    expect(run.status, run.stderr).toBe(0);
+    // The working tree and not the index alone: a move that is not staged yet
+    // leaves its old path in the index and its new one out of it.
+    const files = run.stdout.split("\0").filter((path) => path !== "" && existsSync(join(ROOT, path)));
+    expect(files).toContain("tools/docs-sync.ts");
+    expect(deadEntries(AREAS, files)).toEqual([]);
+  });
+
+  it("reports an entry that covers no file, or only files that raise nothing", () => {
+    const made: Area = { name: "made up", code: ["live/", "live.ts", "gone.ts", "gone/", "quiet/"], docs: ["made-up.md"] };
+    const files = ["live/a.ts", "live.ts", "quiet/a.test.ts", "quiet/README.md"];
+    expect(deadEntries([made], files)).toEqual(["made up: gone.ts", "made up: gone/", "made up: quiet/"]);
+  });
+
+  it("lists every role's own folder in the role area", () => {
+    const listed = AREAS.find((area) => area.name === "a role")!.code;
+    const missing = ROLES.flatMap((role) => {
+      // Both, because they can differ: the triager's gate is in `triage/`. Not
+      // the coder's gate, which is in `frontier/`: the supervisor's area covers it.
+      const folders = new Set([`${role}/`]);
+      if (role !== "coder") folders.add(`${dirname(roleDescriptor(role).intakeGate)}/`);
+      return [...folders]
+        .filter((folder) => existsSync(join(ROOT, folder)) && !listed.includes(folder))
+        .map((folder) => `${role}: ${folder}`);
+    });
+    expect(missing).toEqual([]);
   });
 });
 
