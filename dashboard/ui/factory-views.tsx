@@ -10,7 +10,7 @@ import { Activity, ChevronRight, CircleX, Copy, ExternalLink, FolderOpen, GitPul
 import { createContext, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState } from "../contracts";
+import type { DashboardLoop, FrontierRead, LoopRole, Phase, PullState, TrackerLinkView } from "../contracts";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
 import { Button } from "@/components/ui/button";
@@ -77,7 +77,7 @@ import {
 } from "./factory-views-model";
 import { emptyFloorLine, NO_AGENTS } from "./floor-reads-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
-import { trackerKind } from "./issue-link";
+import { pullsNameTickets, refOn } from "./issue-link";
 import { lazyNamed } from "./lazy";
 import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
@@ -1746,6 +1746,7 @@ function ChipDrawer({
   loops,
   nowMs,
   repoUrl,
+  tracker,
 }: {
   chip: TicketChip;
   column: StageColumn;
@@ -1754,11 +1755,13 @@ function ChipDrawer({
   loops: readonly ActorLoop[];
   nowMs: number;
   repoUrl: string | null;
+  /** The card's own project's: the table shows several, and the page's is the one of the project last opened. */
+  tracker: TrackerLinkView | null;
 }) {
   const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
   const base = useId();
   const panelId = `${base}-panel`;
-  const linked = trackerKind() === "github";
+  const linked = pullsNameTickets(tracker);
   const tickets = frontier?.view ? ticketRows(frontier.view, linked ? frontier.prs : null, loops, nowMs, frontier.tickets) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
@@ -1806,6 +1809,7 @@ function ChipDrawer({
         repo={view.repo}
         row={frontier?.pulls?.find((row) => row.number === view.number && row.repo === view.repo) ?? null}
         repoUrl={repoUrl}
+        tracker={tracker}
         linked={linked}
         open={open}
       />
@@ -1824,6 +1828,7 @@ function ChipDrawer({
           number={ticketNumber}
           row={tickets?.find((row) => row.number === ticketNumber) ?? null}
           repoUrl={repoUrl}
+          tracker={tracker}
           pulls={linked ? (frontier?.pulls ?? null) : null}
           status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
           open={open}
@@ -1838,7 +1843,7 @@ function ChipDrawer({
         <ProjectName id={project} quiet compact />
         <div role="tablist" aria-label="Ticket views" className="ml-2 flex items-center gap-1">
           <button {...tabProps("ticket")} onClick={showTicket}>
-            Ticket #{ticketNumber}
+            Ticket {refOn(tracker, ticketNumber)}
           </button>
           {view.kind === "pull" && <button {...tabProps("pull")}>PR #{view.number}</button>}
           <button {...tabProps("trail")} onClick={showTrail}>
@@ -2142,6 +2147,7 @@ export function Pipeline({ reads, nowMs }: { reads: readonly ProjectRead[]; nowM
               loops={reads.find((read) => read.id === drawer.project)?.dashboard?.loops ?? []}
               nowMs={nowMs}
               repoUrl={reads.find((read) => read.id === drawer.project)?.dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null}
+              tracker={reads.find((read) => read.id === drawer.project)?.dashboard?.tracker ?? null}
             />
           )}
         </SheetContent>
