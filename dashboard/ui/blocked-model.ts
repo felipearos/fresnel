@@ -78,10 +78,6 @@ export function stuckGroups(view: Pick<FrontierView, "stuckReasons">, loops: rea
  */
 export const noStuckGroups = (): StuckGroups => ({ parked: [], migration: [], doctor: [], other: [] });
 
-/** Each stuck ticket's reason by number, for the rows that only carry a label. */
-export const stuckReasonsByNumber = (view: FrontierView): Map<number, StuckReason> =>
-  new Map(view.stuckReasons.map((reason) => [reason.number, reason]));
-
 /**
  * The short word a badge shows for a stuck ticket.
  *
@@ -242,7 +238,8 @@ function names(text: string, subject: string): boolean {
   return at !== -1 && !/^\d/.test(text.slice(at + subject.length));
 }
 
-const alive = (loop: ActorLoop): boolean => loop.supervisor === "alive";
+/** Whether its supervisor runs. */
+export const alive = (loop: ActorLoop): boolean => loop.supervisor === "alive";
 
 const you = (because: NextActor["because"], line: string): NextActor => ({ who: "you", name: "You", running: null, line, because });
 const waiting = (because: NextActor["because"], line: string): NextActor => ({ who: "wait", name: "Waiting", running: null, line, because });
@@ -391,8 +388,8 @@ export interface TicketActor {
 }
 
 /** The tickets that wait on the operator, in number order: what the three lists hold. */
-export const yours = (actors: ReadonlyMap<number, TicketActor>): (TicketActor & { actor: NextActor })[] =>
-  [...actors.values()]
+export const yours = (tickets: Iterable<TicketActor>): (TicketActor & { actor: NextActor })[] =>
+  [...tickets]
     .filter((entry): entry is TicketActor & { actor: NextActor } => entry.actor?.who === "you")
     .sort((a, b) => a.number - b.number);
 

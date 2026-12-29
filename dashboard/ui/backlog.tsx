@@ -17,7 +17,6 @@ import type {
   FrontierRead,
   FrontierTicket,
   FrontierTreeGroup,
-  FrontierDroppedReference,
   FrontierForeignBlocker,
   FrontierView,
   HumanReason,
@@ -33,10 +32,8 @@ import {
   parkWaits,
   personEnds,
   stuckGroups,
-  stuckReasonsByNumber,
   stuckWord,
   type NextActor,
-  type TicketActor,
   yours,
 } from "./blocked-model";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -81,16 +78,12 @@ import {
   repoChoices,
   repoWord,
   repositoryNotes,
-  droppedByNumber,
-  foreignByNumber,
-  holdingForeign,
   droppedTip,
   droppedWord,
   drawnIssues,
   filterTree,
   matchCount,
   nestHeld,
-  openBlockers,
   resultCount,
   rootIndexOf,
   searchStateRows,
@@ -102,7 +95,7 @@ import {
   forYouGroups,
   forYouRows,
   inFlightTip,
-  runningTickets,
+  shownPull,
   since,
   staleNote,
   stuckTip,
@@ -113,7 +106,7 @@ import {
   withoutBlocked,
 } from "./backlog-model";
 import { closedFacts, ticketFacts } from "./backlog-facts";
-import { ticketActors } from "./ticket-read";
+import { readTickets, type Tickets } from "./ticket-read";
 import { PhoneWaits, TicketSheet, useForYouJump } from "./backlog-phone";
 import { focusFilterButton, PhoneSearch, PhoneSearchLoading } from "./backlog-search-phone";
 import { PhoneStates, type StateList, useStateJump } from "./backlog-state-phone";
@@ -163,34 +156,25 @@ const stuckTint = (reason: StuckReason | undefined, nowMs: number): string =>
 
 /**
  * What every row's hover text measures against and reads from: the time the
- * dashboard read the loops, the loops themselves, and the claimed tickets.
+ * dashboard read the loops, the loops themselves, and the tickets.
  * One context instead of three props threaded through the tree's recursion.
  */
 interface BacklogClock {
   nowMs: number;
   loops: readonly BacklogLoop[];
-  inFlight: Map<number, FrontierView["inFlight"][number]>;
-  running: Set<number>;
-  /** Each ticket's PR standing; null when it could not be read, which draws no PR state at all. */
-  prs: Map<number, PullStatusView> | null;
-  /** Who acts next on each open ticket (#942). */
-  actors: ReadonlyMap<number, TicketActor>;
+  /** The tickets of the view drawn, cut to the repository chosen. */
+  tickets: Tickets;
   /** The anchor a count has just jumped to; the Section with that id opens. */
   jump?: string | null;
   /** The tickets and specs the tree draws a row for, open groups only. */
   drawn?: Set<number>;
   /** Scrolls the tree to a drawn ticket's row and flashes it, switching to the tree first. */
   showIssue?: (issue: number) => void;
-  /** Each Blocked row's blockers in another repository, for the tree rows the frontier sends without them. */
-  foreign?: Map<number, FrontierForeignBlocker[]>;
 }
 const Clock = createContext<BacklogClock>({
   nowMs: 0,
   loops: [],
-  inFlight: new Map(),
-  running: new Set(),
-  prs: null,
-  actors: new Map(),
+  tickets: readTickets(null, { tracker: null, loops: null, nowMs: 0 }),
 });
 
 /**
@@ -215,8 +199,8 @@ function UnderTitle({ issue, mark = false, className, children }: { issue: numbe
  * is always said, since the claim alone reads as work in hand.
  */
 function useActor(issue: number, named: readonly (string | null)[] = []): NextActor | null {
-  const { actors } = useContext(Clock);
-  const actor = actors.get(issue)?.actor ?? null;
+  const { tickets } = useContext(Clock);
+  const actor = tickets.get(issue)?.actor ?? null;
   if (actor === null) return null;
   const said = named.some((text) => text === actor.name || text === `${actor.name}-wip` || text === `assigned to ${actor.name}`);
   return actor.because === "claim" && actor.running !== false && said ? null : actor;
@@ -271,13 +255,10 @@ function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | n
   );
 }
 
-/** The PR that closes a ticket. A PR names GitHub issues, whose numbers mean nothing on another tracker (#1281). */
-const pullOfTicket = (prs: BacklogClock["prs"], ticket: number): PullStatusView | undefined => (trackerKind() === "github" ? prs?.get(ticket) : undefined);
-
 /** A ticket's PR chip, when its PR standing is known. */
 function TicketPull({ ticket, repoUrl }: { ticket: number; repoUrl: string | null }) {
-  const pull = pullOfTicket(useContext(Clock).prs, ticket);
-  return pull === undefined ? null : <PullChip pull={pull} repoUrl={repoUrl} />;
+  const pull = shownPull(useContext(Clock).tickets.tied(ticket));
+  return pull === null ? null : <PullChip pull={pull} repoUrl={repoUrl} />;
 }
 
 function HumanChip({ reason, detail }: { reason: HumanReason; detail?: string | null }) {
@@ -295,7 +276,9 @@ function HumanChip({ reason, detail }: { reason: HumanReason; detail?: string | 
  * count as an edge (another repository's or tracker's): without this it would
  * read as unblocked with no hint why it may not be.
  */
-function DroppedChip({ references }: { references: FrontierDroppedReference[] }) {
+function DroppedChip({ ticket }: { ticket: number }) {
+  const references = useContext(Clock).tickets.get(ticket)?.dropped ?? [];
+  if (references.length === 0) return null;
   return (
     <Tip content={droppedTip(references)}>
       <span className="shrink-0 rounded border border-status-warn/40 bg-status-warn/10 px-1 font-mono text-[10px] whitespace-nowrap text-status-warn">
@@ -314,8 +297,7 @@ const YouMark = () => (
   <UserRound className="inline size-3 text-foreground" strokeWidth={2.5} aria-label="waits on you" />
 );
 
-const humanByNumber = (view: FrontierView): Map<number, HumanReason> =>
-  new Map(view.human.map((ticket) => [ticket.number, ticket.reason]));
+const numbersOf = (tickets: readonly { number: number }[]): Set<number> => new Set(tickets.map((ticket) => ticket.number));
 
 const Quiet = ({ children }: { children: React.ReactNode }) => (
   <p className="text-sm text-muted-foreground">{children}</p>
@@ -546,10 +528,7 @@ const relative = (iso: string, nowMs: number): string => {
 /* ------------------------------------------------------------------ ready */
 
 function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }) {
-  const { nowMs, actors } = useContext(Clock);
-  const reasons = stuckReasonsByNumber(view);
-  const human = humanByNumber(view);
-  const dropped = droppedByNumber(view);
+  const { nowMs, tickets } = useContext(Clock);
   if (view.ready.length === 0) {
     return (
       <div className="px-4 py-3">
@@ -574,35 +553,36 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
                   · {group.waiting} sibling{group.waiting === 1 ? "" : "s"} behind this one
                 </span>
               )}
-              {dropped.has(group.spec.number) && <DroppedChip references={dropped.get(group.spec.number)!} />}
+              <DroppedChip ticket={group.spec.number} />
             </p>
           )}
-          {group.tickets.map((ticket) => (
-            <div key={ticket.number} className={cn(group.spec && "pl-4")}>
-              <p className="flex items-baseline gap-2 text-sm">
-                <span className="font-mono text-xs text-status-good">
-                  <IssueLink repoUrl={repoUrl} issue={ticket.number} />
-                </span>
-                <RepoChip repo={ticketRepo(ticket.repo)} />
-                <RowTitle title={ticket.title} />
-                {ticket.frees > 0 && (
-                  <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
-                )}
-                {ticket.stuck && (
-                  <Tip content={stuckTip(reasons.get(ticket.number), nowMs)}>
-                    <Badge variant="outline" className={stuckTint(reasons.get(ticket.number), nowMs)}>
-                      {stuckWord(ticket.stuck, reasons.get(ticket.number), nowMs)}
-                    </Badge>
-                  </Tip>
-                )}
-                {human.has(ticket.number) && actors.get(ticket.number)?.actor?.because !== "human" && (
-                  <HumanChip reason={human.get(ticket.number)!} />
-                )}
-                {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
-              </p>
-              <RowActor issue={ticket.number} />
-            </div>
-          ))}
+          {group.tickets.map((ticket) => {
+            const { reason, human = null, actor } = tickets.get(ticket.number) ?? {};
+            return (
+              <div key={ticket.number} className={cn(group.spec && "pl-4")}>
+                <p className="flex items-baseline gap-2 text-sm">
+                  <span className="font-mono text-xs text-status-good">
+                    <IssueLink repoUrl={repoUrl} issue={ticket.number} />
+                  </span>
+                  <RepoChip repo={ticketRepo(ticket.repo)} />
+                  <RowTitle title={ticket.title} />
+                  {ticket.frees > 0 && (
+                    <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
+                  )}
+                  {ticket.stuck && (
+                    <Tip content={stuckTip(reason, nowMs)}>
+                      <Badge variant="outline" className={stuckTint(reason, nowMs)}>
+                        {stuckWord(ticket.stuck, reason, nowMs)}
+                      </Badge>
+                    </Tip>
+                  )}
+                  {human !== null && actor?.because !== "human" && <HumanChip reason={human} />}
+                  <DroppedChip ticket={ticket.number} />
+                </p>
+                <RowActor issue={ticket.number} />
+              </div>
+            );
+          })}
         </li>
       ))}
     </ul>
@@ -615,11 +595,9 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
 function InFlightRow({
   ticket,
   repoUrl,
-  dropped,
 }: {
   ticket: FrontierView["inFlight"][number];
   repoUrl: string | null;
-  dropped: FrontierDroppedReference[] | undefined;
 }) {
   const actor = useActor(ticket.number, [ticket.loop, ticket.claim]);
   return (
@@ -646,7 +624,7 @@ function InFlightRow({
         <TableCell className="max-w-0" title={ticket.title}>
           <span className="flex items-baseline gap-2">
             <RowTitle title={ticket.title} />
-            {dropped !== undefined && <DroppedChip references={dropped} />}
+            <DroppedChip ticket={ticket.number} />
           </span>
         </TableCell>
       </TableRow>
@@ -664,7 +642,6 @@ function InFlightRow({
 }
 
 function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }) {
-  const dropped = droppedByNumber(view);
   if (view.inFlight.length === 0) {
     return (
       <div className="px-4 py-3">
@@ -685,7 +662,7 @@ function InFlight({ view, repoUrl }: { view: FrontierView; repoUrl: string | nul
       </TableHeader>
       <TableBody>
         {view.inFlight.map((ticket) => (
-          <InFlightRow key={ticket.number} ticket={ticket} repoUrl={repoUrl} dropped={dropped.get(ticket.number)} />
+          <InFlightRow key={ticket.number} ticket={ticket} repoUrl={repoUrl} />
         ))}
       </TableBody>
     </Table>
@@ -699,12 +676,10 @@ function TicketRows({
   repoUrl,
   note,
   empty,
-  dropped,
   tone = "warn",
 }: {
   rows: FrontierTicket[];
   repoUrl: string | null;
-  dropped: Map<number, FrontierDroppedReference[]>;
   note: (ticket: FrontierTicket) => React.ReactNode;
   empty: string;
   tone?: "warn" | "bad";
@@ -726,7 +701,7 @@ function TicketRows({
             </span>
             <RepoChip repo={ticketRepo(ticket.repo)} />
             <RowTitle title={ticket.title} />
-            {dropped.has(ticket.number) && <DroppedChip references={dropped.get(ticket.number)!} />}
+            <DroppedChip ticket={ticket.number} />
             <span className="ml-auto inline-flex items-baseline gap-2">
               <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
               <span className="text-xs whitespace-nowrap text-muted-foreground">{note(ticket)}</span>
@@ -785,18 +760,17 @@ function Stuck({
   /** The ids the counts jump to, per group. */
   anchor: (group: "migration" | "other") => string;
 }) {
-  const { nowMs, prs, actors } = useContext(Clock);
+  const { nowMs, tickets } = useContext(Clock);
   // A park a person has to end is no mere wait: its row says what to do, the
   // block reason included, in place of the park's "waiting for". Once it has
   // run out, `parkText` says so and the reason follows, as for any park.
   const toDo = ({ number, park }: StuckReason): string | null =>
     park !== null && personEnds(park) && (park.condition.kind === "hold-lifted" || parkLive(park, nowMs))
-      ? (actors.get(number)?.actor?.line ?? null)
+      ? (tickets.get(number)?.actor?.line ?? null)
       : null;
   // The block names its PR; its standing is looked up by PR, not by ticket,
   // because that is the PR the reason is about.
-  const pullOf = (pr: number, repo: string | undefined): PullStatusView | undefined =>
-    [...(prs?.values() ?? [])].find((pull) => pull.pr === pr && pull.repo === awayRepo(repo));
+  const pullOf = (pr: number, repo: string | undefined): PullStatusView | null => tickets.standing(pr, awayRepo(repo));
   if (
     groups.parked.length === 0 &&
     groups.migration.length === 0 &&
@@ -827,7 +801,7 @@ function Stuck({
             </span>
             <RepoChip repo={ticketRepo(reason.repo)} />
             <RowTitle title={reason.title} />
-            {actors.get(reason.number)?.actor?.who === "you" && (
+            {tickets.get(reason.number)?.actor?.who === "you" && (
               <Tip content="A person has to act on this one; it is listed under For you too.">
                 <span className="shrink-0 rounded border border-foreground/40 bg-foreground/10 px-1 font-mono text-[10px] text-foreground">
                   for you
@@ -980,10 +954,10 @@ function MarkKey() {
  * loop is doing on it.
  */
 function InFlightMark({ ticket }: { ticket: number }) {
-  const { nowMs, loops, inFlight, running } = useContext(Clock);
-  const claimed = inFlight.get(ticket);
-  const tip = claimed === undefined ? undefined : inFlightTip(claimed, loops, nowMs);
-  return running.has(ticket) ? (
+  const { nowMs, loops, tickets } = useContext(Clock);
+  const { claim = null, running = false } = tickets.get(ticket) ?? {};
+  const tip = claim === null ? undefined : inFlightTip(claim, loops, nowMs);
+  return running ? (
     <Tip content={tip}>
       <span className="inline-flex">
         <Loader2 className="size-3 text-status-info motion-safe:animate-spin" aria-label="running" />
@@ -998,10 +972,10 @@ function InFlightMark({ ticket }: { ticket: number }) {
 
 /** A ticket whose PR is in the merge queue; it pulses while a loop still runs it. */
 function MergingMark({ ticket }: { ticket: number }) {
-  const { running } = useContext(Clock);
+  const { tickets } = useContext(Clock);
   return (
     <GitMerge
-      className={cn("inline size-3 text-status-good", running.has(ticket) && "motion-safe:animate-pulse")}
+      className={cn("inline size-3 text-status-good", tickets.get(ticket)?.running && "motion-safe:animate-pulse")}
       aria-label="merging"
     />
   );
@@ -1039,7 +1013,7 @@ function Guides({ guides, last, held }: { guides: boolean[]; last: boolean; held
  * does not draw (closed, finished or in another repo) has no row to land on,
  * and links to the tracker as every other ticket number here does.
  */
-function Blockers({ numbers, repoUrl }: { numbers: number[]; repoUrl: string | null }) {
+function Blockers({ numbers, repoUrl }: { numbers: readonly number[]; repoUrl: string | null }) {
   return (
     <>
       ←
@@ -1059,16 +1033,14 @@ function Blockers({ numbers, repoUrl }: { numbers: number[]; repoUrl: string | n
  */
 function AllBlockers({
   numbers,
-  foreign = [],
+  foreign,
   repoUrl,
 }: {
-  numbers: number[];
-  foreign?: readonly FrontierForeignBlocker[];
+  numbers: readonly number[];
+  foreign: readonly FrontierForeignBlocker[];
   repoUrl: string | null;
 }) {
-  // A closed one no longer holds the ticket; the frontier sends it anyway.
-  const holding = holdingForeign(foreign);
-  if (holding.length === 0) return <Blockers numbers={numbers} repoUrl={repoUrl} />;
+  if (foreign.length === 0) return <Blockers numbers={numbers} repoUrl={repoUrl} />;
   return (
     <>
       {numbers.length > 0 ? (
@@ -1078,7 +1050,7 @@ function AllBlockers({
       ) : (
         "← "
       )}
-      <ForeignBlockers blockers={holding} />
+      <ForeignBlockers blockers={foreign} />
     </>
   );
 }
@@ -1133,34 +1105,33 @@ function TreeRow({
   guides,
   last,
   repoUrl,
-  reasons,
-  dropped,
 }: {
   node: DrawnNode;
   /** For each ancestor depth, whether a guide line continues past this row. */
   guides: boolean[];
   last: boolean;
   repoUrl: string | null;
-  reasons: Map<number, StuckReason>;
-  dropped: Map<number, FrontierDroppedReference[]>;
 }) {
-  const { nowMs, prs, foreign, actors } = useContext(Clock);
-  const pull = pullOfTicket(prs, node.number);
+  const { nowMs, tickets } = useContext(Clock);
+  const ticket = tickets.get(node.number);
+  const tied = tickets.tied(node.number);
+  const { landed } = tied;
+  const pull = shownPull(tied);
   // A closed ticket's mark says how it closed: merged through a PR, or not.
-  const merged = node.state === "done" && pull?.state === "merged";
-  const closedUnmerged = node.state === "done" && prs !== null && trackerKind() === "github" && !merged;
+  const merged = node.state === "done" && landed !== null;
+  const closedUnmerged = node.state === "done" && tickets.pullsKnown && !merged;
   // In the merge queue is the furthest an open ticket gets, so the mark says
   // it too, not only the chip at the row's end.
   const merging = node.state !== "done" && pull?.state === "queued";
   // Only where the state mark says nothing more urgent: a blocked, claimed or
   // closed ticket keeps its own mark and the line below says the rest.
-  const yours = actors.get(node.number)?.actor?.who === "you" && (node.state === "open" || node.state === "ready" || node.state === "occupied");
+  const yours = ticket?.actor?.who === "you" && (node.state === "open" || node.state === "ready" || node.state === "occupied");
   const notes: string[] = [];
   // Under its holder, the position already says what the note would; and a
   // "PR #n" holder is what the PR chip already says, in colour.
   if (node.detail && !node.held && !(pull && node.detail === `PR #${pull.pr}`)) notes.push(node.detail);
-  const foreignHolding = holdingForeign(node.foreignBlockers ?? foreign?.get(node.number) ?? []);
-  const blocked = node.otherBlockers.length > 0 || foreignHolding.length > 0;
+  const foreign = ticket?.foreignBlockers ?? [];
+  const blocked = node.otherBlockers.length > 0 || foreign.length > 0;
   // Only a note the row draws names the loop: a "PR #n" one was left out above.
   const actor = useActor(node.number, notes);
   if (node.frees > 0) notes.push(`frees ${node.frees}`);
@@ -1187,7 +1158,7 @@ function TreeRow({
                   : node.state === "in-flight"
                     ? null
                     : merged
-                      ? `merged in PR #${pull!.pr}`
+                      ? `merged in PR #${landed.pr}`
                       : closedUnmerged
                         ? "closed without a merged PR"
                         : yours
@@ -1221,20 +1192,20 @@ function TreeRow({
             <RepoChip repo={ticketRepo(node.repo)} />
             <RowTitle title={node.title} />
             {node.stuck && (
-              <Tip content={stuckTip(reasons.get(node.number), nowMs)}>
-                <span className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(reasons.get(node.number), nowMs))}>
-                  {stuckWord(node.stuck, reasons.get(node.number), nowMs)}
+              <Tip content={stuckTip(ticket?.reason, nowMs)}>
+                <span className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(ticket?.reason, nowMs))}>
+                  {stuckWord(node.stuck, ticket?.reason, nowMs)}
                 </span>
               </Tip>
             )}
             {node.human && actor?.because !== "human" && <HumanChip reason={node.human} detail={node.detail} />}
-            {dropped.has(node.number) && <DroppedChip references={dropped.get(node.number)!} />}
+            <DroppedChip ticket={node.number} />
             {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
             {(blocked || notes.length > 0) && (
               <span className={ROW_NOTE}>
                 {blocked && (
                   <span className="font-medium text-status-bad">
-                    blocked <AllBlockers numbers={node.otherBlockers} foreign={foreignHolding} repoUrl={repoUrl} />
+                    blocked <AllBlockers numbers={node.otherBlockers} foreign={foreign} repoUrl={repoUrl} />
                   </span>
                 )}
                 {blocked && notes.length > 0 && " · "}
@@ -1256,8 +1227,6 @@ function TreeRow({
           guides={[...guides, !last]}
           last={index === node.children.length - 1}
           repoUrl={repoUrl}
-          reasons={reasons}
-          dropped={dropped}
         />
       ))}
     </>
@@ -1268,17 +1237,14 @@ function TreeGroupView({
   group,
   whole = group,
   repoUrl,
-  reasons,
-  dropped,
 }: {
   group: FrontierTreeGroup;
   /** The group before the filter cut it, for its counts. */
   whole?: FrontierTreeGroup;
   repoUrl: string | null;
-  reasons: Map<number, StuckReason>;
-  dropped: Map<number, FrontierDroppedReference[]>;
 }) {
-  const { nowMs } = useContext(Clock);
+  const { nowMs, tickets } = useContext(Clock);
+  const reason = group.spec === null ? undefined : tickets.get(group.spec.number)?.reason;
   const open = countNodes(whole.roots);
   const done = group.total - open;
   const heading = group.spec ? (group.spec.title ?? `#${group.spec.number}`) : (group.roots[0]?.title ?? "standalone");
@@ -1304,17 +1270,15 @@ function TreeGroupView({
           {group.spec ? heading : "Standalone"}
         </RowTitle>
         {group.spec?.stuck && (
-          <Tip content={stuckTip(reasons.get(group.spec.number), nowMs)}>
+          <Tip content={stuckTip(reason, nowMs)}>
             <span
-              className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(reasons.get(group.spec.number), nowMs))}
+              className={cn("shrink-0 rounded border px-1 font-mono text-[10px]", stuckTint(reason, nowMs))}
             >
-              {stuckWord(group.spec.stuck, reasons.get(group.spec.number), nowMs)}
+              {stuckWord(group.spec.stuck, reason, nowMs)}
             </span>
           </Tip>
         )}
-        {group.spec && dropped.has(group.spec.number) && (
-          <DroppedChip references={dropped.get(group.spec.number)!} />
-        )}
+        {group.spec && <DroppedChip ticket={group.spec.number} />}
         {(notes.length > 0 || blockers.length > 0) && (
           <span className={ROW_NOTE}>
             {notes.join(" · ")}
@@ -1333,8 +1297,6 @@ function TreeGroupView({
               guides={[]}
               last={index === drawn.length - 1}
               repoUrl={repoUrl}
-              reasons={reasons}
-              dropped={dropped}
             />
           ))}
         </ul>
@@ -1399,12 +1361,9 @@ function Tree({
   /** What a phone's folds need besides; null on a wide screen, which draws the tree. */
   phone: (PhoneRows & { jump: TreeJump }) | null;
 }) {
-  const reasons = stuckReasonsByNumber(view);
-  const dropped = droppedByNumber(view);
   const [finishedAt, setFinishedAt] = useState(0);
   const open = view.tree.filter((group) => !group.complete);
-  const { actors } = useContext(Clock);
-  const mine = new Set(yours(actors).map((ticket) => ticket.number));
+  const mine = numbersOf(yours(useContext(Clock).tickets.open));
   const shown = filterTree(open, query, show, mine);
   const live = shown.filter((group) => group.spec !== null);
   // The spec's own counts read off the unfiltered group, so "42 tickets, 30
@@ -1445,7 +1404,7 @@ function Tree({
         standalone={standalone}
         wholeStandalone={standaloneRoots(open)}
         finished={finished}
-        mine={new Set(yours(phone.sources.actors).map((ticket) => ticket.number))}
+        mine={numbersOf(yours(phone.sources.tickets.open))}
         nothing={empty && phone.nothing}
       />
     );
@@ -1493,8 +1452,6 @@ function Tree({
               group={group}
               whole={whole.get(group.spec!.number)}
               repoUrl={repoUrl}
-              reasons={reasons}
-              dropped={dropped}
             />
           ))}
           {standalone.length > 0 && (
@@ -1513,8 +1470,6 @@ function Tree({
                     guides={[]}
                     last={index === drawn.length - 1}
                     repoUrl={repoUrl}
-                    reasons={reasons}
-                    dropped={dropped}
                   />
                 ))}
               </ul>
@@ -1532,8 +1487,6 @@ function Tree({
                 group={group}
                 whole={view.tree.find((full) => full.complete && full.spec?.number === group.spec?.number)}
                 repoUrl={repoUrl}
-                reasons={reasons}
-                dropped={dropped}
               />
             ))}
           </ul>
@@ -1629,27 +1582,22 @@ export function Backlog({
   const view = useMemo(() => (whole === null ? null : inRepository(whole, repo)), [whole, repo]);
   const readyCount = view === null ? 0 : view.ready.reduce((sum, group) => sum + group.tickets.length, 0);
   const stuck = view === null ? noStuckGroups() : stuckGroups(view, loops, nowMs);
-  // A PR names the GitHub issues it closes, whose numbers mean nothing on another tracker.
-  const actorsOf = (of: FrontierView | null): ReadonlyMap<number, TicketActor> =>
-    of === null ? new Map() : ticketActors(of, trackerKind() === "github" ? frontier?.prs : null, loops, nowMs, frontier?.tickets);
-  const actors = actorsOf(view);
-  const everyActor = view === whole ? actors : actorsOf(whole);
-  const running = view === null ? new Set<number>() : runningTickets(view, loops);
-  const reasons = view === null ? new Map<number, StuckReason>() : stuckReasonsByNumber(view);
-  const droppedRefs = view === null ? new Map<number, FrontierDroppedReference[]>() : droppedByNumber(view);
-  const forYou = view === null ? [] : forYouRows(actors);
-  const groups = forYouGroups(actors);
-  const waiting = waitingRows(actors);
+  // Two reads: the lists are cut to the repository chosen, and a ticket's sheet still names what the cut hides.
+  const tracker = trackerKind();
+  const everyTicket = useMemo(() => readTickets(frontier, { tracker, loops, nowMs }), [frontier, tracker, loops, nowMs]);
+  const tickets = useMemo(
+    () => (frontier === null || view === whole ? everyTicket : readTickets({ ...frontier, view }, { tracker, loops, nowMs })),
+    [everyTicket, frontier, whole, view, tracker, loops, nowMs],
+  );
+  const forYou = forYouRows(tickets.open);
+  const groups = forYouGroups(tickets.open);
+  const waiting = waitingRows(tickets.open);
   const forYouJump = useForYouJump();
   const sheet = useDetailSheet("backlog-ticket");
   const clock: BacklogClock = {
     nowMs,
     loops,
-    inFlight: new Map((view?.inFlight ?? []).map((ticket) => [ticket.number, ticket])),
-    running,
-    prs: frontier?.prs ? new Map(frontier.prs.map((pull) => [pull.issue, pull])) : null,
-    actors,
-    foreign: view === null ? new Map() : foreignByNumber(view),
+    tickets,
   };
   // A wide screen's count jumps to its rows. The state buckets exist only in
   // the By state view, so a jump there switches to it first and scrolls once it
@@ -1751,7 +1699,7 @@ export function Backlog({
       const inRepo = drawn.has(issue);
       if (!inRepo) setChosen(EVERY_REPO);
       const open = (inRepo && view !== null ? view : whole).tree.filter((group) => !group.complete);
-      const mine = new Set(yours(inRepo ? actors : everyActor).map((ticket) => ticket.number));
+      const mine = numbersOf(yours((inRepo ? tickets : everyTicket).open));
       const draws = (text: string, state: TreeShow): boolean => treeNumbers(filterTree(open, text, state, mine)).has(issue);
       if (!draws(query, show)) {
         setQuery("");
@@ -1767,7 +1715,7 @@ export function Backlog({
     setChosen(EVERY_REPO);
     chooseShow("open");
   };
-  const lists = useMemo(() => (phone && view !== null ? stateRows(view, repo) : null), [phone, view, repo]);
+  const lists = useMemo(() => (phone && view !== null ? stateRows(view, tickets, repo) : null), [phone, view, tickets, repo]);
   const found = lists && searchStateRows(lists, query);
   const phoneRows: PhoneRows | null =
     phone && whole !== null
@@ -1791,11 +1739,7 @@ export function Backlog({
               />
             ),
           sources: {
-            actors: everyActor,
-            running: runningTickets(whole, loops),
-            prs: trackerKind() === "github" ? clock.prs : null,
-            blockers: openBlockers(whole),
-            foreign: foreignByNumber(whole),
+            tickets: everyTicket,
             nowMs,
           },
         }
@@ -1804,7 +1748,7 @@ export function Backlog({
     if (mode !== "tree") choose("tree");
     if (view !== null) {
       const open = view.tree.filter((group) => !group.complete);
-      let cut = filterTree(open, query, show, new Set(yours(actors).map((ticket) => ticket.number)));
+      let cut = filterTree(open, query, show, numbersOf(yours(tickets.open)));
       // A row the filter hides cannot be scrolled to: clear the filter for it.
       if (!treeNumbers(cut).has(issue)) {
         setShow("all");
@@ -1875,7 +1819,7 @@ export function Backlog({
                 onRepo={setChosen}
                 show={show}
                 onShow={chooseShow}
-                showCount={(value) => resultCount(view.tree.filter((group) => !group.complete), query, value, new Set(yours(actors).map((ticket) => ticket.number)))}
+                showCount={(value) => resultCount(view.tree.filter((group) => !group.complete), query, value, numbersOf(yours(tickets.open)))}
                 mode={mode}
                 onMode={choose}
                 stateCount={found === null ? 0 : countStateRows(found)}
@@ -2001,7 +1945,6 @@ export function Backlog({
                     count={view.occupied.length}
                   >
                     <TicketRows
-                      dropped={droppedRefs}
                       rows={view.occupied}
                       repoUrl={repoUrl}
                       note={(ticket) => `held by #${(ticket as FrontierView["occupied"][number]).heldBy}`}
@@ -2010,15 +1953,16 @@ export function Backlog({
                   </Section>
                   <Section id={anchor("blocked")} title="Blocked" detail="open blockers, claimed ones included" count={view.blocked.length}>
                     <TicketRows
-                      dropped={droppedRefs}
                       rows={view.blocked}
                       repoUrl={repoUrl}
                       note={(ticket) => {
                         const row = ticket as FrontierView["blocked"][number];
-                        const stuckAs = row.stuck ? stuckWord(row.stuck, reasons.get(row.number), nowMs) : null;
+                        // One repository's older read can still list what another's has closed.
+                        if (tickets.closed(row.number) !== undefined) return "closed";
+                        const stuckAs = row.stuck ? stuckWord(row.stuck, tickets.get(row.number)?.reason, nowMs) : null;
                         return (
                           <>
-                            <AllBlockers numbers={row.blockers} foreign={row.foreignBlockers} repoUrl={repoUrl} />
+                            <AllBlockers numbers={row.blockers} foreign={tickets.get(row.number)?.foreignBlockers ?? []} repoUrl={repoUrl} />
                             {stuckAs ? ` · ${stuckAs}` : ""}
                           </>
                         );
@@ -2036,7 +1980,7 @@ export function Backlog({
                                 ⚠ <IssueLink repoUrl={repoUrl} issue={gate.number} />
                               </span>
                               <RowTitle title={gate.title} />
-                              {droppedRefs.has(gate.number) && <DroppedChip references={droppedRefs.get(gate.number)!} />}
+                              <DroppedChip ticket={gate.number} />
                             </li>
                           ))}
                         </ul>
@@ -2050,7 +1994,6 @@ export function Backlog({
                       count={view.specs.length + view.stuck.length}
                     >
                       <TicketRows
-                        dropped={droppedRefs}
                         rows={[...view.specs, ...view.stuck]}
                         repoUrl={repoUrl}
                         note={(ticket) =>
@@ -2058,7 +2001,7 @@ export function Backlog({
                             ? `spec · parent of ${(ticket as FrontierView["specs"][number]).children}`
                             : stuckWord(
                                 (ticket as FrontierView["stuck"][number]).label,
-                                reasons.get(ticket.number),
+                                tickets.get(ticket.number)?.reason,
                                 nowMs,
                               )
                         }
@@ -2076,11 +2019,10 @@ export function Backlog({
           sheet={sheet}
           find={(issue, closed) => {
             if (whole === null) return undefined;
-            const sources = { view: whole, actors: everyActor, loops, prs: frontier?.prs ?? null, nowMs };
-            return ticketFacts(issue, sources) ?? (closed ? closedFacts(issue, sources) : null);
+            return ticketFacts(issue, { tickets: everyTicket, loops, nowMs }) ?? (closed ? closedFacts(issue, everyTicket) : null);
           }}
           view={whole}
-          actors={everyActor}
+          tickets={everyTicket}
           loops={loops}
           repoUrl={repoUrl}
           drawn={everyDrawn}

@@ -35,7 +35,7 @@ import { SENTINEL_MODES } from "../../loop/sentinel-rules";
 import { STOP_CONFIRMATIONS } from "../control-adapter";
 import { historyView, mergeFeeds, notificationFeed } from "../records";
 import { ACTOR_KINDS, yours } from "../ui/blocked-model";
-import { ticketActors } from "../ui/ticket-read";
+import { readTickets } from "../ui/ticket-read";
 import { overviewOf } from "../overview";
 import { cardLabel, cardStatus, pipeline, stoppedTickets } from "../ui/factory-views-model";
 import { demoConnectors } from "./connectors";
@@ -133,19 +133,19 @@ describe("the showcase project", () => {
   });
 
   it("shows every answer to who acts next, by every way of reaching the operator (#942)", () => {
-    const actors = ticketActors(frontier, facts.snapshot.frontier!.prs, dashboard.loops, NOW, facts.snapshot.frontier!.tickets);
-    const said = [...actors.values()].flatMap((entry) => (entry.actor === null ? [] : [entry.actor]));
+    const tickets = readTickets(facts.snapshot.frontier!, { tracker: "github", loops: dashboard.loops, nowMs: NOW });
+    const said = tickets.open.flatMap((entry) => (entry.actor === null ? [] : [entry.actor]));
     covers(said.map((actor) => actor.who), ACTOR_KINDS);
-    covers(yours(actors).map((entry) => entry.actor.because), ["human", "block", "park", "pull", "assigned"] as const);
+    covers(yours(tickets.open).map((entry) => entry.actor.because), ["human", "block", "park", "pull", "assigned"] as const);
     // A medic at work and one that may come, a loop that is down, and a wait whose PR is known.
     covers(said.map((actor) => actor.running), [true, false, null]);
-    expect(actors.get(4102)!.actor).toMatchObject({ who: "medic", name: "medi", running: true });
-    expect(actors.get(4163)!.actor).toMatchObject({ who: "wait", line: "waits on PR #7102" });
-    expect(actors.get(4164)!.actor).toMatchObject({ who: "medic", line: "a medic may take it: lux is not running" });
-    expect(actors.get(4165)!.actor).toMatchObject({ who: "nobody", line: "nobody has it: ada takes it before new work" });
-    expect(actors.get(4166)!.actor).toMatchObject({ who: "doctor", name: "doc" });
+    expect(tickets.get(4102)!.actor).toMatchObject({ who: "medic", name: "medi", running: true });
+    expect(tickets.get(4163)!.actor).toMatchObject({ who: "wait", line: "waits on PR #7102" });
+    expect(tickets.get(4164)!.actor).toMatchObject({ who: "medic", line: "a medic may take it: lux is not running" });
+    expect(tickets.get(4165)!.actor).toMatchObject({ who: "nobody", line: "nobody has it: ada takes it before new work" });
+    expect(tickets.get(4166)!.actor).toMatchObject({ who: "doctor", name: "doc" });
     // Both blocked shapes keep their open PR.
-    for (const number of [4160, 4161]) expect(actors.get(number)!.actor).toMatchObject({ who: "you", because: "block" });
+    for (const number of [4160, 4161]) expect(tickets.get(number)!.actor).toMatchObject({ who: "you", because: "block" });
   });
 
   it("fills both lists above the Pipeline, and draws every tone a card has", () => {

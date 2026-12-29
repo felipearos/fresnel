@@ -25,19 +25,15 @@ import {
   repoWord,
   resultCount,
   searchStateRows,
-  droppedByNumber,
   droppedTip,
   drawnIssues,
   droppedWord,
   duration,
   filterTree,
   foreignBlockerHref,
-  foreignByNumber,
-  holdingForeign,
   foreignBlockerState,
   matchCount,
   nestHeld,
-  openBlockers,
   rowFact,
   type RowSources,
   type RowTicket,
@@ -50,7 +46,6 @@ import {
   forYouRows,
   inFlightFact,
   inFlightTip,
-  runningTickets,
   since,
   staleNote,
   stateRows,
@@ -59,10 +54,10 @@ import {
   waitingRows,
   waitingSummary,
 } from "./backlog-model";
-import { type NextActor, type TicketActor, yours } from "./blocked-model";
-import { ticketActors } from "./ticket-read";
+import { type NextActor, yours } from "./blocked-model";
 import { capNote } from "./cap-model";
 import { setTrackerLinks } from "./issue-link";
+import { readTickets, type Ticket, type TicketContext, type Tickets } from "./ticket-read";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 const minutesAgo = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -111,6 +106,9 @@ const view = (patch: Partial<FrontierView>): FrontierView => ({
   ...patch,
 });
 
+const ticketsOf = (frontier: FrontierView, prs: PullStatusView[] | null = null, loops: TicketContext["loops"] = []): Tickets =>
+  readTickets({ view: frontier, prs }, { tracker: "github", loops, nowMs: NOW });
+
 const claim = (issue: number, loop: string, claimedAt: string | null): ClaimView => ({
   issue,
   title: null,
@@ -154,14 +152,6 @@ describe("duration", () => {
     expect(since(null, NOW)).toBeNull();
     expect(since("not a date", NOW)).toBeNull();
     expect(since(minutesAgo(5), NOW)).toBe("5m");
-  });
-});
-
-describe("running tickets", () => {
-  it("spins only for a claim whose loop's supervisor is alive", () => {
-    const frontier = view({ inFlight: [inFlight(1, "ralph"), inFlight(2, "rafa"), inFlight(3, null, "PR #9")] });
-    const loops = [loop({ loop: "ralph" }), loop({ loop: "rafa", supervisor: "dead" })];
-    expect([...runningTickets(frontier, loops)]).toEqual([1]);
   });
 });
 
@@ -216,7 +206,7 @@ describe("stuck hover text", () => {
 });
 
 describe("for you", () => {
-  const rowsOf = (patch: Partial<FrontierView>) => forYouRows(ticketActors(view(patch), null, [{ loop: "cido", role: "ci-doctor", supervisor: "alive" }], NOW));
+  const rowsOf = (patch: Partial<FrontierView>) => forYouRows(ticketsOf(view(patch), null, [{ loop: "cido", role: "ci-doctor", supervisor: "alive" }]).open);
 
   it("lists labelled tickets first, then stuck ones, each part in number order and each ticket once", () => {
     const rows = rowsOf({
@@ -274,15 +264,15 @@ describe("for you", () => {
 describe("for you in groups, and what waits on somebody else", () => {
   const DOCTOR = { loop: "cido", role: "ci-doctor", supervisor: "alive" } as const;
   const held = (issue: number): PullStatusView => ({ issue, pr: issue + 100, state: "green", draft: false, mergedAt: null, labels: ["hold"] });
-  const actorsOf = (patch: Partial<FrontierView>, { pulls = [] as PullStatusView[], doctor = true } = {}) =>
-    ticketActors(view(patch), pulls, doctor ? [DOCTOR] : [], NOW);
-  const drawn = (actors: ReturnType<typeof actorsOf>) => forYouGroups(actors).map(({ id, items }) => [id, items.map((row) => row.number)]);
+  const openOf = (patch: Partial<FrontierView>, { pulls = [] as PullStatusView[], doctor = true } = {}) =>
+    ticketsOf(view(patch), pulls, doctor ? [DOCTOR] : []).open;
+  const drawn = (open: readonly Ticket[]) => forYouGroups(open).map(({ id, items }) => [id, items.map((row) => row.number)]);
   const person = (number: number, reason: FrontierView["human"][number]["reason"]) => ({ number, title: `#${number}`, reason });
   const migration = (number: number): StuckReason => ({ ...stuck(number, "needs-migration: PR #8"), kind: "migration" });
   const flake = (number: number): StuckReason => ({ ...stuck(number, "blocked: flaky"), kind: "ci-flake" });
 
   it("puts what a person unblocks first and what they decide last, each group in its own order", () => {
-    const actors = actorsOf(
+    const open = openOf(
       {
         stuckReasons: [stuck(8, "red twice"), stuck(3, null), migration(9), migration(2)],
         inFlight: [inFlight(7, null, "PR #107"), inFlight(4, null, "PR #104")],
@@ -297,23 +287,23 @@ describe("for you in groups, and what waits on somebody else", () => {
       },
       { pulls: [held(7), held(4)] },
     );
-    expect(drawn(actors)).toEqual([
+    expect(drawn(open)).toEqual([
       ["migration", [2, 9]],
       ["stuck", [3, 8]],
       ["pulls", [4, 7]],
       ["decide", [14, 15, 13, 12, 11, 10]],
     ]);
-    expect(forYouGroups(actors).map((group) => group.heading)).toEqual(["Needs a migration", "Stuck", "Pull requests", "To decide"]);
+    expect(forYouGroups(open).map((group) => group.heading)).toEqual(["Needs a migration", "Stuck", "Pull requests", "To decide"]);
   });
 
   it("leaves out an empty group, and has none when nothing waits on the operator", () => {
-    expect(drawn(actorsOf({ human: [person(1, "held")] }))).toEqual([["decide", [1]]]);
-    expect(forYouGroups(actorsOf({}))).toEqual([]);
+    expect(drawn(openOf({ human: [person(1, "held")] }))).toEqual([["decide", [1]]]);
+    expect(forYouGroups(openOf({}))).toEqual([]);
   });
 
   it("puts a ticket labelled for a person and stuck in Stuck, once, even by its label alone", () => {
-    expect(drawn(actorsOf({ human: [person(5, "ready-for-human")], stuckReasons: [stuck(5, "red twice")] }))).toEqual([["stuck", [5]]]);
-    expect(drawn(actorsOf({ human: [person(5, "ready-for-human")], stuck: [{ number: 5, title: "#5", label: "rita-blocked" }] }))).toEqual([["stuck", [5]]]);
+    expect(drawn(openOf({ human: [person(5, "ready-for-human")], stuckReasons: [stuck(5, "red twice")] }))).toEqual([["stuck", [5]]]);
+    expect(drawn(openOf({ human: [person(5, "ready-for-human")], stuck: [{ number: 5, title: "#5", label: "rita-blocked" }] }))).toEqual([["stuck", [5]]]);
   });
 
   const mixed: Partial<FrontierView> = {
@@ -333,25 +323,25 @@ describe("for you in groups, and what waits on somebody else", () => {
     { doctor: true, waits: [1, 4, 6], summary: "2 parked, 1 with the ci-doctor", stuckRows: [2, 3, 7] },
     { doctor: false, waits: [1, 6], summary: "2 parked", stuckRows: [2, 3, 4, 7] },
   ])("splits every stuck ticket between the two lists (ci-doctor: $doctor)", ({ doctor, waits, summary, stuckRows }) => {
-    const actors = actorsOf(mixed, { doctor });
-    const waiting = waitingRows(actors);
+    const open = openOf(mixed, { doctor });
+    const waiting = waitingRows(open);
     expect(waiting.map((row) => row.number)).toEqual(waits);
     expect(waitingSummary(waiting)).toBe(summary);
-    expect(drawn(actors)).toEqual([["migration", [5]], ["stuck", stuckRows], ["decide", [8]]]);
+    expect(drawn(open)).toEqual([["migration", [5]], ["stuck", stuckRows], ["decide", [8]]]);
 
-    const grouped = forYouGroups(actors).flatMap((group) => group.items);
+    const grouped = forYouGroups(open).flatMap((group) => group.items);
     const numbers = (rows: readonly { number: number }[]) => rows.map((row) => row.number).sort((a, b) => a - b);
-    expect(numbers(grouped)).toEqual(numbers(yours(actors)));
-    expect(numbers([...grouped.filter(underBlock), ...waiting])).toEqual(numbers([...actors.values()].filter(underBlock)));
+    expect(numbers(grouped)).toEqual(numbers(yours(open)));
+    expect(numbers([...grouped.filter(underBlock), ...waiting])).toEqual(numbers(open.filter(underBlock)));
   });
 
   it("leaves a count of zero out of the summary", () => {
-    expect(waitingSummary(waitingRows(actorsOf({ stuckReasons: [flake(4)] })))).toBe("1 with the ci-doctor");
+    expect(waitingSummary(waitingRows(openOf({ stuckReasons: [flake(4)] })))).toBe("1 with the ci-doctor");
     expect(waitingSummary([])).toBe("");
   });
 
   it("drops the `blocked:` a loop starts its reason with, and only there", () => {
-    const words = (reason: string) => actorWords(actorsOf({ stuckReasons: [stuck(1, reason)] }).get(1)!.actor!);
+    const words = (reason: string) => actorWords(openOf({ stuckReasons: [stuck(1, reason)] })[0]!.actor!);
     expect(words("Blocked:  red twice")).toBe("red twice");
     expect(words("red twice, blocked: again")).toBe("red twice, blocked: again");
   });
@@ -451,13 +441,6 @@ describe("dropped references", () => {
   const archive = { heading: "Blocked by", reference: "example-org/archive#165", reason: "not an issue of acme/widgets" };
   const ops = { heading: "Parent", reference: "OPS-12", reason: "not a ticket of ACME" };
 
-  it("looks each ticket's dropped references up by number", () => {
-    const view = { dropped: [{ number: 7, title: "Store schema", references: [archive, ops] }] } as unknown as FrontierView;
-    const byNumber = droppedByNumber(view);
-    expect(byNumber.get(7)).toEqual([archive, ops]);
-    expect(byNumber.has(8)).toBe(false);
-  });
-
   it("says ref or refs by how many were dropped", () => {
     expect(droppedWord([archive])).toBe("ignored ref");
     expect(droppedWord([archive, ops])).toBe("ignored refs");
@@ -478,10 +461,6 @@ describe("dropped references", () => {
         "A dropped parent is not counted, so this ticket is not grouped under that spec.",
     );
   });
-
-  it("reads a view without the field (an older host's snapshot) as nothing dropped", () => {
-    expect(droppedByNumber({} as unknown as FrontierView).size).toBe(0);
-  });
 });
 
 describe("foreign blockers", () => {
@@ -493,27 +472,6 @@ describe("foreign blockers", () => {
   it("links nothing it cannot place", () => {
     expect(foreignBlockerHref("OPS-12")).toBeNull();
     expect(foreignBlockerHref("example-org/infra#x")).toBeNull();
-  });
-
-  it("counts an open or unreadable one as holding the ticket, never a closed one", () => {
-    const open = { reference: "example-org/infra#15", state: "open" } as const;
-    const closed = { reference: "example-org/infra#16", state: "closed" } as const;
-    const unreadable = { reference: "example-org/private#9", state: "unreadable", reason: "read failed" } as const;
-    expect(holdingForeign([open, closed, unreadable])).toEqual([open, unreadable]);
-    expect(holdingForeign([closed])).toEqual([]);
-  });
-
-  it("finds a tree row's foreign blockers on its Blocked row", () => {
-    const foreignBlockers = [{ reference: "example-org/infra#15", state: "open" as const }];
-    const byNumber = foreignByNumber({
-      blocked: [
-        { number: 7, title: "x", blockers: [], foreignBlockers, stuck: null },
-        { number: 8, title: "y", blockers: [3], stuck: null },
-      ],
-    });
-    expect(byNumber.get(7)).toEqual(foreignBlockers);
-    expect(byNumber.has(8)).toBe(false);
-    expect(foreignByNumber({} as unknown as FrontierView).size).toBe(0);
   });
 
   it("says an unreadable one's reason beside its state", () => {
@@ -726,7 +684,7 @@ describe("a project of several repositories (#925)", () => {
   });
 
   it("keeps a row's repository and what to do about it in For you", () => {
-    const rows = forYouRows(ticketActors({ ...whole, stuckReasons: [{ ...stuck(9, "blocked: needs a human"), repo: "web" }] }, null, [], NOW));
+    const rows = forYouRows(ticketsOf({ ...whole, stuckReasons: [{ ...stuck(9, "blocked: needs a human"), repo: "web" }] }).open);
     expect(rows[0]).toMatchObject({ number: 5, detail: "no repository label: add repo:api or repo:web" });
     expect(rows.find((row) => row.number === 9)?.repo).toBe("web");
   });
@@ -788,18 +746,12 @@ describe("the rows of By spec on a phone (#1004)", () => {
     ...over,
   });
   /** The sources of ticket 1, by what is known of it. */
-  const from = (
-    known: { actor?: NextActor; reason?: StuckReason; pr?: PullStatusView; blockers?: number[]; running?: boolean } & Partial<Pick<RowSources, "foreign">> = {},
-  ): RowSources => {
-    const entry: TicketActor = { number: 1, title: "#1", stuck: null, reason: known.reason, human: null, detail: null, actor: known.actor ?? null };
-    return {
-      actors: new Map([[1, entry]]),
-      running: new Set(known.running ? [1] : []),
-      prs: known.pr === undefined ? null : new Map([[1, known.pr]]),
-      blockers: new Map(known.blockers === undefined ? [] : [[1, known.blockers]]),
-      foreign: known.foreign ?? new Map(),
-      nowMs: NOW,
-    };
+  const from = (known: { actor?: NextActor; pr?: PullStatusView } & Partial<Pick<Ticket, "reason" | "blockers" | "foreignBlockers" | "running">> = {}): RowSources => {
+    const { pr, ...rest } = known;
+    const tickets = ticketsOf(view({ tree: [group([node(1)])] }), pr === undefined ? null : [pr]);
+    // The words are tested here, so the actor is given and not worked out.
+    const ticket: Ticket = { ...tickets.get(1)!, actor: null, ...rest };
+    return { tickets: { ...tickets, get: (number) => (number === 1 ? ticket : tickets.get(number)) }, nowMs: NOW };
   };
   const fact = (ticket: Partial<RowTicket>, known: Parameters<typeof from>[0] = {}) => rowFact(node(1, ticket), from(known));
 
@@ -813,31 +765,6 @@ describe("the rows of By spec on a phone (#1004)", () => {
     it("leaves it where it is when the holder is no root here", () => {
       const roots = [node(1, { children: [node(3)] }), node(2, { heldBy: 3 }), node(4, { heldBy: 99 }), node(5, { heldBy: 5 })];
       expect(nestHeld(roots).map((root) => root.number)).toEqual([1, 2, 4, 5]);
-    });
-  });
-
-  describe("openBlockers", () => {
-    it("joins the Blocked row's, the node's others and the ticket it hangs under, sorted", () => {
-      const tree = [group([node(7, { children: [node(1, { state: "blocked", otherBlockers: [9, 3] })] })])];
-      const blocked = [{ number: 1, title: "#1", blockers: [9, 7, 2], stuck: null }];
-      expect([...openBlockers(view({ tree, blocked }))]).toEqual([[1, [2, 3, 7, 9]]]);
-    });
-
-    it("does not count the holder it hangs under", () => {
-      const tree = [group([node(7, { children: [node(1, { heldBy: 7, otherBlockers: [4] }), node(2, { heldBy: 7 })] })])];
-      expect([...openBlockers(view({ tree }))]).toEqual([[1, [4]]]);
-    });
-
-    it("drops a closed one, also one the tree names only later", () => {
-      const tree = [
-        group([node(7, { state: "done", children: [node(1, { otherBlockers: [3, 4, 20] })] }), node(3, { state: "done" })]),
-        group([], { number: 20, state: "done" }),
-      ];
-      expect([...openBlockers(view({ tree }))]).toEqual([[1, [4]]]);
-    });
-
-    it("gives a spec's own", () => {
-      expect(openBlockers(view({ tree: [group([], { blockers: [8, 4] })] })).get(10)).toEqual([4, 8]);
     });
   });
 
@@ -885,17 +812,13 @@ describe("the rows of By spec on a phone (#1004)", () => {
     });
 
     it("names its blockers before its holder, the ones in another repository last", () => {
-      const foreign: RowSources["foreign"] = new Map([
-        [1, [
-          { reference: "example-org/infra#15", state: "open" },
-          { reference: "example-org/infra#16", state: "closed" },
-          { reference: "example-org/infra#17", state: "unreadable" },
-        ]],
-      ]);
+      const foreignBlockers: Ticket["foreignBlockers"] = [
+        { reference: "example-org/infra#15", state: "open" },
+        { reference: "example-org/infra#17", state: "unreadable" },
+      ];
       expect(fact({ heldBy: 3 }, { blockers: [2, 4] })).toBe("blocked by #2, #4");
-      expect(fact({ heldBy: 3 }, { blockers: [2], foreign })).toBe("blocked by #2, example-org/infra#15, example-org/infra#17");
-      expect(fact({}, { foreign })).toBe("blocked by example-org/infra#15, example-org/infra#17");
-      expect(fact({}, { foreign: new Map([[1, [{ reference: "example-org/infra#16", state: "closed" }]]]) })).toBeNull();
+      expect(fact({ heldBy: 3 }, { blockers: [2], foreignBlockers })).toBe("blocked by #2, example-org/infra#15, example-org/infra#17");
+      expect(fact({}, { foreignBlockers })).toBe("blocked by example-org/infra#15, example-org/infra#17");
     });
 
     it("spells a ticket as its tracker does", () => {
@@ -1007,6 +930,9 @@ describe("the rows of By spec on a phone (#1004)", () => {
     });
   });
 
+  /** The rows of a view, with that view's own tickets. */
+  const rowsOf = (frontier: FrontierView, choice?: string) => stateRows(frontier, ticketsOf(frontier), choice);
+
   describe("stateRows", () => {
     const listed = (number: number) => ({ number, title: `#${number}` });
     const pick = (number: number, frees = 0) => ({ ...listed(number), frees, stuck: null });
@@ -1017,10 +943,10 @@ describe("the rows of By spec on a phone (#1004)", () => {
       tickets: tickets.map((number) => pick(number)),
     });
     const heads = (ready: FrontierView["ready"]) =>
-      stateRows(view({ ready })).ready.map(({ heading, items }) => [heading, items.map(({ ticket }) => ticket.number)]);
+      rowsOf(view({ ready })).ready.map(({ heading, items }) => [heading, items.map(({ ticket }) => ticket.number)]);
 
     it("has no rows for an empty view", () => {
-      expect(stateRows(view({}))).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [], gates: [], specsAndStuck: [], others: [] });
+      expect(rowsOf(view({}))).toEqual({ ready: [], inFlight: [], occupied: [], blocked: [], gates: [], specsAndStuck: [], others: [] });
     });
 
     it("heads a ready group with its spec, and what waits behind it", () => {
@@ -1036,7 +962,18 @@ describe("the rows of By spec on a phone (#1004)", () => {
 
     it("has a claimed spec in flight whatever its heading says", () => {
       const inFlight = [{ ...listed(10), loop: "ada", claim: "ada-wip", queued: true }];
-      expect(stateRows(view({ tree: [group([], { state: "open" })], inFlight })).inFlight[0]!.ticket).toMatchObject({ state: "in-flight", detail: "ada-wip" });
+      expect(rowsOf(view({ tree: [group([], { state: "open" })], inFlight })).inFlight[0]!.ticket).toMatchObject({ state: "in-flight", detail: "ada-wip" });
+    });
+
+    it("has a closed ticket as closed in every list, though an older read of another repository still has its claim", () => {
+      const rows = rowsOf(
+        view({
+          tree: [group([node(1, { state: "done" })])],
+          inFlight: [{ ...listed(1), loop: "ada", claim: "ada-wip", queued: true }],
+          blocked: [{ ...listed(1), blockers: [2], stuck: null }],
+        }),
+      );
+      expect([...rows.inFlight, ...rows.blocked].map(({ ticket }) => ticket.state)).toEqual(["done", "done"]);
     });
 
     it("merges the groups of no spec that follow each other, and heads them only after a spec's", () => {
@@ -1045,11 +982,11 @@ describe("the rows of By spec on a phone (#1004)", () => {
         ["Spec 10 · #10", [3]],
         ["Standalone", [4, 5]],
       ]);
-      expect(stateRows(view({ ready: [readyGroup(null, [1])] })).ready[0]).not.toHaveProperty("heading");
+      expect(rowsOf(view({ ready: [readyGroup(null, [1])] })).ready[0]).not.toHaveProperty("heading");
     });
 
     it("takes a ticket the tree does not have from its list, in the list's order", () => {
-      const rows = stateRows(
+      const rows = rowsOf(
         view({
           ready: [{ ...readyGroup(null, []), tickets: [{ ...pick(1, 2), stuck: "ada-blocked", repo: "api" }] }],
           inFlight: [{ ...listed(3), loop: "ada", claim: "ada-wip", queued: true }, { ...listed(2), loop: null, claim: "PR #7", queued: true }],
@@ -1083,12 +1020,12 @@ describe("the rows of By spec on a phone (#1004)", () => {
       const said = { state: "in-flight", stuck: "ada-blocked", heldBy: 3, frees: 4, detail: "ada-wip" } as const;
       const tree = [group([node(5, { children: [node(6, { children: [node(1, said)] })] })])];
       const blocked = [{ ...listed(1), blockers: [], stuck: "rita-blocked" }];
-      expect(stateRows(view({ tree, blocked })).blocked[0]!.ticket).toEqual({ number: 1, ...said });
+      expect(rowsOf(view({ tree, blocked })).blocked[0]!.ticket).toEqual({ number: 1, ...said });
     });
 
     it("lets the list say what the tree's node leaves out", () => {
       const tree = [group([node(1, { state: "occupied" }), node(2, { state: "in-flight" }), node(3, { state: "blocked" })])];
-      const rows = stateRows(
+      const rows = rowsOf(
         view({
           tree,
           occupied: [{ ...listed(1), heldBy: 2 }],
@@ -1101,18 +1038,18 @@ describe("the rows of By spec on a phone (#1004)", () => {
       expect(rows.blocked[0]!.ticket.stuck).toBe("ada-blocked");
     });
 
-    it("takes a spec from its heading, open when that has no state", () => {
-      const tree = [group([], { state: "in-flight", detail: "ada-wip", stuck: "ada-blocked" }), group([], { number: 20, state: null })];
-      const specs = [{ ...listed(10), children: 0 }, { ...listed(20), children: 0 }];
-      expect(stateRows(view({ tree, specs })).specsAndStuck.map(({ ticket }) => ticket)).toEqual([
+    it("takes a spec from its heading, closed when that has a title and no state, open when nobody could read it", () => {
+      const tree = [
+        group([], { state: "in-flight", detail: "ada-wip", stuck: "ada-blocked" }),
+        group([], { number: 20, state: null }),
+        group([], { number: 30, state: null, title: null }),
+      ];
+      const specs = [10, 20, 30].map((number) => ({ ...listed(number), children: 0 }));
+      expect(rowsOf(view({ tree, specs })).specsAndStuck.map(({ ticket }) => ticket)).toEqual([
         { number: 10, state: "in-flight", detail: "ada-wip", stuck: "ada-blocked", heldBy: null, frees: 0 },
-        { number: 20, state: "open", detail: null, stuck: null, heldBy: null, frees: 0 },
+        { number: 20, state: "done", detail: null, stuck: null, heldBy: null, frees: 0 },
+        { number: 30, state: "open", detail: null, stuck: null, heldBy: null, frees: 0 },
       ]);
-    });
-
-    it("lets a heading win over the node of the same ticket", () => {
-      const tree = [group([], { state: "blocked" }), group([node(10, { state: "open", frees: 2 })], { number: 20 })];
-      expect(stateRows(view({ tree, gates: [listed(10)] })).gates[0]!.ticket).toMatchObject({ state: "blocked", frees: 2 });
     });
   });
 
@@ -1149,7 +1086,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
           ]),
         ],
       });
-    const everyList = () => stateRows(everyView());
+    const everyList = () => rowsOf(everyView());
     const numbers = (query: string) => {
       const { ready, ...lists } = searchStateRows(everyList(), query);
       const of = (items: (typeof lists)["gates"]) => items.map(({ ticket }) => ticket.number);
@@ -1191,7 +1128,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
         { ...group([node(3, { state: "done" })], { number: 31, title: "Billing, all built" }), complete: true, specStillOpen: true },
         group([node(4)], { number: 32, title: "Billing, closed", state: null }),
       ];
-      expect(searchStateRows(stateRows(view({ tree })), "billing").others.map(({ ticket }) => ticket.number)).toEqual([30, 31]);
+      expect(searchStateRows(rowsOf(view({ tree })), "billing").others.map(({ ticket }) => ticket.number)).toEqual([30, 31]);
     });
 
     it("leaves out a ticket of another repository that the tree keeps for the one under it", () => {
@@ -1200,7 +1137,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
         blocked: [{ ...titled(2, "Billing page"), repo: "web", blockers: [1], stuck: null }],
         tree: [group([node(1, { state: "occupied", title: "Billing table", repo: "api", children: [node(2, { state: "blocked", title: "Billing page", repo: "web" })] })], { state: "done" })],
       });
-      const rows = searchStateRows(stateRows(inRepository(whole, "web"), "web"), "billing");
+      const rows = searchStateRows(rowsOf(inRepository(whole, "web"), "web"), "billing");
       expect(rows.blocked.map(({ ticket }) => ticket.number)).toEqual([2]);
       expect(rows.others).toEqual([]);
     });
@@ -1216,7 +1153,7 @@ describe("the rows of By spec on a phone (#1004)", () => {
       // The ten in the lists, #13 and the spec #10.
       expect(countStateRows(rows)).toBe(12);
       expect(countStateRows(searchStateRows(rows, "#5"))).toBe(1);
-      expect(countStateRows(stateRows(view({})))).toBe(0);
+      expect(countStateRows(rowsOf(view({})))).toBe(0);
     });
   });
 
