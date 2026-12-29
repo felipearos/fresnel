@@ -430,6 +430,30 @@ phoneSuite(SCREEN, () => {
       await expect.poll(() => focused(row(/^Nightly backup/)), { timeout: RENDER_TIMEOUT_MS }).toBe(true);
     }));
 
+    it.concurrent("closes with its record where the page asks for that, but not while the list is read again", inGallery(async ({ expect, page, gallery, sheet, row, inSheet, openRow }) => {
+      await openRow(/^A leftover checkout/);
+      await inSheet("Read again").tap();
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await inSheet("Remove").tap();
+      await sheet.waitFor({ state: "detached" });
+      await gallery.getByText("No leftover").waitFor();
+      expect(await row(/^A leftover checkout/).count()).toBe(0);
+    }));
+
+    it.concurrent("stays under a ticket when its record goes, and closes once the ticket is closed", inGallery(async ({ page, sheet, openRow }) => {
+      const ticket = page.locator("[data-panel-sheet]");
+      await openRow(/^A leftover checkout/);
+      await sheet.getByRole("link").tap();
+      await ticket.waitFor();
+      // Out of a finger's reach under the ticket: it stands for a read that comes back without the record.
+      await sheet.locator("[data-sheet-foot] button", { hasText: "Remove" }).evaluate((button: HTMLButtonElement) => button.click());
+      await sheet.getByText("This is no longer in the list.", { exact: false }).waitFor({ state: "attached" });
+      await ticket.waitFor();
+      await page.goBack();
+      await ticket.waitFor({ state: "detached" });
+      await sheet.waitFor({ state: "detached" });
+    }));
+
     it.concurrent("lies under a ticket opened from it, also after a reload, and Back returns to it", inGallery(async ({ expect, page, gallery, sheet, openRow }) => {
       const ticket = page.locator("[data-panel-sheet]");
       await openRow(LONG);
