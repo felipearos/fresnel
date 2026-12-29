@@ -76,6 +76,7 @@ import { RELAY_ROUTES } from "./remote/relay";
 import { LOCAL_ONLY_ROUTES, ROUTE_TABLE, SNAPSHOT_ROUTES } from "./route-table";
 import { COMMAND_ROUTES } from "./ui/command-model";
 import { createHandler } from "./server";
+import { SHELL_BUILD_COMMAND } from "./shell-build";
 import { findModules, readModule, type Module } from "../test-support/module-scan";
 
 const HERE = __dirname;
@@ -253,6 +254,11 @@ const PROCESSES: Limit[] = [
     why: "The Settings page's Run (#690) and a new worktree's setup steps (#694): the project's own commands, read from its config.",
   },
   {
+    files: ["dashboard/shell-build.ts"],
+    may: ["node:child_process"],
+    why: "The server's page is bundled in a child, `shell-build-child.ts`, so the bundler's memory goes when it exits (its own block pins that).",
+  },
+  {
     files: ["dashboard/remote/scrub.ts"],
     may: ["node:child_process"],
     why: "The bridge's redactor, the one process on its side (its own block pins that).",
@@ -315,6 +321,7 @@ const SIGNALS: Limit[] = [
   },
   { files: ["dashboard/iteration-output.ts"], may: [".kill"], why: "Ends the redactor it started." },
   { files: ["dashboard/chat.ts"], may: [".kill"], why: "Ends the turn, the filter or the seeding it started." },
+  { files: ["dashboard/shell-build.ts"], may: [".kill"], why: "Ends the build it started." },
   { files: ["dashboard/remote/scrub.ts"], may: [".kill"], why: "Ends a redactor that ran past its time." },
   { files: ["dashboard/dev.ts", "dashboard/remote/preview.ts"], may: [".kill"], why: "Developer tools: end the preview they started." },
   { files: ["dashboard/fixtures.ts"], may: ["process.kill"], why: "Test infrastructure: ends what a test left running." },
@@ -759,6 +766,21 @@ describe("the rules every module is under", () => {
       for (const entry of imports) if (/made-up-(adapter|between)$/.test(entry.target ?? "")) entry.target += ".ts";
     }
     expect(shipped(world, ["dashboard/made-up.ts"]).offences).toContain(offence);
+  });
+});
+
+describe("the shell's build process", () => {
+  const text = source("shell-build.ts");
+
+  it("is one script beside the server, with no argument, and the only thing the module starts", () => {
+    expect(SHELL_BUILD_COMMAND).toEqual({ script: "shell-build-child.ts", args: [] });
+    expect(text.match(/\bspawn\(/g)).toEqual(["spawn("]);
+    expect(text).not.toMatch(/execFile|exec\(|fork\(/);
+  });
+
+  it("signals only the child it started", () => {
+    // When it gives up on it, and when it has the whole answer.
+    expect(text.match(/\S*\bkill\([^)]*\)/g)).toEqual(['child.kill("SIGKILL")', 'child.kill("SIGKILL")']);
   });
 });
 
@@ -1439,7 +1461,7 @@ describe("the adapter's command surface is read-only", () => {
     expect(COMMAND_SURFACE.runnerFailure.args).toEqual(["status", "--json"]);
   });
 
-  it("gives the server and the shell build no subprocess surface at all", () => {
+  it("gives the server and the bundling itself no subprocess surface at all", () => {
     expect(source("server.ts")).not.toMatch(/child_process|execFile|spawn/);
     expect(source("build.ts")).not.toMatch(/child_process|execFile|spawn/);
   });
