@@ -8,14 +8,13 @@ import {
   parkLive,
   parkText,
   stuckGroups,
-  stuckReasonsByNumber,
   stuckWord,
   whoActs,
   yours,
   type ActorLoop,
   type ActorTicket,
 } from "./blocked-model";
-import { ticketActors } from "./ticket-read";
+import { readTickets } from "./ticket-read";
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
 const up = (loop: string, role: ActorLoop["role"]): ActorLoop => ({ loop, role, supervisor: "alive" });
@@ -113,16 +112,14 @@ describe("stuck groups", () => {
   });
 
   it("names a migration block by what it needs, and any other by its label", () => {
-    const byNumber = stuckReasonsByNumber(view([reason(1219, "migration"), reason(1109, "other")]));
-    expect(stuckWord("rafa-blocked", byNumber.get(1219), NOW)).toBe("needs migration");
-    expect(stuckWord("ralph-blocked", byNumber.get(1109), NOW)).toBe("ralph-blocked");
-    expect(stuckWord("remo-blocked", byNumber.get(1), NOW)).toBe("remo-blocked");
+    expect(stuckWord("rafa-blocked", reason(1219, "migration"), NOW)).toBe("needs migration");
+    expect(stuckWord("ralph-blocked", reason(1109, "other"), NOW)).toBe("ralph-blocked");
+    expect(stuckWord("remo-blocked", undefined, NOW)).toBe("remo-blocked");
   });
 
   it("says a flake block is a flaky test, so the ci-doctor's intake does not read as human triage", () => {
-    const byNumber = stuckReasonsByNumber(view([reason(1557, "ci-flake"), reason(1109, "other")]));
-    expect(stuckWord("ralph-blocked", byNumber.get(1557), NOW)).toBe("flaky test");
-    expect(stuckWord("ralph-blocked", byNumber.get(1109), NOW)).toBe("ralph-blocked");
+    expect(stuckWord("ralph-blocked", reason(1557, "ci-flake"), NOW)).toBe("flaky test");
+    expect(stuckWord("ralph-blocked", reason(1109, "other"), NOW)).toBe("ralph-blocked");
   });
 });
 
@@ -350,11 +347,11 @@ describe("who acts next", () => {
       ],
     };
     const pull = (issue: number, labels: string[]): PullStatusView => ({ issue, pr: issue + 50, state: "failing", draft: false, mergedAt: null, labels, branch: "x", waitsOn: null });
-    const actors = ticketActors(backlog, [pull(1, []), pull(2, []), pull(3, ["hold"])], LOOPS, NOW);
-    expect([...actors.keys()].sort()).toEqual([1, 2, 3, 4, 5, 7, 9]);
+    const tickets = readTickets({ view: backlog, prs: [pull(1, []), pull(2, []), pull(3, ["hold"])] }, { tracker: "github", loops: LOOPS, nowMs: NOW });
+    expect(tickets.open.map((ticket) => ticket.number).sort()).toEqual([1, 2, 3, 4, 5, 7, 9]);
     // 2 is behind 1: a red PR there says nothing about who has it.
-    expect(actors.get(2)!.actor).toBeNull();
-    expect(yours(actors).map((entry) => [entry.number, entry.actor.because])).toEqual([
+    expect(tickets.get(2)!.actor).toBeNull();
+    expect(yours(tickets.open).map((entry) => [entry.number, entry.actor.because])).toEqual([
       [1, "block"],
       [3, "pull"],
       [4, "human"],
@@ -362,7 +359,7 @@ describe("who acts next", () => {
       [7, "human"],
       [9, "block"],
     ]);
-    expect(actors.get(7)!.actor!.line).toBe("no repository label: add repo:api or repo:web");
+    expect(tickets.get(7)!.actor!.line).toBe("no repository label: add repo:api or repo:web");
   });
 
   it("puts no ticket of the operator's in a group that says nobody has to act", () => {
@@ -373,7 +370,7 @@ describe("who acts next", () => {
     const all = view([hold, decide, flake, live]);
     for (const loops of [LOOPS, [up("rafa", "coder")]]) {
       const groups = stuckGroups(all, loops, NOW);
-      const mine = new Set(yours(ticketActors(all, null, loops, NOW)).map((entry) => entry.number));
+      const mine = new Set(yours(readTickets({ view: all, prs: null }, { tracker: "github", loops, nowMs: NOW }).open).map((entry) => entry.number));
       expect([...groups.parked, ...groups.doctor].filter((entry) => mine.has(entry.number))).toEqual([]);
       expect([...groups.migration, ...groups.other].filter((entry) => !mine.has(entry.number))).toEqual([]);
     }

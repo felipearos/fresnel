@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { ActorChip } from "./actor-line";
 import type { TicketFacts, TicketPullFact } from "./backlog-facts";
 import { actorWords, droppedTip, type ForYouGroup, PULL_LOOK, STATE_WORD, type WaitingRow, waitingSummary } from "./backlog-model";
-import type { TicketActor } from "./blocked-model";
 import { ChatSheet, TalkButton, useTalk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import { CommandNotice, useCommand } from "./command";
@@ -27,6 +26,7 @@ import { IssueLink } from "./label";
 import { PanelLink } from "./panel-link";
 import { RecordList, RecordRow } from "./record-row";
 import { pullHref, pullTab, repositories, ticketRepo } from "./repositories";
+import type { Tickets } from "./ticket-read";
 import type { DetailSheetControl } from "./use-detail-sheet";
 
 /**
@@ -182,7 +182,8 @@ export interface TicketSheetProps {
   find: (issue: number, closed: boolean) => TicketFacts | null | undefined;
   /** The whole backlog, whatever the page is filtered to: a ticket sent to a repository can leave the filter with its sheet open. */
   view: FrontierView | null;
-  actors: ReadonlyMap<number, TicketActor>;
+  /** Of that whole backlog too. */
+  tickets: Pick<Tickets, "get">;
   loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
   repoUrl: string | null;
   /** The tickets with a row in By spec, which a blocker's number can lead to. */
@@ -192,7 +193,7 @@ export interface TicketSheetProps {
 }
 
 /** The sheet of the ticket a row opened: all the page knows of it, and what can be done. */
-export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
+export function TicketSheet({ sheet, find, view, tickets, loops, repoUrl, drawn, onShow }: TicketSheetProps) {
   const sends = useSends();
   const shown = sheet.record === null ? null : issueOf(sheet.record);
   /** The loop that gave up on the ticket on show. */
@@ -218,7 +219,7 @@ export function TicketSheet({ sheet, find, view, actors, loops, repoUrl, drawn, 
             <TicketFoot
               facts={facts}
               repoUrl={repoUrl}
-              unplaced={actors.get(facts.number)?.human === "no-repository"}
+              unplaced={tickets.get(facts.number)?.human === "no-repository"}
               sends={sends}
               talk={loop !== null && <span ref={setFoot} className="contents" />}
             />

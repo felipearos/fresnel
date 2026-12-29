@@ -2226,16 +2226,19 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   joins the parallel lists of the backlog read by ticket number.
   It takes the read, which tracker the tickets live in and the roster (null for
   either while it is not known), and gives each open ticket with its state,
-  spec, next actor, claim, blockers, what it frees, pull request, trail and
-  labels. It also gives the closed tickets the tree still holds, the merged pull
-  requests, and what is tied to a number the backlog does not hold. A merged pull
+  spec, next actor, claim (and whether its loop runs), blockers here and in
+  other repositories, the ticket holding its group, what it frees, the
+  references the frontier dropped, pull request, trail and labels. It also gives the closed tickets the tree still holds, the merged pull
+  requests, what is tied to a number the backlog does not hold, and a pull
+  request by its own number, which counts on every tracker (`standing`). A merged pull
   request of a ticket left open comes apart (`landed`): it never decides who
   acts. The tree wins over the flat lists, and a ticket the tree has closed is closed. Pull requests
   count only on GitHub, with the roster known. The factory's Pipeline and Needs
   you read it, and so do the rows of the side panel, the card's drawer and the
-  floor's ticket sheet (`ticketRows`). The Backlog takes only the next actor from
-  it (`ticketActors`) and joins the rest itself, and the floor's lanes
-  (`factory-model.ts`) match merged pull requests themselves. A new fact about a ticket goes in there.
+  floor's ticket sheet (`ticketRows`), and the Backlog. That page reads twice: the
+  view cut to the repository chosen, for its lists, and the whole one, for a
+  phone's rows and a ticket's sheet, which name a blocker the cut hides. The
+  floor's lanes (`factory-model.ts`) match merged pull requests themselves. A new fact about a ticket goes in there.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it wherever a page shows one ticket's answer. The
