@@ -134,6 +134,30 @@ phoneSuite(SCREEN, () => {
       }, "takes");
     });
 
+    it("leave a step's sheet open when the save of the folder before it is answered", async () => {
+      await onWorktrees(async (page) => {
+        await opened(page, folderRow(page));
+        await sheetOf(page).getByRole("textbox").fill("/home/demo/elsewhere");
+        await page.evaluate(() => {
+          const at = window as Window & Held;
+          at.__hold = new Promise((resolve) => (at.__release = resolve));
+        });
+        await button(page, "Save").tap();
+        await page.waitForFunction(() => (window as Window & { __sent?: Sent[] }).__sent?.length === 1);
+        await closed(page);
+        await opened(page, stepRow(page, "install"));
+        const heading = await sheetOf(page).getByRole("heading").innerText();
+        // Until the answer the row shows what is typed, which is the same folder.
+        await folderRow(page).filter({ hasText: "Edited" }).waitFor();
+        await page.evaluate(() => (window as Window & Held).__release!());
+        await folderRow(page).filter({ hasNotText: "Edited" }).filter({ hasText: /elsewhere$/ }).waitFor();
+        await page.getByText("Saved: new worktrees go in /home/demo/elsewhere").first().waitFor();
+        await still(page);
+        expect(await sheetOf(page).getAttribute("data-state")).toBe("open");
+        expect(await sheetOf(page).getByRole("heading").innerText()).toBe(heading);
+      }, "takes");
+    });
+
     it("take a save whose answer was lost for done once the folder is read again", async () => {
       await onWorktrees(async (page) => {
         await opened(page, folderRow(page));
@@ -179,6 +203,20 @@ phoneSuite(SCREEN, () => {
         await stepRow(page, "copy-env").waitFor({ state: "detached" });
         expect(await names(page)).toEqual(["install", "seed-test-database", "codegen"]);
         await saveBar(page).getByText("2 changes").waitFor();
+      });
+    });
+
+    it("remove the step that was just moved, and no other, and leave the focus on Add step", async () => {
+      await onWorktrees(async (page) => {
+        expect(await names(page)).toEqual(["copy-env", "install", "codegen", "seed-test-database"]);
+        await opened(page, stepRow(page, "codegen"));
+        await button(page, "Move up").tap();
+        await sheetOf(page).getByText("Step 2 of 4").waitFor();
+        await button(page, "Remove step").tap();
+        await gone(page);
+        await stepRow(page, "codegen").waitFor({ state: "detached" });
+        expect(await names(page)).toEqual(["copy-env", "install", "seed-test-database"]);
+        await page.waitForFunction(() => document.activeElement?.matches("[data-step-add] button"));
       });
     });
 
@@ -279,6 +317,11 @@ phoneSuite(SCREEN, () => {
       path: string;
       body: unknown;
     }
+    /** While `__hold` is set, a save of the folder is answered only after `__release`. */
+    interface Held {
+      __hold?: Promise<void>;
+      __release?: () => void;
+    }
     const sent = (page: Page): Promise<Sent[]> => page.evaluate(() => (window as Window & { __sent?: Sent[] }).__sent ?? []);
 
     /** Runs `check` on Worktrees, on a phone whose factory stands still. The demo refuses every write here; a host that "takes" them answers as the live one. */
@@ -289,7 +332,7 @@ phoneSuite(SCREEN, () => {
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         if (host !== "refuses") {
           await page.addInitScript((how) => {
-            const seen = window as Window & { __sent?: Sent[] };
+            const seen = window as Window & Held & { __sent?: Sent[] };
             seen.__sent = [];
             let pruned = false;
             let folder: string | null | undefined;
@@ -305,6 +348,7 @@ phoneSuite(SCREEN, () => {
                   const locked = { path: "/home/demo/worktrees/remo-loop", branch: "remo/402-show-stock-left", reason: "orphaned: git holds it locked", registered: true };
                   return Response.json({ project: "", outcome: "done", pruned: body.paths.map((path) => ({ path, branch: null })), skipped: [locked], why: "" });
                 }
+                await seen.__hold;
                 folder = body.folder;
                 if (how === "loses the answer") return Response.json({ message: "the server went away" }, { status: 502 });
                 return Response.json({ project: "", worktreesDir: folder ?? "/home/demo/worktrees", worktreesDefault: folder === null, defaultWorktreesDir: "/home/demo/worktrees" });
