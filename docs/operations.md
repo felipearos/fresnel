@@ -5193,6 +5193,12 @@ names, or by its age for a log with another name, so a loop with no log yet
 normally costs one directory listing (#1205). A run id that does not end in a
 start time and a pid is looked for in every log.
 
+`loop-state.ts status` needs only the last activity of each log, so it parses
+the log's last 64 KB and searches the bytes before them for a later receipt
+time. When the tail does not prove the answer (no activity of the run in it, or
+a later one before it) it parses a larger tail, and in the end the whole log.
+`observe.ts` and `timeline.ts` use every event and always parse the whole log.
+
 Use the timeline to correlate stages and the failure record to distinguish a
 runner denial, provider outage, timeout, or model-level stop. Absence of a signal
 is unknown state, not successful execution. A turn that ends in an error of its
