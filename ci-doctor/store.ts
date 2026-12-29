@@ -33,9 +33,10 @@
  *   - `backfill`: where a scan whose one builds call came back full resumes.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import { withFileLock, writeRecord } from "../loop/locked-file";
 import type { Wait } from "../pr-medic/waiting";
 
 export const CI_HEALTH_VERSION = 1 as const;
@@ -630,18 +631,6 @@ function readCache(path: string): CiHealthStore | null {
   }
 }
 
-function writeAtomically(path: string, value: unknown): void {
-  const temp = `${path}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`);
-    renameSync(temp, path);
-  } catch (error) {
-    // A failed write must not leave its temp file in the shared directory.
-    rmSync(temp, { force: true });
-    throw error;
-  }
-}
-
 /**
  * The cache first, then the claims copy. The cache is where a claim takes
  * effect, so a failed cache write fails the change as it always has; the copy
@@ -649,41 +638,25 @@ function writeAtomically(path: string, value: unknown): void {
  * swallowed rather than reported as a take that did not happen when it did.
  */
 function writeStore(path: string, store: CiHealthStore): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeAtomically(path, store);
+  writeRecord(path, store);
   const claims: ClaimsFile = { version: 1, leases: store.leases };
   if (store.medicAdoptions !== undefined) claims.medicAdoptions = store.medicAdoptions;
   try {
-    writeAtomically(claimsPathOf(path), claims);
+    writeRecord(claimsPathOf(path), claims);
   } catch {}
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
 /**
- * Read-modify-write under an exclusive lock file, as `claims/host-lease.ts` does.
- * Keep the critical section short: no network inside it. A lock older than
- * 30s belongs to a process that died inside one, and is broken.
+ * Read-modify-write under one lock for both files, so that an older claims
+ * copy never lands on a newer one. Keep the critical section short, with no
+ * network inside it: every other gate waits for it.
  */
 export async function withStore<T>(path: string, critical: (store: CiHealthStore) => T): Promise<T> {
-  const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock); } catch {}
-      if (attempt > 200) throw new Error(`the ci-health store is locked: ${lock}`);
-      await sleep(50);
-      continue;
-    }
-    try {
-      const store = readStore(path);
-      const result = critical(store);
-      writeStore(path, store);
-      return result;
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+  return withFileLock(`${path}.lock`, () => {
+    const store = readStore(path);
+    const result = critical(store);
+    writeStore(path, store);
+    return result;
+  });
 }

@@ -37,9 +37,9 @@
  * names another, which is how the tests keep out of this checkout's git dir.
  * 64 is a usage error.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 
+import { changeLocked } from "../loop/locked-file";
 import { commonStatePath } from "./claim-lease";
 import { identity, partyAlive } from "./host-lease";
 
@@ -246,43 +246,13 @@ export function readStore(path: string): Store {
   return store;
 }
 
-function writeStore(path: string, store: Store): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
-/**
- * Read, prune, modify, write under an exclusive lock file. Every critical
- * section is a few milliseconds; a lock older than 30s belongs to a process
- * that died inside one, and is broken. The attempt cap throws rather than
- * spinning forever.
- */
-export async function withStore<T>(path: string, critical: (store: Store) => T, alive: Alive = partyAlive): Promise<T> {
-  const lock = `${path}.lock`;
-  mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock); } catch {}
-      if (attempt > 200) throw new Error(`the blocker store is locked: ${lock}`);
-      await sleep(50);
-      continue;
-    }
-    try {
-      const store = readStore(path);
-      prune(store, alive);
-      const result = critical(store);
-      writeStore(path, store);
-      return result;
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+/** Read, prune, modify, write under the store's lock. Every critical section is a few milliseconds. */
+export function withStore<T>(path: string, critical: (store: Store) => T, alive: Alive = partyAlive): Promise<T> {
+  return changeLocked(path, () => {
+    const store = readStore(path);
+    prune(store, alive);
+    return { result: critical(store), store };
+  });
 }
 
 /** The store as it stands, pruned; the pruning is written back so every reader sees it. */

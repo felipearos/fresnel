@@ -6,7 +6,7 @@
  * These pin the part that matters most: it is NOT something loops race for.
  * Every limit below is enforced by the store, whatever the prompt says.
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -745,6 +745,34 @@ describe('the other supervisors', () => {
     expect(othersInTurn(readStore(fallback), 'testo-run').map((t) => t.loop)).toEqual(['remo']);
     expect(await main(['turn-end'], env)).toBe(0);
     expect(readStore(fallback).turns).toEqual({});
+  });
+
+  it('registers a turn behind the lock a killed writer left, instead of starting it unseen (#1255)', async () => {
+    const root = join(storePath(), '..');
+    const fallback = join(root, '.ralph-host-lease.json');
+    const env = { RALPH_RUN_ID: 'remo-run', RALPH_LOOP_NAME: 'remo', RALPH_SUPERVISOR_PID: String(process.pid), RALPH_STATE_ROOT: root };
+    vi.useFakeTimers();
+    try {
+      writeFileSync(`${fallback}.lock`, '');
+      const turn = main(['turn-begin'], env);
+      const settled = expect(turn).resolves.toBe(0);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await settled;
+    } finally { vi.useRealTimers(); }
+    expect(othersInTurn(readStore(fallback), 'testo-run').map((t) => t.loop)).toEqual(['remo']);
+    expect(existsSync(`${fallback}.lock`)).toBe(false);
+  });
+
+  // `ralph.sh` lets the turn through on every status but the held one
+  // (`ralph-orchestrator.test.ts`), so failing here is what lets it through.
+  it.each([['malformed', '{ torn'], ['newer', '{"version":2}']])('fails without waiting on a %s store, and leaves it as it was', async (_kind, text) => {
+    const root = join(storePath(), '..');
+    const fallback = join(root, '.ralph-host-lease.json');
+    writeFileSync(fallback, text);
+    const env = { RALPH_RUN_ID: 'remo-run', RALPH_LOOP_NAME: 'remo', RALPH_SUPERVISOR_PID: String(process.pid), RALPH_STATE_ROOT: root };
+    await expect(main(['turn-begin'], env)).rejects.toThrow();
+    expect(readFileSync(fallback, 'utf8')).toBe(text);
+    expect(existsSync(`${fallback}.lock`)).toBe(false);
   });
 
   it('hands an operator command back instead of sleeping on it while held', async () => {
