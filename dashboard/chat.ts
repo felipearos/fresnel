@@ -653,8 +653,8 @@ export interface SandboxRoots {
  * (`git log --output=`). The network allowlist is EMPTY: `gh` needs its token file
  * (`~/.config/gh`), which the home mask rightly hides from every sandboxed
  * command, so the ticket's three `gh` reads, `ci/bk-log.ts` and
- * `tracker/tracker.ts view` are `excludedCommands` instead: they run outside the sandbox, still only when
- * the allowlist approves them, and a call chaining anything else onto one
+ * `tracker/tracker.ts view` are `excludedCommands` instead: they run outside
+ * the sandbox, still only when the allowlist approves them, and a call chaining anything else onto one
  * stays sandboxed (the CLI's rule: every command in the call must match).
  * Opening `github.com` to every sandboxed command would have meant opening
  * the token file to `python3` as well.

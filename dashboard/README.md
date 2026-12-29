@@ -968,8 +968,9 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   `approval`, `blocked` or `errored`. A project that cannot be read is
   `unknown` with its `problem`, never a failed response. `sleep` is
   `{ since, why, until }` while the project is asleep, null awake, and absent
-  when the sleep CLI could not be read; it is cached with the health, and a sleep or wake from the page drops that cache. Served at the
-  top level, not per project.
+  when the sleep CLI could not be read; it is cached with the health, and a
+  sleep or wake from the page drops that cache. Served at the top level, not
+  per project.
 - `GET /api/projects/sources` — `{ home, cloneParent, checkouts: [{ path,
   registered }] }`: the checkouts the add dialog offers and the folder a clone
   lands in by default. Local only.
@@ -1256,8 +1257,8 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   (`onRepo`, from `gh label list`), then the repository's labels no loop
   needs (`usedBy: []`). `onRepo` is `null` when the repository's labels could
   not be read; `problems` also warns when `gh label list` returned its full
-  200, since a label past them reads as missing. Read-only. Not relayed by the
-  remote dashboard.
+  200, since a label past them reads as missing. `gh label create` makes a
+  missing one. Read-only. Not relayed by the remote dashboard.
 - `GET /api/settings` — `{ project, checkout: { path, addedAt }, worktreesDir,
   worktreesDefault, defaultWorktreesDir, config, problems, worktrees,
   worktreesProblem }`: the project's settings, read-only (`settings.ts`).
@@ -1742,7 +1743,8 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   the wait again later, backing off.
 - `POST /api/chat` — `{ "loop": "ralph", "ticket": 252 }` (the ticket is
   optional) opens an **unblocker chat** (`chat.ts`, spec #251) with the agent
-  that hit the block: `{ id, session, source, why, outline, create }`.
+  that hit the block: `{ id, session, source, why, outline, create }`. This and
+  the other chat routes are local-only (the hosted copy answers 403).
   `outline` names the sections of evidence the first turn will send. `session`
   is the session the chat will fork — for a halt, the one named by the
   iteration log in the loop's `stopReason`; for a ticket, the one behind the
@@ -2103,8 +2105,8 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   larger. A missing bucket is a contract error, never a zero. `stuckReasons`
   has one entry per ticket carrying a `<loop>-blocked` label: `kind` is
   `migration` (the code is done and a person must apply a migration),
-  `ci-flake` (parked on a flaky test, the ci-doctor's to clear), `other`, or `unknown` (no block record on the ticket, or its comments could
-  not be read), with the loop's `reason`, the `pr` and the `migration` file
+  `ci-flake` (parked on a flaky test, the ci-doctor's to clear), `other`, or
+  `unknown` (no block record on the ticket, or its comments could not be read), with the loop's `reason`, the `pr` and the `migration` file
   it names. `claims/block-reason.ts` reads them from the ticket's comments, one
   `gh issue view` per stuck ticket. Each entry also carries `park` (#776/#777):
   the wake condition a loop parked the ticket on, its `summary`, `budgetUntil`
@@ -2116,8 +2118,9 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   is unknown), and `pulls`: every open PR, newest first, with its
   `title`, check `state`, `draft`, `head` branch, `author`, `review` decision,
   `additions`/`deletions`, the tickets it `closes` and `updatedAt`, from the
-  same open `gh pr list` read. Either is null when that read failed, and
-  `pullsProblem` says why the read of `pulls` failed. The PR list is capped at `gh`'s
+  same open `gh pr list` read. Either is null when no read of it
+  has worked yet; when a later one fails the last good list is served again. For
+  `pulls`, `pullsProblem` says why and is the only sign that it is old. The PR list is capped at `gh`'s
   `OPEN_PULLS_LIMIT` (200), in each repository. A PR
   is tied to its tickets through GitHub's `closingIssuesReferences`, so on a
   Linear or Jira project the two are not linked.
@@ -2473,38 +2476,29 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
 The hosted copy relays the control, start, restart, Stop now and Resume work commands to the machine, serves the
 checkout report as a snapshot, and refuses `/api/doctor`: the doctor runs on the local dashboard only.
 
-What the page adds to these routes, on every screen:
+What a client of these routes does, as the page does:
 
-- Start is offered for a loop with no live supervisor, pause and stop for a live one. The choice of a phase
-  boundary, and of a gate before a phase, is there only for a role with phases.
-- Stop, Stop now, Restart and giving a ticket back all confirm in one dialog that says what happens in plain
-  words, shows what stays in the worktree (from the checkout report, read when the dialog opens) and takes an
-  optional reason; only its confirm button sends `"confirm": true`. Denying an approval hold ends the run as
-  blocked: a phone asks first, a wider screen sends it at once.
+- Stop, Stop now, Restart and giving a ticket back are confirmed by the operator, and only that confirmation
+  sends `"confirm": true`. Denying an approval hold ends the run as blocked.
 - An approval hold can be approved and the gate before that phase disarmed in one go: it approves and then
   disarms. At a phase boundary, the phase just finished can be run again (`retry-phase`).
 - A loop that stopped `failed` whose supervisor reads as dead can be started with or without a retry. With one,
-  the page records the linked attempt, then starts the loop only if the retry was applied or already had been.
-- A loop stopped by Stop now is not offered a plain Start: it is picked up where it left off (`resume-work`) or
-  its ticket is given back (`release`).
+  the linked attempt is recorded first, and the loop starts only if the retry was applied or already had been.
+- After Stop now, a loop is picked up where it left off (`resume-work`) or its ticket is given back (`release`).
 - Each other run's expired claim can be given back (sent as `abandon`; not while the supervisor's liveness is
   unknown) and, once the supervisor is dead, each of the run's own claims, lapsed or not (sent as `release`).
-- Every command names the run the page last observed, except start and Resume work. A `needs-reconfirmation`
+- Every command names the run last observed, except start and Resume work. A `needs-reconfirmation`
   result is never resent by itself: the operator sends it again, to the new run.
-- A lineup save that changes the orchestrator applies only when the loop next starts. While the run that read the
-  previous lineup keeps going the page says so, and offers the restart.
+- A lineup save that changes the orchestrator applies only when the loop next starts.
 
 A loop has one read mark for its alerts, a time, so marking an alert read marks the loop's older ones too.
-Opening an alert never marks it. Marking every loop's alerts read asks first, saying how many are high priority.
-With no records, a panel says so; a record that cannot be read is a sentence in its panel, never a failed page.
+Opening an alert never marks it.
 
-Plugins are off by default, and with none enabled for the project or the host there is no plugin panel. The loop
-page asks the doctor for a diagnosis once each time it opens, and each one is recorded in the loop's repair
-history. Fix all repairs the failing checks in order, each with its default repair, and stops at the first that
-has none. Turning the plugin off is never part of it, and asks first. The remote page cannot ask the doctor: for a
-project whose config enables a plugin (the snapshot's `plugins`) it says that checks and repairs run on the local
-dashboard, and otherwise shows nothing. The loop's controls never go through a plugin, so they work whatever the
-doctor says.
+Plugins are off by default. The loop page asks the doctor for a diagnosis once each time it opens, and each one
+is recorded in the loop's repair history. Fix all repairs the failing checks in order, each with its default
+repair, and stops at the first that has none, whose repair did not work or that still fails after it. Turning the
+plugin off is never part of it. The hosted page cannot ask the doctor: checks and repairs run on the local
+dashboard. The loop's controls never go through a plugin, so they work whatever the doctor says.
 
 The loop page falls back to the run's `timeline` when observe's presence cannot be attributed to the loop.
 
@@ -3395,8 +3389,8 @@ dispatcher drops the others before decoding. Their answers are raw
 bun x vitest run dashboard
 ```
 
-The runtime adapter suites (`adapter.test.ts` and the `adapter-*.test.ts` that call no
-`subprocessSuite`) spawn nothing: `adapter-script.ts` builds a scripted world on the recording executor
+The runtime adapter suites that import `adapter-script.ts` (`adapter.test.ts` and most of the
+`adapter-*.test.ts`) spawn nothing: it builds a scripted world on the recording executor
 with a neutral, contract-valid answer for every surface a snapshot reads, a
 fixed clock, and a scratch root for what the adapter reads off disk. A test
 overrides one surface and asserts on the recorded invocations, so it tests the
@@ -3414,8 +3408,7 @@ driven in-process: `server-handler.test.ts` hands each `Request` to
 `composeServer` with its Executor factory returning one recorder over
 `adapter-script.ts`'s scripted world, so a case's fixture describes runtime
 state and nothing fake sits on PATH. `server.test.ts` spawns the actual Bun
-server only for what the entrypoint alone can show. What each suite pins is in
-its own header.
+server only for what the entrypoint alone can show (its header lists the cases).
 
 `read-only.test.ts` pins the command surface and proves the handlers
 never invoke a write path. It also pins the exec boundary (#640): an
@@ -3507,8 +3500,7 @@ tab of Automations is, in its own test). The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
 one, by its name in `sheets` (`"/ sheet verifier"`,
 `"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
-suite, and so does one for something that is gone. A
-line only goes down: the ticket that shortens a page lowers it, to a tenth of a
+suite, and so does one for something that is gone. A line only goes down: the ticket that shortens a page lowers it, to a tenth of a
 screen at the finest (`"/notifications"` is 1.3), and none is raised to let a
 page grow.
 
