@@ -143,8 +143,9 @@ phoneSuite(SCREEN, () => {
               if (how === "held") return new Promise<Response>(() => {});
               const read = (await (await demo(input, init)).json()) as FrontierRead;
               if (how === "nothing for you") {
-                // What only a loop can move on is left: the groups that are ready.
-                return Response.json({ ...read, prs: [], view: { ...read.view!, human: [], stuck: [], stuckReasons: [], blocked: [], inFlight: [], tree: [] } } satisfies FrontierRead);
+                // What only a loop can move on is left: the groups that are ready, without the one a loop gave up on.
+                const ready = read.view!.ready.map((group) => ({ ...group, tickets: group.tickets.map((ticket) => ({ ...ticket, stuck: null })) }));
+                return Response.json({ ...read, prs: [], view: { ...read.view!, ready, human: [], stuck: [], stuckReasons: [], blocked: [], inFlight: [], tree: [] } } satisfies FrontierRead);
               }
               if (how === "blocker in web") {
                 // 4094 holds 4123, an `api` ticket: the showcase itself has no blocker that a repository filter hides.
