@@ -14,11 +14,12 @@
  * (`frontier/repo-route.ts`). Running loops read all of it at their next poll.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { leasePathFromGit, leaseStatus, readLeaseStore } from "../claims/claim-lease";
 import { withClaimLock } from "../frontier/next-tasks";
+import { withFileLockSync } from "../loop/locked-file";
 import { currentProjectId, projectIdFor } from "../loop/project-id";
 import { findSupervisor, parseLoopState, parseWorktreeRegistry, scanSupervisors, STATE_RELATIVE_PATH, writeJsonAtomically, type SupervisorScan } from "../loop/loop-state";
 import { mergedTracker, parseProjectConfig, projectBlockProblems, resolveTracker, rosterEntries, type LoopEntry, type ProjectConfig } from "../loop/project-config";
@@ -621,8 +622,6 @@ export async function withProjectLock<T>(root: string, env: Env, change: () => P
 /* --------------------------------------------- the dashboard's list of projects */
 
 const registryPath = (env: Env): string => `${dirname(projectFilePath("x", env))}.json`;
-const LOCK_WAIT_MS = 5_000;
-const LOCK_STALE_MS = 30_000;
 
 function registryRows(env: Env): Record<string, unknown>[] {
   let text: string;
@@ -647,29 +646,11 @@ function registryRow(path: string, env: Env): string | null {
 /**
  * Take one row off the dashboard's registry, by the dashboard's own rule for
  * it: read and written under `projects.json.lock`, and renamed into place
- * (`dashboard/projects.ts`, whose code the harness does not import).
+ * (`dashboard/projects.ts`, whose code the harness does not import, and which
+ * keeps its own copy of this lock's rules).
  */
-function dropRegistryRow(path: string, env: Env): void {
-  const lock = `${registryPath(env)}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      closeSync(openSync(lock, "wx"));
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
-      } catch {
-        // Released in between: try again.
-      }
-      if (Date.now() > deadline) throw new Error(`${lock} is held by another process`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    }
-  }
-  try {
+export function dropRegistryRow(path: string, env: Env): void {
+  withFileLockSync(`${registryPath(env)}.lock`, () => {
     writeJsonAtomically(registryPath(env), registryRows(env).filter((row) => !isRowOf(row, path)));
-  } finally {
-    rmSync(lock, { force: true });
-  }
+  });
 }
