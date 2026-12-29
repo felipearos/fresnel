@@ -155,6 +155,30 @@ phoneSuite(null, () => {
       });
     });
 
+    it("drops the count when the alerts are marked read, before its next poll", async () => {
+      await onStillPhone(async (page) => {
+        const asked: string[] = [];
+        await page.exposeFunction("askedFor", (path: string) => void asked.push(path));
+        await open(page, ofProject("/notifications"));
+        await barOf(page).locator("[data-bar-count]").waitFor();
+        // The demo answers `fetch` inside the page: this tells which reads follow the mark.
+        await page.evaluate(() => {
+          const inner = window.fetch;
+          window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+            void (window as unknown as { askedFor: (path: string) => void }).askedFor(new URL(input instanceof Request ? input.url : String(input), location.href).pathname);
+            return inner(input, init);
+          }) as typeof window.fetch;
+        });
+        await page.getByRole("button", { name: /^Mark all \d+ read$/ }).tap();
+        await page.getByRole("dialog").getByRole("button", { name: "Mark all read" }).tap();
+        await barOf(page).locator("[data-bar-count]").waitFor({ state: "detached" });
+        // Every mark, and then the number.
+        const read = asked.map((path) => path.split("/").at(-1));
+        expect(read).toContain("read");
+        expect(read.slice(read.lastIndexOf("read") + 1)).toContain("unread");
+      });
+    });
+
     it("has a dot on Agents where a loop waits on the operator, and none where no loop does", async () => {
       /** The loops of `project` that wait on the operator, by the demo's own answers. */
       const waitingIn = (page: Page, project: string): Promise<{ loops: number; waiting: string[] }> =>

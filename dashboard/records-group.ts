@@ -4,6 +4,7 @@
  *   GET  /api/notifications              every loop's feed, and the newest alerts across them;
  *                                        `?offset=&limit=` (with `unread=1`, `loop`, `kind`,
  *                                        `q`) asks for one filtered page of them instead.
+ *   GET  /api/notifications/unread       how many alerts are unread, and nothing else.
  *   GET  /api/loops/:name/notifications  one loop's feed.
  *   GET  /api/loops/:name/history        one loop's audit history.
  *   POST /api/notifications/read         `{ "loop", "through" }`: mark that loop's
@@ -19,11 +20,11 @@
  */
 import { parseAlertQuery } from "./alert-filter";
 import { ControlRouteError, parseMarkRead, readBody } from "./command-requests";
-import type { Dashboard, HistoryView, MarkReadResult, NotificationFeed, NotificationsView } from "./contracts";
+import type { Dashboard, HistoryView, MarkReadResult, NotificationFeed, NotificationsView, UnreadAlertsView } from "./contracts";
 import { targetFor } from "./control-group";
 import type { LocalContext } from "./local-world";
 import type { RecordsAdapter } from "./records-adapter";
-import { historyView, mergeFeeds, notificationFeed, RECENT_LIMIT } from "./records";
+import { historyView, mergeFeeds, notificationFeed, RECENT_LIMIT, unreadIn } from "./records";
 import { NOT_SERVED, type RouteWorld } from "./route-table";
 
 /** The records of one loop's checkout. */
@@ -33,6 +34,8 @@ export interface RecordsGroupDeps {
   records: RecordsFactory;
   /** The same runtime read the observation routes serve. */
   dashboard: () => Promise<Dashboard>;
+  /** The same loops without their retry lines, which cost a pass over every feed. */
+  panels: () => Promise<Dashboard["loops"]>;
   now: () => Date;
 }
 
@@ -49,6 +52,7 @@ type RecordsRows = Pick<
   | "GET /api/loops/<loop>/history"
   | "GET /api/loops/<loop>/notifications"
   | "GET /api/notifications"
+  | "GET /api/notifications/unread"
 >;
 
 export function recordsGroup(deps: RecordsGroupDeps | undefined): RecordsRows {
@@ -58,9 +62,10 @@ export function recordsGroup(deps: RecordsGroupDeps | undefined): RecordsRows {
       "GET /api/loops/<loop>/history": NOT_SERVED,
       "GET /api/loops/<loop>/notifications": NOT_SERVED,
       "GET /api/notifications": NOT_SERVED,
+      "GET /api/notifications/unread": NOT_SERVED,
     };
   }
-  const { records, dashboard, now } = deps;
+  const { records, dashboard, panels, now } = deps;
   const panelOf = async (name: string) => (await dashboard()).loops.find((entry) => entry.loop === name);
   return {
     // Client errors are refusals; anything else propagates to the server's own error mapping.
@@ -103,6 +108,12 @@ export function recordsGroup(deps: RecordsGroupDeps | undefined): RecordsRows {
       const generatedAt = now().toISOString();
       const feeds = loops.map((panel) => feedFor(records, panel.loop, panel.present ? panel.worktree : null));
       return { body: mergeFeeds(feeds, generatedAt, parseAlertQuery(search, RECENT_LIMIT)) satisfies NotificationsView };
+    },
+    "GET /api/notifications/unread": async () => {
+      let unread = 0;
+      // As `feedFor`: a loop with no checkout keeps no records.
+      for (const { present, worktree } of await panels()) if (present && worktree !== null) unread += unreadIn(records(worktree).readFeed());
+      return { body: { unread } satisfies UnreadAlertsView };
     },
   };
 }

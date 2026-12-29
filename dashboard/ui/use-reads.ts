@@ -150,9 +150,11 @@ import {
   settingsSuggestionsRead,
   SLOW_POLL_MS,
   streamUrl,
+  unreadAlertsRead,
   usageRead,
   versionsUrl,
 } from "./reads";
+import { bindUnreadAlerts, NO_UNREAD } from "./unread-alerts";
 
 /** A read taken once when the view opens; `reload` reads it again (after a save, say). */
 export interface OneShot<T> {
@@ -395,7 +397,7 @@ function liveReads(project: string, p: string | null, loops: readonly string[]):
       ...loops.map((loop) => loopPanelRead(project, loop).url),
     ],
     controls: controlsRead(p).url,
-    notifications: [notificationsRead(p, FIRST_ALERT_PAGE).url, ...loops.map((loop) => loopNotificationsRead(p, loop).url)],
+    notifications: [unreadAlertsRead(p).url, notificationsRead(p, FIRST_ALERT_PAGE).url, ...loops.map((loop) => loopNotificationsRead(p, loop).url)],
     agents: agentsRead(p).url,
     "_/health": projectsHealthRead(project).url,
   };
@@ -611,10 +613,22 @@ export function useLoopHolds(loops: readonly string[]): ReadonlyMap<string, Hold
   const holds = useSyncExternalStore(bound.subscribe, bound.getSnapshot, () => "[]");
   return useMemo(() => new Map(JSON.parse(holds) as [string, HoldKind | null][]), [holds]);
 }
-/** How many alerts of the project are unread, by the read its Notifications page opens with; null while unknown, or not `wanted`. */
+/** The page's memory of which projects' servers have no unread count to ask for: it lasts the session. */
+const unreadFallback = createControlsFallback();
+
+/** How many alerts of the project are unread; null while unknown, or not `wanted`. */
 export function useUnreadAlerts(wanted: boolean): number | null {
-  const { read } = usePolled(wanted ? notificationsRead(shellProject(), FIRST_ALERT_PAGE) : null);
-  return read.state === "loading" ? null : (read.data?.unread ?? null);
+  const store = useQueryStore();
+  const project = shellProject();
+  const binding = useMemo(() => (wanted ? bindUnreadAlerts(store, project, unreadFallback) : NO_UNREAD), [wanted, store, project]);
+  return useSyncExternalStore(binding.subscribe, binding.getSnapshot, () => null);
+}
+
+/** Re-reads the unread count after a mark. A no-op where no bar draws it, but for the next one, which then reads at once. */
+export function useUnreadRefresh(): () => void {
+  const store = useQueryStore();
+  const { url } = unreadAlertsRead(shellProject());
+  return useMemo(() => () => store().refresh(url), [store, url]);
 }
 
 /** One answer for several loops at once, so its identity holds until one of the reads changes. */
