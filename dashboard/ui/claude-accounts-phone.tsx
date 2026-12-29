@@ -109,22 +109,15 @@ export function AccountsOnPhone({
   const list = view !== null && view.problem === null ? view : good;
   const found = list === null ? [] : unregistered(list.detected);
   const taken = new Set(list?.accounts.map((account) => account.name));
-  const { open, close } = sheet;
+  const { open, isOn } = sheet;
   const shown = sheet.isOpen ? sheet.record : null;
 
-  /** The record on show now, for an answer that comes later. */
-  const showing = useRef(shown);
-  const asking = useRef(false);
   useEffect(() => {
-    asking.current = sheet.view === REMOVE;
-  }, [sheet.view]);
-  useEffect(() => {
-    showing.current = shown;
     if (shown === null) setInSheet(null);
     else setOnPage(null);
   }, [shown]);
   const say = (record: string, said: Said): void => {
-    if (showing.current === record) setInSheet({ record, said });
+    if (isOn(record)) setInSheet({ record, said });
     else setOnPage(said);
   };
 
@@ -134,7 +127,9 @@ export function AccountsOnPhone({
     const account = list.accounts.find((one) => accountKey(one.name) === record);
     if (account !== undefined) return { kind: "account", account };
     const entry = found.find((one) => foundKey(one.configDir) === record);
-    return entry === undefined ? null : { kind: "found", entry };
+    if (entry !== undefined) return { kind: "found", entry };
+    // One being registered leaves the found logins before its sheet becomes the account's: that is not gone.
+    return landing?.from === record ? undefined : null;
   };
 
   // Registered, and the list has it: its sheet takes the place of the form, so the login is the next tap.
@@ -148,21 +143,17 @@ export function AccountsOnPhone({
       setCustom(false);
     }
     const said = { ok: true, text: `Added ${landed.name}` };
-    if (showing.current !== landed.from) return setOnPage(said);
+    if (!isOn(landed.from)) return setOnPage(said);
     const record = accountKey(landed.name);
     setInSheet({ record, said });
     open(record);
-  }, [landed, open]);
+  }, [landed, open, isOn]);
 
-  // An account removed elsewhere has nothing left to say or to do. One that is being registered leaves the found ones first.
-  const gone = shown !== null && landing?.from !== shown && find(shown) === null;
-  const left = gone && inSheet !== null && inSheet.record === shown ? inSheet.said : null;
+  // Refused because its account was removed elsewhere: the answer outlives the sheet, which closes by itself.
+  const left = shown !== null && inSheet?.record === shown && find(shown) === null ? inSheet.said : null;
   useEffect(() => {
-    if (!gone) return;
-    // Refused because it is gone: the answer outlives the sheet it was in.
     if (left !== null) setOnPage(left);
-    close();
-  }, [gone, left, close]);
+  }, [left]);
 
   // Say so when a login lands: the next read flips the row, and nothing else would.
   const wasIn = useRef(new Map<string, boolean>());
@@ -172,14 +163,14 @@ export function AccountsOnPhone({
       if (!account.loggedIn || wasIn.current.get(account.name) !== false) continue;
       const record = accountKey(account.name);
       const said = { ok: true, text: `${account.name} is logged in${account.email === null ? "" : ` as ${account.email}`}` };
-      if (showing.current === record) setInSheet({ record, said });
+      if (isOn(record)) setInSheet({ record, said });
       else if (awaiting.includes(account.name)) setOnPage(said);
     }
     wasIn.current = new Map(list.accounts.map((account) => [account.name, account.loggedIn]));
     // One that is logged in, or gone, is waited for no longer.
     const waits = awaiting.filter((one) => wasIn.current.get(one) === false);
     if (waits.length < awaiting.length) setAwaiting(waits);
-  }, [list, awaiting]);
+  }, [list, awaiting, isOn]);
 
   const send = async (record: string, request: ClaudeAccountsRequest): Promise<Said> => {
     setActing({ record, action: request.action });
@@ -208,16 +199,14 @@ export function AccountsOnPhone({
   const remove = (account: ClaudeAccountView): void => {
     const record = accountKey(account.name);
     void send(record, { action: "remove", name: account.name }).then((said) => {
-      const here = showing.current === record;
       if (said?.ok === true) {
-        if (here) sheet.close();
-        // After the close, which would otherwise be the moment the page's line is cleared.
+        if (isOn(record)) sheet.close();
         setOnPage(said);
         return;
       }
       // Refused: the answer stands beside the button it is about.
       // Only from the question: the operator may have gone back while it ran, and one more step closes the sheet.
-      if (here && asking.current) sheet.back();
+      if (isOn(record, REMOVE)) sheet.back();
       say(record, said);
     });
   };
@@ -563,7 +552,7 @@ export function AccountsOnPhone({
       )}
       {/* The sheet works on a phone turned on its side, so what it leaves behind is said there too. */}
       {!phone && onPage !== null && <SaidLine said={onPage} />}
-      <DetailSheet sheet={sheet} find={find}>
+      <DetailSheet sheet={sheet} find={find} whenGone="close">
         {(on) => (on.kind === "account" ? accountSheet(on.account) : on.kind === "found" ? foundSheet(on.entry) : newSheet())}
       </DetailSheet>
     </>

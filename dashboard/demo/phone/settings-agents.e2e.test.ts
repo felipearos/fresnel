@@ -201,6 +201,8 @@ phoneSuite(SCREEN, () => {
         expect((await sent(page)).length).toBe(1);
         await release(page);
         await sheetOf(page).getByText("Runs on main", { exact: true }).waitFor();
+        // The sheet opened anew knows nothing of that pick, so its answer is a toast.
+        await page.getByRole("list", { name: "Notifications" }).getByText("dex", { exact: true }).waitFor();
         await closed(page);
 
         // Each agent is a request of its own, and one of the last would write over a pick made here.
