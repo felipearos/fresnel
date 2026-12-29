@@ -121,7 +121,6 @@ import { leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import type { Place } from "../claims/loop-turn";
 import { spawnSweep } from "../claims/merge-handoff";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
-import { loadProjectConfig } from "../loop/project-config";
 import type { Unread } from "../loop/gate-blind";
 import { failureReason, runProbe, type ProbeRun } from "../loop/probe-run";
 import { DEFAULT_ROLE, readOnlyCheckout, roleDescriptor, shepherds, type Role } from "../roles/roles";
@@ -132,19 +131,8 @@ import { planIdentity, planLocation } from "./plan";
 import { claimsHere, parentsHere, repoScopeOf } from "./repo-route";
 import { isRateLimited, retryPolicy, unreadOf } from "./github-rate-limit";
 import { forgetStandDown, standDown } from "./quota-stand-down";
-import {
-  MARK_ARGS,
-  MARK_TIMEOUT_MS,
-  ORDER_ENV,
-  backlogKey,
-  backlogPath,
-  codeStamp,
-  loadBacklog,
-  parseMark,
-  type BacklogFacts,
-  type BacklogOrder,
-  type BacklogTicket,
-} from "./shared-backlog";
+import { askBacklog } from "./backlog-mark";
+import { ORDER_ENV, codeStamp, type BacklogFacts, type BacklogOrder } from "./shared-backlog";
 
 // Generous rather than tuned: past this many open pull requests the shepherd
 // probe could miss the loop's own, which is the exact failure it exists to
@@ -1538,25 +1526,6 @@ const claimsIn = (facts: BacklogFacts, loop: LoopName): ClaimedIssue[] =>
     .filter(({ issue }) => namesOf(issue.labels, "name").some((name) => name.toLowerCase() === `${loop}-wip`))
     .map(({ issue }) => ({ number: issue.number }));
 
-/** The shared reading a poll may use, and what it may keep in its place. Null: neither, so the poll reads live. */
-async function askBacklog(code: string): Promise<{ facts: BacklogFacts | null; ticket: BacklogTicket; settled: boolean; askedAt: number } | null> {
-  // GitHub alone, and one repository: a keyed tracker has no mark, and with several the pull requests are another's (#924).
-  if (probeTracker() !== "github") return null;
-  try {
-    const root = projectRoot();
-    const { repo } = loadProjectConfig(root);
-    const key = backlogKey({ env: process.env, repo, identity: planIdentity(root), code });
-    const askedAt = Date.now();
-    const asked = await runProbe("gh", MARK_ARGS, { timeoutMs: MARK_TIMEOUT_MS });
-    const answer = asked.ok ? parseMark(asked.stdout) : null;
-    if (answer === null) return null;
-    const ticket = { path: backlogPath(key, root), key, mark: answer.mark };
-    return { facts: loadBacklog(ticket, { now: askedAt }), ticket, settled: answer.settled, askedAt };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * `probeForClaim` for a poll of a waiting loop, which asks GitHub for the
  * backlog only when it changed since a loop of this host last read it
@@ -1577,7 +1546,8 @@ export async function probeWaiting(
   },
 ): Promise<Probed> {
   const { code, ...live } = options;
-  const asked = await askBacklog(code);
+  // GitHub alone, and one repository: a keyed tracker has no mark, and with several the pull requests are another's (#924).
+  const asked = probeTracker() === "github" ? await askBacklog(code) : null;
   if (asked === null) return probeForClaim(role, limits, live);
   const { facts, ticket, settled, askedAt } = asked;
   if (facts !== null) {

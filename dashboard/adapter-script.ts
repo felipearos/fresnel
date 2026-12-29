@@ -186,6 +186,8 @@ export function neutralAnswers(loops: RosterFixture = DEFAULT_LOOPS, config: Rec
     frontier: ok(EMPTY_FRONTIER),
     following: ok({ version: 1, watches: [] }),
     githubQuota: ok({ low: false, resetAt: null }),
+    // No mark: every list is read, unless a test says what changed last.
+    backlogMark: ok(null),
   };
 }
 

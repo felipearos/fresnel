@@ -35,6 +35,7 @@ import { readTicketTrails } from "./ticket-trails";
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";
 import { createProcessExecutor, type Executor } from "./executor";
 import { createIssueListCache, type IssueListLimits } from "./issue-list-cache";
+import { createMarkedReads, type ReadMark } from "./marked-reads";
 import { perLoopReads, type PerLoopCache } from "./per-loop-cache";
 import { harnessOf } from "./records";
 import { blobBase, foldLearnings, HARNESS_FILE, type LearningsFileRead } from "./learnings";
@@ -199,6 +200,9 @@ export const COMMAND_SURFACE = {
   // It changes no loop's state: the CLI only renews the host's record of what
   // GitHub answered, at most once a minute for the whole host.
   githubQuota: { contract: "github-quota", script: join("frontier", "github-quota.ts"), args: ["--json"] },
+  // What changed last in the repository: one REST call, none of that quota. It
+  // decides whether the lists above are worth reading again.
+  backlogMark: { contract: "backlog-mark", script: join("frontier", "backlog-mark.ts"), args: [] },
 } as const;
 
 /** How long one frontier read is served before the tracker is asked again. */
@@ -217,6 +221,20 @@ export const ISSUES_MAX_STALE_MS = 5 * 60_000;
  * the roster, a failed write) costs a minute of uncached reads, not forever.
  */
 export const LEASE_LABEL_WAIT_MS = 60_000;
+
+/** How long one answer about what changed last is used: long enough for the reads of one refresh to share it. */
+export const MARK_TTL_MS = 5_000;
+
+/**
+ * The longest a list is kept while nothing changed. GitHub stamps everything
+ * these lists show but a deleted or transferred issue, which is gone by then.
+ * The backlog itself has blocker links, which it does not stamp either, and a
+ * shorter bound of the harness's own (`FULL_EVERY_MS`, `frontier/shared-backlog.ts`).
+ */
+export const MARKED_MAX_AGE_MS = 30 * 60_000;
+
+/** How the frontier CLI is told which reading of the backlog it may use (`ORDER_ENV`, `frontier/shared-backlog.ts`). */
+const BACKLOG_ORDER_ENV = "RALPH_SHARED_BACKLOG_ORDER";
 
 /** How long one answer about the GitHub quota is used; the host asks GitHub no more often than this either. */
 export const QUOTA_TTL_MS = 60_000;
@@ -912,6 +930,15 @@ export function narrowLowQuota(value: unknown): number | null {
   const at = Date.parse(string(contract, "$.resetAt", resetAt));
   if (Number.isNaN(at)) fail(contract, "$.resetAt", "expected a date");
   return at;
+}
+
+/** `backlog-mark.ts`: what changed last, or null when GitHub would not say. `order` goes back to the harness as it came. */
+export function narrowBacklogMark(value: unknown): (ReadMark & { order: string | null }) | null {
+  const contract = "backlog-mark";
+  if (value === null) return null;
+  const { mark, settled, order } = asRecord(contract, "$", value);
+  if (typeof settled !== "boolean") fail(contract, "$.settled", `expected a boolean, got ${describe(settled)}`);
+  return { mark: string(contract, "$.mark", mark), settled, order: order === null ? null : string(contract, "$.order", order) };
 }
 
 /**
@@ -2143,6 +2170,18 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return quotaLowUntil !== null && now() < quotaLowUntil;
   };
 
+  // Every failure degrades to "no mark", which reads every list as before.
+  const markSurface: CliSurface<ReturnType<typeof narrowBacklogMark>> = {
+    ...COMMAND_SURFACE.backlogMark,
+    narrow: narrowBacklogMark,
+    degrade: "any",
+    ttlMs: MARK_TTL_MS,
+  };
+  /** Run where the frontier is, so both mean the same repository, project and reading. */
+  const markFor = async (root: string) =>
+    (await reader.view(markSurface, { cwd: root, env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root) } })).view;
+  const markedReads = createMarkedReads({ maxAgeMs: MARKED_MAX_AGE_MS, now });
+
   const loopStateFor = (root: string) =>
     reader.read(loopStateSurface, { cwd: cliDir, env: { ...baseEnv, [ADAPTER_ENV.loopStateRoot]: root } });
 
@@ -2184,13 +2223,22 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       const key = `${kind}:${issueRepo ?? ""}:${root}`;
       // A list kept by Linear or Jira spends none of GitHub's quota.
       const low = kind === "github" && quotaLow();
-      const load = async () => {
+      // The first load, and the one after a write or a moved lease, read GitHub
+      // at once: they must not trust a mark GitHub may not have moved yet. A
+      // list that only grew old is worth asking the mark about first.
+      const loadGithub = async (refresh: boolean): Promise<unknown> => {
+        const live = () => reader.read(githubSurface, { cwd: root, env: baseEnv });
+        if (refresh) return markedReads.get(`issues:${key}`, await markFor(root), live);
+        markedReads.drop(`issues:${key}`);
+        return live();
+      };
+      const load = async (refresh: boolean) => {
         const value = await (kind !== "github" || issueRepo !== null
           ? reader.read(trackerIssuesSurface, {
               cwd: cliDir,
               env: { ...baseEnv, [ADAPTER_ENV.project]: root, ...(projectId === undefined ? {} : { RALPH_PROJECT_ID: projectId }) },
             })
-          : reader.read(githubSurface, { cwd: root, env: baseEnv }));
+          : loadGithub(refresh));
         // Checked before the cache keeps it: a malformed list is a rejected
         // load, never a kept value that replaces a good one. The roster only
         // filters, so an empty one checks every entry.
@@ -2302,11 +2350,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   /** The PR-status chips beside the backlog; any failure costs only the chips. */
   const pullsFor = async (
     root: string,
+    mark: ReadMark | null,
   ): Promise<{ prs: PullStatusView[] | null; pulls: PullRowView[] | null; pullsProblem: string | null }> => {
     const call = { cwd: root, env: baseEnv };
     const [open, merged, issueRepo] = await Promise.all([
-      reader.read(pullsOpenSurface, call),
-      reader.read(pullsMergedSurface, call),
+      // A check that finishes moves no mark, so a list with a pull request in
+      // it is always read: only "none is open" holds until something changes.
+      markedReads.get(`open:${root}`, mark, () => reader.read(pullsOpenSurface, call), (open) => Array.isArray(open) && open.length === 0),
+      markedReads.get(`merged:${root}`, mark, () => reader.read(pullsMergedSurface, call), Array.isArray),
       projectConfigFor(root).then(issueRepoOf, () => null),
     ]);
     const settle = <T>(narrow: () => T): { value: T | null; problem: string | null } => {
@@ -2356,6 +2407,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   const lastGoodFrontier = new Map<string, FrontierRead>();
   const frontierFor = (root: string): Promise<FrontierRead> =>
     frontierCache.get(root, async () => {
+      // Asked before the reads it speaks for, never beside them.
+      const mark = await markFor(root);
       // Read beside the census, not after it, and never able to fail it: a
       // PR read that errors costs the chips, not the backlog.
       const [read, { prs, pulls, pullsProblem }] = await Promise.all([
@@ -2366,9 +2419,9 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
         // the TTL above already retries it.
         reader.view(frontierSurface, {
           cwd: root,
-          env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root), [FRONTIER_RETRY_BUDGET_ENV]: "0" },
+          env: { ...baseEnv, [ADAPTER_ENV.project]: configCheckout(root), [FRONTIER_RETRY_BUDGET_ENV]: "0", ...(mark?.order == null ? {} : { [BACKLOG_ORDER_ENV]: mark.order }) },
         }),
-        pullsFor(root),
+        pullsFor(root, mark),
       ]);
       const last = lastGoodFrontier.get(root);
       // The PR lists are separate reads: each is this refresh's when it read,

@@ -1174,6 +1174,7 @@ describe("the declared read surfaces are a closed list", () => {
       "repos.rename",
       "repos.route",
       "repos.tracker",
+      "runtime.backlogMark",
       "runtime.claims",
       "runtime.following",
       "runtime.frontier",
@@ -1233,6 +1234,7 @@ describe("the declared read surfaces are a closed list", () => {
       "runtime.frontier": { script: join("frontier", "next-tasks.ts"), args: ["--dry-run", "--json"] },
       "runtime.following": { script: join("verifier", "following.ts"), args: ["--json"] },
       "runtime.githubQuota": { script: join("frontier", "github-quota.ts"), args: ["--json"] },
+      "runtime.backlogMark": { script: join("frontier", "backlog-mark.ts"), args: [] },
       "jav.read": { script: "models/jav.ts", args: ["--json"] },
       // The one write, pinned to its flag so it cannot grow a second verb.
       "jav.save": { script: "models/jav.ts", args: ["--save"] },

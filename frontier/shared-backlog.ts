@@ -8,9 +8,10 @@
  * reading taken under the same mark answers in place of a new one.
  *
  * What it may be used for is narrow on purpose:
- *   - Only a waiting gate's dry run uses it, and only to learn that there is
- *     NOTHING to do. Anything else it seems to show is asked again live, and a
- *     claim never sees it (`frontier/frontier-gate.ts`).
+ *   - A waiting gate's dry run uses it only to learn that there is NOTHING to
+ *     do. Anything else it seems to show is asked again live, and a claim never
+ *     sees it (`frontier/frontier-gate.ts`).
+ *   - The dashboard's dry run draws the backlog page from it: it starts nothing.
  *   - It is asked for again after `FULL_EVERY_MS`, because GitHub does not
  *     stamp every change: a blocker link added or removed, a blocker closed in
  *     another repository, a deleted issue. Those are what it can hide, and for
@@ -199,7 +200,7 @@ function forgetOthers(path: string, now: number): void {
   }
 }
 
-/** The gate's word to its dry run, in the child's environment: use this reading, or make and keep it. */
+/** The word of a gate, or of the dashboard, to its dry run, in the child's environment: use this reading, or make and keep it. */
 export type BacklogOrder = BacklogTicket & { do: "use" | "keep"; askedAt: number };
 
 export const ORDER_ENV = "RALPH_SHARED_BACKLOG_ORDER";
