@@ -97,7 +97,9 @@ folder by what it does; tests sit beside their sources.
   `harness-update.ts` (what every start of a loop runs first: fast-forward that
   checkout, and name the version the run is on),
   `run-log.ts` (every run's start and end with its version, and the CLI that lists them),
-  `locked-file.ts` (one small JSON record per host, changed under a lock),
+  `locked-file.ts` (the one way to change a JSON record that processes share:
+  its lock, breaking one whose holder died, and the whole write; a new store
+  uses it and writes no lock of its own, #1254),
   `loop-state.ts`, `process-start.ts` (whether a recorded pid is still the
   process that recorded it), `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
