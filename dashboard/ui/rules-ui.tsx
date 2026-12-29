@@ -1,10 +1,10 @@
 /**
- * The pieces the header sheets (Verifier, Sentinel, Difficulty routing) share,
- * so the three cannot drift: the kill switch strip, the mode cards, the
+ * The pieces the header sheets (Verifier, Sentinel, Reviewer, Difficulty routing)
+ * share, so they cannot drift: the kill switch strip, the mode cards, the
  * sensitivity presets, a number field that marks its own problem, the result
- * banner a save leaves at the top, a sheet that asks before it drops
- * unsaved edits, and the shape a sheet draws while its rules are read. Every word that is judged lives in a `*-model.ts`, which is
- * tested; this file only draws.
+ * banner a save leaves at the top, a sheet that asks before it drops unsaved
+ * edits, and the shape a sheet draws while its rules are read. Every word that is
+ * judged lives in a `*-model.ts`, which is tested; this file only draws.
  */
 import { useState, type ReactNode } from "react";
 import { ChevronDown, CircleAlert, CircleCheck, ExternalLink, Info, Power, RotateCcw, TriangleAlert } from "lucide-react";
@@ -66,7 +66,8 @@ export function SaveBanner({ notice, children }: { notice: SaveNotice; children?
 
 /**
  * The agent's On/Off, apart from the rules: a status, one verb, and where the
- * change lands. It saves at once (a commit or a PR), so it sits in its own
+ * change lands. It saves at once (a commit or a PR), through the rules' own POST
+ * with the base branch's rules and only `enabled` changed, so it sits in its own
  * strip rather than among the fields that wait for Save, and a verb button is
  * harder to hit by accident than a segmented toggle.
  */

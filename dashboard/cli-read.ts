@@ -6,9 +6,9 @@
  * Every read the dashboard makes of a CLI used to re-decide these steps at its
  * own call site — which status counts as "unavailable", whether non-JSON is
  * drift, whether a failure blanks the panel or the whole snapshot. Declaring a
- * read as a `CliSurface` and running it here decides them once, and the
- * declarations are what a closed surface list will be built from (the
- * read-only test's rewrite is a later ticket of spec #601).
+ * read as a `CliSurface` and running it here decides them once. The argv of
+ * each declaration is also on the closed list `read-only.test.ts` holds, so a
+ * new read is added there too.
  *
  * `createHarness` is the narrower door for one question to a harness script:
  * `harness.at(place).ask(surface, call)`. The place sets the folder and the

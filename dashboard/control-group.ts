@@ -2,11 +2,12 @@
  * The operator's write path over HTTP (#356): a registry handler over the
  * dispatch layer. The dispatcher owns the path, the method and the 405; this
  * row parses and validates one command, resolves the addressed loop to its
- * checkout, calls `dispatch`, and answers the structured result. The recorded
- * state the page shows next to it — hold, stop, recorded outcomes, deferrals —
- * is the read-only control view at `GET /api/loops/:name/control`
- * (`control-view.ts`), read back from the loop's own record rather than
- * inferred from a successful send.
+ * checkout (or to one in each repository of its project, for a command about
+ * the agent itself), calls `dispatch`, and answers the structured result, or a
+ * refusal as `{ error, message }`. The recorded state the page shows next to
+ * it — hold, stop, recorded outcomes, deferrals — is the read-only control
+ * view at `GET /api/loops/:name/control` (`control-view.ts`), read back from
+ * the loop's own record rather than inferred from a successful send.
  *
  * What lives here is the HTTP contract and nothing else:
  *
@@ -24,6 +25,10 @@
  * replaced run is dispatch's answer, returned as a 200 with that outcome. No
  * CLI, flag or environment variable is named here, and nothing signals a
  * process. Without controls configured the row is not served.
+ *
+ * It is also the home of `targetFor`, `ControlTarget` and `ControlsFactory`:
+ * the lifecycle, doctor, chat and records routes resolve a loop through them,
+ * so an unknown loop is the same refusal on every one.
  */
 import { ControlRouteError, parseControlRequest, readBody } from "./command-requests";
 import type { ControlCommand, ControlResult, Dashboard, Liveness } from "./contracts";

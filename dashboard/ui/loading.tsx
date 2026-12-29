@@ -1,16 +1,21 @@
+/**
+ * The placeholders a page draws where its data will go. A page draws what it
+ * knows without a read at once (its intro, its headings, its card frames, its
+ * table headers, its buttons, disabled until the read lands) and one of these
+ * only in the slots a read fills, so it opens at its own shape rather than as
+ * one grey block that the page then replaces. It never shows an empty state or
+ * a zero before its read has answered, since that would read as the answer.
+ *
+ * The shapes stand inside `Loading`, which names the wait to a screen reader. A
+ * shape for a screen in a chunk of its own lives outside that chunk, as those of
+ * `split-loading.tsx` do.
+ */
 import type { ReactNode } from "react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-
-/*
- * The placeholders a page draws where its data will go. A page draws what it
- * knows without a read at once (its intro, its headings, its card frames, its
- * table headers) and one of these only in the slots a read fills, so it opens
- * at its own shape rather than as one grey block that the page then replaces.
- */
 
 /** Widths the placeholder lines cycle through, so a list does not read as a ruled block. */
 const LINE_WIDTHS = ["w-3/4", "w-1/2", "w-2/3", "w-5/12", "w-7/12"] as const;

@@ -87,7 +87,7 @@ export function projectEditProblems(form: ProjectForm, view: ProjectSettingsView
   ].filter((problem): problem is string => problem !== null);
 }
 
-/** The Gates form's draft: the gates as rows, the two lists as textareas, one entry per line. */
+/** The Gates form's draft: the gates as rows, the two lists as text, one entry per line, which the page draws as chips. */
 export interface GatesForm {
   gates: { name: string; command: string }[];
   requiredChecks: string;
@@ -104,9 +104,8 @@ export function gatesFormFromView(view: ProjectSettingsView): GatesForm {
 }
 
 /**
- * A textarea as the list it stands for. Blank lines and the spaces around an
- * entry are dropped: they are how a textarea is typed in, not entries the
- * operator meant to send.
+ * A list's text as the list it stands for. Blank lines and the spaces around an
+ * entry are dropped: they are not entries the operator meant to send.
  */
 export function gatesFormList(text: string): string[] {
   return text

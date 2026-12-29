@@ -14,7 +14,17 @@
 import { EMPTY_ANSWER, type CommandError, type Result } from "./command-model";
 import type { SaveNotice } from "./rules-save-model";
 
-/** What a form supplies: its fields. All pure. */
+/**
+ * What a form supplies: its fields. All pure.
+ *
+ * A new form exports one of these as `<name>Fields` from its form model, with
+ * the optional members only where it needs them. Its view binds them with
+ * `useFormDraft(fields, read, command, refresh)` (`form-draft.ts`) and writes no
+ * seeding effect, result type or settle step of its own. The fields are tested
+ * beside the model, in node, by driving `createFormDraftSession` with an injected
+ * send and clock as `form-draft-session.test.ts` does; the session's own rules
+ * are tested there and nowhere else.
+ */
 export interface FormFields<View, Form, Body, Answer> {
   /** Build a form from the read's view. */
   fromView(view: View): Form;
@@ -29,7 +39,7 @@ export interface FormFields<View, Form, Body, Answer> {
   body(form: Form, view?: View): Body | null;
   /** The form's "Not saved: …" notice for a save refused before sending. `view` as in `problems`. */
   notSaved(form: Form, view?: View): SaveNotice;
-  /** The answer the form can read, or null when it lacks the field it needs. */
+  /** The answer the form can read, or null when it lacks a field it needs, which settles as `EMPTY_ANSWER`. */
   answer(value: unknown): Answer | null;
   settle(answer: Answer): { landed: boolean; notice: SaveNotice };
   /**

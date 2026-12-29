@@ -454,12 +454,12 @@ type Feed<T> = Read<T>;
  * set up shows where its setup stands instead: its reads fail by design until
  * the config lands, which is not an outage.
  *
- * Locally a fresh read says how it is kept fresh: **Live** on the change
- * stream, **Polling** (amber) off it, **Connecting…** before it opens, with the
- * update time in the tooltip. On the remote dashboard "Updated" is when the
- * machine pushed the snapshot, not when the page fetched it, and a snapshot
- * over a minute old says so. A failed read that keeps its data also says when
- * that data is from.
+ * Locally a fresh read says how it is kept fresh: **Live** on the change stream,
+ * **Polling** (amber) off it, **Connecting…** before it opens, with the update
+ * time in the tooltip. On the remote dashboard "Updated" is when the machine
+ * pushed the snapshot, not when the page fetched it, and a snapshot over a minute
+ * old says so, with "· polling" beside it off the stream. A failed read that keeps
+ * its data also says when that data is from.
  */
 function FeedStamp<T>({ feed, setup = null, live }: { feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
   const stamp = feed.state === "ready" ? snapshotStamp(feed.at, feed.snapshotAt ?? null, Date.now()) : null;

@@ -12,6 +12,11 @@
  * browser `title` was where that convention came from. Empty content draws
  * the child alone, so a mark with nothing to add needs no branch.
  *
+ * A tip opens on hover and keyboard focus, so a finger never sees it. A mark or
+ * caption that only explains takes `HelpTip` or `TapTooltip` (`help-tip.tsx`),
+ * which open on a tap too, and a page's intro is longer than a tip and takes
+ * `PageProse` (`page-frame.tsx`).
+ *
  * A truncated title keeps its native `title`: that hint only finishes the
  * cut text, and a tooltip per row would put hundreds on a long backlog.
  */
@@ -50,7 +55,8 @@ export function Tip({
 /**
  * A disabled control's reason, on hover. A disabled button takes no pointer
  * events, so the hint hangs on a focusable wrapper instead; an enabled one, or
- * one with no reason, is drawn as it is.
+ * one with no reason, is drawn as it is. A thumb cannot open it, so a phone's
+ * own screens write the reason as a line of text instead.
  */
 export function DisabledTip({
   why,

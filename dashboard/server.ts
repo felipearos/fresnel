@@ -1,11 +1,17 @@
 /**
  * The local Bun HTTP server: a thin adapter over the pure aggregation.
  *
- * Handlers parse a request, call `adapter.read()` and `aggregateDashboard`, and
- * serialize. They contain no projection logic and invoke no runtime command —
- * that is the adapter's job, behind the process boundary. The server binds
- * loopback only. The observation routes are `GET`; the write surfaces are
- * mounted handlers, each reached only when its factory is supplied:
+ * A request is matched to its row of the route registry (`route-table.ts`) and
+ * answered by the row's feature group, over the project's `adapter.read()` and
+ * `aggregateDashboard`. No projection logic is here and no runtime command is
+ * run: that is the adapters' job, behind the process boundary. `main()` reads
+ * the environment, builds the shell and the real dependencies, serves what
+ * `compose.ts` wires from them, and puts its reconcile and watchdog passes on
+ * a timer.
+ *
+ * The server binds loopback only. The observation routes are `GET`; the write
+ * surfaces are mounted handlers, each reached only when its factory is
+ * supplied:
  *
  *   - `POST /api/control` in `control-group.ts`, a registry handler over dispatch;
  *   - `POST /api/start`, `POST /api/restart`, `POST /api/resume-work` and

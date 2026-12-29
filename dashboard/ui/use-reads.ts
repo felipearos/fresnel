@@ -385,6 +385,8 @@ export function preloadPageReads(screen: Screen, project: string | null): void {
  * targets and project arguments as the hooks below, so every URL equals the
  * store key a mounted panel reads: `p` is what the per-loop hooks pass, the
  * shell's `project` what `useDashboard` and `useProjectsHealth` pass.
+ * `_/health` is the one key about other projects: the server forwards it from
+ * their hubs, and it refreshes the switcher's health read.
  */
 function liveReads(project: string, p: string | null, loops: readonly string[]): LiveReads {
   const reads: Record<string, string | readonly string[]> = {
@@ -679,7 +681,7 @@ export function useAutomations(): Polled<AutomationsView> & { busy: boolean } {
   const store = useQueryStore();
   return { ...useReadOn(store, target), busy: useReadBusyOn(store, target) };
 }
-/** The labels page draws a busy Refresh button, so this read alone carries the flag. */
+/** The labels page draws a busy Refresh button, so this read carries the flag. */
 export function useLabels(): Polled<LabelsView> & { busy: boolean } {
   const target = labelsRead(shellProject());
   const store = useQueryStore();

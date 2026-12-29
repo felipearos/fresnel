@@ -3,8 +3,13 @@
  * state the dashboard can draw, so a visitor finds an example of each without
  * waiting for a simulation to wander into it. A loop per status (running in
  * each phase, held, failed, stale, orphaned, unreadable…), a backlog with every
- * kind of ticket (ready, occupied, blocked, parked, waiting on a person), a CI
- * store with every case, a sentinel and a verifier with every outcome.
+ * kind of ticket (ready, occupied, blocked, parked, waiting on a person), a
+ * pull request in every state, a CI store with every case, a sentinel, a
+ * verifier and a reviewer with every outcome, every kind of control record and
+ * of alert, a History from every source, and the checkouts that are dirty,
+ * unpushed or unreadable. Where `../contracts` lists the states,
+ * `showcase.test.ts` holds this project to the list, so a state added there
+ * needs an example here.
  *
  * Fixed facts laid out beside the clock, never a simulation, as
  * `automations.ts` lays out the schedule: nothing here moves but the ages. A

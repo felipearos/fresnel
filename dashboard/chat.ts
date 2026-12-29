@@ -12,8 +12,13 @@
  * above `The turns themselves`. It never spawns, writes, or reads a clock;
  * every filesystem read goes through an injected `ChatIO`, so the whole
  * resolution is exercised against a temp directory in the tests rather than
- * mocked. (`ChatSessions`, below, does all three.) Resuming the session is `startChat`'s job, in the same module but a
- * separate concern; this half must stay safe to call from any read path.
+ * mocked. This half must stay safe to call from any read path.
+ *
+ * THE OTHER HALF IS `ChatSessions`, which does all three: it resumes the
+ * session, pipes each turn through the live pane's redactor and appends the
+ * transcript. It imports no harness module. The two processes it runs are
+ * `claude` and that redactor; the clone and the lineup of a Create with agent
+ * chat come in through `ChatDeps`.
  *
  * WHERE THE SESSION ID ACTUALLY LIVES. Not in the iteration log, which carries
  * only `runners/stream-render.py`'s rendered output. `ralph.sh`'s `say()` writes the
@@ -361,7 +366,7 @@ export const CHAT_COMMAND = {
    * A Create with agent chat's flags (#167): a loop ORCHESTRATOR's own, as
    * `ralph.sh` passes them — `--dangerously-skip-permissions` under the
    * orchestrator's rails (`ORCHESTRATOR_SETTINGS`, given as `--settings` by
-   * `runTurn`), `--strict-mcp-config` so the agent gets no MCP server (ADR
+   * `createArgs`), `--strict-mcp-config` so the agent gets no MCP server (ADR
    * 0001) and `--setting-sources project`. It writes a connector, commits,
    * pushes its branch and opens the PR, which is what a loop's orchestrator
    * does every night; it does that in a clone of its own

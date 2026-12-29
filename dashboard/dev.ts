@@ -3,9 +3,15 @@
  *
  * `bun run dashboard:dev` serves `ui/` from source and forwards every `/api`
  * request to a dashboard that answers it: by default the design preview
- * (`preview.ts`), which this script starts as a child on a free port and
- * stops when it exits; with `--target <url>`, a server already running (the
- * real local one on 8791, say), and nothing is spawned.
+ * (`preview.ts`), which this script starts as a child, on a free port unless
+ * `RALPH_PREVIEW_PORT` names one, and stops when it exits; with
+ * `--target <url>`, a server already running (the real local one on 8791, say),
+ * and nothing is spawned.
+ *
+ * React Fast Refresh keeps a component's state only when the edited module
+ * exports components and simple constants. An edit to one that also exports
+ * helpers or hooks (`ui/router.tsx`, `ui/shell-parts.tsx`) goes to the modules
+ * that import it, and reloads the page when that reaches the entry.
  *
  * The proxy is deliberately transparent: the browser's own `Host`, `Origin`
  * and `Sec-Fetch-Site` reach the target unchanged, because the server's host

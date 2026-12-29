@@ -1,9 +1,9 @@
 /**
  * The demo's settings pages: the Settings overview with its prompts,
  * suggestions, gate run and worktrees-folder check, the Labels page, the
- * Add-agent guide and progress, the verifier's and sentinel's rules, and the
- * host's Claude accounts. Fixed facts laid out beside the clock from a
- * `DemoPageContext`, as `automations.ts` lays out the schedule: the simulation
+ * Add-agent guide and progress, the verifier's, sentinel's and reviewer's
+ * rules, and the host's Claude accounts. Fixed facts laid out beside the clock
+ * from a `DemoPageContext`, as `automations.ts` lays out the schedule: the simulation
  * drives none of them.
  *
  * The showcase project (`SHOWCASE_ID`) draws every state a page can hold in
@@ -14,7 +14,8 @@
  * an Add agent run: on the showcase both loop with the clock, so a visitor who
  * stays sees a run start, advance and end each way it can.
  *
- * Browser-safe: values come from `../contracts` and `./page-context` only.
+ * Browser-safe: values come from `../contracts`, `./page-context` and the rule
+ * leaf `loop/sentinel-rules.ts` only.
  */
 import {
   ADD_STEPS,

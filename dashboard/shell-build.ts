@@ -11,8 +11,9 @@
  * but a whole shell) ends in the build the server used to do: `buildShell`, in
  * this process.
  *
- * The preview, the static builds and the demo call `buildShell` themselves:
- * they rebuild on a change or exit when done, so a child would save nothing.
+ * The preview and the static builds call `buildShell` themselves, and the demo
+ * runs a build of its own (`demo/build.ts`): they rebuild on a change or exit
+ * when done, so a child would save nothing.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";

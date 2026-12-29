@@ -33,6 +33,10 @@
  *     re-published as the same entry, which the publisher reports as
  *     already published;
  *   - `start` is idempotent on its own (`already-running`).
+ *
+ * This module holds the order and the rules. The checkout and the start go
+ * through the lifecycle module, and every other write through
+ * `chat-handback-adapter.ts`, which holds the command lines.
  */
 import { readOnlyCheckoutRoles, type LoopRole } from "./contracts";
 import type { HandbackOutcome, HandbackStep } from "./chat";

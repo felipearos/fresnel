@@ -3020,1238 +3020,285 @@ nothing the page reaches from `ui/main.tsx` may import a Node or Bun builtin.
 An import between two of the dashboard's own modules edits nothing here. When a
 rule fails, the module is the finding: do not widen the list to pass.
 
+### How the parts fit
+
+A module says what it does, why and its limits in its own header comment. This is what is between them.
+
+- **Only looking, with named exceptions.** The page never changes a loop's state itself. It reads through the
+  surfaces listed at the top of this file, and writes only through the write paths listed there. The only loop
+  process it signals is Stop now's target; other modules end only processes they started, such as a gate run.
+  It opens one terminal window, for a Claude account's login.
+- **Each adapter owns what it runs.** An `*-adapter.ts` holds the command lines, environment and JSON shapes of the
+  scripts it runs, and everything above it sees only the types of `contracts.ts`. It runs them through
+  `executor.ts`, the one module that spawns for the adapters: a loop command through `guarded`, a read through a
+  `CliSurface`, one question to a harness script through `createHarness` (both in `cli-read.ts`).
+- **How a failed read degrades** is on its declaration. `loud` fails the whole read: loop state, the project config,
+  Jav. `unavailable` empties one source and still throws on drift: the frontier, observe, claims, usage, timeline,
+  runner failures, the journal. `any` empties its corner on either: the PR lists, the Following view, the learnings
+  files, the GitHub quota, the intake.
+- **Two harnesses.** `compose.ts` builds one `createHarness` for the harness checkout (the ticket tab, Open in, sleep,
+  Claude accounts, Connectors, Evals) and one for the checkout the pages read from (the plugin doctor, filing a
+  learning, a project's repositories, Automations).
+- **From files to the page.** The adapter reads a snapshot, `aggregate.ts` projects it with a clock, a feature group
+  answers its row of the [route registry](#the-route-registry), and the page draws it. The page's projection and the
+  health read pick an agent's shown supervisor by the same rule, in `crew-view.ts`.
+- **From a button to a loop.** `ui/command-model.ts` sends, `control-group.ts` validates, `dispatch.ts` addresses the
+  loop's observed run, `control-adapter.ts` writes the command file, and `loop/controls.ts poll` applies and records
+  it. Dispatch then reads that record back.
+- **A write forgets the kept reads.** The server drops the project's kept runtime read around every request that is not
+  a GET, and the open-issue list with it, so no answer after a write began before it.
+- **Reads on the page.** `ui/reads.ts` names each GET, `ui/query-reads.ts` caches it by URL and polls it, and
+  `ui/use-reads.ts` binds it to React. The floor and the shell share one entry for the current project, so it costs
+  one request a tick. Hovering or focusing an in-app link runs its route's loader, which reads the page ahead through
+  the same cache.
+- **The change stream.** `snapshot-stream.ts` sends the keys whose answer moved (`dashboard`, `controls`,
+  `control/<loop>`, `notifications`, `history/<loop>`, `agents`, and `_/health` for the other projects), `liveReads`
+  in `ui/use-reads.ts` maps each to the reads it refreshes, and `ui/live-stream.ts` drives them. On the hosted page
+  `ui/version-wait.ts` waits on `/api/versions` instead.
+- **What the hosted page may send** is on the route's row: relayed, local only, or sent as is. The page's lock, the
+  note beside a button and the send all read that one row, and a relayed answer is followed in
+  `ui/command-model.ts`. Reads and commands go out through `pageFetch` (`ui/session.ts`), which notices an ended
+  session.
+- **A page's address** is in three lists that must agree: the tree in `ui/route-tree.ts`, `SHELL_PAGES` in `routes.ts`
+  and the rewrites in `vercel.json`. `ui/route-consistency.test.ts` fails until they do.
+- **Rules a role's config is judged by** come from the harness's rule leaves (`loop/gate-rules.ts`,
+  `loop/<role>-rules.ts`), which the form and the save both use. `role-rules-round-trip.test.ts` fails, by name, on
+  a verifier, sentinel or reviewer rule the dashboard forgets to copy.
+- **A form and its save.** A form model supplies the fields, `ui/form-draft-session.ts` the life of the draft and what
+  an answer means, `ui/command-model.ts` the send. The recipe for a new form is on `FormFields`, in the session.
+- **What the hosted function ships** is only what `api/index.ts` and `remote/` reach (`SHIPS`, above).
+
 ### The modules
 
-- `contracts.ts` — the dashboard's own typed view models, and nothing else.
-- `adapter.ts` — **the only read-only code that names ralph commands, flags,
-  environment variables or JSON shapes**, save the live pane's
-  `iteration-output.ts`, which names only the iteration log and the redactor, the Fix panel's
-  `doctor-adapter.ts`, which names only `plugins/plugin-doctor.ts` and its flags, and
-  `records-adapter.ts`, which names only the files the feed and the history
-  are read from (and writes only the feed's read mark), and
-  `connectors-adapter.ts`, which names only `connectors/connectors.ts --json` (#159)
-  and `connectors/store.ts test|save|remove <connector> --project <id>` (#160,
-  the token on stdin). It invokes `loop-state status --json`
-  once per configured root (with `RALPH_STATE_ROOT`), and per attributed loop
-  worktree `observe --json` (with `RALPH_OBSERVER_ROOT`) and `usage/usage.py --json
-  --no-record` (in the worktree, with `RALPH_PROJECT`, `RALPH_RUN_ID` and
-  `RALPH_SESSION_ID`). That usage read, and the per-loop `timeline.ts --json`
-  and `runner-failure.ts status --json` reads, are each kept per worktree while
-  the files that CLI reads are unchanged (a stat stamp of the transcript and
-  its subagents, the usage ledger and state, the `iter-*.events.jsonl`, the
-  runner-failure ledger and `signals-*.jsonl`, plus the run and session), and
-  rerun when one moves; a read that came back unknown is not kept (#118).
-  The observer read is kept the same way (#125): its stamp is the loop's
-  whole `loop-state` report from the same read (supervisor liveness, status,
-  branch, run) plus a stat stamp of the files `observe.ts` reads, named one
-  by one (`state.json`, the `iter-*.events.jsonl`, the runner-failure ledger
-  and, from the claim lease file in git's common directory — or
-  `.ralph-claim-leases.json` in a worktree outside git — only the leases of
-  the loop's run, since every loop's heartbeat rewrites that file), and an
-  entry expires after `PRESENCE_CACHE_TTL_MS` (30 s), since part of presence
-  comes from the clock, the journal, the roster and the project config. A
-  presence is never kept when the report or the presence itself says
-  `supervisor: "unknown"`, nor when the observer read failed (null).
-  Once per root it resolves the journal dir
-  (`RALPH_JOURNAL_DIR`, else `project-config --json`) and reads the newest
-  entries from the harness checkout's `origin/main` with `git ls-tree` and one
-  `git cat-file --batch`; it never fetches. The journal and the learnings
-  (`git show`, `git remote get-url`) are kept per root while what they were
-  read from is unchanged (#639). The journal's stamp is the repository, the
-  journal dir, the ref's name and a stat stamp of that ref's loose file and of
-  `packed-refs` in the common git dir; the learnings' is the learnings path
-  (or that the project opted out), the same two ref stamps for the harness's
-  `origin/main` and, with a `journal.branch`, for the project's ref, plus a
-  stat stamp of each of those repositories' git `config` (the remote URL). A
-  null journal or null learnings is not kept, and nothing is kept when there
-  is no git dir or neither ref file exists. A learnings answer with a file or
-  a remote git did not give is kept at most `PRESENCE_CACHE_TTL_MS` (30 s),
-  since git fails alike for an absent file and a failed read; a complete one
-  has no time bound. It narrows and validates the JSON,
-  and fails loudly via a contract/shape guard on drift. It reads the roster by
-  running `project-config --json` against the project's root — the config the
-  loops read it from — re-reading only when the file changes; a config that
-  cannot be read is a `roster` contract error, never a guessed roster.
-  Per root it also reads the lease store through `claim-lease status --json`
-  (with `RALPH_STATE_ROOT`) and claim labels through one `gh issue list` run in
-  the root checkout (`tracker.ts list` on a Linear or Jira project), resolving
-  `<loop>-wip` to a loop name so nothing above it knows the label convention.
-  That list is kept by `issue-list-cache.ts` (#117), so a warm read does not
-  run it. It spawns nothing itself: every command above is a declared surface
-  run through `cli-read.ts` over the injected executor.
-- `runtime-reads.ts` — a project's last runtime read, kept for a few seconds
-  (#1273): `read` reuses it, `readAfterChange` (the change stream's) waits out
-  a read already on its way and reads afresh, and `forget` is what a write
-  calls, so no read that began before it is served after it.
-- `issue-list-cache.ts` — the open-issue list's cache: served for a TTL, then
-  stale while one background read refreshes it, the last good list kept
-  through an outage (`failing(key)` says so), and dropped by `invalidate()` on
-  every operator write, or `invalidate(key)` for one root whose leases moved.
-  Pure: no process, no timer, an injected clock.
-- `control-adapter.ts` — the write-side sibling. It writes one command file,
-  atomically, into the loop's `.ralph/control/inbox/` (the format is
-  `../control-inbox.ts`'s; the directory ignores itself so it is never
-  committed), and names no plugin — the controls work with no plugin
-  enabled. It reads the loop's durable identity from `.ralph/logs/state.json`,
-  and narrows `controls status --json`. For the recovery poll it runs
-  `loop/controls.ts poll --only
-  retry,abandon,release` under `flock -n` on `.ralph/logs/supervisor.lock`.
-  It names ralph's control surface and no caller above it does. It
-  re-exports the executor port from `executor.ts` (below), including
-  `guarded(executor)`, the one place a rejected call becomes
-  `{ status: null, stdout: "", stderr: <message> }`; the lifecycle adapter,
-  the chat handback adapter, agents and reconcile run their invocations
-  through it rather than each catching on its own. The adapter takes its own `Executor` in its config
-  and runs its read-backs through `guarded` too, so it answers with operations
-  — `readControlRecord`, `readControlStatus`, `recoveryPoll`, `recordInterrupt`
-  — that never reject, and dispatch, the control view and Stop now carry no
-  try/catch of their own. The reconcile adapter likewise takes its own
-  `Executor` in its config and answers with operations — `push`,
-  `listMigrations`, `appliedAt` — that never reject, so the reconciler and the
-  migration watchdog wrap none of those commands in a try/catch.
-- `executor.ts` — the `Executor` port (`Invocation` in, `ExecResult` out),
-  `guarded(executor)`, the one place a rejected call becomes
-  `{ status: null, stdout: "", stderr: <message> }`, and
-  `createProcessExecutor`, the one module that spawns for the adapters. It
-  imports no adapter, so any of them can import it by value.
-- `cli-read.ts` — the CLI read module: a read declared as a `CliSurface` (a
-  command or a ralph script, its argv, its narrow) is run over an injected
-  executor, parsed, narrowed and degraded by a named policy — `loud` (every
-  failure throws), `unavailable` (a CLI that could not run degrades, drift
-  throws) or `any` — with one TTL + in-flight cache on an injected clock. Every
-  read of the runtime adapter goes through it (#608, #609), and so do the Jav
-  read (`loud`) and the intake page's two reads (`any`, 30 s TTL) (#610), each naming its
-  policy: loop state and the project config are `loud`; the frontier and the
-  per-worktree and per-source reads (observe, claims, usage, timeline, runner
-  failures, the journal) `unavailable`; the PR-status chips, the Following view
-  and the learnings files `any`.
-  Its `createHarness` asks one harness command and never throws:
-  `harness.at(place).ask(surface, { args, input })` answers `{ ok: true, value, status }`
-  or `{ ok: false, why, status }`, where a null `status` means the command never
-  finished. The place gives the working folder and `RALPH_STATE_ROOT` (or, as
-  `folder`, the working folder alone), `RALPH_PROJECT`, `RALPH_PROJECT_ID` and
-  `RALPH_JOURNAL_HOME`; the surface declares the script, its
-  argv, its time limit, whether it answers in JSON or text, its narrow, the variables it must not inherit
-  (`without`), those it is given (`env`) and whether a non-zero exit may still carry an answer
-  (`answersOnFailure`). `why` is the last error line that starts
-  with the script's own name, with or without its folder (with the lines under it when it ends in a colon),
-  else the last line that says something, stack
-  traces left out. The ticket tab, Open in and the project's sleep use it
-  (#1270), and so do filing a learning, a project's repositories, Automations and
-  the Claude accounts (#1271), and Connectors, the plugin doctor and Evals
-  (#1272); the composition builds one for the harness checkout
-  and one for the checkout the pages read from.
-- `dispatch.ts` — a **pure layer over the control adapter** (which owns the executor): address the
-  command to the loop's observed run, refuse a replaced run rather than
-  redirect it, deliver, and read the recorded outcome back. It reimplements no
-  idempotency or ownership logic; the loop's own `loop/controls.ts poll` decides
-  and records what happened, at the next iteration boundary — or, for `retry`,
-  `abandon` and `release` to a loop whose supervisor is dead, at once, in a
-  poll dispatch runs for it (one at a time per loop). The
-  recording-executor unit tests and the real-poller integration tests
-  (`dispatch-channel.test.ts`, with no plugin enabled) are its
-  primary seam.
-- `control-status-cache.ts` — the control records the health reads and the
-  control views ask for, one cache for the server. `controls status --json` is
-  a process per loop that prints one small file, so its answer is kept while
-  that file (`.ralph/logs/controls.json`, or the older `orca-controls.json`),
-  the checkout and the CLI's own code are unchanged by a stat stamp taken
-  before the read; a loop whose record moved is read again at once. An
-  unreadable answer is never kept, nor one read within 2 s of the file's last
-  change, and every answer expires after `CONTROL_STATUS_TTL_MS` (30 min).
-  Dispatch and Stop now read the record uncached, through their own adapter. A
-  new input of `controls status --json` must join the stamp:
-  `control-status-cache.test.ts` pins the two it has.
-- `per-loop-cache.ts` — the keep-while-the-stamp-is-unchanged rule that cache
-  and the runtime adapter's per-loop reads share: concurrent callers share one
-  read, and a refused, failed or expired one is dropped. Pure, with an injected
-  clock.
-- `aggregate.ts` — a **pure function** of the adapter's typed view models plus a
-  `Clock`. This is the primary test seam and the only place selection logic
-  lives: which worktree is the loop, whose run a usage report belongs to, and
-  which journal entries are the loop's.
-- `control-view.ts` — the **read-only control view**. It composes the durable
-  loop state from the runtime snapshot (`loop-state status --json`) with the
-  control record read through `control-adapter.ts`'s status read
-  (`controls status --json`, anchored at the loop's worktree), and projects
-  the hold, blocked reason, stop, recent recorded outcomes, pending approvals,
-  deferrals, given-up commands and degraded window. It never builds a send, and
-  an unreadable record degrades the channel rather than failing the response.
-- `command-requests.ts` — every relayed command's body parser, the request
-  helpers and error class, and the dispatch vocabulary. It imports only
-  `contracts.ts`, so the remote Vercel function calls the same parsers as the
-  local routes (and `vercel.json` rebuilds the function when it changes).
-- `push-adapter.ts` and `push-group.ts` — the push devices (#871): the adapter
-  names only `push/push.ts`, hands a device over on stdin and copies out the
-  contract's fields, never the CLI's stderr; the group answers its two
-  top-level routes. `push-adapter.test.ts` pins the parser's push hosts
-  against `push/store.ts`, and the kinds of alert that the preview and the demo
-  show (`push-kinds.ts`) against `push/kinds.ts`. `remote/push-relay.test.ts` takes a device from
-  the hosted handler to the CLI and back.
-- `control-group.ts` — the write endpoint, `POST /api/control`'s handler in
-  the route registry (#356); the dispatcher owns the path, the method and the
-  405. The handler validates the request (loop, action, `issue`'s type, the
-  server-enforced confirmation for stop, abandon and release), resolves the
-  loop to its checkout, calls `dispatch`, and answers the result, or a
-  refusal as `{ error, message }`. Without controls configured the row is not
-  served. It is also the home of `targetFor`, `ControlTarget` and
-  `ControlsFactory`, which the lifecycle, doctor, chat and records routes
-  resolve a loop through. No control logic and no CLI names.
-- `dashboard-group.ts` — the dashboard read and its projections in the route
-  registry (#354): `/api/dashboard`, and `/api/loops`, `/api/ownership`,
-  `/api/frontier` and `/api/loops/<loop>` projected from that same read; a
-  loop the panel projection does not find is the loop's 404.
-- `control-view-group.ts` — the loops' control views in the route registry
-  (#354): `/api/controls` from one runtime read, and
-  `/api/loops/<loop>/control`, a 404 for a name outside the roster.
-- `usage-group.ts` — `/api/usage` in the route registry (#354): the project's
-  own spend, with the account's plan and the machine's UsageBar reading
-  merged beside it when configured. Without `usage` the row is not served.
-- `stream-group.ts` — `/api/stream` in the route registry (#354): hands the
-  project hub's streamed response over as it is, or a 503
-  `StreamUnavailable` when the hub cannot be made. Without a stream the row
-  is not served.
-- `output-group.ts` — `/api/loops/<loop>/output` in the route registry
-  (#354): follows the loop's checkout's iteration log, or emits one `reset`
-  when no checkout is attributed to it. Without an output follower the row
-  is not served.
-- `chat.ts` — the unblocker chat's server half: `resolveSession` (pure over an
-  injected IO: it reads a loop's own logs and nothing else) and
-  `ChatSessions`, which runs the turns, pipes them through the live pane's
-  redactor, and appends the transcript. It reaches no ralph module; the two
-  processes it runs are `claude` and that redactor. `ASK_MODE`/`modeArgs`
-  are the Ask-mode rails. A Create with agent chat (#167) is `startCreate`
-  and `runCreateTurn`: `CHAT_COMMAND.create`, `createArgs`, `createSettings`
-  (`ORCHESTRATOR_SETTINGS` plus the `createDenies` tripwires, and
-  `createSandboxSettings`, the boundary, with `CREATE_UNSANDBOXED`'s one
-  clone- and branch-pinned `connector-push.sh` outside it) and `createEnv` under `sandboxEnv`.
-- `chat-seed.ts` — the first turn's evidence preamble: pure text in, text out.
-  It reads nothing and redacts nothing; `chat.ts` does both.
-- `chat-connector-seed.ts` — the Create with agent chat's first turn (#167):
-  per Slot, the interface a Custom connector implements, its contract tests,
-  an example to copy and ADR 0001, and the ask to open a PR. Pure; its Slot
-  ids are a copy of `connectors/catalog.ts`'s, kept equal by its test.
-- `connector-chat-adapter.ts` — what a Create with agent chat needs outside
-  the dashboard, through the executor: a `git clone --shared --no-checkout`
-  of the harness checkout (under `~/.local/share/ralph/connector-worktrees/`,
-  which a `mkdir -p` makes on the first chat),
-  `git checkout --no-track -b connector/<slug>-<id>` from the harness's
-  `origin/main`, `origin` set to the harness's own remote, and
-  `bun install --frozen-lockfile`; no name-guard hook (it would run outside
-  the sandbox); and the lineup's default orchestrator from
-  `models/models.ts --json`.
-- `connector-push.sh` — the one command a Create with agent turn runs
-  outside its sandbox: fetches the chat's `connector/<slug>-<id>` branch from
-  its clone into a fresh bare repo, pushes it to the harness's GitHub origin
-  and opens the PR, never running git in the clone or reading its git dir
-  as a repository (`connector-push.test.ts` drives it against a hostile one).
-- `chat-handback.ts` — Unblock & resume's sequence over the lifecycle module
-  and `chat-handback-adapter.ts`, which is the one module naming its `gh`
-  writes, the journal publisher and the draft it writes for it.
-- `chat-group.ts` — the chat's eight routes as registry handlers (#365,
-  #366): its parsers, Fix checks, Stop & fix and the handback, and
-  `evidenceOf` — the block record, ticket and journal off the dashboard
-  snapshot the page is drawn from. Unknown project, loop and chat id are each
-  refused by the mechanism that already owns them. The handback ends in a
-  start, so its row is marked `needsReadyProject`.
-- `server.ts` — a thin HTTP adapter: parse the request, call the aggregation,
-  the control view or the control route, serialize. No projection logic, no
-  subprocess. Its `main()` only reads the environment, builds the shell and
-  the real dependencies, serves, and schedules the reconcile pass.
-- `compose.ts` — `composeServer(deps)`, the server's wiring (#624): every
-  adapter, the per-project scopes, and the guarded reconcile,
-  migration-watchdog and harness-watchdog passes. Its deps are the config, the registry, the shell,
-  one Executor factory keyed by timeout, the RalphAdapter, project sleep and
-  learnings-filing factories (deps of their own so the design preview can
-  answer them from canned state, #302), and the factories that run no executor (records, chat runner, redactor, follower,
-  usage, lineup handler, interrupt); every other adapter is built inside it
-  from its real factory over that Executor factory (#626). It reads no
-  environment and names no Bun API, so `compose.test.ts` and
-  `server-handler.test.ts` drive it in-process under Node. The design preview
-  composes it too, over a canned project read, an in-memory sleep per
-  project, a canned learnings filer and an executor that answers only
-  onboarding's set-up probes (#625, #302).
-- `usage.ts` — reported cost and plan usage, tailed read-only from each loop's
-  `.ralph/logs` (`iter-*.events.jsonl` and `usage-ledger.tsv`). Nothing is
-  priced here: a cost is a reported one or it is absent.
-  `usage-worker.ts` keeps file scanning, parsing, and aggregation off the HTTP
-  event loop. A persistent worker retains incremental tails, reads in 64 KiB
-  chunks, and shares each in-flight report across concurrent requests. Reports
-  recompute time windows on each poll. Worker failures fail the request and a
-  later poll starts a fresh worker; idle workers do not keep the process alive.
-  `accountPlan` folds every project's newest reading into the account's plan.
-- `health.ts` — the health read for the projects the page is not showing: a
-  pure fold (`projectHealth`) over the adapter's local read (`readLocal`:
-  loop state and the roster, no `gh`) and each roster checkout's control
-  record, and the 30-second `cachedRead` that bounds how often it runs. No
-  subprocess or file of its own; `health.test.ts` covers the fold and the
-  cache, `server-handler.test.ts` the route over a two-project scratch machine.
-- `build.ts` + `ui/` — the shell. `ui/` is a small React app styled with
-  Tailwind v4 and [shadcn](https://ui.shadcn.com) components (`ui/components/ui`,
-  managed by `components.json` at the repo root, in shadcn's default
-  `radix-vega` style: rounded, sentence case, the neutral palette).
-  `build.ts` bundles it with
-  Vite (config in `vite-config.ts`: React and Tailwind plugins, the `@/`
-  alias) once at server start and keeps the artifacts in memory; nothing
-  is checked in or written to disk. The server does this in a process of its
-  own (`shell-build.ts`, below). Assets are emitted at the top level with
-  content-hashed names and absolute links, so a nested deep link resolves
-  them and the server can cache them as immutable. The exceptions are the
-  files of `app-install.ts` (the manifest, the icons, the head tags that link
-  them, and the service worker, compiled from `app-worker/`; see "The installed app"): their names are fixed, so each `Asset` says
-  whether it is immutable and these are sent `no-cache`. `app-icons/` holds the
-  PNGs and `render.ts`, which draws them. The build puts the
-  process's `NODE_ENV` back afterwards, since the loops the dashboard starts
-  inherit it. The UI reads `contracts.ts` types only; the
-  write routes' answers and the control view are mirrored there as wire types,
-  and each route checks what it serializes against them with `satisfies`.
-- `shell-build.ts` + `shell-build-child.ts` — how the server gets that shell.
-  Vite and its bundler never give their memory back, so a server that builds
-  in its own process holds about 500 MB more for as long as it runs.
-  `buildShellApart` starts `shell-build-child.ts`, which builds the shell, writes
-  it to its stdout behind a SHA-256 of the whole answer, and exits; no file is
-  written. An answer that is cut short or changed does not match its digest and is
-  not used. The dashboard comes up without the child too: when it cannot start,
-  fails, is killed, gives a bad answer or hangs, the server logs `the process
-  that builds the page … building it in the server instead` and builds as it did
-  before, with the memory that costs until the next restart. A child is given
-  up when it uses no CPU for 8 seconds, when it has used 20 seconds of CPU and
-  is still busy after 20 seconds (a build takes 5 to 9 of CPU), or when it is
-  not done after 60 seconds. A slow host alone is not a reason,
-  since a second build would only take longer. The child ends when its stdin does, which is when the server
-  ends, however it was stopped. The preview, the static builds and the demo
-  build in their own process: they rebuild on a change, or exit when done.
-- `iteration-output.ts` — the loop page's **Raw log** row: follows a
-  worktree's newest iteration log and pipes whole lines through the
-  harness's redactor, the one process it runs (without `--done`, so it writes
-  nothing). `read-only.test.ts` pins that surface. In the page,
-  `ui/output-stream.ts` holds the stream: a dropped connection is left to the
-  browser's own retry, and an answer that is not a stream (a 404, 500 or 502),
-  which the browser never retries, is opened again after a backoff
-  (`ui/reopen-backoff.ts`, 5 seconds doubling to 60, shared with
-  `ui/live-stream.ts`). After either, a pane with no lines says the log
-  could not be read until a stream opens; lines already received stay. Where
-  there is no stream at all (the demo) it says so and does not retry.
-- `preview.ts` — `bun run dashboard:preview` serves the real shell over canned
-  loops on its own port, rebuilding on `ui/` changes (`RALPH_PREVIEW_WATCH=0`
-  turns that off, as `dashboard:dev` does); `/states` renders every
-  loop-header state and the [pieces of the phone pages](#phone-pieces). It never touches a loop. Its loops are a canned
-  `RuntimeSnapshot`, rebuilt per read. The preview is an adapter of the route
-  registry: every row has one decision in a mapping the compiler checks
-  complete (`preview-decisions.ts`), so a new row fails to compile until the
-  preview decides it (#302). A decision is one of three:
-  - **canned**: a handler over the in-memory world, typed by its row, so a
-    body of another shape fails to compile. The project list and health, the
-    host settings, setup, controls, usage, a loop's control, checkout and
-    output, the change stream, the lifecycle commands, the Settings proposal,
-    the doctor, and the chat rows from `preview-chat.ts` (canned turns in
-    memory; a summary containing `dirty` is refused at the worktree step).
-  - **composed**: forwarded to `composeServer(previewServerDeps())`, the real
-    handler and `aggregateDashboard` over the canned snapshot, with every
-    other factory a stub that refuses and an executor that refuses every call
-    (#625), so the preview cannot draw a state the aggregate would not derive.
-    The loop reads (`/api/dashboard`, its `/api/loops` overview, a loop's
-    panel, `/api/ownership`, `/api/frontier`), the records routes (a loop's
-    history and the notifications), project sleep over an in-memory sleep
-    per project, and filing a learning over a
-    canned filer that answers a made-up issue after about 600 ms, so the
-    pending state shows and nothing is filed.
-  - **not previewed**, with its reason: the
-    `{ error: "not found" }` 404.
+**The server's read side**
 
-  The setup preview mode (`RALPH_PREVIEW_SETUP=1`), the lineup hand-off
-  (`isLineupPath`, answered unscoped by the lineup editor), the shell pages,
-  the build version route and the assets are answered before the registry.
-  Its canned commands change the
-  in-memory loops the next read derives from, and nudge the router's
-  change-stream hub, since no file moves: `/api/stream` is served from the
-  same composed snapshot, so Approve reaches the sidebar in about a second.
-  It serves two canned projects under the same `/p/:project/` and
-  `/api/p/:project/` paths the shell uses: `preview`, where `/` lands, and
-  `widgets`, one running coder `wido`, so a project switch can be tried in a
-  browser (#728). Decisions are per row, not per project: each project
-  answers from its own world. Its command routes parse bodies with the
-  `command-requests.ts` parsers the route table names (the host settings'
-  among them), so a malformed body gets production's 400 and
-  `ConfirmationRequired` answers. `preview.test.ts` drives its router
-  (`createPreviewRouter`) in-process and walks the route table and the
-  router's `decisions`, with no hand lists: every row is decided, every
-  not-previewed row has a reason, every answered GET row answers JSON and
-  every not-previewed one the 404 or the lineup hand-off.
-  `preview-compose.test.ts` composes the preview's deps in-process and pins
-  that `/api/dashboard` is a well-formed `Dashboard` with every canned loop and
-  derived state, that controls reach the next read, and that the reads never
-  call the executor. `chat-ui.e2e.test.ts` drives the chat panel against it in a headless
-  chromium (`playwright-core`, the browser from Playwright's cache; skipped
-  when there is none), including a 375 px viewport, and pins that a still Agents
-  page runs no face animation. `cold-load.e2e.test.ts`
-  opens `/` against it with each read delayed and pins that a cold load reads
-  each polled URL once before its poll (#68).
-- `preview-decisions.ts` — the shape of the preview's decisions: `COMPOSED`,
-  `notPreviewed(reason)`, the `PreviewDecisions` type that requires a key for
-  every `RouteId`, `decisionKind`, and `previewWorld`, which turns the
-  decisions into the `RouteWorld` the dispatcher reads (a composed row is a
-  handler that forwards, a not-previewed one a refusal with the 404). It imports only
-  `route-table.ts`.
-- `dev.ts` — `bun run dashboard:dev` serves `ui/` from source under Vite's
-  dev server, with hot module replacement, so a UI edit shows up in place
-  without a rebuild or a reload. React Fast Refresh keeps a component's state
-  only when every export of the edited module is a component; editing a file
-  that also exports helpers or hooks (`router.tsx`, `shell-parts.tsx`) falls
-  back to a full page reload. Every `/api` request is proxied: by default to
-  a design preview it starts itself (on `RALPH_PREVIEW_HOST`:`RALPH_PREVIEW_PORT`,
-  default `127.0.0.1` and a free port, with `RALPH_PREVIEW_WATCH=0`, since HMR
-  does the preview's rebuilding) and stops when it exits; with `--target http://127.0.0.1:8791`, to the local server
-  already running, for live data, and nothing is spawned. It listens on
-  `RALPH_DASHBOARD_DEV_HOST`:`RALPH_DASHBOARD_DEV_PORT` (default
-  `127.0.0.1:8794`, beside the remote preview's 8793; a busy port fails
-  rather than moving, and port `0` picks a free one the printed line names).
-  It forwards `/api` and the paths below it, never a module whose name only
-  starts with it (`ui/api.ts`), which a plain prefix sent to the target.
-  The proxy is transparent: the browser's `Host`, `Origin` and
-  `Sec-Fetch-Site` reach the target unchanged, so the server's `UnknownHost`
-  and `CrossOrigin` refusals still judge the page's own request, and streams
-  (`/api/stream`, a loop's output, the chat long-poll) are neither buffered
-  nor timed out. CORS is off, so only the page's own origin reads `/api`:
-  Vite's default would grant any localhost page, which the local server
-  alone never does. Vite answers the same names the local server does beside
-  loopback: any `*.ts.net` and those in `RALPH_DASHBOARD_HOSTS`. To reach it
-  over Tailscale, map the dev port with `tailscale serve` as for the local
-  server.
-- `remote/preview.ts` — `bun run dashboard:remote-preview` serves the same
-  shell flagged remote (`<meta name="ralph-remote">`) through the real remote
-  handler, over an in-memory store (PGlite) holding the design preview's loops
-  as the collector pushed them, with a stand-in bridge that applies queued
-  commands. `remote-ui.e2e.test.ts` drives it in chromium: each bridge banner
-  state, the stale snapshot stamp, the control lock, a relayed command's
-  queued answer, and the local-only affordances. It also drives the installed
-  app behind the preview's sign-in gate, which is off until a hook turns it on:
-  `curl -d '{"on":true}' <preview>/__remote-preview/login`. `app-worker.e2e.test.ts`
-  drives it too, through the hooks that answer a redirect and change the
-  build id, and so does `push-alerts.e2e.test.ts` (#872), which takes a device
-  through the relay and pushes to its worker.
-- `demo/` — the demo (#99): the real, unforked shell over a seeded,
-  simulated factory that runs entirely in the browser, with no server.
-  It is what the loops photograph for a pull request that changes a screen:
-  `review/ui-shots.ts` serves `demo/serve.ts` at both commits, as the
-  `screenshots` block of `.ralph/config.json` says, and the routes are
-  `kitchen-sink`'s (`/p/kitchen-sink/notifications`).
-  `world.ts` is the simulation: its seed and elapsed simulated time, replayed
-  into raw facts in the live CLIs' shapes, for ten projects — four run by the
-  crew engine `crew.ts`, one `CrewSpec` each (one or more coders sharing one
-  open backlog, and whichever of pr-medic, ci-doctor, triager, sentinel and
-  verifier the spec names), with their raw ci-doctor stores, notification
-  feeds, sentinel stores and verifier watches: the fleet at scale in
-  `fleet.ts` (#102) — `storefront` (GitHub, five coders, ~150 open issues),
-  which leads the rail so a first visit lands on a factory at work, `pocket`
-  (Linear) and `ledger-api` (Jira) — and `acme-shop` (#101) with one coder
-  and the whole crew. In the browser these four open on two weeks of history
-  (`CREW_WARM_MS`, passed by `boot.ts` as the router's `warmMs`): the engine
-  replays them from that much earlier, so merges, CI days, triage units and
-  verifier watches are there at the first read, at each spec's calmer
-  `redRates`; a world made without `warmMs` (every test's) starts empty at
-  the engine's default rates, which show each path within minutes. A spec
-  also names its `specTitles` (six of every eight user issues are written
-  under a spec, so the backlog's By spec view is a tree with shipped,
-  in-flight and ready tickets), its `standingPulls` (a bot's and a person's
-  open PRs, listed in the side panel after the coders' own, each with a
-  diffstat) and its `strays` (checkouts no loop owns, on the Reconciliation
-  page); a project with a ci-doctor reads the medians its iterations waited
-  on CI and on the queue. Every project reads its learnings
-  (`demo/learnings.ts`: its own file, dated beside the request, then the
-  harness's). Then `tiny-cli` with one coder,
-  then `legacy-portal` (#103), the bad day the operator practises the
-  loop controls on (main red, rex held at a decision gate, rosa failed
-  holding its ticket, remy working beside a stale lease): `bad-day.ts` is its
-  engine, replaying the day with the operator's command log applied, and
-  `bad-day-facts.ts` turns the replay into raw facts, each loop's raw
-  History (from the replayed log) and its checkout. Then three laid out
-  beside the clock rather than simulated, each stamp the request's instant
-  less a fixed age: `kitchen-sink` (`demo/showcase.ts`), the gallery that
-  holds every state the page can draw — a loop of every role and in every
-  status (each phase, paused, held at a decision gate, failed with a runner
-  failure and a retry schedule, completed, interrupted, stale, orphaned,
-  unreadable, never started), every control record, a backlog with every
-  bucket, tree state, park condition and block kind, a PR in every state, two
-  more repositories (`demo/repositories.ts`: one shown from an earlier read, one
-  unreadable, a PR number two of them share; every agent has a supervisor in two
-  of them, one of which is down), a CI store with every case kind and state, reverts and a 14-day trend, a
-  sentinel issue and a verifier watch in every state and mode, learnings, an
-  alert of every kind the harness pages delivered every way, a History from
-  every source and the dirty, unpushed and unreadable checkouts
-  (`showcase.test.ts` pins each against the contract's own lists, so a state
-  added to a list fails there until the showcase shows it). Three of its tickets
-  (4102, 4094, 4099) and four of its pull requests (7102, 7103, 7107, 7099) open in
-  full, with description, comments, checks, timeline and patch
-  (`demo/full-reads.ts`, #1014; its test holds them to the backlog's title, state,
-  branch and size), but for the review comments and the timeline of 7107, which
-  could not be read;
-  any other number is refused with its reason — and, in
-  `demo/quiet.ts`, `night-batch`, the crew engine's world frozen at the
-  moment its operator put it to sleep (loops parked and holding their
-  tickets, the rail's moon), and `status-page`, waiting on its setup PR with
-  checks still running. After them comes
-  `new-docs` (#104, `demo/onboarding.ts`), a project not set up yet: it runs no
-  loops and reads `needs-setup`, its health the live not-set-up answer,
-  until its setup, and from then on the crew engine runs it from a small
-  `CrewSpec`, simulated from the setup time; a project the operator adds
-  joins the rail after it the same way. The world's edit log (add, start and
-  remove agent, add project, setup, rename and remove a push device) is replayed like the commands: an added
-  coder is pending until Start, then joins its project's shared backlog on a
-  random stream of its own, and a removed one drops the ticket it held back
-  on the ready set, the history before the edit unchanged. The crew
-  engine caps the lists a long visit would grow (finished watches, sentinel
-  rows, a CI case's evidence, each loop's notifications, the frontier's
-  merged PRs), so a poll of the busy project stays small, and a read
-  scoped to one project replays only that project. `sim.ts` holds
-  what the simulations share (seeded streams, jitter, the loop and control
-  builders). `router.ts` is a registry adapter: it matches a request to its
-  route-table row and calls that row's handler from `DEMO_DECISIONS` (below)
-  with a `DemoContext`, and its only route outside the registry is the demo's
-  clock (and Reset). The handlers answer the shell's `/api` reads, every view
-  derived by the live dashboard's own pure functions (`aggregateDashboard`,
-  the route table's projections, `composeControlViews`,
-  `readProjectHealth`, `foldCiHealth` over the raw ci-doctor store (the
-  pure fold lives in `ci-health-fold.ts` so the browser can import it;
-  `ci-health.ts` keeps the disk read and re-exports it),
-  `notificationFeed` and `mergeFeeds` over each loop's raw feed,
-  `historyView`, and the Sentinel panel shaped as the live `sentinelPanel`
-  answers it, built in `demo/world-reads.ts` since the live one needs a filesystem).
-  `demo/controls.ts` (`DEMO_CONTROL_WRITES`) answers the five loop-control routes (`/api/control`, `/api/start`,
-  `/api/restart`, `/api/stop-now`, `/api/resume-work`) and
-  `GET /api/loops/<loop>/checkout`: a control body is judged by the live
-  parser, and on `legacy-portal` it joins the command log at the current
-  simulated instant and is answered from the replay in the route's own
-  result shape; on any other project it is answered `refused`, saying
-  controls act on legacy-portal, and recorded nowhere. `demo/edits.ts`
-  (`DEMO_EDITS`) answers the roster and onboarding writes (#104): Add agent (`POST /api/agents`,
-  then its pending card, preflight and `POST /api/agents/start`) and Delete
-  agent on a crew project or one set up in the demo (coders only; `tiny-cli`
-  and `legacy-portal` keep their crews), Add project with what its dialog
-  reads (sources, GitHub repos, a folder picker that picks nothing), and the
-  setup form with its tracker and secrets connectors: each write joins the
-  edit log, and what the live flow does through a PR (the roster PR, the
-  setup PR) reads as merged at once. Mark read (`POST
-  /api/notifications/read`, #105) is answered on every project: the body is
-  judged by the live parser, a loop off the roster is `404 UnknownLoop`, and
-  the mark joins the edit log in simulated time (by the alert's age in a project
-  whose ages are fixed, #1077), so it covers the same alerts at every read and
-  both notification feeds show them read; a mark behind
-  the standing one keeps it, as live. A loop keeps one mark entry, moved
-  forward in its slot, and a re-save of a project's lineup replaces its newest
-  saved view when the file reads the same, so neither fills the log. The chat panel (#105, `demo/chat.ts`)
-  is answered on every project: start (`POST /api/chat`, a fresh chat with
-  no session, ids `demo-1`, `demo-2`, …), view, events (long-polled: a read
-  with nothing new waits for a turn, an abort or 25 s), turn and close. A
-  turn first "looks around" as a live one would — a `Bash` call reading the
-  loop's state and a `Read` of its log, both answered from the same facts —
-  so the sheet's work log has calls to show; its result carries a few
-  seconds' `duration_ms`. It is answered at once with canned lines that name the project and what
-  the loop is doing at that instant (its ticket and phase, or idle, blocked
-  or stopped) and answer "why / stuck", "next" or "what / status", else a
-  generic line. Chats live in memory per page, as live chats end with a
-  dashboard restart; Fix, Stop & fix and Unblock & resume stay refused.
-  The lineup editor (#105) is answered on every project: `GET /api/lineup`,
-  `POST /api/lineup/preview` and `POST /api/lineup/save` return the live
-  `LineupRead`, `LineupPreview` and `LineupSave` over the demo's own
-  `models.json` (`DEMO_MODELS_JSON` in `demo/lineup-routes.ts`, whose
-  `DEMO_LINEUP_ROUTES` answer them: a complete coder
-  `default` on Claude and no project blocks). The loop's role is the
-  roster's, so a triager reads the triager's stages; a loop off the roster
-  is a 404. A candidate is judged as the live preview judges it, the project
-  view merged into the file and then validated and resolved, by
-  `demo/lineup.ts` and `demo/lineup-rules.ts`, browser-safe ports of
-  `models.ts`'s validator and resolver, `lineup-editor.ts`'s project view and
-  merge and `lineup/contracts.ts`'s `lineupIssues`, which `demo/lineup.test.ts`
-  pins to the live ones over a corpus of configs. A valid save joins the edit
-  log as the project's view (the newest per project is what it reads, and
-  the crew ignores it); a refused one is the live `400 LineupInvalid` and
-  nothing is kept. The catalogue and the edit route stay
-  refused, so the editor takes typed model ids.
-  Triage is not a write: live, the triage panel only reads and an untriaged
-  issue is labelled on the tracker, so the demo has no route to answer; its
-  triager turns untriaged issues into ready tickets by itself. The choice
-  between a live triage write and dropping that story is the operator's, and
-  #150 (ready for a person) holds it.
-  The world's reads (the dashboard and its derived views, the controls, a
-  loop's control, checkout, history and alerts, the roster, setup and
-  panels, projects and their health, Add project's sources, automations) are
-  handlers typed by their rows in `demo/world-reads.ts`. The writes, the
-  lineup editor and the chat (`demo/chat.ts`'s `DEMO_CHAT_ROUTES`) are
-  handlers too: they reach the simulated store through the context's
-  `DemoLog` (re-read it, append a command or an edit, the world at an
-  instant), which keeps the store itself the router's, and the chats through
-  the context's per-router `chat`.
-  The pages no simulation drives are answered by `demo/pages.ts`'s
-  `DEMO_PAGE_READS`, handlers typed by their rows, from fixed facts beside
-  the clock, built from a `DemoPageContext` (`demo/page-context.ts`: the
-  project's id, repository,
-  tracker and roster, and the request's instant): usage, the model updates
-  and Jav (`demo/models-pages.ts`); settings, the
-  prompts, suggestions, the latest gate run, the worktrees-folder check,
-  labels, the Add agent guide and progress, the verifier's and sentinel's
-  rules and the Claude accounts (`demo/settings-pages.ts`); every evals
-  screen, a relayed patch included (`demo/evals-pages.ts`); the intake board
-  at `/p/<project>/intake`, its metrics and a session that needs no login
-  (`demo/intake-pages.ts`); and the full reads of a few tickets and pull
-  requests, on `kitchen-sink` alone (`demo/full-reads.ts`). The Connectors page is laid out the same way
-  (`demo/connectors.ts`, from the project's tracker and roster). On each, `kitchen-sink` shows
-  every state and the other projects a smaller set that differs from one to
-  the next, an empty page among them. One POST that only reads is
-  answered as well: `POST /api/doctor` answers a
-  diagnosis (`demo/doctor.ts`: three plugins on `kitchen-sink`, none
-  elsewhere). The Automations page reads a fixed fortnight of automations
-  and runs in every status. The push devices (`demo/push.ts`) can be renamed,
-  removed, tested and given other alerts in the visitor's copy; registering one is refused, since
-  no host is there to keep it. Every other write on those pages, and every other route,
-  is refused with `501 NotInDemo`, whose `message` is that row's own reason,
-  the sentence the visitor reads. `demo/decisions.ts`'s `DEMO_DECISIONS`
-  gives every route-table row one decision: a refusal with the visitor's
-  reason, or a handler typed by the row (`demo/world-reads.ts`,
-  `demo/pages.ts`, `demo/controls.ts`, `demo/edits.ts`,
-  `demo/lineup-routes.ts`, `demo/push.ts` and `demo/chat.ts`, each a map that `satisfies
-  DemoHandlers`, called with a `DemoContext` the router fills); there is no
-  third decision, so the router keeps no set of rows and no switch on a
-  method and path of its own (#311). A row
-  missing from it fails to compile, and the router reads it to dispatch,
-  answer or refuse; `demo/refusals.ts` is the refused rows' reasons read
-  off it as a table keyed `"<METHOD> <path>"`. `index.html` loads
-  `boot.ts` before `../ui/main.tsx`: the boot wraps `window.fetch` so same-origin `/api/…`
-  goes to one router, replaces `EventSource` with one that is closed at once
-  and says the stream is unavailable (the remote dashboard's answer), so the
-  shell polls and the loop page's Raw log shows it unconnected, and adds
-  a banner fixed at the bottom ("Demo — a simulated factory; nothing here is
-  real.") with a **Speed** select (1x to 60x, default 10x) and a
-  **Pause**/**Resume** button, which read and change the world's clock through
-  `/api/demo/clock` (`GET`, or `POST {speed?, paused?}`; speed a whole number
-  from 1 to 60, anything else a `400 InvalidClock`), and whose **Reset demo**
-  posts `/api/demo/reset` and reloads `/`. A change re-anchors the clock at
-  its instant, so the time already lived stays put and a paused world does
-  not move. The world's origin is kept in `localStorage`
-  `software-factory.demo`, with its clock (once changed) and the operator's
-  commands and edits beside it (500 of each at most, since every
-  read replays them: past that a write is refused until **Reset demo**; a
-  malformed entry is dropped; every request reads the store again, so tabs share one
-  world and a reset in one shows in the others); blocked storage, an origin in
-  the future or one older than a day starts a fresh world with no commands,
-  since every read replays from the origin, and so does **Reset demo**, which
-  also puts the clock back to 10x, running. A sped-up world stops at ten
-  simulated days and reads as paused, keeping its changes, until a reset.
-  `bun run dashboard:demo` (`demo/serve.ts`) serves it under Vite with HMR on
-  `RALPH_DEMO_HOST`:`RALPH_DEMO_PORT` (default `127.0.0.1:8795`; a busy port
-  fails). `bun run demo:build [outDir]` (`demo/build.ts`) writes a static
-  folder (default `dashboard/demo/dist/`, ignored) with `index.html` copied
-  to `404.html`, so a static host opens deep links in the app. Serve it from
-  a host's root: its asset links are absolute, as the shell's are. The build
-  empties its folder first, so it refuses one that is neither empty nor an
-  earlier demo build, and the demo's own folder or any folder holding it.
-  The public copy is the Vercel project `fresnel-demo`
-  (<https://fresnel-demo.vercel.app>): build into a folder, add a `vercel.json`
-  that rewrites every path to `/index.html`, and `vercel deploy --prod` from it.
-  `world.test.ts` pins the simulation through the
-  aggregate, `router.test.ts` drives the router with an injected clock and
-  store, `router-controls.test.ts` POSTs every loop control to
-  `legacy-portal` as the page does and reads the effect back through the GET
-  views and History (and across a reload), `router-onboarding.test.ts`
-  adds, starts and removes agents and adds and sets up projects through the
-  router, `router-chat.test.ts` starts, talks to and closes chats on two
-  projects, `router-notifications.test.ts` marks alerts read and reads
-  both feeds back (and across a reload), `router-lineup.test.ts` reads, previews, saves and resets a
-  lineup, `parity.test.ts` walks that mapping (each refusal answers `501` with its
-  reason, each answered read a JSON success), each `*-pages.test.ts`
-  pins its page's coverage, determinism and per-project variety,
-  `browser-safe.test.ts` walks the router's imports and fails on any Node or
-  Bun module or any file outside `dashboard/` but one rule leaf
-  (`loop/sentinel-rules.ts`, #1268), `serve.test.ts` covers the
-  server's port and shell links, and `build.test.ts` builds the folder
-  through `bun` and checks its document, links and bundle.
-  `click-through.e2e.test.ts` (#106), with `click-through-walk.e2e.test.ts` for
-  every other project, builds that folder, serves it and walks
-  headless Chromium over every page of every project, every loop page, the
-  intake, `/factory` and `/settings`: it fails on any `/api` call the demo
-  left unanswered (recorded inside the page, since the boot answers `/api`
-  without the network), a page error, or a drawn error state (the States
-  gallery and `kitchen-sink` draw theirs on purpose), and checks the banner,
-  every project in the rail, a page changing at 60x and Reset demo. It walks
-  the projects two at a time, each in a browser context of its own. The
-  lineup editor's catalogue and model updates (`/api/lineup/catalog`,
-  `/api/lineup/updates`) are answered from the demo's own model ids
-  (`demo/models-pages.ts`). `tools/docs-sync.ts` reminds an interactive
-  session that changed `route-table.ts`, `routes.ts`, `ui/route-tree.ts` or
-  a page (`ui/*.tsx`) without touching `demo/`, so the demo cannot drift
-  from the live dashboard unnoticed.
-- `ui/remote.tsx`, `ui/remote-model.ts` — what only the remote page shows
-  (spec #165 §8): the bridge banner under the header, polled from
-  `/api/bridge`, and the strip with **Sign in** that takes its place once the
-  session has ended (#860), which pages without a banner, the intake among them,
-  draw too; "Updated" from `x-ralph-snapshot-at`, stale past 60 s;
-  "Unavailable" with the time its data is from when `x-ralph-snapshot-problem`
-  says the machine can no longer read the key; the loop controls and Mark read
-  off while the bridge says so, with its `why` on hover; a `202 { relay }`
-  answer followed through `/api/commands/:id` to the machine's own answer (only by `ui/command.tsx`, for a route the route
-  table marks relayed). `isRemote()` (`ui/api.ts`) is false on the local
-  shell, so none of it renders or runs there. The "Local dashboard only" note
-  is `ui/command.tsx`'s `LocalOnlyNote`, below.
-- `ui/session-model.ts`, `ui/session.ts` — whether the hosted page is still
-  signed in (#860). Its reads, version wait and commands go out through
-  `pageFetch`, with `redirect: "manual"`. No route answers those with a redirect,
-  so an `opaqueredirect` means signed out, and from then on a request is refused
-  in the page, unsent. A new `fetch` of a route the hosted function serves uses
-  `pageFetch` too. There is no gate on the local dashboard or on the open intake
-  deployment. The service worker takes no part: it handles navigations only.
-- `ui/route-tree.ts`, `ui/router.tsx` — the shell's routes, on TanStack Router
-  (spec #723, #728, #735, #736), with the URLs the hand-written router had.
-  `route-tree.ts` builds the code-based tree: `/p/$project/` is the Agents
-  page, `/p/$project/loops/$name` the loop page, each overview page
-  (notifications, usage, backlog, learnings, ownership, reconciliation,
-  labels), settings and states has its own route, all typed, so a router
-  `Link` to a missing route fails the typecheck. An unknown page of a project
-  matches the project's splat, which draws Agents. `/factory` is the All
-  projects floor; `/p/$project/factory` redirects there. `/p/$project/intake`
-  is a child of the root, not of the project, so it draws without the project
-  chrome. `/` and any other unscoped address draw the landing, which moves into
-  the project used last. `screenOf` turns the committed leaf match into the
-  page the chrome titles and highlights, so the header never runs ahead of the
-  body. `App` is a gate that calls no read: the intake route draws alone, and
-  on the open intake deployment every other address is "not found". Adding a
-  page touches three lists — the tree, `SHELL_PAGES` in `routes.ts` and the
-  `vercel.json` rewrites — and `ui/route-consistency.test.ts` fails until they
-  agree. `trailingSlash: "preserve"` keeps `/p/x` and `/p/x/` as typed. The
-  pages are injected so `route-tree.test.ts` builds the real tree in node;
-  `router.tsx` passes the real ones and registers the router's type. The
-  project chrome is keyed by project id, so a switch rebuilds the screen, and
-  the loop page's body by loop name, so no pending command, answer or log line
-  of one loop shows on another's page (`ui/loop-page-key.test.ts` pins it).
-- `ui/screen-title.ts` — the pages' titles for the header, and every screen's
-  browser title; `App` alone sets `document.title` (`ui/screen-title.test.ts` pins it).
-- `ui/panel-link.tsx` — a ticket or PR number that opens in the side panel,
-  or the full-screen sheet, with the right-click menu; `PanelOpenerContext` is
-  provided by the project shell.
-- `ui/repositories.ts` — the project's repositories, set from the snapshot, and
-  what a pull request's link, tab and row say of the one it is in.
-- `ui/panel-address.ts` — the `?ticket=` and `?pull=` (with `&repo=`) of an address, read and
-  written; `usePanelAddress` in `ui/app.tsx` ties it to the router's history.
-- `ui/in-app-link.tsx` — an anchor the router follows in place, for the
-  floor's links, whose hrefs are strings its models build.
-- `ui/link-card.tsx` — a card that opens a page wherever it is clicked and may
-  still hold buttons and links (#617). It is a `LinkCard` around one link on
-  the card's name, which spreads `CARD_LINK`; nothing between the two may be a
-  containing block (`relative`, a container query), or the link stretches over
-  that instead of the card.
-- `ui/screen-project.ts` — the project on screen, which `api()`, `page()`, the
-  reads and `send()` scope to. `DashboardApp` (in `ui/app.tsx`) records it as
-  it renders, so during a navigation, when the address bar has already moved,
-  a command still goes to the project the operator is looking at; the floor
-  and the intake surface record none.
-- `ui/query-reads.ts`, `ui/reads.ts`, `ui/use-reads.ts` — how the shell reads
-  (spec #602). `reads.ts` declares each GET the shell polls as a named read
-  (URL and interval). `query-reads.ts` keeps one entry per URL, so two panels
-  on one URL share a request. It reschedules only after a read settles, keeps
-  the last data on an error, and `refresh` re-reads right after a control
-  action without a skeleton. It is tested with a fake fetch and
-  clock. `use-reads.ts` binds the page's reads to React (`useDashboard`,
-  `useLoopControl`, `useUsage`, …), on the Query layer below since #734. A
-  layer also reports whether a URL's read is in flight (`inFlight`), telling
-  listeners when a read starts as well as when it settles; `useReadBusy`
-  carries it, opt-in so other readers do not re-render at every poll's start,
-  and the labels page's Refresh button is disabled from it. The dashboard overview (`useDashboard`, the factory floor and the
-  change stream's refresh of it) goes through TanStack Query since #727, the
-  first step of spec #722: `ui/query-reads.ts` kept the old store's rules and
-  shape with a `QueryClient` as its cache, so a project's snapshot stays
-  cached for 60 seconds after its last reader leaves. Hovering or focusing
-  any in-app link preloads the page it opens (#739): router links through
-  `defaultPreload: "intent"`, and a `LinkCard` and the plain anchors (`InAppLink`, the shell's
-  `Link`, the rail's project tiles, their page menus and All projects, the
-  usage page's loop links) through `usePreloadHref`, both running the target
-  route's loader, which reads the page's data through the Query layer; its
-  keep-alive decides whether a read actually happens. Since #733 every other
-  polled read (projects, health, setup, sleep, bridge, usage, Sentinel panel,
-  notifications, history, agents, labels and intake) goes through it too, and
-  the labels busy flag is read from it. Since #734 the one-shot reads, the
-  loop controls and the busy flags of the lineup catalogue and GitHub repo
-  list go through it too, and the change stream drives the Query layer
-  alone; a returning one-shot reader opens on loading rather than the cache,
-  so a form never seeds its draft from stale data. Since #68 a returning
-  polling reader on data younger than its interval (the route's prefetch a
-  moment ago, or a panel remounted by the redirect from `/`) does not read
-  again: it waits out the rest of the interval, so a cold load reads each URL
-  once. A `refresh` for a URL nobody reads marks its data stale instead, so
-  the next reader still reads at once. `cold-load.e2e.test.ts` pins it in
-  chromium against the preview, with latency injected. #738 deleted the
-  hand-written read store (`ui/read-store.ts`) the page had used since #603,
-  so the Query layer is the only one. The notification and history panels,
-  the intake page, the agents page and the labels page read through these named reads too, so a
-  failed refresh keeps their last data on screen; none polls on its own.
-  The notification, history and usage panels, and the loop page for its
-  controls, also draw a line above that data
-  (`ui/read-note.tsx`, worded by `ui/read-note-model.ts`) with the reason and
-  the last good read's time (the push time when the answer carries
-  `x-ralph-snapshot-problem`: the machine can no longer read it), and so do
-  the side panel's PR tab (above its tabs), its patch and the ticket tab; when
-  a new filter or page of the overview's
-  notifications fails, it says that instead, over the last answer.
-  The five Evals screens (Runs, Test set, Suggestions, Inbox, Proposals) draw
-  the same line, and `ui/evals-screen-model.ts` decides what each shows: a
-  first read that failed, or a view that came back with a `problem`, shows its
-  reason, and the "nothing yet" sentence is only for an answer with no rows
-  and no part it lists as unread.
-  The factory floor reads every project's overview as `floorRead` (15 s,
-  through `useDashboards`, one Query-layer entry per project), on the same
-  URL as `useDashboard`, so the current project costs one request per tick
-  and polls at the shell's 5 s while the shell is mounted. Beside it the
-  floor reads every project's full frontier (`floorFrontierRead`, 15 s,
-  through `useFloorFrontiers`, on the backlog page's `/api/frontier` URL),
-  since its cells draw the tree and the PRs the overview leaves out (#67).
-  A project whose read fails keeps what the page last held. One that never
-  answered says `Could not be read` with the server's reason, on its card, on
-  its Matrix row and in the banner, instead of `Reading…` (#638), and a view
-  says "no agents on any project" only once every project was read.
-  `ui/floor-reads-model.ts` decides each project's outcome and these words.
-  The loop page reads its panel (`loopPanelRead`, `/api/loops/<loop>`) for
-  the full recent activity, and the CI and Learnings pages the full body
-  (`fullDashboardRead`, `/api/dashboard`), each only while on screen. The lineup
-  (and its harness catalog, `?refresh=1` on Refresh), verifier, Jav, agent
-  guide, setup defaults and GitHub repo list are one-shot reads
-  (`intervalMs: null`): read on mount, again only on `reload()`, which the
-  views call after a save. Their POSTs go through the command module below.
-  The store's `refresh(url)` and `livePoll(url, ms)` are the seam the change
-  stream drives (#724), and the one the TanStack Query migration (#722,
-  #727, #733, #734) must keep. `ui/live-stream.ts` (`useLiveStream`) opens `/api/stream` while
-  the tab is visible; on the remote page it opens `ui/version-wait.ts`
-  instead, a fetch long-poll of the hosted `/api/versions` that turns each
-  key whose version moved into the same event (#731). Each event refreshes the reads its key names (#729):
-  `dashboard` (the overview, and the full frontier, full dashboard and
-  loop panel reads that project from the same snapshot), `controls` (the
-  batched controls read), `control/<loop>`,
-  `notifications` (the unread count, the project's feed and every loop's), `history/<loop>`,
-  `agents`, and `_/health`, which the stream forwards from the other
-  projects' hubs and which refreshes the switcher's health read. The per-loop
-  keys follow the roster without reopening the stream (`setReads`). While the
-  stream is open, `livePoll` slows each mapped read's poll to 60 seconds, as
-  a fallback only. An error or `unavailable` restores each
-  read's own interval, and the header's **Live** dot then reads **Polling**,
-  the reason in its tooltip.
-  A stream the browser gave up on is reopened with a backoff, and a reopen
-  refreshes once for the changes it missed.
-  A hidden tab polls nothing (#725): the store takes the page's visibility
-  (`document.visibilityState`), arms no poll timer while hidden, and the
-  stream is closed then too, so a forgotten tab spawns no adapter reads all
-  night. Showing the tab re-reads every polling read at once, keeping its
-  data on screen; the stream reopened on show does not refresh again. The
-  first read of a new subscription and an explicit refresh still go while
-  hidden. One-shot reads are not re-read on show, so a form built from one
-  does not reload under the operator. Nothing polls either while the hosted
-  session has ended (#860); when it is back, every polling read goes again, and
-  any one-shot that was refused.
-- `ui/unread-alerts.ts` — how `useUnreadAlerts` reads the number in a phone's
-  bar: its own small read, the feeds where the server has none, and the last
-  number while neither answers.
-- `ui/loop-control.ts` — how `useLoopControl` reads (#615): every loop card
-  picks its loop's row from the project's one `/api/controls` read, so N cards
-  cost one request a tick. A 404 there (an older server), or a 503 before it
-  ever answered (a remote whose bridge has not pushed `controls`), switches the
-  project to the per-loop route for the rest of the session.
-- `ui/chat.tsx` — the **Talk** button on halted or stopped loop cards, the
-  **Ask** row in a loop's Controls sheet on a phone (#1012), and the button on
-  the backlog's stuck-ticket rows, on a phone in their sheet (targeting the loop whose `<loop>-blocked`
-  label the ticket wears), and the chat's state (`useTalk`). Its `ChatSheet`
-  loads `ui/chat-sheet.tsx` on demand, the first time a sheet opens (#119).
-- `ui/use-keyboard.ts` — where a phone's keyboard is, so a sheet's foot stands
-  above it: the detail sheet, the Models sheet and the chat.
-- `ui/chat-sheet.tsx` — the chat sheet: source header (on a phone two lines, a
-  tap on the source showing the rest, with Stop & fix under it), Stop & fix, the
-  transcript in a centred reading column (each answer under the loop's own
-  creature and name, its tool calls folded into a work log that says what
-  they did — "Ran 2 commands, read a file" — a live "Working for 12s" while
-  it runs, and a footer with its time, duration, cost and Copy), the
-  composer (one prompt card holding the message, the Ask/Fix toggle and the
-  send button; Enter sends, Shift+Enter is a new line — on a touch screen
-  Enter is a new line and the button sends — and it stays typeable while the
-  agent answers, a held send saying why), and Unblock & resume's draft → edit →
-  confirm. Its prompt card and message parts are `ui/components/ai-elements/`
-  (`prompt-input.tsx`, `message.tsx`, `conversation.tsx`), shaped after
-  shadcn's chat components and T3 Code's composer.
-  A separate chunk, since its Markdown rendering is a few hundred KB the
-  page does not need until a chat opens; only `ui/chat.tsx` imports it.
-  Its rules are `ui/chat-model.ts`'s, tested without a browser.
-- `ui/lazy.tsx` — `lazyNamed` and `lazyDialog`, which load a module's
-  exported component on demand as its own chunk (#119): settings, evals, the
-  lineup editor, setup, agents, add-project, the states gallery and the intake
-  are fetched the first time they render, behind a placeholder, so the first
-  load carries only the overview and loop pages. `lazyDialog` waits for the
-  dialog's first open. A static import of one of those modules from the shell
-  pulls it back into the entry; `remote/vercel-config.test.ts` builds the
-  shell and fails if one does. A chunk that will not load (its hashed name
-  gone after a redeploy under an open tab) reloads the page once, then shows
-  a Reload notice in place instead of taking the route down; the rule is
-  `ui/lazy-model.ts`'s.
-- `ui/loading.tsx`, `ui/split-loading.tsx` — what a page draws while a read
-  is out. Every page draws what it knows without data at once (its intro,
-  headings, card titles, table headers, buttons, disabled until the read
-  lands) and a placeholder only in the slots a read fills, so it opens at its
-  own shape rather than as one grey block. A page never shows an empty state
-  or a zero before its read answers. `loading.tsx` holds the shared shapes
-  (`SkeletonRows`, `SkeletonTable` with the real column headings,
-  `SkeletonCard`, `SkeletonStats`, `SkeletonFields`), each inside a
-  `role="status"` that names the wait to a screen reader. `split-loading.tsx`
-  holds the shapes of the split screens (the Add agent row, the lineup
-  editor), outside their chunks, so drawing one does not pull its screen into
-  the first load.
-- `ui/overview-view-model.ts` — what a page drawn from the loops read shows
-  without data (#614): where the setup stands when the project is not ready,
-  else the failure when the first read failed, else the placeholder. Data on hand
-  always wins, also through a failed poll. The agents, backlog, ownership and
-  reconciliation pages, the loop page and the sidebar's Loops group use it, so
-  none of them loads for ever. A loop page whose own panel fails its first
-  read (other than a 404) keeps the overview's rows under an alert.
-- `ui/controls.tsx` — the loop controls (start, restart, pause, stop, Stop
-  now, Resume work, gates, claims), their notices and the loop header, kept
-  out of the shell `ui/app.tsx`. The shell imports `Controls` and `LoopHeader` from it, and the `/states` gallery
-  renders `LoopHeader` from it without importing the shell.
-- `ui/control-model.ts` — which loop controls apply (`controlsFor`) and where
-  each action is posted (`requestFor`), plus the controls' transient state as a
-  pure reducer (`controlsReducer` over `ControlsState`: what is armed, pending
-  and last answered, and whether that answer was seen). Kept out of `ui/controls.tsx` so the rules and the
-  transitions are tested without a browser; the `/states` gallery seeds
-  `LoopHeader` with a `Partial<ControlsState>`.
-- `ui/agent-actions-model.ts` — what a loop's menu holds and in which order
-  (`menuOf`): the card's right click, a phone row's long press and "More" in a
-  phone's agent sheet are all drawn from it (#997).
-- `ui/loop-bar-model.ts`, `ui/loop-bar.tsx` — the action bar of a loop's page on
-  a phone and its Controls sheet (#1010): the action that leads and the sheet's
-  rows, both taken from that same menu but for Models and Ask, and the one line for the last command's
-  answer. `ui/controls.tsx` sends the commands and asks first.
-  `ui/menu-glyph.tsx` has the icons both draw.
-- `ui/loop-sections-model.ts`, `ui/loop-sections-phone.tsx`,
-  `ui/loop-records-phone.tsx`, `ui/loop-cost-phone.tsx`, `ui/doctor-phone.tsx` —
-  the opened sections of a loop's page on a phone (#1011): what they say (where
-  the live reading differs from the record, a plugin's line, a model's fields);
-  Issues, Activity, Repositories and Run; Runs and Control history; Cost; and
-  Plugins. The phone's Raw log is `PhoneOutput` in `ui/output.tsx`.
-- `ui/command-model.ts`, `ui/command.tsx` — how the page writes (spec #607).
-  Every POST and DELETE the page sends is declared once by method and path;
-  whether it relays, is local-only on the remote page or is addressed at the
-  top level (`/api/projects`, `/api/projects/remove`,
-  `/api/projects/pick-folder`) is read off `route-table.ts`, never written per
-  route. `sendCommand` never throws: it answers `Result<T, CommandError>`,
-  `{ kind, message, status, problems?, path?, retryAfterSeconds? }` (the last
-  off a refusal's `retry-after` header), minting `Network`, `Malformed`,
-  `LocalOnly`, `SignedOut` and `Aborted`, and following a `202 { relay }` only on a relayed
-  route. `command.tsx` binds it to the window (`send`, `useCommand` with the
-  lock and one send's pending and queued state) and renders a failure as
-  `Kind: message` in `CommandNotice`; a page that is not an operator's console
-  says it without the kind (`plainNotice`: the learnings filing receipt) or in
-  its own words (the intake login's Spanish, from `intake-model.ts`).
-  `AnswerLine` draws an answer in a line that a screen reader announces; never
-  put it inside another status region or an `Alert`, which would announce it
-  twice. `dashboard/command-answer-guard.test.ts` fails when a `CommandNotice`
-  is drawn where nothing announces it, or an `AnswerLine` sits inside another
-  status region or `Alert` in the same file. A caller that keeps its old line on
-  screen while it sends passes `answer`, so the same words twice are announced
-  twice. The loop controls, the Agents panel and
-  Mark read go through it, as do the settings editors (Lineup preview and
-  save, Jav save, the verifier proposal, the plugin doctor), onboarding
-  (Setup validate and submit, the tracker connector's test and save, Add
-  project's folder pick and add, whose register-local hint reads the
-  refusal's `path`), the chat sheet's writes and intake login and logout,
-  which are `open` routes the remote page sends as is. Add project and Setup
-  are locked on the remote page by the route's availability, not by
-  `isRemote()`. `LocalOnlyNote` takes the route of the write it stands beside
-  and says "Local dashboard only" exactly where that route's availability is
-  local-only (Add project, setup, Add/Delete agent, Create checkout, Remove
-  project, the lineup and Jav saves, the verifier proposal).
-  The few plain GETs outside the read layer (the chat's polls, the controls'
-  checkout read, the agent preflight) decode their answer with
-  `decodeAnswer`. `dashboard/command-guard.test.ts` pins the monopoly: it
-  parses each UI source with the TypeScript compiler and fails when one
-  outside the command module sets a `method` other than GET or HEAD, calls `isRemote()` beyond its pinned per-file allowlist (page shell and
-  read-side only), or decodes an `{ error, message }` body itself. The
-  parity test against the bridge's `RELAY_ROUTES` sits in `read-only.test.ts`,
-  because the UI's tsconfig carries no node types for the bridge module.
-- `ui/form-draft-session.ts`, `ui/form-draft.ts` — the life of a form's
-  draft (#328). The session owns it whole: the seed from the first read, the
-  rebase rule (a new read replaces an untouched or just-saved draft, even
-  after a failed re-read in between, and an
-  edited draft keeps its edits and takes only the always-follow field, the
-  kill switch; a read that brings the same value back leaves the draft as
-  typed, since a form's compare may not see every keystroke), the dirty count, the problems, the save, the settle of its
-  answer into the one notice or refusal the form shows, and the refresh of
-  the reads a save makes stale. A form supplies only its fields: how a form
-  is built from the read, compared, checked, turned into a body, and how its
-  answer is read and settled; checking and the body also get the newest
-  read. A form may bring three rules of its own (#332): `rebase` (in place
-  of the built-in rule, on every read after the first), `afterSave` (on a
-  landed save, against the newest read rather than the one at Send, in
-  place of waiting for the next read), and `keepsOutcome` (the notice stays
-  through edits, a reset and a cancelled send until `dismiss()`). A form may
-  also bring a `kept` draft (#333): asked once, by the seeding read, and used
-  in place of the read's form only when the form it was edited over equals
-  that read's; otherwise it is dropped. `save()` resolves to whether the save
-  landed. The
-  always-follow field is optional. The session is given the send (the command
-  module's, which never throws), the refresh and the clock, so it is pure and
-  node-tested in `form-draft-session.test.ts`; `ui/form-draft.ts` binds it to
-  the command hook and the read hooks and holds no rule of its own. Today the
-  reviewer (#328), sentinel and verifier (#329) rules forms, the host time
-  zone form (#331), the difficulty routing form (#330, `javFields`) and the
-  project setup form (#334, `setupFields`) run on it, each through its form
-  model's `*Fields`, and so does the lineup editor
-  (#333), whose `kept` draft comes from `ui/lineup-drafts.ts` (edits kept
-  across visits to the sheet), whose `rebase` (`ui/lineup-form-model.ts`)
-  takes a newer read's value for every top-level block the draft did not
-  edit, so a save never undoes another writer's change to a block it did not
-  touch, and whose preview reads its answer through the session's
-  `settleAnswer` only. The setup form's
-  config check is not a save: it uses only the session's settle step
-  (`settleCheck`); a landed submit keeps the draft it sent (`afterSave`),
-  since the defaults read never reflects the config the PR carries. The
-  sentinel and verifier sheets show the connect panel instead of the form when
-  the project has no rules block, and report no unsaved changes while they do.
-  A form with no always-follow field (the time zone, and the routing, whose
-  switch is saved with the draft) omits `follows`, so an edited draft keeps
-  every field through a read.
-  Moving a form onto it changes two things on purpose: an empty or unreadable
-  answer is a refusal carrying the command module's `EMPTY_ANSWER`, and the
-  reads refresh after every sent save, landed or not. The project settings
-  form runs on it too (#332), handing in its per-key rebase and after-save
-  rules (`settingsFields` in `ui/settings-form-model.ts`); a refused or
-  cancelled proposal now re-reads the settings too.
-  Writes with no draft settle through the same step (#336): `settleResult`
-  turns a command result into nothing (a cancelled request), a refusal (the
-  command error, or `EMPTY_ANSWER` for an empty or unreadable answer) or the
-  answer, and `settleWrite` re-reads what the write makes stale first,
-  whatever the answer; `settleAnswer` sits on `settleResult`. The project
-  sleep toggle and dialog, the Claude accounts rows, the loop controls (a
-  cancelled send is a `cancelled` event that keeps the last answer), the
-  Agents page's actions (`saidOf` in `ui/agent-setup.tsx`), the doctor, the feed's
-  mark-read, filing a learning, and the settings page's gate run and stop,
-  worktrees folder, worktree cleanup and restarts all use it, and keep their
-  own checks on a real answer. A cancelled request shows nothing on any of
-  them.
-  `settleCommand` is the settle step for a one-off command outside a draft
-  (#335): cancelled, refused (an empty answer as `EMPTY_ANSWER`) or answered,
-  built on `settleResult` but keeping a cancel's error. The Add connector modal, the
-  per-connector forms (`ui/connector-forms.tsx`) and the connect panel settle
-  every test, save, setup PR and disconnect through it and keep their own
-  field state; a setup PR that fails after the token was stored still says so
-  (`setupNotOpened` in `ui/add-connector-model.ts`). A cancel shows nothing,
-  except on a step that follows one which landed (a setup PR after a stored
-  token, a disconnect's removal after its PR): there it reads as that step's
-  failure, so the notice still says what landed.
-  The Claude accounts rows save on each pick and keep no draft: a new read
-  replaces the pick during render, never in an effect of their own (#337).
-  **A new form** supplies its `FormFields` from its form model
-  (`<name>Fields` in `ui/<name>-model.ts`): `fromView`, `changedCount`,
-  `problems`, `body` and `notSaved` (the last three also get the newest read
-  as `view`), `answer` (null when the answer lacks a field it needs, which
-  settles as `EMPTY_ANSWER`) and `settle` (whether the save landed and its
-  notice); and, only when it needs them, `follows`, `rebase`, `afterSave`,
-  `keepsOutcome` and `kept`. The view binds them in one line with
-  `useFormDraft(fields, read, command, refresh)` and writes no seeding
-  effect, result type or settle step. Its tests go in that model's
-  `ui/<name>-model.test.ts`, in node, driving `createFormDraftSession` with
-  an injected send and clock as `form-draft-session.test.ts` does; the
-  session's own rules are tested there and nowhere else.
-  `form-draft-guard.test.ts` pins it statically (#337), parsing every UI
-  source as the command guard does: outside `ui/command-model.ts`,
-  `ui/command.tsx` and `ui/form-draft-session.ts` it fails on a
-  `.kind === "Aborted"` check (or `case "Aborted":`), on hand-written
-  empty-answer wording in a string, template or JSX text, and on any use of
-  `EMPTY_ANSWER`, each proven by a fixture.
-- `card-link-guard.test.ts` — pins that no control sits inside a link (#617):
-  it fails on any `ui/**/*.tsx` link with a button or another link among its
-  descendants, and on a loop card inside a live region (`aria-live`, or the
-  role `alert`, `log` or `status`) of `ui/app.tsx`. Use
-  `LinkCard` from `ui/link-card.tsx`, which keeps the controls beside the
-  link. A control drawn by another component inside the link is not seen.
-- `field-error-guard.test.ts` — pins that a field marked invalid says why
-  (#644): it fails on any `ui/**/*.tsx` element with `aria-invalid` and no
-  `aria-describedby`. Give the error (or the hint it replaces) an id and name
-  it there, as `UnitField` in `ui/rules-ui.tsx` does. Only a control inside
-  the `Field` of `ui/evals-run-form.tsx` given a `problem` is exempt, since
-  that `Field` is a `<label>` holding the error; an `aria-label` of the
-  control's own replaces that text and ends the exemption. A field that never
-  sets `aria-invalid` is not seen.
-- `ui/shell-parts.tsx` — the small display helpers both the shell and the
-  controls draw with (tones, the status and role badges, the observer's
-  reading, ages), kept apart so `ui/controls.tsx` never imports `ui/app.tsx`
-  back.
-- `ui/sentinel-panel.tsx`, `ui/sentinel-model.ts` — the Sentinel panel on the
-  agents page, over `GET /api/sentinel`: the issues grouped by state, what
-  observe mode would have filed, and today's cap. Absent with no sentinel loop.
-- `ui/reviewer-panel.tsx`, `ui/reviewer-model.ts` — the Reviewer panel on the
-  agents page, over `GET /api/reviewer`: one row per pull request in the
-  reviewer's store (head, state, attempts, what was posted or, in observe
-  mode, would have been, and each reviewer's run), the mode, and today's
-  reviews against `maxPerDay`. Absent with no reviewer loop.
-- `ui/sentinel.tsx`, `ui/sentinel-form-model.ts` — the Sentinel sheet's rules
-  form, over `/api/agents/sentinel`, local only. Its checks are the
-  harness's own, from `loop/sentinel-rules.ts` (#1268), as the verifier's and
-  the reviewer's are from theirs; `fieldProblems` says the same verdict per
-  field in plain words (`ui/rule-problems.ts`), which the sheet shows under the field. The incident
-  bar is a sensitivity preset (Balanced is the default), with the raw fields
-  under Advanced. For the verifier, sentinel and reviewer alike,
-  `role-rules-round-trip.test.ts` sends each of the harness's rules from a
-  config through `parseAgentConfig` and the form to what a save would send, so
-  a rule the dashboard forgets to copy fails by name.
-- `ui/rules-save-model.ts` — what the Sentinel and Verifier sheets say about
-  a save (its `SaveNotice` is the form draft session's notice for every form
-  on it; `items` is the list only the routing sheet draws, a refused save's
-  problems): the button and the note above it (Save rules, or Propose rules for a
-  `configChanges: "pr"` project), and the notice after it ("Saved to main
-  (abc1234). The sentinel picks it up on its next poll.", the PR link, or why
-  a direct commit became a PR). It also words the kill switch (#789), the
-  sensitivity presets' names, a Connect's answer, and the card line
-  `Off: disabled in config`.
-- `ui/project-header.tsx`, `ui/project-header-model.ts` — the project
-  header's left half: the breadcrumb (`loggd ⇅ / Agents`), whose project opens
-  a switcher listing the rail's tiles and keeping the page, and the health
-  pills (healthy, attention, failing; zero counts hidden, wide screens only)
-  that open the Agents page. The model's `loopHealth` is the one split the
-  Agents page's summary counts too. The right half stays in `ui/app.tsx`: the
-  stamp (locally a fresh read says **Live**, **Polling** in amber off the
-  stream, or **Connecting…** before it opens, with the time in its tooltip; a
-  stale read, and the remote page, spell out "Updated <time>", with
-  "· polling" beside it off the stream; a failed read says "Unavailable" and
-  why, with the time of the data it keeps), the
-  sleep moon, the Agents menu and the side panel toggle.
-- `ui/agents-menu.tsx`, `ui/agents-menu-model.ts` — the header's **Agents**
-  icon button (sliders, labelled `Agents: …`), in place of separate Verifier,
-  Sentinel and Routing buttons. Its corner dot is the worst state among the
-  three; each row says its sheet's state before it opens (`on · observe`, `off`, `not set up`, `1 problem`), or why there is
-  no sheet (`no loop`, `local only`). The verifier and sentinel rows read the
-  rules-only routes, mounted only for a rostered role on the local dashboard.
-- `ui/rules-ui.tsx` — what the three sheets share: the kill switch strip
-  (Running/Off, one Turn off/Turn on button, and where it lands — it saves at
-  once through the same POST as the rules, sending the base branch's rules
-  with only `enabled` changed, so its commit reads `ralph: sentinel rules —
-  enabled true → false`), the mode cards (every mode with what it does; the
-  one that acts on production in red), the Relaxed/Balanced/Strict control,
-  a number field with its unit, default and own problem, the result banner a
-  save leaves at the top of the sheet, and the sheet that asks "Discard n
-  unsaved changes?" before closing over edits.
-- `ui/connect-panel.tsx`, `ui/connect-model.ts` — the Connect form a Verifier
-  or Sentinel sheet shows while the base branch has no block for it: the
-  production URL, deploy source and Sentry slugs, sent as one setup PR.
-- `ui/agent-switch.tsx` — the `Off: disabled in config` line on a sentinel's
-  or verifier's card (local only; it reads `/api/agents/sentinel?pending=skip`
-  or `/api/agents/verifier?pending=skip`, the base branch's rules the gate
-  re-reads, without the open-PR lookup (#65)). Off, the gate keeps polling and
-  does nothing else until it is switched on again. `useSwitchedOff` gives the
-  same line to the phone's rows (#996) and to its Following fold (#998).
-- `ui/settings.tsx`, `ui/settings-model.ts`, `ui/settings-form-model.ts` —
-  a project's Settings pages (`/p/<project>/settings/<section>`), its own
-  module so each section is added here rather than in the app shell. One
-  route serves every section, so the draft below survives moving between
-  them; each page has a heading with a chip saying where its changes go (a
-  PR to `.ralph`, this machine, or read only), and its groups are cards
-  (`ui/form-section.tsx`). The Settings sidebar flags a section holding
-  unsent changes (`ui/settings-changes.ts`). A group's longer explanation
-  sits behind a `?` (`ui/help-tip.tsx`) so its blurb stays one line. The
-  Factory's pages are `ui/factory-settings.tsx`.
+| Part | What it is for |
+| --- | --- |
+| `contracts.ts` | The dashboard's own view models, narrowed copies of what the harness prints |
+| `adapter.ts` | Reads the runtime snapshot: roster, loops, claims, backlog, journal, learnings |
+| `cli-read.ts`, `executor.ts` | How a harness command is run, narrowed, kept and degraded |
+| `runtime-reads.ts`, `issue-list-cache.ts`, `per-loop-cache.ts`, `control-status-cache.ts` | What is kept between reads, and what drops it |
+| `aggregate.ts`, `overview.ts`, `crew-view.ts` | The pure projections of a snapshot: the dashboard, the overview's cut, an agent of several repositories |
+| `control-view.ts` | A loop's holds, stops, recent commands, approvals and deferrals |
+| `records.ts`, `records-adapter.ts` | The notification feed and the audit history, and the feed's read mark |
+| `health.ts` | The health of the projects the page is not showing, read without `gh` |
+| `usage.ts`, `usage-worker.ts`, `usagebar-*.ts` | Reported cost and plan usage; nothing is priced here |
+| `ci-health.ts`, `ci-health-fold.ts`, `check-reading.ts` | The ci-doctor's store, folded, and the one reading of a check |
+| `pull-detail-adapter.ts`, `ticket-detail-adapter.ts`, `ticket-open-adapter.ts` | The side panel's PR and ticket tabs, and Open in |
+| `iteration-output.ts` | Follows a loop's newest iteration log, redacted, for the **Raw log** row |
+| `snapshot-stream.ts` | One project's change stream: which reads moved, never their bodies |
+| `projects.ts`, `repositories.ts` | The project list, and a project of several repositories |
+| `jav-adapter.ts`, `intake-adapter.ts`, `connectors-adapter.ts`, `evals-adapter.ts`, `harness-version*.ts` | One page or notice each, over its own script |
 
-  Every hover hint is one popover card (`ui/tip.tsx`): `Tip` for a sentence,
-  `TipCard` (a mono eyebrow, a title, label and value rows, a footer) for
-  anything with parts, as the pipeline's ticket chip draws it, and
-  `DisabledTip` for a disabled control's reason (on a phone, a line of text above
-  the control: a tooltip does not open to a thumb). A mark or caption that only
-  explains takes `HelpTip` or `TapTooltip` (`ui/help-tip.tsx`) instead: a plain
-  tooltip opens on hover and focus, so a finger never sees it, and these open on
-  a tap too. A page's intro is longer than a tip and takes `PageProse`. A native `title` is kept
-  only where it finishes truncated text.
+**The server's write side**
 
-  The config is edited in place, with no read-only copy beside a form:
-  Project (display name, base branch, beside the read-only repository,
-  owner and checkout), Gates (each gate's name and command, required CI
-  checks and files that block startup, the two lists as chips,
-  `ui/chip-input.tsx`) and Worktree setup (one two-line card per step: name,
-  command, time limit, the dependency-install flag, reorder and remove) share
-  one draft. A new snapshot carries the draft over key by key: a key left as
-  it was follows the new snapshot, an edited one keeps the edit
-  (`rebaseSettingsDraft`), so editing one key never sends another's old
-  value back. A bar at the foot of the page counts the changes (each scalar,
-  each gate or step added, removed or edited, each list entry), discards
-  them, or opens a review of every key's old and new lines and sends them
-  all as one config PR through `POST /api/settings/project` (#691, #692,
-  #694); the answer (the PR link, a refusal) stays until dismissed. Changed
-  and new rows are tinted. Gate and step names are kebab-cased as they are
-  typed, and each problem shows on the field it is about, in plain words
-  (`fieldProblems`) mapped from the server's own. For gates and worktree
-  setup those come from `loop/gate-rules.ts`, the rules `project-config` itself
-  checks with (#1267); for the display name and base branch `settings-form-model.ts`
-  keeps a copy of `project-config`'s checks, held to it by
-  `settings-form-parity.test.ts`. A new required check nothing has reported
-  still warns when the PR opens. Every change applies once the PR merges
-  and the loops restart.
+| Part | What it is for |
+| --- | --- |
+| `command-requests.ts` | The one parser per relayed command, shared with the hosted function |
+| `control-adapter.ts`, `dispatch.ts` | A command to a loop's inbox, and the outcome the loop recorded |
+| `interrupt.ts`, `interrupt-adapter.ts` | Stop now, the one place that signals a process |
+| `lifecycle*.ts`, `agents*.ts`, `crew.ts`, `settings*.ts`, `gate-run.ts`, `worktree-cleanup.ts` | Starts, the roster and Settings: see the sections below |
+| `onboarding*.ts`, `project-repos-*.ts`, `project-sleep-*.ts` | Adding and setting up a project, its repositories, its sleep |
+| `push-adapter.ts`, `claude-accounts-adapter.ts`, `automations-adapter.ts`, `host-settings.ts` | What belongs to the host: devices, Claude accounts, automations, its settings |
+| `learnings-file-adapter.ts`, `doctor-adapter.ts` | Filing a learning as a ticket, and the plugin doctor |
+| `chat.ts`, `chat-seed.ts`, `chat-fix.ts` | The unblocker chat: finds the blocked session, runs its turns, guards Fix |
+| `chat-handback.ts`, `chat-handback-adapter.ts` | Unblock & resume: the decision on the ticket and in the journal, then the start |
+| `connector-chat-adapter.ts`, `chat-connector-seed.ts`, `connector-push.sh` | The Create with agent chat: its clone, its first turn, and the one command it runs outside its sandbox |
 
-  In a project of several repositories the page shows one repository's config at
-  a time, chosen above it (`?repo=`, #928), and its merge rule. The choice waits while
-  a draft is open, which belongs to the repository it was made in. The cap on open
-  pull requests is under the project's name, with the gate's count (`ui/cap-model.ts`).
+**The server itself**
 
-  A strip at the top follows each settings PR (`settingsPrs` on the
-  overview): an open one applies after its merge, a merged one waits for the
-  loops to restart. Restart sends the loop page's own `POST /api/restart` to
-  each loop whose worktree is in use, one at a time, after a confirm that
-  names them, and lists each answer (where that command is not offered, it is
-  a link, Restart from Agents); Done, remembered by the browser, takes the
-  PR off the strip (`ui/settings-suggestions-model.ts`); a merged one flags the
-  Project band. On a phone (#1039) the strip is one row, amber only when a
-  merged one waits, and a sheet with every PR and one Restart
-  (`ui/settings-prs-phone.tsx`); a restart goes on, and keeps its answers, when
-  the sheet closes. The save bar is one row in the dock
-  (`ui/settings-save-phone.tsx`), whose count of problems leads to the first
-  one, and the review is a sheet that holds Discard all, which asks first; a
-  draft that cannot be sent opens it from a bin in the bar.
-  What both widths draw of a proposal is in `ui/settings-save-parts.tsx`. On the local page the suggestions read
-  (`GET /api/settings/suggestions`) offers, in a click, the gates
-  `package.json` defines, the check names recent PRs reported, the usual
-  files that block startup, and Add step presets (copy each untracked env
-  file from the main checkout, the lockfile's install as the dependency
-  install). A copy preset is offered while no draft step copies that file,
-  whatever the step is called, and a name it would share with a step or
-  another preset gets a suffix (`-2`). A file "Files that block startup"
-  lists is never offered as a
-  copy, a file a setup step copies is never offered as blocking, and a step
-  that copies a listed file gets a warning on its command (copied in, it
-  would stop every new loop from starting). The copy is read off the
-  command's words (quotes, an unquoted `#` comment, redirections and their
-  targets dropped, `./`, `$PWD/` and `${PWD}/` destinations), so the warning never holds the proposal: a copy
-  can always be spelled another way.
+| Part | What it is for |
+| --- | --- |
+| `server.ts` | Checks a request, scopes it to a project and answers it from the route registry |
+| `compose.ts` | Wires the whole server from injected dependencies |
+| `route-table.ts`, `local-world.ts`, `*-group.ts` | [The route registry](#the-route-registry) and its handlers, a group per feature |
+| `reconcile.ts` | The scheduled passes: see [the loop reconciler](#the-loop-reconciler-restarting-a-loop-whose-supervisor-died) |
+| `build.ts`, `vite-config.ts`, `app-install.ts`, `app-worker/`, `app-icons/` | Bundles the page in memory, and what makes it [installable](#the-installed-app) |
+| `shell-build.ts`, `shell-build-child.ts` | Builds the page in a child process, so the server does not keep the bundler's memory |
 
-  Run starts a saved gate (an edited or new row runs only once merged), and
-  Run all every saved gate in order as one run; Stop ends either.
-  The page polls `GET /api/settings/gates/run` every 2 s while a run is in
-  flight; the running row shows a spinner and a timer, a gate a Run all will
-  reach reads as queued, the others say which gate they wait for, and a
-  failed run's output opens by itself, a stopped one's does not
-  (`ui/gate-run-model.ts` words its states). The Worktrees band also holds the
-  Agent worktrees folder (the registry's, not the config's): the folder in
-  effect with a Default badge, Change to edit it, checked by the host as it
-  is typed (`GET /api/settings/worktrees/check`) and saved at once through
-  `POST /api/settings/worktrees`, saying how many worktrees stay in the old
-  one; Reset to default clears it. Then a stacked bar of each setup step's share
-  of the 150 s budget, and the worktree list; when a registration points at a
-  folder that is gone, a warning above the list offers Clean up (#696), which
-  prunes through `POST /api/settings/worktrees/cleanup` after a confirm click
-  and shows what was pruned and skipped (`ui/worktree-cleanup-model.ts`); an
-  address that ends in `#clean-up` opens the page on it. The
-  Prompts band reads `GET /api/settings/prompts` (each named fragment as
-  Markdown source, flagged when missing, and the rendered prompt of a role
-  chosen by tab, on a phone by row; `ui/prompts-model.ts`). The Danger zone, framed in red
-  (on a phone a button and its sheet, #1038), holds only Remove project, and
-  stays whatever the settings could read.
+**The page** (`ui/`, React with Tailwind v4 and [shadcn](https://ui.shadcn.com) components in `ui/components/ui`,
+managed by `components.json` at the repository root in the `radix-vega` style)
 
-  On the remote page the config edits relay (9B): Project, Gates and
-  Worktree setup are edited in place and proposed as one PR through the
-  machine, the review dialog saying "Queued: waiting for the machine to open
-  the PR…" until it does. A banner says so once ("Remote. Config changes go to
-  the machine as a PR…"). Run, the worktrees folder, cleanup and Remove
-  project execute on the host: they are left out rather than drawn disabled,
-  with a small lock ("Run is local only") where the action would be. While the
-  machine is not taking commands the banner reads "Read only here" with the
-  bridge's reason, and values show as text. On a phone the banner is one line
-  that a tap opens (#1038).
+| Part | What it is for |
+| --- | --- |
+| `route-tree.ts`, `router.tsx`, `screen-title.ts`, `screen-project.ts` | The typed routes, each screen's title, and the project on screen |
+| `app.tsx`, `project-header.tsx`, `project-rail.tsx`, `shell-parts.tsx` | The shell around a page, and the small helpers everything draws with |
+| `reads.ts`, `query-reads.ts`, `use-reads.ts`, `live-stream.ts`, `version-wait.ts` | How the page reads and stays fresh |
+| `loop-control.ts`, `unread-alerts.ts` | One loop's controls and a phone's unread number, each from one small read |
+| `overview-view-model.ts`, `read-note.tsx`, `evals-screen-model.ts`, `floor-reads-model.ts` | What a page says with no data, old data or a failed read |
+| `loading.tsx`, `split-loading.tsx`, `lazy.tsx` | Placeholders at the page's own shape, and screens loaded as their own chunk |
+| `remote.tsx`, `session.ts`, `session-model.ts` | What only the hosted page shows, and whether it is signed in |
+| `panel-link.tsx`, `panel-address.ts`, `side-panel.tsx`, `repositories.ts` | A ticket or PR in the side panel, its address, and the repository it is in |
+| `in-app-link.tsx`, `link-card.tsx` | Links the router follows in place, and cards that open a page and still hold buttons |
+| `command-model.ts`, `command.tsx` | Every write the page sends, declared once, and how its answer is shown |
+| `form-draft-session.ts`, `form-draft.ts` | The life of a form's draft: seed, rebase, checks, save, notice |
+| `controls.tsx`, `control-model.ts`, `agent-actions-model.ts`, `menu-glyph.tsx` | The loop controls, which apply, and what a loop's menu holds |
+| `loop-bar.tsx`, `loop-sections-phone.tsx`, `loop-records-phone.tsx`, `loop-cost-phone.tsx`, `doctor-phone.tsx` | A loop's page on a phone: its action bar and its opened sections |
+| `output.tsx`, `output-stream.ts` | The Raw log row and its connection |
+| `chat.tsx`, `chat-sheet.tsx`, `chat-model.ts`, `use-keyboard.ts` | The chat's button and state, its sheet, its rules, and the phone's keyboard under it |
+| `agents-menu.tsx`, `rules-ui.tsx`, `rules-save-model.ts`, `agent-switch.tsx` | The header's Agents menu, and what its sheets share |
+| `sentinel*.ts(x)`, `reviewer*.ts(x)`, `verifier*.ts(x)`, `connect-panel.tsx` | Each role's panel and rules sheet, and the form that connects one |
+| `settings.tsx`, `settings-*.ts(x)`, `gate-run-model.ts`, `worktree-cleanup-model.ts`, `prompts-model.ts`, `cap-model.ts` | A project's Settings pages: one draft, proposed as one PR, and what runs on the host |
+| `tip.tsx`, `help-tip.tsx`, `chip-input.tsx`, `form-section.tsx` | The hints, chips and cards the forms are made of |
+
+**The screens** (each `*-phone.tsx` beside one is its phone layout, and each `*-model.ts` its rules)
+
+| Part | What it is for |
+| --- | --- |
+| `agents.tsx`, `agent-setup.tsx`, `triage.tsx`, `following.tsx` | Agents, a project's first page, with its role panels and Add agent |
+| `backlog.tsx`, `ticket-read.ts`, `blocked-model.ts` | Backlog, and who acts next on a ticket |
+| `factory.tsx`, `factory-views.tsx`, `floor-*.tsx` | All projects: the floor, its pipeline, matrix and history |
+| `pull-detail.tsx`, `ticket-phone.tsx`, `open-ticket-in.tsx` | A pull request and a ticket in full |
+| `feed.tsx`, `records.tsx`, `activity.tsx` | Notifications, a loop's History and its recent activity |
+| `usage.tsx`, `spend-panel.tsx`, `ci-health.tsx`, `learnings.tsx`, `evals*.tsx` | Usage, CI health, Learnings and Evals |
+| `labels.tsx`, `ownership.tsx`, `reconciliation-phone.tsx`, `reconciliation-model.ts` | Labels, Ownership and Reconciliation |
+| `intake.tsx`, `intake-signal.tsx`, `intake-metrics-tabs.tsx` | The intake page |
+| `setup.tsx`, `add-project.tsx`, `connectors.tsx`, `add-connector.tsx`, `project-repos.tsx` | Adding and setting up a project, its Connectors and its repositories |
+| `lineup.tsx`, `jav.tsx`, `model-updates.tsx` | The lineup editor, Difficulty routing and new models |
+| `factory-settings.tsx`, `host-settings.tsx`, `automations.tsx`, `claude-accounts.tsx`, `push-settings.tsx` | The Factory's own settings |
+| `states.tsx`, `phone-gallery.tsx` | The gallery of loop-header states and phone pieces |
+
+**Guards over the page's source**
+
+| Suite | Fails when |
+| --- | --- |
+| `command-guard.test.ts` | A UI source writes, asks `isRemote()` or decodes a refusal outside the command module |
+| `command-answer-guard.test.ts` | A failed command is drawn where no screen reader hears it, or an answer is announced twice |
+| `form-draft-guard.test.ts` | A UI source settles a write's answer by hand instead of through the session |
+| `card-link-guard.test.ts` | A button or link sits inside a link, or a loop card inside a live region |
+| `field-error-guard.test.ts` | A field marked invalid does not name its error |
+| `ui/time-format-guard.test.ts` | A time is formatted outside `ui/time-format.ts`, so not in the zone the operator chose |
+
+**Without a live factory**
+
+| Part | What it is for |
+| --- | --- |
+| `preview.ts`, `preview-decisions.ts`, `preview-projects.ts`, `preview-chat.ts` | The design preview: the real page and composed server over canned projects |
+| `dev.ts` | The page from source with hot reload, over a preview or a running server |
+| `remote/preview.ts` | The hosted page on this machine: the real remote handler, a store in memory and a stand-in bridge |
+| `demo/world.ts`, `crew.ts`, `fleet.ts`, `bad-day.ts`, `quiet.ts`, `onboarding.ts`, `showcase.ts` | The demo's ten simulated projects, as raw facts |
+| `demo/router.ts`, `decisions.ts`, `world-reads.ts`, `controls.ts`, `edits.ts`, `pages.ts` | The demo's answers to the page's `/api`, through the live dashboard's own pure functions |
+| `demo/chat.ts`, `lineup.ts`, `lineup-routes.ts`, `lineup-rules.ts`, `push.ts`, `doctor.ts` | The demo's chat, lineup editor, push devices and plugin doctor |
+| `demo/models-pages.ts`, `settings-pages.ts`, `evals-pages.ts`, `intake-pages.ts`, `connectors.ts`, `automations.ts`, `full-reads.ts` | The demo's pages of fixed facts, laid out beside the clock |
+| `demo/boot.ts`, `serve.ts`, `build.ts` | Puts that router behind the page's `fetch`, and serves or builds it |
+| `remote/`, `site/` | [The hosted copy](#remote-dashboard), and the public landing page ([its README](site/README.md)) |
+
+### Running the page without a loop
+
+| Command | Serves | Settings |
+| --- | --- | --- |
+| `bun run dashboard:preview` | The design preview, on `127.0.0.1:8792` | `RALPH_PREVIEW_HOST`, `RALPH_PREVIEW_PORT` (`0` for a free port); `RALPH_PREVIEW_WATCH=0` stops the rebuild on `ui/` changes; `RALPH_PREVIEW_SETUP=1` shows a project that is not set up |
+| `bun run dashboard:dev` | `ui/` from source with hot reload, on `127.0.0.1:8794` | `RALPH_DASHBOARD_DEV_HOST`, `RALPH_DASHBOARD_DEV_PORT` (a busy port fails; `0` picks a free one, which the printed line names) |
+| `bun run dashboard:remote-preview` | The hosted page over a store in memory, on `127.0.0.1:8793` | `RALPH_REMOTE_PREVIEW_PORT` (`0` for a free port), `RALPH_PREVIEW_HOST`, `RALPH_REMOTE_PREVIEW_WAIT_MS` (`25000`) |
+| `bun run dashboard:demo` | The demo with hot reload, on `127.0.0.1:8795` | `RALPH_DEMO_HOST`, `RALPH_DEMO_PORT` (a busy port fails; `0` for a free one) |
+| `bun run demo:build [outDir]` | Nothing: writes the demo as a static folder, `dashboard/demo/dist/` by default (ignored by git) | |
+
+- **The design preview** never touches a loop. `/` lands on `/p/preview/`, `/p/widgets/` is another project to switch
+  to, and `/states` draws every loop-header state and the [pieces of the phone pages](#phone-pieces). A route it does
+  not preview answers 404 `{ "error": "not found" }`. A malformed command gets production's 400 and
+  `ConfirmationRequired`. A chat handback whose summary contains `dirty` is refused at the worktree step, filing a
+  learning answers a made-up issue after about 600 ms, and a lineup save only validates.
+- **The dev server** sends every `/api` request to a design preview it starts itself, on `RALPH_PREVIEW_HOST` and
+  `RALPH_PREVIEW_PORT` (by default `127.0.0.1` and a free port) and always with `RALPH_PREVIEW_WATCH=0`, and stops it
+  on exit. With `--target http://127.0.0.1:8791` it uses the local server already running and starts nothing: the
+  data is live, and so are the buttons. The target's `UnknownHost` and `CrossOrigin` refusals still judge the page's
+  own request, streams are neither buffered nor timed out, and no other origin may read `/api`. It answers loopback,
+  any `*.ts.net` and the names in `RALPH_DASHBOARD_HOSTS`; to reach it over Tailscale, map its port with
+  `tailscale serve` as for the local server.
+- **The remote preview's sign-in gate** is off until a hook turns it on:
+  `curl -d '{"on":true}' <preview>/__remote-preview/login`. The header of `remote/preview.ts` lists the other hooks.
+- **The demo** runs entirely in the browser. Its banner has a **Speed** select (1x to 60x, 10x by default),
+  **Pause**/**Resume** and **Reset demo**. `GET` or `POST {speed?, paused?}` on `/api/demo/clock` does the same (a
+  speed that is not a whole number from 1 to 60 is a `400 InvalidClock`), and `POST /api/demo/reset` starts a fresh
+  world.
+  - The visitor's world is in `localStorage` under `software-factory.demo`, so tabs share it. With storage blocked,
+    or a stored world that is over a day old or dated in the future, a fresh one starts, running at 10x. A malformed
+    entry in it is dropped.
+  - It keeps at most 500 commands and 500 edits. Past that a write is refused until **Reset demo**. A world stops at
+    ten simulated days and reads as paused, keeping its changes, until a reset.
+  - Loop controls act on `legacy-portal` alone; elsewhere they answer `refused`. Add agent takes coders only,
+    on the crew projects (`storefront`, `acme-shop`, `pocket`, `ledger-api`) and on one set up in the demo; the others
+    keep their crews. A loop off the roster is a `404 UnknownLoop`, a lineup that
+    does not hold is a `400 LineupInvalid`, and Fix, Stop & fix and Unblock & resume are refused. Any other route
+    the demo does not answer is a `501 NotInDemo`, whose `message` is the reason the visitor reads.
+  - Photograph a changed screen on `kitchen-sink`, which holds every state (`/p/kitchen-sink/notifications`).
+    `review/ui-shots.ts` does that for a pull request, as the `screenshots` block of `.ralph/config.json` says.
+- **The demo's static build** empties its folder first, so it refuses one that is neither empty nor an earlier demo
+  build, the demo's own folder and any folder holding it. `index.html` is copied to `404.html`, so a static host opens
+  deep links. Serve it from a host's root: its links are absolute.
+- **The public copy** is the Vercel project `fresnel-demo` (<https://fresnel-demo.vercel.app>). To deploy it, build
+  into a folder, add a `vercel.json` that rewrites every path to `/index.html`, and run `vercel deploy --prod` from
+  that folder.
+
+### Limits and what the page says
+
+The figures here are constants, not settings, unless a variable is named.
+
+| What | Limit | What happens |
+| --- | --- | --- |
+| The page's build at server start | no CPU used for 8 s, 20 s of CPU used and still busy after 20 s, or 60 s in all | The log says `the process that builds the page … building it in the server instead`. The dashboard comes up, and holds about 500 MB more until the next restart |
+| Page reads | most every 5 s, the floor every 15 s, an open PR or ticket every 30 s, the slow ones every 60 s | While the change stream is open, the reads it names (the overview, controls, notifications, history, agents, other projects' health) drop to 60 s; the rest keep their pace. A hidden tab reads nothing, and reads everything it polls again when shown |
+| A project's data after its last reader leaves the page | kept 60 s | Coming back within that draws it at once |
+| A gate run in flight | read every 2 s | |
+| The change stream | reopened after 5 s, doubling to 60 s | The header reads **Live** on it, **Connecting…** before it opens and **Polling** off it, with the reason in the tooltip |
+| The Raw log | an answer that is no stream (404, 500, 502) is asked again after 5 s, doubling to 60 s | An empty pane says the log could not be read; lines already shown stay. Where there is no stream at all (the demo) it says so and does not retry |
+| A loop's presence, a learnings answer with a gap | kept 30 s | Shown up to that much late |
+| A loop's control record | kept until its file moves, 30 min at most; not kept when read within 2 s of the file's last change | Dispatch and Stop now always read it afresh |
+| The health of other projects, the intake's reads | kept 30 s | Shown up to that much late |
+| The batched controls read | a 404 (an older server), or a 503 before it ever answered | The page asks for each loop's controls by itself for the rest of the session |
+| A chunk that will not load after a redeploy | one reload | Then a notice with **Reload**, in its place on the page |
+| Hosted page: a snapshot | over 60 s old | Marked `stale` beside `Updated <time>`. When the machine cannot read the key it says `Unavailable`, why, and when the data is from |
+| Hosted page: the session has ended | at once | Requests are refused in the page, and a strip offers **Sign in** |
+
+- **The journal and the learnings** are read from a remote-tracking ref and never fetched, so they are as new as the
+  last fetch in that checkout. A project config that cannot be read is a `roster contract drift` error; the page
+  never guesses a roster.
+- **Commands to a loop whose supervisor is dead**: `retry`, `abandon` and `release` apply at once, in a poll the
+  dashboard runs. Every other command waits in the inbox for a supervisor.
+- **A failed usage read** fails that request alone; the next poll starts a fresh worker.
+- **A Connector's change that half landed** says so: a setup PR that failed after its token was stored, or a removal
+  that failed after its disconnect PR, names what is done, so only the rest is left to do.
+- **A failed command** reads `Kind: message`. The page's own kinds are `Network`, `Malformed` (an answer it cannot
+  read, an empty one included), `LocalOnly` and `SignedOut`; most views show nothing for a cancelled request.
+  What the hosted page cannot do says `Local dashboard only`.
+- **A read that failed over data on screen** keeps the data under a line with the reason and the time it is from. A
+  project the All projects page never read says `Could not be read`, with the reason in the banner.
+- **In the chat**, Enter sends and Shift+Enter is a new line; on a touch screen Enter is a new line and the button
+  sends. A Create with agent chat works in a clone under `~/.local/share/ralph/connector-worktrees/`, on a
+  `connector/<slug>-<id>` branch from the harness's `origin/main`. Its push needs the harness's `origin` to be on
+  GitHub.
+
+### What a change in Settings does
+
+- **The config** (display name, base branch, gates, required checks, files that block startup, worktree setup) is one
+  draft, proposed as one PR after a review. It applies once the PR merges and the loops restart; a setup step applies
+  to worktrees made after the merge, once the main checkout has pulled it. A strip follows each settings PR, and its
+  Restart asks each running loop in turn, after a confirm (where the page cannot restart, it is a link, Restart from
+  Agents). Done takes the PR off the strip.
+- **While a draft is open**, a new read of the config fills in the keys you left alone and keeps the ones you edited.
+  Gate and step names become kebab-case as they are typed. The lineup editor keeps its edits between visits to its
+  sheet, and its save never undoes another writer's change to a block you did not touch.
+- **Required checks**: one that nothing has reported yet does not hold the proposal. The PR opens with a warning.
+- **Worktree setup** has 150 s for all of its steps together. A step that copies in a file listed under "Files that
+  block startup" only warns, and would stop every new loop from starting.
+- **Run** starts a saved gate; an edited or new one runs once merged. **Run all** runs them in order as one run, up to
+  the first that does not pass, and **Stop** ends either.
+- **The Agent worktrees folder** is this machine's setting, checked as it is typed and saved at once, with no PR.
+  Worktrees already made stay in the old folder. Reset to default clears it.
+- **Clean up** is offered when a worktree registration points at a folder that is gone, and removes only the
+  registration, after a confirm. An address ending in `#clean-up` opens the page on it.
+- **Several repositories**: the page shows one at a time (`?repo=`). Propose or discard a draft before changing to
+  another. The cap on open pull requests is under the project's name.
+- **The sentinel's incident bar** is a sensitivity preset, Balanced by default; its raw numbers are under Advanced.
+- **The verifier's, sentinel's and reviewer's rules** are saved to the base branch and read on the agent's next poll,
+  or opened as a PR when `configChanges` is `"pr"` or the push is refused. The switch that turns the agent off saves
+  at once, the same way. Off, its gate keeps polling and does nothing else, and its card says
+  `Off: disabled in config`. Closing a sheet over edits asks first. A Verifier or Sentinel sheet with no block to
+  edit offers Connect, which is always a PR.
+- **On the hosted page** the config draft goes to the machine, which opens the PR (`Queued: waiting for the machine to
+  open the PR…`). Run, the worktrees folder, the clean-up, Remove project and the role sheets are local only. While
+  the machine takes no commands the page reads `Read only here`, with the reason.
+- **Remove project** stays offered whatever the settings could read.
 
 ### Agent dispatch: add, delete, and remove a project
 

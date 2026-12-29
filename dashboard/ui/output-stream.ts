@@ -3,7 +3,10 @@
  *
  * The browser retries a dropped connection by itself, but not a source that got
  * a non-stream answer (a 404, a 502): that one is CLOSED, so it is opened again
- * here after a backoff instead of saying "reconnecting" for ever.
+ * here after a backoff (`reopen-backoff.ts`) instead of saying "reconnecting" for
+ * ever. Neither clears the pane: the lines already received stay until the next
+ * stream's first event replaces them, and a pane with no lines says the log could
+ * not be read until a stream opens (`emptyOutputText` in `output-model.ts`).
  */
 import type { OutputEvent } from "../contracts";
 import type { LiveSource } from "./live-stream";

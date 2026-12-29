@@ -168,7 +168,11 @@ function notSetUpHealth(facts: DemoProjectFacts, nowMs: number): Promise<Project
   return Promise.resolve(unknownHealth(facts.project.id, new Date(nowMs).toISOString(), problem));
 }
 
-/** The Sentinel panel as the live `sentinelPanel` answers it: no sentinel in the roster reads as not rostered. */
+/**
+ * The Sentinel panel as the live `sentinelPanel` answers it: no sentinel in the
+ * roster reads as not rostered. Shaped here because `../agents`, where the live
+ * one is, needs Node and asks the harness's CLIs.
+ */
 function sentinelOf(facts: DemoProjectFacts): SentinelPanelView {
   if (facts.sentinel === null) return { rostered: false, rules: null, issues: null, problem: null };
   return { rostered: true, rules: facts.sentinel.rules, issues: facts.sentinel.issues, problem: null };

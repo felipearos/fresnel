@@ -1,3 +1,10 @@
+/**
+ * The page's one router: the tree of `route-tree.ts` over the real pages of
+ * `app.tsx`, with the hover preload of `use-reads.ts`. It also registers the
+ * router's type, which is what checks every `<Link to>` and `useParams` in the
+ * page against the tree. Apart from the tree because `app.tsx` does not load in
+ * node, where the tree is tested.
+ */
 import {
   AgentsPage,
   App,
