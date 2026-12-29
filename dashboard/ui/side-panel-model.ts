@@ -7,7 +7,7 @@
  * tracker's (GitHub, Linear or Jira) without the panel asking which; the PRs
  * from the same open `gh pr list` read that colours the backlog's chips.
  */
-import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
+import type { HumanReason, PullRowView, PullState, PullStatusView, TreeState } from "../contracts";
 import type { NextActor } from "./blocked-model";
 import type { Ticket, Tickets } from "./ticket-read";
 
@@ -189,24 +189,6 @@ export function ticketRows({ open }: Tickets): TicketRow[] {
     ...outside.filter((ticket) => ticket.claim === null && ticket.actor?.who === "you").sort((a, b) => a.number - b.number),
   ].map(rowOf);
   return TICKET_GROUPS.flatMap((group) => rows.filter((row) => row.group === group));
-}
-
-/** The title of a closed ticket the tree still holds, or null: `ticketRows` leaves those out. */
-export function doneTicketTitle(view: FrontierView, number: number): string | null {
-  const find = (nodes: readonly FrontierTreeNode[]): string | null => {
-    for (const node of nodes) {
-      if (node.number === number && node.state === "done") return node.title;
-      const below = find(node.children);
-      if (below !== null) return below;
-    }
-    return null;
-  };
-  for (const { spec, roots } of view.tree) {
-    if (spec?.number === number && spec.state === "done") return spec.title;
-    const title = find(roots);
-    if (title !== null) return title;
-  }
-  return null;
 }
 
 /* --------------------------------------------------------------------- PRs */

@@ -24,12 +24,13 @@ import {
   type CellState,
   factoryFloor,
   type ProjectRead,
+  projectTickets,
   type ReadOutcome,
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
-import { hrefOn, issueHref, kindOn } from "./issue-link";
+import { hrefOn, issueHref } from "./issue-link";
 import { pullHref } from "./repositories";
-import { readTickets, type Ticket, type Tickets, type TiedToTicket } from "./ticket-read";
+import type { Ticket, TiedToTicket } from "./ticket-read";
 
 /** An agent with what it is doing spelled out, for the views that write it instead of hovering it. */
 export interface AgentLine extends AgentCell {
@@ -215,20 +216,6 @@ const ASK_ORDER = [
 /** Where a reason stands in that order, for a list that mixes the asks of several projects. */
 export const askRank = (why: string): number => ASK_ORDER.indexOf(why);
 
-/** One project's tickets, judged by its own tracker and roster: the floor draws several projects at once. */
-export const projectTickets = ({ dashboard, frontier }: ProjectRead, nowMs: number): Tickets =>
-  readTickets(frontier, {
-    tracker: dashboard === null ? null : kindOn(dashboard.tracker),
-    loops: dashboard?.loops ?? null,
-    nowMs,
-  });
-
-/** Who acts next on every open ticket of one project; empty until both of its reads are in. */
-export function projectActors(read: ProjectRead, nowMs: number): Map<number, TicketActor> {
-  if (read.dashboard === null) return new Map();
-  return new Map(projectTickets(read, nowMs).open.map((ticket) => [ticket.number, ticket]));
-}
-
 /** The group a ticket of the operator's is asked under; null for a held one, which asks nothing. */
 function askWhy({ actor, human, reason }: TicketActor & { actor: NextActor }): string | null {
   if (actor.because === "human") return human === null || human === "held" ? null : HUMAN_WHY[human];
@@ -248,9 +235,11 @@ export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): Ticket
   const asks: TicketAsk[] = [];
   for (const read of reads) {
     const { id, dashboard } = read;
-    const repoUrl = dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
+    // Until its overview is in, nobody can say which agents run.
+    if (dashboard === null) continue;
+    const repoUrl = dashboard.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
     const byWhy = new Map<string, TicketAsk>();
-    for (const ticket of yours(projectActors(read, nowMs).values())) {
+    for (const ticket of yours(projectTickets(read, nowMs).open)) {
       const why = askWhy(ticket);
       if (why === null) continue;
       const ask = byWhy.get(why) ?? { key: `${id}:${why}`, project: id, why, tickets: [], href: `/p/${encodeURIComponent(id)}/backlog` };

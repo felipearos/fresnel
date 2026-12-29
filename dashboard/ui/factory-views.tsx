@@ -33,7 +33,7 @@ import { cn } from "@/lib/utils";
 import { ActorLine } from "./actor-line";
 import { duration } from "./backlog-model";
 import { copyText } from "./copy-text";
-import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
+import { AGENT_WORD, type AgentCell, type AgentState, type ProjectRead, projectTickets, type ReadOutcome, SHIPPED_WINDOW_MS } from "./factory-model";
 import {
   age,
   type AgentLine,
@@ -48,7 +48,6 @@ import {
   pipeline,
   type ProjectSummary,
   projectSummaries,
-  projectTickets,
   queueGroups,
   type Sample,
   type Segment,
@@ -77,7 +76,7 @@ import {
 } from "./factory-views-model";
 import { emptyFloorLine, NO_AGENTS } from "./floor-reads-model";
 import { InAppLink, isPlainClick } from "./in-app-link";
-import { pullsNameTickets, refOn } from "./issue-link";
+import { kindOn, pullsNameTickets, refOn } from "./issue-link";
 import { lazyNamed } from "./lazy";
 import { Loading, SkeletonRows, SkeletonStats } from "./loading";
 import { projectHue } from "./project-rail-model";
@@ -1760,9 +1759,10 @@ function ChipDrawer({
   const [view, setView] = useState<DrawerView>({ kind: "ticket", number: chip.number });
   const base = useId();
   const panelId = `${base}-panel`;
-  const linked = pullsNameTickets(tracker);
+  const linked = pullsNameTickets(kindOn(tracker));
   const frontier = read?.frontier ?? null;
-  const tickets = read !== null && frontier?.view ? ticketRows(projectTickets(read, nowMs)) : null;
+  const joined = read === null ? null : projectTickets(read, nowMs);
+  const tickets = joined !== null && frontier?.view ? ticketRows(joined) : null;
   // The panel's lists are not in the drawer: its back arrow returns to the ticket.
   const open = (tab: PanelTab) => setView(tab.kind === "tickets" || tab.kind === "pulls" ? { kind: "ticket", number: chip.number } : tab);
   const ticketNumber = view.kind === "ticket" ? view.number : chip.number;
@@ -1798,6 +1798,7 @@ function ChipDrawer({
   });
   // The chip's own answer for its ticket, so the card and its drawer say the same; the row's for a ticket it links.
   const act = ticketNumber === chip.number ? chip.act : (tickets?.find((row) => row.number === ticketNumber)?.act ?? null);
+  const ties = joined?.tied(ticketNumber);
   let body: ReactNode;
   if (view.kind === "trail") body = <PipelineFacts chip={chip} column={column} project={project} />;
   else if (view.kind === "pull")
@@ -1830,7 +1831,7 @@ function ChipDrawer({
           repoUrl={repoUrl}
           tracker={tracker}
           pulls={linked ? (frontier?.pulls ?? null) : null}
-          status={linked ? (frontier?.prs?.find((pull) => pull.issue === ticketNumber) ?? null) : null}
+          status={ties?.pull ?? ties?.landed ?? null}
           open={open}
         />
       </>

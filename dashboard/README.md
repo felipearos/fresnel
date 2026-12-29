@@ -2236,11 +2236,12 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   a ticket the tree has closed is closed. Pull requests count only on GitHub,
   with the roster known. The factory's Pipeline and Needs you read it, and so do
   the rows of the side panel, the card's drawer and the floor's ticket sheet
-  (`ticketRows`), and the Backlog. That page reads twice: the view cut to the
-  repository chosen, for its lists, and the whole one, for a phone's rows and a
-  ticket's sheet, which name a blocker the cut hides. The floor's lanes
-  (`factory-model.ts`) match merged pull requests themselves. A new fact about a
-  ticket goes in there.
+  (`ticketRows`), the coders' lane of the floor (`factory-model.ts`), the loop
+  the chat asks about a ticket (`blockingLoop`), and the Backlog. That page
+  reads twice: the view cut to the repository chosen, for its lists, and the
+  whole one, for a phone's rows and a ticket's sheet, which name a blocker the
+  cut hides. No page joins the lists by itself: a new fact about a ticket goes
+  in there.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
   and `ui/actor-line.tsx` draws it wherever a page shows one ticket's answer. The

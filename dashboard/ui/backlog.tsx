@@ -749,13 +749,11 @@ function StuckTalk({
 function Stuck({
   groups,
   repoUrl,
-  view,
   loops,
   anchor,
 }: {
   groups: ReturnType<typeof stuckGroups>;
   repoUrl: string | null;
-  view: FrontierView;
   loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[];
   /** The ids the counts jump to, per group. */
   anchor: (group: "migration" | "other") => string;
@@ -790,7 +788,7 @@ function Stuck({
   // The row's Talk opens a chat with the loop whose block label the ticket
   // wears (`blockingLoop`), about this ticket.
   const roster = loops.map((entry) => entry.loop);
-  const talkTo = (ticket: number): string | null => blockingLoop(view, ticket, roster);
+  const talkTo = (ticket: number): string | null => blockingLoop(tickets, ticket, roster);
   const rows = (reasons: StuckReason[], tone: StuckTone) => (
     <ul className="divide-y">
       {reasons.map((reason) => (
@@ -1861,7 +1859,7 @@ export function Backlog({
               )
             ) : (
               <>
-                <Stuck groups={stuck} repoUrl={repoUrl} view={view} loops={loops} anchor={anchor} />
+                <Stuck groups={stuck} repoUrl={repoUrl} loops={loops} anchor={anchor} />
 
                 {forYou.length > 0 && (
                   <Section
@@ -2021,7 +2019,6 @@ export function Backlog({
             if (whole === null) return undefined;
             return ticketFacts(issue, { tickets: everyTicket, loops, nowMs }) ?? (closed ? closedFacts(issue, everyTicket) : null);
           }}
-          view={whole}
           tickets={everyTicket}
           loops={loops}
           repoUrl={repoUrl}

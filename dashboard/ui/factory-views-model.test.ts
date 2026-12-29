@@ -310,6 +310,86 @@ describe("ticket asks on a parked ticket", () => {
   });
 });
 
+describe("ticket asks across projects", () => {
+  const spent: ParkReason = {
+    loop: "ralph",
+    label: "ralph-blocked",
+    pr: null,
+    summary: "#700 to land",
+    condition: { kind: "reference", ref: "#700" },
+    since: "2026-10-13T13:00:00Z",
+    budgetUntil: "2026-10-13T13:30:00Z",
+    remainingSeconds: 0,
+    expired: true,
+    escalatedAt: null,
+  };
+  const block = (number: number, reason: string, over: Partial<StuckReason> = {}): StuckReason => ({
+    number,
+    title: `ticket ${number}`,
+    kind: "other",
+    reason,
+    pr: null,
+    migration: null,
+    at: null,
+    park: null,
+    ...over,
+  });
+  // Listed against the order the asks come in, and each group's numbers too.
+  const project = (id: string): ProjectRead => ({
+    id,
+    ...snapshot(
+      [loop("ralph", "coder", idle)],
+      frontier({
+        human: [
+          { number: 1, title: "ticket 1", reason: "untriaged" },
+          { number: 2, title: "ticket 2", reason: "held" },
+          { number: 3, title: "ticket 3", reason: "needs-info" },
+          { number: 4, title: "ticket 4", reason: "ready-for-human" },
+        ],
+        stuckReasons: [
+          block(5, "blocked: waits for #700", { park: spent }),
+          block(9, "blocked: PR #90 red twice"),
+          block(8, "blocked: pick one", { park: { ...spent, condition: { kind: "label-removed", label: "ralph-blocked" }, expired: false, budgetUntil: "2026-10-13T16:00:00Z" } }),
+          block(10, "needs-migration: apply it by hand", { kind: "migration", migration: "migrations/7.sql" }),
+        ],
+        tree: roots(node(6, "in-flight")),
+      }),
+      [{ issue: 6, pr: 60, state: "green", draft: false, mergedAt: null, labels: ["hold"], branch: "ralph/6-x", waitsOn: null }],
+    ),
+  });
+
+  it("asks project by project, what only a person can clear first, each ticket with its reason", () => {
+    const one = [
+      ["triaged for a person", [[4, null]]],
+      ["waits on its reporter", [[3, null]]],
+      ["needs a migration", [[10, "needs-migration: apply it by hand · migrations/7.sql"]]],
+      [
+        "stuck on a blocked label",
+        [
+          [8, "decide, then take `ralph-blocked` off: blocked: pick one"],
+          [9, "blocked: PR #90 red twice"],
+        ],
+      ],
+      ["a pull request needs a person", [[6, "`hold` is on PR #60"]]],
+      ["park ran out", [[5, "park ran out: #700 to land never held · blocked: waits for #700"]]],
+      // The held one, #2, asks nothing.
+      ["untriaged, and no triager runs", [[1, null]]],
+    ];
+    const asks = ticketAsks([project("acme"), project("other")], NOW);
+    expect(asks.map((ask) => [ask.project, ask.why, ask.tickets.map((ticket) => [ticket.number, ticket.detail])])).toEqual([
+      ...one.map((ask) => ["acme", ...ask]),
+      ...one.map((ask) => ["other", ...ask]),
+    ]);
+  });
+
+  it("asks nothing until a project's two reads are in", () => {
+    const read = project("acme");
+    expect(ticketAsks([{ ...read, dashboard: null }], NOW)).toEqual([]);
+    expect(ticketAsks([{ ...read, frontier: null }], NOW)).toEqual([]);
+    expect(ticketAsks([{ ...read, frontier: { ...read.frontier!, view: null } }], NOW)).toEqual([]);
+  });
+});
+
 describe("the pipeline", () => {
   it("stages each ticket and puts its agent on it, with the rest on the bench", () => {
     const prs: PullStatusView[] = [
@@ -428,6 +508,30 @@ describe("the pipeline", () => {
       expect(cards(columns.queued)).toEqual([[13, 130]]);
       expect(cards(columns.shipped)).toEqual([[9, 90]]);
     });
+  });
+
+  it.each<[string, Partial<StuckReason>, Partial<PullStatusView>, string]>([
+    [
+      "a migration",
+      { kind: "migration", reason: "needs-migration: apply it by hand", migration: "migrations/7.sql" },
+      { state: "failing" },
+      "needs-migration: apply it by hand · migrations/7.sql",
+    ],
+    ["a draft nobody has seen", { reason: "blocked: nobody has seen it on a device" }, { state: "green", draft: true }, "blocked: nobody has seen it on a device"],
+  ])("keeps a ticket blocked on %s in review with its PR, and says it is the operator's and why", (_what, reason, standing, line) => {
+    const read = snapshot(
+      [loop("ralph", "coder", idle)],
+      frontier({
+        inFlight: [{ ...inFlight(10, null), claim: "PR #110" }],
+        stuckReasons: [{ number: 10, title: "ticket 10", kind: "other", reason: null, pr: 110, migration: null, at: null, park: null, ...reason }],
+        tree: roots(node(10, "in-flight", { stuck: "ralph-blocked" })),
+      }),
+      [{ issue: 10, pr: 110, state: "failing", draft: false, mergedAt: null, labels: [], branch: "ralph/10-x", waitsOn: null, ...standing }],
+    );
+    const [row] = pipeline([{ id: "acme", ...read }], NOW);
+    expect(row!.columns.review).toMatchObject([
+      { number: 10, pr: { number: 110, state: standing.state }, held: null, heldKind: null, act: { who: "you", name: "You", running: null, because: "block", line } },
+    ]);
   });
 
   it("names no blocker for a ticket outside the loops' queue", () => {
