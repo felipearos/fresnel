@@ -12,6 +12,7 @@
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { ExternalLink, MousePointerClick, PanelRight } from "lucide-react";
 
+import type { TrackerLinkView } from "../contracts";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuShortcut, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { isPlainClick } from "./in-app-link";
 import { trackerKind } from "./issue-link";
@@ -33,7 +34,7 @@ export const OPEN_OUT_KEY = isMac ? "⌘" : "Ctrl";
 const TRACKER_WORD = { github: "GitHub", linear: "Linear", jira: "Jira", local: "the tracker" } as const;
 
 /** Where the number's page is, in a word: a PR is always GitHub's. */
-export const whereOf = (tab: AddressTab): string => (tab.kind === "pull" ? "GitHub" : TRACKER_WORD[trackerKind()]);
+export const whereOf = (tab: AddressTab, kind: TrackerLinkView["kind"] = trackerKind()): string => (tab.kind === "pull" ? "GitHub" : TRACKER_WORD[kind]);
 
 const ITEM = "py-1.5 text-[13px] tracking-normal normal-case";
 
