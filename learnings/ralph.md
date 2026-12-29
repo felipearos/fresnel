@@ -5,6 +5,14 @@ Lessons from running Ralph on its own repository (self-hosting). See
 
 ## Open: fix these
 
+### backtest-score.test.ts fails with ENOTEMPTY while its scoring clone is removed (2026-12-29)
+<!-- learning: backtest-score-clone-gc-race -->
+- **Seen:** the merge queue's build of PR #1382, suite 2/16 of https://github.com/felipearos/fresnel/actions/runs/52455501080, 2026-12-29: `judges each ticket's arm diffs blind, seeded by the config` failed with `ENOTEMPTY: directory not empty, rmdir '…/clone/.git'`. The PR touches only `dashboard/`. Not reproduced locally: the file passed 3 of 3 alone and once in the whole suite on main plus that head. Likely cause, read from the code and not caught in the act: `git fetch` in the scoring clone starts git's detached auto maintenance, which still writes into `.git` while `rmSync(scratch, { recursive: true })` deletes it.
+- **Workaround:** when this is the only red and the diff does not touch `backtest/`, it is not the diff: re-run CI once, or `@mergifyio requeue` once for a queue build.
+- **Fix:** https://github.com/felipearos/fresnel/issues/1386
+- **Change:** in `backtest/backtest-score.ts`, have the `git()` helper pass `-c maintenance.auto=false -c gc.auto=0` on every call, as `records/publish-journal.ts` does, so no git process outlives the call in either scratch clone (the two `finally` blocks that `rmSync(scratch, …)`).
+- **Verify:** a test in `backtest/backtest-score.test.ts` that records the git calls (a `git` wrapper first on PATH, or `GIT_TRACE`) and asserts that the scoring run's fetches carry both settings and start no `git maintenance` or `git gc`; it fails before the change and passes after it.
+
 ### Software Factory loops cannot read a red Buildkite build's log (2026-12-02)
 <!-- learning: sf-loops-no-buildkite-read-token -->
 - **Seen:** rosa on PR #140 (#134), 2026-12-02. buildkite/software-factory builds #39 and #44 were red. For both, `ci-log.ts` answered `RALPH_BUILDKITE_READ_TOKEN is not set`, while the full local suite was green. The two reds could be neither diagnosed nor classed as flakes, so the ticket blocked on the unreproducible-red budget. Main was red on four commits in a row in the same window.
