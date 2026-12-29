@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { BacktestConfig, BacktestPr, BacktestTicket } from "./backtest";
 import type { JudgeCall } from "./backtest-judge";
 import type { TrialRow } from "./backtest-report";
 import { scoreBacktest, scoreRepeats, type TicketScore } from "./backtest-score";
+import { NO_AUTO_MAINTENANCE } from "./trial-sandbox";
 import { AXES } from "../evals/eval-panel";
 import type { LocalReviewOptions, LocalReviewResult } from "../review/local-review";
 import { fixtureGitEnv } from "../test-support/test-git-env";
@@ -22,7 +23,8 @@ const env = () => fixtureGitEnv({
 });
 
 function git(cwd: string, args: string[]): string {
-  const result = spawnSync("git", args, { cwd, env: env(), encoding: "utf8" });
+  // `deps` fetches into the scoring clone with this one, so it starts no detached maintenance there either (#1386).
+  const result = spawnSync("git", [...NO_AUTO_MAINTENANCE, ...args], { cwd, env: env(), encoding: "utf8" });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout.trim();
 }
@@ -310,6 +312,41 @@ describe("scoreBacktest", () => {
     expect(scores).toHaveLength(2);
     expect(scores[0]!.arms[0]!.notes[0]).toMatch(/^scoring: git clone/);
     expect(scores[0]!.arms[1]).toMatchObject({ arm: "b", heldOut: { status: "none" }, review: null });
+  });
+
+  it("fetches with git's auto maintenance off, so nothing still writes into the clone it removes (#1386)", async () => {
+    const f = fixture();
+    const dir = runDir(f);
+    // PR 9's head comes in through the production fetch, from the source's own remote.
+    git(f.elsewhere, ["update-ref", "refs/pull/9/head", f.unfetched]);
+    git(f.source, ["config", "remote.origin.url", f.elsewhere]);
+    // The wrapper sees only the calls scoring makes; the trace also shows the processes git starts itself.
+    const bin = join(f.root, "bin");
+    const calls = join(f.root, "git-calls.log");
+    const trace = join(f.root, "git-trace.log");
+    const real = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    mkdirSync(bin);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$*" >> '${calls}'\nGIT_TRACE='${trace}' exec '${real}' "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const { fetchHumanPr: _stub, ...rest } = deps(f).deps;
+    // A project's setup that fetches runs plain git in a worktree of the clone.
+    const base = judged(f, "fixed");
+    const fetching: BacktestConfig = { ...base, scoring: { ...base.scoring, setup: "git fetch -q origin main" } };
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    try {
+      await scoreBacktest(dir, fetching, { ...rest, judge: judgeStub(tieAll).factory });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const called = readFileSync(calls, "utf8").split("\n");
+    expect(called).toContain("fetch -q origin main");
+    const fetches = called.filter((line) => / ?fetch --quiet /.test(line));
+    expect(fetches.some((line) => line.includes("refs/pull/9/head"))).toBe(true);
+    expect(fetches.some((line) => line.includes("arm.bundle"))).toBe(true);
+    for (const line of fetches) expect(line).toMatch(/^-c maintenance\.auto=false -c gc\.auto=0 fetch /);
+    const traced = readFileSync(trace, "utf8");
+    expect(traced).toContain("git fetch");
+    expect(traced.split("\n").filter((line) => /\bgit (maintenance|gc)\b/.test(line))).toEqual([]);
   });
 
   it("judges each ticket's arm diffs blind, seeded by the config", async () => {

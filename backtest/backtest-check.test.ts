@@ -93,6 +93,12 @@ describe("verifyCheck", () => {
     expect(result.reference).toEqual({ result: "pass" });
   });
 
+  it("runs checks in a clone where git starts no maintenance that could outlive them (#1386)", async () => {
+    const f = fixture();
+    const result = await verify(f, { command: "test \"$(git config --local maintenance.auto)\" = false" });
+    expect(result).toMatchObject({ base: { result: "pass" }, reference: { result: "pass" } });
+  });
+
   it("runs a command spec at the tree's root", async () => {
     const f = fixture();
     const result = await verify(f, { command: "test \"$(sh add.sh)\" = 3" });
