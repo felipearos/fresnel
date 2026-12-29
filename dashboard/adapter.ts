@@ -1,25 +1,24 @@
 /**
- * The runtime adapter — the one seam that knows ralph.
+ * The runtime adapter — the seam the runtime snapshot is read through.
  *
- * Everything the GUI needs from the Ralph runtime crosses this module as a
- * typed view model. The command names, the flags, the environment variables and
- * the JSON shapes live here and nowhere else, so the tool can be lifted out of
- * this repository as a move rather than a rewrite, and so a change in the CLI
- * output lands as one explicit error instead of a wrong panel.
+ * What the loops are doing crosses this module as a typed view model. Its
+ * command names, flags, environment variables and JSON shapes stay below it,
+ * as each other `*-adapter.ts` keeps those of the script it runs, so the tool
+ * can be lifted out of this repository as a move rather than a rewrite, and so
+ * a change in the CLI output lands as one explicit error instead of a wrong
+ * panel.
  *
  * The JSON is a *contract*: it is narrowed and validated field by field and a
  * drifted or malformed shape throws `RalphContractError`. It is never coerced —
  * a `loopStatus` the code cannot name is a bug in the pairing, not a value to
- * guess at. A CLI that merely could not run is a different fact, and only the
- * per-worktree reads (observe, usage, the journal) degrade to absent on it, so
- * one broken checkout does not take the whole dashboard down.
+ * guess at. A CLI that merely could not run is a different fact: only the loop
+ * state and the project config throw on it, and every other read degrades to
+ * absent, so one broken source does not take the whole dashboard down. The
+ * reads that cost one corner of a page (the PR lists, the Following view, the
+ * learnings files, the GitHub quota) degrade on drift too.
  *
- * Read-only by construction: the commands it names are `loop-state status
- * --json`, `observe --json`, `project-config --json [--at origin/<base>]`, `usage.py --json
- * --no-record`, `timeline.ts --json`, `runner-failure.ts status --json`, and
- * `git ls-tree` / `git cat-file` against the harness's
- * `origin/main`, and a regression test pins that command surface. There is no
- * write path to reach for.
+ * Read-only by construction: {@link COMMAND_SURFACE} is every command it runs,
+ * and a regression test pins it. There is no write path to reach for.
  *
  * It spawns nothing itself: every one of those commands is a declared
  * `CliSurface` run through the CLI reader (`./cli-read`) over the injected
@@ -137,7 +136,7 @@ import {
  * `usage/usage.py` runs in the loop's worktree for its recorded run and session, and
  * `--no-record` is what makes it a read: without it every refresh would append
  * a ledger row and advance the step baseline. The journal is two git reads
- * against the harness checkout, never a fetch.
+ * of a remote-tracking ref, never a fetch.
  */
 export const COMMAND_SURFACE = {
   loopState: { contract: "loop-state", script: "loop/loop-state.ts", args: ["status", "--json"] },
@@ -1923,9 +1922,11 @@ function pushUnique(target: string[], value: string): void {
  * Build an adapter over the configured runtime.
  *
  * Overlapping callers share one in-flight snapshot. Once it settles, the next
- * read gathers fresh loop state; only the frontier, the Following view on
- * the same TTL, and each loop's observer presence and learnings with a gap
- * in them (on their own, shorter bound) have a time-based cache.
+ * read gathers fresh loop state. The caches with a clock in them are the
+ * frontier's, the Following view's on the same TTL, the open-issue list's, the
+ * GitHub quota's, a project config that fell back to the working tree, and, on
+ * their own shorter bound, each loop's observer presence and learnings with a
+ * gap in them.
  * Each adapter observes one project, so its frontier cache and its `gh` reads
  * are that project's: two projects never share or evict each other's census.
  */
@@ -2666,6 +2667,8 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
    * working loop's heartbeat rewrites that file about every 30 s, so a stat
    * stamp of it would move every loop's presence stamp whenever any loop
    * renews. A file that cannot be parsed falls back to its stat stamp.
+   * The file is in the project's shared state directory ({@link sharedStateDir}),
+   * or is the worktree's own `.ralph-claim-leases.json` outside git.
    */
   const runLeaseStamp = (path: string, run: string | null): string => {
     if (run === null) return "no-run";
@@ -2733,6 +2736,7 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
       throw error;
     });
 
+  /** `RALPH_JOURNAL_DIR` when the dashboard's environment sets it, else the project config's `journal.dir`. */
   const journalDirFor = async (root: string): Promise<string | null> => {
     const override = baseEnv[ADAPTER_ENV.journalDir]?.trim();
     if (override) return override;
@@ -2740,11 +2744,6 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
     return value === null ? null : narrowJournalDir(value);
   };
 
-  /**
-   * The project's newest journal entries, from the harness's `origin/main` —
-   * where every loop's publisher pushes. Never fetched here: the page refreshes
-   * often, and a fetch is a network write to the remote-tracking refs.
-   */
   /** The repository and ref holding `root`'s journal: the harness, or its `journal.branch`. */
   const journalPlaceFor = async (root: string): Promise<{ home: string; branch: string | null; ref: string }> => {
     const value = await configUnlessUnavailable(root);
@@ -2753,9 +2752,14 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
   };
 
   /**
-   * Kept while the ref it was read from has not moved (#639). The config is
-   * resolved first and the stamp taken right before git is spawned, so a ref
-   * that moves during the read makes the next snapshot read again.
+   * The project's newest journal entries, from the ref its loops publish to
+   * ({@link journalPlaceFor}). Never fetched here: the page refreshes often,
+   * and a fetch is a network write to the remote-tracking refs.
+   *
+   * Kept while the repository, the journal directory and the ref are the same
+   * and the ref has not moved (#639). The config is resolved first and the
+   * stamp taken right before git is spawned, so a ref that moves during the
+   * read makes the next snapshot read again.
    */
   const journalFor = async (root: string): Promise<JournalEntryView[] | null> => {
     const dir = await journalDirFor(root);
@@ -2801,16 +2805,18 @@ export function createRalphAdapter(config: RalphAdapterConfig): RalphAdapter & L
 
   /**
    * The open learnings for this project and for the harness, from the harness's
-   * `origin/main` — where every loop's publisher pushes them.
+   * `origin/main`; the project's own file from its `journal.branch` instead,
+   * when it names one.
    *
    * Never fetched here, like the journal: the page refreshes often and a fetch
    * is a network write to the remote-tracking refs.
    *
-   * Kept while the refs and the git configs (the remote URLs) it was read from
-   * are unchanged (#639). `git show` fails alike for an absent file and for a
-   * read that broke, so an answer with a gap in it is asked again after
-   * {@link PRESENCE_CACHE_TTL_MS}: a real absence costs a read per bound, a
-   * passing failure does not stay on the page until the ref next moves.
+   * Kept while the project's learnings path (or its opting out), the refs and
+   * the git configs (the remote URLs) it was read from are unchanged (#639).
+   * `git show` fails alike for an absent file and for a read that broke, so an
+   * answer with a gap in it is asked again after {@link PRESENCE_CACHE_TTL_MS}:
+   * a real absence costs a read per bound, a passing failure does not stay on
+   * the page until the ref next moves.
    */
   const learningsFor = async (root: string): Promise<LearningsRead | null> => {
     const value = await configUnlessUnavailable(root);

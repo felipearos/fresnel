@@ -13,6 +13,9 @@
  *   - the CLI: its script, and the directory that holds the modules it narrows
  *     the record with, which any git update of the harness moves.
  *
+ * A new input of `controls status --json` must join that stamp (`stampOf`):
+ * one left out would serve an old answer until it expires.
+ *
  * The answer must be the one the CLI would give now, so in doubt it is asked:
  *
  *   - an unreadable answer is never kept, nor is anything read while a stat
