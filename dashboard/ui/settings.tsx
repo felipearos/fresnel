@@ -24,9 +24,9 @@
  * server's.
  *
  * Run (#690) starts one saved gate in the main checkout over
- * `POST /api/settings/gates/run` and the page polls `GET` for its outcome; Run all runs
- * the saved gates in order as one run, up to the first that does not pass, and
- * Stop ends a run in flight. A strip at the top follows the project's settings PRs
+ * `POST /api/settings/gates/run` and the page polls `GET` for its outcome; Run
+ * all runs the saved gates in order as one run, up to the first that does not
+ * pass, and Stop ends a run in flight. A strip at the top follows the project's settings PRs
  * from open to merged, when the loops still need a restart. Suggestions read off
  * the main checkout (`GET /api/settings/suggestions`) offer gates, check names and
  * setup steps in a click. The Agent worktrees folder (#693) is the registry's, not
@@ -35,7 +35,7 @@
  * Prompts (#695) is read only. The Danger zone holds only Remove project, and
  * draws whether or not the settings could be read.
  *
- * On the remote page the config draft is edited the same way and relayed (9B):
+ * On the remote page the config draft is edited the same way and relayed:
  * the machine opens the PR, and the review says the proposal is queued until it
  * does. While the machine takes no commands the values show as text rather than
  * as a wall of disabled inputs. Run, the worktrees folder, the clean-up and

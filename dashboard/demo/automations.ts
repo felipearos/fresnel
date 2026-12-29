@@ -2,8 +2,8 @@
  * The demo's automations: a believable schedule and its last ten days or so of
  * runs, in every status a run can have, so the Automations page has something
  * to show in the browser-only demo. Fixed facts laid out relative to the demo
- * clock, never a simulation: the demo runs no timer, and every write to `/api/automations*` is refused with
- * `NotInDemo`.
+ * clock, never a simulation: the demo runs no timer, and every write to
+ * `/api/automations*` is refused with `NotInDemo`.
  *
  * Shaped like the harness's `automations.ts list --json`, over the demo's own
  * project ids (the first three stand in for the operator's main projects).

@@ -4,9 +4,8 @@
  * engine (`crew.ts`) runs from a `CrewSpec` each: `acme-shop`, worked by one
  * coder and every supporting role the engine has (#101), then the fleet at
  * scale (`fleet.ts`, #102): `storefront` (five coders on GitHub), `pocket`
- * (Linear) and `ledger-api` (Jira). Then
- * `legacy-portal` (#103), the bad day the operator practises the loop controls
- * on: `bad-day.ts` replays it with the operator's commands applied, and
+ * (Linear) and `ledger-api` (Jira). Then `legacy-portal` (#103), the bad day
+ * the operator practises the loop controls on: `bad-day.ts` replays it with the operator's commands applied, and
  * `bad-day-facts.ts` turns that replay into raw facts. Then three laid out
  * beside the clock rather than simulated: `kitchen-sink` (`showcase.ts`), the
  * gallery holding every state the page can draw, and `night-batch` (asleep)
@@ -352,8 +351,8 @@ export function projectIdsOf(world: DemoWorld): string[] {
 
 /**
  * Whether the project takes add-agent and remove-agent edits now: the crew
- * projects always, an onboarding project once set up, `tiny-cli` and
- * `legacy-portal` (and an unknown id) never.
+ * projects always, an onboarding project once set up, every other project (and
+ * an unknown id) never.
  */
 export function rosterEditable(world: DemoWorld, projectId: string): boolean {
   if (CREW_SPECS.some((spec) => spec.id === projectId)) return true;

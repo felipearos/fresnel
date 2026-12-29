@@ -3025,10 +3025,11 @@ rule fails, the module is the finding: do not widen the list to pass.
 A module says what it does, why and its limits in its own header comment. This is what is between them.
 
 - **Only looking, with named exceptions.** The page never changes a loop's state itself. It reads through the
-  surfaces listed at the top of this file, and writes only through the write paths listed there. It signals one kind
-  of process, for Stop now, and opens one terminal window, for a Claude account's login.
-- **Each adapter owns one script.** An `*-adapter.ts` holds the command lines, environment and JSON shapes of the
-  script it runs, and everything above it sees only the types of `contracts.ts`. It runs them through
+  surfaces listed at the top of this file, and writes only through the write paths listed there. The only loop
+  process it signals is Stop now's target; other modules end only processes they started, such as a gate run.
+  It opens one terminal window, for a Claude account's login.
+- **Each adapter owns what it runs.** An `*-adapter.ts` holds the command lines, environment and JSON shapes of the
+  scripts it runs, and everything above it sees only the types of `contracts.ts`. It runs them through
   `executor.ts`, the one module that spawns for the adapters: a loop command through `guarded`, a read through a
   `CliSurface`, one question to a harness script through `createHarness` (both in `cli-read.ts`).
 - **How a failed read degrades** is on its declaration. `loud` fails the whole read: loop state, the project config,
@@ -3140,6 +3141,23 @@ managed by `components.json` at the repository root in the `radix-vega` style)
 | `settings.tsx`, `settings-*.ts(x)`, `gate-run-model.ts`, `worktree-cleanup-model.ts`, `prompts-model.ts`, `cap-model.ts` | A project's Settings pages: one draft, proposed as one PR, and what runs on the host |
 | `tip.tsx`, `help-tip.tsx`, `chip-input.tsx`, `form-section.tsx` | The hints, chips and cards the forms are made of |
 
+**The screens** (each `*-phone.tsx` beside one is its phone layout, and each `*-model.ts` its rules)
+
+| Part | What it is for |
+| --- | --- |
+| `agents.tsx`, `agent-setup.tsx`, `triage.tsx`, `following.tsx` | Agents, a project's first page, with its role panels and Add agent |
+| `backlog.tsx`, `ticket-read.ts`, `blocked-model.ts` | Backlog, and who acts next on a ticket |
+| `factory.tsx`, `factory-views.tsx`, `floor-*.tsx` | All projects: the floor, its pipeline, matrix and history |
+| `pull-detail.tsx`, `ticket-phone.tsx`, `open-ticket-in.tsx` | A pull request and a ticket in full |
+| `feed.tsx`, `records.tsx`, `activity.tsx` | Notifications, a loop's History and its recent activity |
+| `usage.tsx`, `spend-panel.tsx`, `ci-health.tsx`, `learnings.tsx`, `evals*.tsx` | Usage, CI health, Learnings and Evals |
+| `labels.tsx`, `ownership.tsx`, `reconciliation-phone.tsx`, `reconciliation-model.ts` | Labels, Ownership and Reconciliation |
+| `intake.tsx`, `intake-signal.tsx`, `intake-metrics-tabs.tsx` | The intake page |
+| `setup.tsx`, `add-project.tsx`, `connectors.tsx`, `add-connector.tsx`, `project-repos.tsx` | Adding and setting up a project, its Connectors and its repositories |
+| `lineup.tsx`, `jav.tsx`, `model-updates.tsx` | The lineup editor, Difficulty routing and new models |
+| `factory-settings.tsx`, `host-settings.tsx`, `automations.tsx`, `claude-accounts.tsx`, `push-settings.tsx` | The Factory's own settings |
+| `states.tsx`, `phone-gallery.tsx` | The gallery of loop-header states and phone pieces |
+
 **Guards over the page's source**
 
 | Suite | Fails when |
@@ -3149,6 +3167,7 @@ managed by `components.json` at the repository root in the `radix-vega` style)
 | `form-draft-guard.test.ts` | A UI source settles a write's answer by hand instead of through the session |
 | `card-link-guard.test.ts` | A button or link sits inside a link, or a loop card inside a live region |
 | `field-error-guard.test.ts` | A field marked invalid does not name its error |
+| `ui/time-format-guard.test.ts` | A time is formatted outside `ui/time-format.ts`, so not in the zone the operator chose |
 
 **Without a live factory**
 
@@ -3159,6 +3178,8 @@ managed by `components.json` at the repository root in the `radix-vega` style)
 | `remote/preview.ts` | The hosted page on this machine: the real remote handler, a store in memory and a stand-in bridge |
 | `demo/world.ts`, `crew.ts`, `fleet.ts`, `bad-day.ts`, `quiet.ts`, `onboarding.ts`, `showcase.ts` | The demo's ten simulated projects, as raw facts |
 | `demo/router.ts`, `decisions.ts`, `world-reads.ts`, `controls.ts`, `edits.ts`, `pages.ts` | The demo's answers to the page's `/api`, through the live dashboard's own pure functions |
+| `demo/chat.ts`, `lineup.ts`, `lineup-routes.ts`, `lineup-rules.ts`, `push.ts`, `doctor.ts` | The demo's chat, lineup editor, push devices and plugin doctor |
+| `demo/models-pages.ts`, `settings-pages.ts`, `evals-pages.ts`, `intake-pages.ts`, `connectors.ts`, `automations.ts`, `full-reads.ts` | The demo's pages of fixed facts, laid out beside the clock |
 | `demo/boot.ts`, `serve.ts`, `build.ts` | Puts that router behind the page's `fetch`, and serves or builds it |
 | `remote/`, `site/` | [The hosted copy](#remote-dashboard), and the public landing page ([its README](site/README.md)) |
 
@@ -3191,11 +3212,13 @@ managed by `components.json` at the repository root in the `radix-vega` style)
   speed that is not a whole number from 1 to 60 is a `400 InvalidClock`), and `POST /api/demo/reset` starts a fresh
   world.
   - The visitor's world is in `localStorage` under `software-factory.demo`, so tabs share it. With storage blocked,
-    or a stored world that is over a day old or dated in the future, a fresh one starts, running at 10x.
+    or a stored world that is over a day old or dated in the future, a fresh one starts, running at 10x. A malformed
+    entry in it is dropped.
   - It keeps at most 500 commands and 500 edits. Past that a write is refused until **Reset demo**. A world stops at
     ten simulated days and reads as paused, keeping its changes, until a reset.
-  - Loop controls act on `legacy-portal` alone; elsewhere they answer `refused`. Add agent takes coders only, and
-    `tiny-cli` and `legacy-portal` keep their crews. A loop off the roster is a `404 UnknownLoop`, a lineup that
+  - Loop controls act on `legacy-portal` alone; elsewhere they answer `refused`. Add agent takes coders only,
+    on the crew projects (`storefront`, `acme-shop`, `pocket`, `ledger-api`) and on one set up in the demo; the others
+    keep their crews. A loop off the roster is a `404 UnknownLoop`, a lineup that
     does not hold is a `400 LineupInvalid`, and Fix, Stop & fix and Unblock & resume are refused. Any other route
     the demo does not answer is a `501 NotInDemo`, whose `message` is the reason the visitor reads.
   - Photograph a changed screen on `kitchen-sink`, which holds every state (`/p/kitchen-sink/notifications`).
@@ -3214,11 +3237,13 @@ The figures here are constants, not settings, unless a variable is named.
 | What | Limit | What happens |
 | --- | --- | --- |
 | The page's build at server start | no CPU used for 8 s, 20 s of CPU used and still busy after 20 s, or 60 s in all | The log says `the process that builds the page … building it in the server instead`. The dashboard comes up, and holds about 500 MB more until the next restart |
-| Page reads | every 5 s, the floor every 15 s; every 60 s while the change stream is open | A hidden tab reads nothing, and reads everything it polls again when shown |
+| Page reads | most every 5 s, the floor every 15 s, an open PR or ticket every 30 s, the slow ones every 60 s | While the change stream is open, the reads it names (the overview, controls, notifications, history, agents, other projects' health) drop to 60 s; the rest keep their pace. A hidden tab reads nothing, and reads everything it polls again when shown |
+| A project's data after its last reader leaves the page | kept 60 s | Coming back within that draws it at once |
+| A gate run in flight | read every 2 s | |
 | The change stream | reopened after 5 s, doubling to 60 s | The header reads **Live** on it, **Connecting…** before it opens and **Polling** off it, with the reason in the tooltip |
-| The Raw log | an answer that is no stream (404, 500, 502) is asked again after 5 s, doubling to 60 s | An empty pane says the log could not be read; lines already shown stay |
+| The Raw log | an answer that is no stream (404, 500, 502) is asked again after 5 s, doubling to 60 s | An empty pane says the log could not be read; lines already shown stay. Where there is no stream at all (the demo) it says so and does not retry |
 | A loop's presence, a learnings answer with a gap | kept 30 s | Shown up to that much late |
-| A loop's control record | kept until its file moves, 30 min at most | Dispatch and Stop now always read it afresh |
+| A loop's control record | kept until its file moves, 30 min at most; not kept when read within 2 s of the file's last change | Dispatch and Stop now always read it afresh |
 | The health of other projects, the intake's reads | kept 30 s | Shown up to that much late |
 | The batched controls read | a 404 (an older server), or a 503 before it ever answered | The page asks for each loop's controls by itself for the rest of the session |
 | A chunk that will not load after a redeploy | one reload | Then a notice with **Reload**, in its place on the page |
@@ -3230,9 +3255,12 @@ The figures here are constants, not settings, unless a variable is named.
   never guesses a roster.
 - **Commands to a loop whose supervisor is dead**: `retry`, `abandon` and `release` apply at once, in a poll the
   dashboard runs. Every other command waits in the inbox for a supervisor.
+- **A failed usage read** fails that request alone; the next poll starts a fresh worker.
+- **A Connector's change that half landed** says so: a setup PR that failed after its token was stored, or a removal
+  that failed after its disconnect PR, names what is done, so only the rest is left to do.
 - **A failed command** reads `Kind: message`. The page's own kinds are `Network`, `Malformed` (an answer it cannot
-  read, an empty one included), `LocalOnly` and `SignedOut`; most views show nothing for a cancelled request. What the hosted page
-  cannot do says `Local dashboard only`.
+  read, an empty one included), `LocalOnly` and `SignedOut`; most views show nothing for a cancelled request.
+  What the hosted page cannot do says `Local dashboard only`.
 - **A read that failed over data on screen** keeps the data under a line with the reason and the time it is from. A
   project the All projects page never read says `Could not be read`, with the reason in the banner.
 - **In the chat**, Enter sends and Shift+Enter is a new line; on a touch screen Enter is a new line and the button
@@ -3245,7 +3273,11 @@ The figures here are constants, not settings, unless a variable is named.
 - **The config** (display name, base branch, gates, required checks, files that block startup, worktree setup) is one
   draft, proposed as one PR after a review. It applies once the PR merges and the loops restart; a setup step applies
   to worktrees made after the merge, once the main checkout has pulled it. A strip follows each settings PR, and its
-  Restart asks each running loop in turn, after a confirm. Done takes the PR off the strip.
+  Restart asks each running loop in turn, after a confirm (where the page cannot restart, it is a link, Restart from
+  Agents). Done takes the PR off the strip.
+- **While a draft is open**, a new read of the config fills in the keys you left alone and keeps the ones you edited.
+  Gate and step names become kebab-case as they are typed. The lineup editor keeps its edits between visits to its
+  sheet, and its save never undoes another writer's change to a block you did not touch.
 - **Required checks**: one that nothing has reported yet does not hold the proposal. The PR opens with a warning.
 - **Worktree setup** has 150 s for all of its steps together. A step that copies in a file listed under "Files that
   block startup" only warns, and would stop every new loop from starting.
@@ -3257,6 +3289,7 @@ The figures here are constants, not settings, unless a variable is named.
   registration, after a confirm. An address ending in `#clean-up` opens the page on it.
 - **Several repositories**: the page shows one at a time (`?repo=`). Propose or discard a draft before changing to
   another. The cap on open pull requests is under the project's name.
+- **The sentinel's incident bar** is a sensitivity preset, Balanced by default; its raw numbers are under Advanced.
 - **The verifier's, sentinel's and reviewer's rules** are saved to the base branch and read on the agent's next poll,
   or opened as a PR when `configChanges` is `"pr"` or the push is refused. The switch that turns the agent off saves
   at once, the same way. Off, its gate keeps polling and does nothing else, and its card says

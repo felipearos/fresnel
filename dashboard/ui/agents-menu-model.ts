@@ -2,8 +2,8 @@
  * The header's Agents menu: one button for the Verifier, Sentinel, Reviewer and
  * Difficulty routing sheets, whose rows say each sheet's state before it is opened
  * (on in observe, off, not set up, a routing with problems) or why there is none
- * (no loop, local only). Kept apart from the React so the words and tones are
- * tested without a DOM.
+ * (no loop, local only). The menu has a Reviewer row only with a reviewer loop.
+ * Kept apart from the React so the words and tones are tested without a DOM.
  */
 import type { JavView, ReviewerView, SentinelView, VerifierView } from "../contracts";
 

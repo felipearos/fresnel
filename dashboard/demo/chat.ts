@@ -15,7 +15,8 @@
  * restart too, and the page keeps the chat id only in React state, so a
  * reload starts a new chat anyway. Every start opens a fresh chat, with no
  * session to resume, numbered `demo-1`, `demo-2` and on. A turn is answered
- * synchronously, so a chat is never `running` and a second turn is never refused as in flight.
+ * synchronously, so a chat is never `running` and a second turn is never
+ * refused as in flight.
  *
  * A Create with agent chat (#167) starts from `{ create: { app, slot } }` as
  * the live one does, with the live refusals, and answers that the demo writes

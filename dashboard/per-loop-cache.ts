@@ -3,9 +3,9 @@
  *
  * The rule the runtime adapter's per-loop reads (usage, timeline, runner
  * failures, presence), its per-project journal and learnings, and the loops'
- * control records (`control-status-cache.ts`) share. The caller takes the stamp BEFORE it asks, so a file that moves
- * during the read makes the next caller read again. Pure: no file, no process,
- * an injected clock.
+ * control records (`control-status-cache.ts`) share. The caller takes the stamp
+ * BEFORE it asks, so a file that moves during the read makes the next caller
+ * read again. Pure: no file, no process, an injected clock.
  */
 import { resolve } from "node:path";
 

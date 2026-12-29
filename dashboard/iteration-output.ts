@@ -12,7 +12,9 @@
  * stdin carries the log's lines and this module's own reset markers and skip
  * notes; no request body reaches it, and nothing here can write to a loop's
  * terminal or start a loop. A line goes in whole: one still being written
- * waits for its end, unless it passes 1 MB or a newer log takes over.
+ * waits for its end. Three things cut it short: it passes 1 MB, a newer log
+ * takes over, or the unread log grows past four times the tail, so the reader
+ * skips to the end.
  *
  * REDACTED OR NOTHING. Every byte shown has come out of that filter, the same
  * `runners/runner-signals.json` redaction notifications and failure records use, so
