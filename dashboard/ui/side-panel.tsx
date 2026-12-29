@@ -47,7 +47,7 @@ import { isMobileNow, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ActorChip } from "./actor-line";
 import type { ActorLoop } from "./blocked-model";
-import { issueRef, pageTracker, refOn, trackerKind } from "./issue-link";
+import { issueRef, pageTracker, pullsNameTickets, refOn, trackerKind } from "./issue-link";
 import { Loading } from "./loading";
 import type { AddressTab } from "./panel-address";
 import type { Read } from "./query-reads";
@@ -56,7 +56,6 @@ import { pullRepo, pullTab, repositories, ticketRepo } from "./repositories";
 import { RepoChip } from "./label";
 import {
   closeTab,
-  doneTicketTitle,
   focusAfterClose,
   loopOfPull,
   matches,
@@ -76,7 +75,7 @@ import {
   type TicketGroup,
   type TicketRow,
 } from "./side-panel-model";
-import { readTickets } from "./ticket-read";
+import { readTickets, type Tickets } from "./ticket-read";
 import { TrackerMark } from "./tracker-marks";
 import { Tip } from "./tip";
 import { useFrontier, usePullDetail, useReadBusy, useTicketDetail } from "./use-reads";
@@ -227,19 +226,17 @@ function useKnown(
   tracker: TrackerState,
   loops: readonly ActorLoop[] | null,
   nowMs: number | null,
-): { data: FrontierRead | null; linked: boolean; tickets: TicketRow[] | null } {
+): { data: FrontierRead | null; linked: boolean; joined: Tickets | null; tickets: TicketRow[] | null } {
   const data = frontier.state === "loading" ? null : frontier.data;
   // Until this project's read has named its tracker, the global one may be another project's.
   const kind = tracker === "known" ? trackerKind() : null;
-  const tickets = useMemo(
-    () =>
-      data?.view
-        ? ticketRows(readTickets(data, { tracker: kind, loops, nowMs: nowMs ?? Date.parse(data.readAt) }))
-        : null,
+  const joined = useMemo(
+    () => (data === null ? null : readTickets(data, { tracker: kind, loops, nowMs: nowMs ?? Date.parse(data.readAt) })),
     [data, kind, loops, nowMs],
   );
+  const tickets = useMemo(() => (data?.view && joined !== null ? ticketRows(joined) : null), [data, joined]);
   // A PR names the GitHub issues it closes; only on a GitHub-tracked project are those the panel's tickets.
-  return { data, linked: kind === "github", tickets };
+  return { data, linked: pullsNameTickets(kind), joined, tickets };
 }
 
 export function SidePanel({
@@ -262,7 +259,7 @@ export function SidePanel({
   state: PanelState;
   setState: (next: (state: PanelState) => PanelState) => void;
 }) {
-  const { data, linked, tickets } = useKnown(frontier, tracker, loops, nowMs);
+  const { data, linked, joined, tickets } = useKnown(frontier, tracker, loops, nowMs);
   const pulls = data?.pulls ?? null;
   const open = useCallback((tab: PanelTab) => setState((current) => openTab(current, tab)), [setState]);
   const tab = state.active === null ? null : (state.tabs[state.active] ?? null);
@@ -301,7 +298,7 @@ export function SidePanel({
   let body: ReactNode;
   if (tab === null) body = <Launcher open={open} first={launcherFirst} />;
   else if (tab.kind === "pull" || tab.kind === "ticket") {
-    body = <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} tickets={tickets} linked={linked} open={open} />;
+    body = <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} joined={joined} tickets={tickets} linked={linked} open={open} />;
   } else if (tracker === "failed") body = <Quiet>This project could not be read, so its tracker is unknown. The panel retries with the page.</Quiet>;
   else if (frontier.state === "loading" || tracker === "loading") body = <ListLoading tickets={tab.kind === "tickets"} />;
   else if (tab.kind === "tickets") body = <TicketList rows={tickets} problem={data?.problem ?? null} open={open} />;
@@ -382,6 +379,7 @@ export function Detail({
   tab,
   repoUrl,
   data,
+  joined,
   tickets,
   linked,
   open,
@@ -393,6 +391,8 @@ export function Detail({
   tab: AddressTab;
   repoUrl: string | null;
   data: FrontierRead | null;
+  /** The project's tickets as `readTickets` joins them, for what `tickets`, the panel's rows, leave out. */
+  joined: Tickets | null;
   tickets: TicketRow[] | null;
   linked: boolean;
   open: (tab: PanelTab) => void;
@@ -424,14 +424,15 @@ export function Detail({
       />
     );
   }
+  const ties = joined?.tied(tab.number);
   const ticket = {
     project,
     number: tab.number,
     row: tickets?.find((row) => row.number === tab.number) ?? null,
-    doneTitle: data?.view ? doneTicketTitle(data.view, tab.number) : null,
+    doneTitle: joined?.closed(tab.number)?.title ?? null,
     repoUrl,
     pulls: linked ? pulls : null,
-    status: linked ? (data?.prs?.find((pull) => pull.issue === tab.number) ?? null) : null,
+    status: ties?.pull ?? ties?.landed ?? null,
     open,
   };
   return phone ? <TicketPhone key={`ticket:${tab.number}`} {...ticket} bar={bar} /> : <TicketDetailPanel key={`ticket:${tab.number}`} {...ticket} alone={alone} />;
@@ -522,7 +523,7 @@ function SheetDetail({
   phone: boolean;
 }) {
   const { read } = useFrontier(project);
-  const { data, linked, tickets } = useKnown(read, tracker, loops, nowMs);
+  const { data, linked, joined, tickets } = useKnown(read, tracker, loops, nowMs);
   const openDetail = useCallback((next: PanelTab) => "number" in next && open(next), [open]);
   return (
     <>
@@ -540,7 +541,7 @@ function SheetDetail({
         </SheetClose>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} tickets={tickets} linked={linked} open={openDetail} alone phone={phone} />
+        <Detail project={project} tab={tab} repoUrl={repoUrl} data={data} joined={joined} tickets={tickets} linked={linked} open={openDetail} alone phone={phone} />
       </div>
     </>
   );

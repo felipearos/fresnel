@@ -4,7 +4,6 @@ import type { FrontierTreeNode, FrontierView, PullRowView, PullStatusView } from
 import type { ActorLoop } from "./blocked-model";
 import {
   closeTab,
-  doneTicketTitle,
   focusAfterClose,
   INITIAL_PANEL,
   loopOfPull,
@@ -257,19 +256,6 @@ describe("what the backlog alone knows (#862)", () => {
       [12, "ticket 12", "rafa", "in-flight"],
       [14, "flying 14", "rafa", "in-flight"],
     ]);
-  });
-
-  it("finds a closed ticket's title anywhere in the tree, and no open or unknown one", () => {
-    const tree = view([node(2, "ready", { children: [node(3, "done", { title: "Shipped" })] })]);
-    expect(doneTicketTitle(tree, 3)).toBe("Shipped");
-    expect(doneTicketTitle(tree, 2)).toBeNull();
-    expect(doneTicketTitle(tree, 99)).toBeNull();
-  });
-
-  it("finds a closed spec's title", () => {
-    const tree = view([]);
-    tree.tree[0]!.spec = { ...tree.tree[0]!.spec!, state: "done", title: "The spec" };
-    expect(doneTicketTitle(tree, 1)).toBe("The spec");
   });
 
   const flying = view([node(12, "in-flight"), node(13, "ready")], {

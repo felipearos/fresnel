@@ -156,6 +156,48 @@ describe("the factory floor", () => {
     expect(floor).toMatchObject({ tasks: 6, active: 1, shipped: 0 });
   });
 
+  const RUNS = loop("ralph", "coder", { issue: 1 });
+  const BETWEEN = loop("remo", "coder", { loopStatus: "idle" });
+  const DOWN = loop("rafa", "coder", { supervisor: "dead" });
+  const laneOf = (view: Partial<FrontierView>, prs: PullStatusView[] = []) =>
+    factoryFloor([{ id: "acme", ...snapshot([RUNS, BETWEEN, DOWN], frontier(view), prs) }], NOW).lanes[0]!.cells;
+
+  it.each<[string, FrontierTreeNode, string | null | undefined, string, string]>([
+    ["its loop works it", node(1, "in-flight"), "ralph", "working", "ralph is working it"],
+    ["its loop works it, whatever its label says", node(1, "in-flight", { stuck: "ralph-blocked" }), "ralph", "working", "ralph is working it"],
+    ["its loop is between iterations", node(1, "in-flight"), "remo", "waiting", "claimed by remo, which is between iterations"],
+    ["its loop is down", node(1, "in-flight"), "rafa", "waiting", "claimed by rafa, whose loop is not running"],
+    ["no loop holds it", node(1, "in-flight", { detail: "PR #9" }), null, "waiting", "claimed by PR #9"],
+    ["nobody says who holds it", node(1, "in-flight"), null, "waiting", "claimed by someone"],
+    ["it is stuck", node(1, "in-flight", { stuck: "remo-blocked", human: "needs-info" }), "remo", "waiting", "stuck (remo-blocked)"],
+    ["it is on a person", node(1, "open", { human: "needs-info" }), undefined, "waiting", "waits on you"],
+    ["it is blocked", node(1, "blocked"), undefined, "queued", "blocked behind another ticket"],
+    ["its group is taken", node(1, "occupied"), undefined, "queued", "waits behind a pick"],
+    ["nobody took it", node(1, "ready"), undefined, "queued", "not started"],
+  ])("says why a ticket is where it is when %s", (_when, ticket, owner, state, why) => {
+    const cells = laneOf({ tree: roots(ticket), inFlight: owner === undefined ? [] : [inFlight(1, owner)] });
+    expect(cells.map((cell) => [cell.number, cell.state, cell.why])).toEqual([[1, state, why]]);
+  });
+
+  it("draws no cell for a spec that heads a group, nor for a ticket only a flat list names", () => {
+    const spec = { number: 30, title: "a spec", state: "open" as const, detail: null, stuck: "ralph-blocked", blockers: [] };
+    const cells = laneOf({
+      tree: [{ ...roots(node(1, "ready", { children: [node(2, "blocked")] }))[0]!, spec }],
+      inFlight: [inFlight(5, "ralph")],
+      human: [{ number: 6, title: "ticket 6", reason: "needs-info" }],
+    });
+    expect(cells.map((cell) => cell.number)).toEqual([1, 2]);
+  });
+
+  it("ships no ticket the tree still has open, and names one it does not have by its PR", () => {
+    const merged = (issue: number): PullStatusView => ({ issue, pr: issue * 10, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" });
+    const cells = laneOf({ tree: roots(node(7, "ready")) }, [merged(7), merged(8)]);
+    expect(cells.map((cell) => [cell.number, cell.state, cell.title, cell.why])).toEqual([
+      [7, "queued", "ticket 7", "not started"],
+      [8, "shipped", "PR #80", "merged in PR #80"],
+    ]);
+  });
+
   it("ships a PR merged in the last day and drops an older one", () => {
     const prs: PullStatusView[] = [
       { issue: 7, pr: 70, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" },

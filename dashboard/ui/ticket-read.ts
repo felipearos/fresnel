@@ -15,6 +15,7 @@
  */
 import type { FrontierDroppedReference, FrontierForeignBlocker, FrontierRead, FrontierTreeNode, FrontierView, PullStatusView, TicketFactsView, TicketTrailView, TrackerLinkView, TreeState } from "../contracts";
 import { type ActorLoop, type ActorTicket, alive, type TicketActor, whoActs } from "./blocked-model";
+import { pullsNameTickets } from "./issue-link";
 
 /** The parts of a backlog read a ticket is made of. */
 export type TicketSource = Pick<FrontierRead, "view" | "prs" | "trails" | "tickets">;
@@ -167,7 +168,7 @@ function tiedIn(source: TicketSource | null, pullsCount: boolean): Pick<Tickets,
  * the roster a medic at work reads as nobody.
  */
 export function readTickets(source: TicketSource | null, { tracker, loops, nowMs }: TicketContext): Tickets {
-  const { facts, ...ties } = tiedIn(source, tracker === "github" && loops !== null);
+  const { facts, ...ties } = tiedIn(source, pullsNameTickets(tracker) && loops !== null);
   const drafts = new Map<number, Draft>();
   const closed = new Map<number, ClosedTicket>();
   const unread = new Set<number>();

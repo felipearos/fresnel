@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { FrontierTreeGroup, FrontierTreeNode, FrontierView, PullStatusView, StuckReason, TicketTrailView } from "../contracts";
+import type { FrontierTreeGroup, FrontierTreeNode, FrontierView, ParkReason, PullStatusView, StuckReason, TicketTrailView } from "../contracts";
 import type { ActorLoop } from "./blocked-model";
 import { type TicketContext, type TicketSource, readTickets } from "./ticket-read";
 
@@ -315,6 +315,12 @@ describe("readTickets, where the lists disagree", () => {
     expect(tickets.closed(2)).toBeUndefined();
   });
 
+  it("finds a closed ticket nested under an open one, and no open or unknown number", () => {
+    const tickets = read({ tree: [group(spec(30), node(2, "ready", { children: [node(3, "done", { title: "Shipped" })] }))] });
+    expect(tickets.closed(3)).toMatchObject({ title: "Shipped", place: "ticket" });
+    expect([2, 30, 99].map((number) => tickets.closed(number))).toEqual([undefined, undefined, undefined]);
+  });
+
   // The frontier says a spec is closed by a title with no state.
   it.each(["done", null] as const)("gives a closed spec (state %s) as closed, and its open tickets as open", (state) => {
     const tickets = read({ tree: [group(spec(30, { state }), node(1, "ready"))] });
@@ -622,5 +628,79 @@ describe("readTickets, who acts next", () => {
       [4, null],
       [5, "claim"],
     ]);
+  });
+
+  const parked = (condition: ParkReason["condition"], over: Partial<ParkReason> = {}): ParkReason => ({
+    loop: "rafa",
+    label: "rafa-blocked",
+    pr: null,
+    summary: "",
+    condition,
+    since: "2026-12-23T11:00:00Z",
+    budgetUntil: "2026-12-23T13:00:00Z",
+    remainingSeconds: 3600,
+    expired: false,
+    escalatedAt: null,
+    ...over,
+  });
+  const blockedBy = (over: Partial<StuckReason>): Partial<FrontierView> => ({
+    tree: [group(null, node(1, "open", { stuck: "rafa-blocked" }))],
+    stuckReasons: [{ ...block(1), ...over }],
+  });
+  const onPerson = (reason: FrontierView["human"][number]["reason"]): Partial<FrontierView> => ({ human: [{ number: 1, title: "ticket 1", reason }] });
+  /** In flight only because its pull request is open. */
+  const BY_PULL: Partial<FrontierView> = {
+    tree: [group(null, node(1, "in-flight"))],
+    inFlight: [{ number: 1, title: "ticket 1", loop: null, claim: "PR #101", queued: true }],
+  };
+  const REFERENCE: ParkReason["condition"] = { kind: "reference", ref: "#700" };
+  const DESIGN = "blocked: the design is not agreed";
+
+  // What each list has to bring to `whoActs`; its own rows are in `blocked-model.test.ts`.
+  // The last column is Linear's, where a pull request's numbers are not these tickets.
+  it.each<[string, Partial<FrontierView>, PullStatusView[], string | null, string | null]>([
+    ["a live reference park", blockedBy({ park: parked(REFERENCE) }), [], "wait: waits for #700 to land", "wait: waits for #700 to land"],
+    [
+      "a park past its budget by the page's clock",
+      blockedBy({ park: parked(REFERENCE, { budgetUntil: "2026-12-23T11:59:00Z" }) }),
+      [],
+      `you: park ran out: #700 to land never held · ${DESIGN}`,
+      `you: park ran out: #700 to land never held · ${DESIGN}`,
+    ],
+    ["a park until `hold` is off", blockedBy({ park: parked({ kind: "hold-lifted" }, { pr: 114 }) }), [], `you: take \`hold\` off PR #114: ${DESIGN}`, `you: take \`hold\` off PR #114: ${DESIGN}`],
+    [
+      "a park until its label is off",
+      blockedBy({ park: parked({ kind: "label-removed", label: "rafa-blocked" }) }),
+      [],
+      `you: decide, then take \`rafa-blocked\` off: ${DESIGN}`,
+      `you: decide, then take \`rafa-blocked\` off: ${DESIGN}`,
+    ],
+    ["a flake", blockedBy({ kind: "ci-flake" }), [], "doctor: flaky test", "doctor: flaky test"],
+    [
+      "a migration, whatever its pull request says",
+      { ...BY_PULL, ...blockedBy({ kind: "migration", reason: "needs-migration: apply it by hand", migration: "migrations/7.sql" }) },
+      [pull(1, { state: "failing", labels: ["medi-wip"] })],
+      "you: needs-migration: apply it by hand · migrations/7.sql",
+      "you: needs-migration: apply it by hand · migrations/7.sql",
+    ],
+    ["a stuck spec", { tree: [group(spec(1, { stuck: "rafa-blocked" }))] }, [], "you: no block reason found", "you: no block reason found"],
+    ["a label only the stuck list names", { stuck: [{ number: 1, title: "ticket 1", label: "rafa-blocked" }] }, [], "you: no block reason found", "you: no block reason found"],
+    ["a ticket only its block record names", { stuckReasons: [block(1)] }, [], `you: ${DESIGN}`, `you: ${DESIGN}`],
+    ["a ticket for a person", onPerson("ready-for-human"), [], "you: triaged for a person", "you: triaged for a person"],
+    ["a ticket that waits on its reporter", onPerson("needs-info"), [], "you: waits on its reporter", "you: waits on its reporter"],
+    ["an untriaged ticket", onPerson("untriaged"), [], "you: untriaged, and no triager runs", "you: untriaged, and no triager runs"],
+    ["a held ticket", onPerson("held"), [], "you: held out of scope", "you: held out of scope"],
+    ["a pull request on hold", BY_PULL, [pull(1, { labels: ["hold"] })], "you: `hold` is on PR #101", null],
+    ["a pull request its coder is done with", BY_PULL, [pull(1, { labels: ["rafa-done"] })], "you: PR #101 was handed to a person to merge", null],
+    ["a pull request behind another", BY_PULL, [pull(1, { state: "failing", labels: ["waits-on-pr"], waitsOn: { pr: 90 } })], "wait: waits on PR #90", null],
+    ["a rescue a medic has", BY_PULL, [pull(1, { state: "failing", labels: ["merge-rescue", "medi-wip"] })], "medic: works on PR #101", null],
+  ])("reads %s", (_what, over, prs, github, linear) => {
+    const loops: ActorLoop[] = [...LOOPS, { loop: "cido", role: "ci-doctor", supervisor: "alive" }];
+    const said = (tracker: "github" | "linear"): string | null => {
+      const actor = readTickets({ view: view(over), prs }, { tracker, loops, nowMs: NOW }).get(1)?.actor ?? null;
+      return actor === null ? null : `${actor.who}: ${actor.line}`;
+    };
+    expect(said("github")).toBe(github);
+    expect(said("linear")).toBe(linear);
   });
 });
