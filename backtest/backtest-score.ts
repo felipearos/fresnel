@@ -25,7 +25,7 @@ import type { GhRunner } from "../clerk/pulls";
 import { matchesGlob } from "../executor-guard/diff-guard";
 import { runCommand } from "../evals/experiments";
 import { WORKFLOW_PATH, type Finding, type LocalReviewOptions, type LocalReviewResult } from "../review/local-review";
-import { scrubbed, shQuote } from "./trial-sandbox";
+import { NO_AUTO_MAINTENANCE, scrubbed, shQuote } from "./trial-sandbox";
 
 export type ReviewScore =
   | { status: "ok"; head: string; counts: { P1: number; P2: number; P3: number }; findings: Finding[]; dir: string; screenshots: string[] }
@@ -106,7 +106,7 @@ type Git = { status: number | null; stdout: string; stderr: string };
 
 /** git in the scoring clone. The scrubbed env keeps a hook's GIT_DIR from pointing it at the harness checkout. */
 function git(cwd: string, args: string[], input?: string): Git {
-  const result = spawnSync("git", args, { cwd, env: scrubbed(), encoding: "utf8", input, maxBuffer: 256 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+  const result = spawnSync("git", [...NO_AUTO_MAINTENANCE, ...args], { cwd, env: scrubbed(), encoding: "utf8", input, maxBuffer: 256 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
   // A timed-out call has a null status (and an ETIMEDOUT error), so it reads as failed.
   return { status: result.error ? null : result.status, stdout: result.stdout ?? "", stderr: (result.stderr || result.error?.message || "").trim() };
 }

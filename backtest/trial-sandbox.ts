@@ -182,6 +182,13 @@ export function scrubbed(): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * Git's settings for a scratch clone. A fetch or a commit otherwise starts auto
+ * maintenance, which detaches, outlives the call and may still be writing into
+ * `.git` when the clone is removed: `rmSync` then throws ENOTEMPTY (#1386).
+ */
+export const NO_AUTO_MAINTENANCE = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"] as const;
+
 /** git for building the sandbox. The identity is fixed so a host with none configured still builds one. */
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
   const result = spawnSync("git", ["-c", "user.name=ralph-trial", "-c", "user.email=trial@ralph.invalid", ...args], { cwd, env, encoding: "utf8" });
@@ -395,7 +402,8 @@ async function buildTrialIn(root: string, options: TrialOptions): Promise<Trial>
   // because a pre-push hook could run a gate suite or write into the source.
   git(source, ["push", "--quiet", "--no-verify", origin, `${baseCommit}:refs/heads/${baseBranch}`], env);
   // Copies, not hardlinks: a commit-graph write in origin mid-clone fails a hardlinked clone (#594).
-  git(root, ["clone", "--quiet", "--no-hardlinks", "--branch", baseBranch, origin, work], env);
+  // After `clone`, `-c` is kept in the new clone's config, so the trial's own commits and fetches start no maintenance either.
+  git(root, ["clone", ...NO_AUTO_MAINTENANCE, "--quiet", "--no-hardlinks", "--branch", baseBranch, origin, work], env);
 
   const reviewRounds = options.reviewRounds ?? REVIEW_ROUND_CAP;
   // The fake gh refuses a bad cap at its first call, mid-iteration: refuse it here instead.

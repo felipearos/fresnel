@@ -190,6 +190,9 @@ describe("trial sandbox", () => {
     expect(git(t.origin, f.home, ["config", "receive.autogc"])).toBe("false");
     expect(git(t.origin, f.home, ["config", "maintenance.auto"])).toBe("false");
     expect(git(t.origin, f.home, ["config", "gc.auto"])).toBe("0");
+    // Nor does a commit or a fetch in work leave one writing into it while the trial is removed (#1386).
+    expect(git(t.work, f.home, ["config", "--local", "maintenance.auto"])).toBe("false");
+    expect(git(t.work, f.home, ["config", "--local", "gc.auto"])).toBe("0");
     disposeTrial(t);
   });
 
