@@ -151,7 +151,7 @@ export function bindLiveStream({
       backoff.reset();
       for (const target of targets) store.livePoll(target, slowMs);
       // Down for a while, the stream may have dropped changes: read once now.
-      if (opened) for (const target of targets) store.refresh(target);
+      if (opened) for (const target of targets) store.refresh(target, "stream");
       opened = true;
       set("live");
     };
@@ -159,7 +159,7 @@ export function bindLiveStream({
       if (stale()) return;
       const key = keyOf(event.data);
       if (key === null) return;
-      for (const target of keyed.get(key) ?? []) store.refresh(target);
+      for (const target of keyed.get(key) ?? []) store.refresh(target, "stream");
     };
     // A plain error is left to EventSource's own reconnect, which honours the
     // server's retry hint; until it reopens, the read's own poll carries the page.
