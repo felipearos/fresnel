@@ -15,8 +15,8 @@ const AGENTS = "- `ralph.sh` — the supervisor\n- `dashboard/` — the operator
 
 describe("reminders", () => {
   it("asks for the area's doc when its code changed and the doc did not", () => {
-    const found = reminders([{ path: "dashboard/server.ts", added: false }], [], docs({ "AGENTS.md": AGENTS }));
-    expect(found).toEqual(["the dashboard changed (`dashboard/server.ts`) but `dashboard/README.md` did not"]);
+    const found = reminders([{ path: "lineup/server.ts", added: false }], [], docs({ "AGENTS.md": AGENTS }));
+    expect(found).toEqual(["the lineup editor changed (`lineup/server.ts`) but `lineup/README.md` did not"]);
   });
 
   it("is satisfied when any of the area's docs changed too", () => {
@@ -29,7 +29,7 @@ describe("reminders", () => {
 
   it("ignores tests, fixtures and records", () => {
     const changes = [
-      { path: "dashboard/server.test.ts", added: false },
+      { path: "roles/roles.test.ts", added: false },
       { path: "fixtures/loggd/.ralph/prompt.md", added: false },
       { path: "journal/loggd/x.md", added: true },
     ];
@@ -57,7 +57,6 @@ describe("reminders", () => {
     expect(reminders(withDemo, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
     const modelOnly = [
       { path: "dashboard/ui/usage-format.ts", added: false },
-      { path: "dashboard/README.md", added: false },
     ];
     expect(reminders(modelOnly, [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
   });
@@ -80,7 +79,7 @@ describe("reminders", () => {
   });
 
   it("accepts a new file under a directory AGENTS.md lists", () => {
-    expect(reminders([{ path: "dashboard/new-panel.ts", added: true }, { path: "dashboard/README.md", added: false }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
+    expect(reminders([{ path: "dashboard/new-panel.ts", added: true }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
   });
 
   it("names a RALPH_ setting the manual does not describe", () => {
@@ -94,6 +93,8 @@ describe("areas", () => {
   const ROLE_DOCS = "`docs/operations.md` and `docs/adding-an-agent.md`";
   const SETUP_DOCS = "`docs/operations.md` and `README.md`";
   const SUPERVISOR_DOCS = "`docs/operations.md`";
+  const DASHBOARD = "the dashboard's routes, configuration or hosted setup";
+  const DASHBOARD_DOCS = "`dashboard/README.md`";
 
   it.each([
     ["roles/roles.ts", "a role", ROLE_DOCS],
@@ -106,10 +107,49 @@ describe("areas", () => {
     ["loop/controls.ts", "the supervisor", SUPERVISOR_DOCS],
     ["usage/usage-guard.ts", "the supervisor", SUPERVISOR_DOCS],
     ["runners/claude-account.ts", "the supervisor", SUPERVISOR_DOCS],
-  ])("asks for the doc of %s, which is %s (#1249)", (path, area, areaDocs) => {
+    ["dashboard/config.ts", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/schema.sql", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/roles.sql", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/intake.sql", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/migrations/20261223-push-device-command.sql", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/systemd/ralph-bridge.service", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/install-units.sh", DASHBOARD, DASHBOARD_DOCS],
+    ["dashboard/remote/build-static.ts", DASHBOARD, DASHBOARD_DOCS],
+    ["vercel.json", DASHBOARD, DASHBOARD_DOCS],
+  ])("asks for the doc of %s, which is %s (#1249, #1275)", (path, area, areaDocs) => {
     // A row whose file has moved would go on passing over a path nobody can change.
     expect(existsSync(join(ROOT, path)), `${path} is gone: name where it is now`).toBe(true);
     expect(reminders([{ path, added: false }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([`${area} changed (\`${path}\`) but ${areaDocs} did not`]);
+  });
+
+  const DEMO = "nothing under `dashboard/demo/` did";
+
+  it.each([
+    ["a page's model", "dashboard/ui/factory-model.ts"],
+    ["an adapter", "dashboard/adapter.ts"],
+    ["a route group", "dashboard/control-group.ts"],
+    ["the server", "dashboard/server.ts"],
+    ["the hosted function's handler", "dashboard/remote/handler.ts"],
+  ])("asks nothing of a change to %s alone: its header describes it (#1275)", (_what, path) => {
+    expect(existsSync(join(ROOT, path)), `${path} is gone: name where it is now`).toBe(true);
+    expect(reminders([{ path, added: false }], [], docs({ "AGENTS.md": AGENTS }))).toEqual([]);
+  });
+
+  it("asks for the demo and not the README when a page changed alone (#1275)", () => {
+    const found = reminders([{ path: "dashboard/ui/usage.tsx", added: false }], [], docs({ "AGENTS.md": AGENTS }));
+    expect(found).toEqual([expect.stringContaining(DEMO)]);
+  });
+
+  it("asks for the README and the demo when the route table changed alone (#1275)", () => {
+    const found = reminders([{ path: "dashboard/route-table.ts", added: false }], [], docs({ "AGENTS.md": AGENTS }));
+    expect(found).toEqual([`${DASHBOARD} changed (\`dashboard/route-table.ts\`) but ${DASHBOARD_DOCS} did not`, expect.stringContaining(DEMO)]);
+  });
+
+  it("names only what the README describes in a mixed change, and a README edit answers it (#1275)", () => {
+    const mixed = ["dashboard/ui/usage.tsx", "dashboard/adapter.ts", "dashboard/config.ts", "vercel.json"].map((path) => ({ path, added: false }));
+    const ask = (changes: typeof mixed) => reminders(changes, [], docs({ "AGENTS.md": AGENTS }));
+    expect(ask(mixed)).toEqual([`${DASHBOARD} changed (\`dashboard/config.ts\`, \`vercel.json\`) but ${DASHBOARD_DOCS} did not`, expect.stringContaining(DEMO)]);
+    expect(ask([...mixed, { path: "dashboard/README.md", added: false }])).toEqual([expect.stringContaining(DEMO)]);
   });
 
   it("covers what is under a folder entry, and only itself for an exact one", () => {
