@@ -6,6 +6,11 @@
  * `loop/sentinel-rules.ts`, so a form cannot accept what the save then refuses,
  * or say it differently. What is the form's own is here: from the typed text
  * to a value, and each field's problem in plain words.
+ *
+ * A rule added to the leaf must be copied here and in `parseAgentConfig`
+ * (`agents-adapter.ts`): a save writes every key, so a forgotten one would
+ * put its default over the project's value. `role-rules-round-trip.test.ts`
+ * fails by the rule's name, for the verifier and the reviewer too.
  */
 import type { ProposeSentinelResult, SentinelRules, SentinelRulesView, SentinelView } from "../contracts";
 import { SENTINEL_RULE_DEFAULTS, sentinelRuleProblems } from "../../loop/sentinel-rules";

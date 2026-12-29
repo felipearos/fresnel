@@ -1,8 +1,10 @@
 /**
  * What a page drawn from the overview read (`GET /api/loops`) shows while it
  * has no data (#614): a first read that failed says so, and a project that is
- * not set up says where its setup stands, instead of loading for ever. Pure,
- * so the choice is pinned in node rather than in a `.tsx` no test compiles.
+ * not set up says where its setup stands, instead of loading for ever. The
+ * agents, backlog, ownership and reconciliation pages and the sidebar's Loops
+ * group ask `overviewView`, a loop's page `loopPageView`. Pure, so the choice is
+ * pinned in node rather than in a `.tsx` no test compiles.
  */
 import { fullListView, type FullListView } from "./full-lists-model";
 import type { SetupStamp } from "./onboarding-model";

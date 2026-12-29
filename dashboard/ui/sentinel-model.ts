@@ -62,7 +62,8 @@ export interface SentinelPanel {
 
 /**
  * The order the panel lists them in: what reached the tracker first, then
- * what is on its way, then what went wrong, and last what stayed under the bar.
+ * what is on its way, then what went wrong, and last what is over the bar but
+ * not drafted yet.
  */
 const GROUPS: readonly { state: SentinelIssueState; label: string }[] = [
   { state: "filed", label: "Filed" },

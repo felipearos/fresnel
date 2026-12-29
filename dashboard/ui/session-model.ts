@@ -12,6 +12,9 @@
  * but for one check each time the page becomes visible, since the operator may
  * have signed in from another tab.
  *
+ * The service worker (`app-worker/worker.ts`) takes no part: it handles
+ * navigations only, never a read or a command.
+ *
  * Pure apart from what it is handed; `session.ts` holds the browser's.
  */
 import type { ReadVisibility } from "./query-reads";

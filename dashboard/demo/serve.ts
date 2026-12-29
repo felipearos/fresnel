@@ -5,6 +5,10 @@
  * shows up without a rebuild. There is no proxy: the demo has no backend,
  * `boot.ts` answers `/api` in the browser.
  *
+ * It also serves the pictures of a pull request that changes a screen: the
+ * `screenshots` block of `.ralph/config.json` names it, and `review/ui-shots.ts`
+ * runs it at the base commit and at the head.
+ *
  * env: RALPH_DEMO_HOST (default 127.0.0.1), RALPH_DEMO_PORT (default 8795;
  * a busy port fails rather than moving, 0 = any free port).
  */

@@ -2,7 +2,8 @@
  * What a loop's page keeps under the thumb on a phone (#1010): the action its
  * state asks for, the Controls sheet with every other one, and right above
  * them what became of the last command. `loop-bar-model.ts` decides what each
- * holds; `controls.tsx` sends, asks and keeps the state.
+ * holds, but for the sheet's Models and Ask rows, which are added here;
+ * `controls.tsx` sends, asks and keeps the state.
  */
 import { Check, ChevronRight, MessageSquare, SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useEffect } from "react";

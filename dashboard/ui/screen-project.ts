@@ -10,7 +10,13 @@ import { parseLocation } from "./project-model";
 // address bar is the best guess. `null` is a recorded "no project" (the floor).
 let recorded: string | null | undefined;
 
-/** Records the project the shell is rendering; `null` where it renders none. */
+/**
+ * Records the project the shell is rendering; `null` where it renders none.
+ * `DashboardApp` (in `app.tsx`) calls it as it renders, before any child does.
+ * The floor records `null`, and the host's settings record the project whose
+ * chrome they are drawn in. The intake page stands outside `DashboardApp` and
+ * records nothing.
+ */
 export function setScreenProject(project: string | null): void {
   recorded = project;
 }

@@ -1,7 +1,7 @@
 /**
  * The project header's left half: where the page is (project and page, the
  * project a switcher) and how the project's agents are doing, as pills that
- * open the Agents page. The right half (stamp, sleep, agent settings, panel)
+ * open the Agents page. The right half (stamp, page help, sleep, Agents menu, panel)
  * stays in `app.tsx`, beside the state it reads.
  */
 import { ChevronsUpDown, Moon } from "lucide-react";
@@ -103,7 +103,7 @@ export function ProjectCrumb({
   );
 }
 
-/** The project's health at a glance on every page; a pill opens the Agents page. */
+/** The project's health at a glance on every page, on a wide screen only (`lg`); a pill opens the Agents page. */
 export function HealthPills({ loops, onOpen }: { loops: readonly DashboardLoop[] | null; onOpen: () => void }) {
   if (loops === null) return null;
   const counts = healthPills(loopHealth(loops.map((entry) => toneOf(entry.loopStatus))));

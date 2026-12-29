@@ -1,13 +1,14 @@
 /**
- * What the Sentinel and Verifier sheets say about a rules save (#787), kept
- * apart from the React so it can be tested without a DOM, and shared so the
- * two sheets cannot drift: a save either lands on the base branch at once
- * (`configChanges: "commit"`, the default) or opens a config PR (`"pr"`, or
- * when the direct push was refused).
+ * What the Sentinel, Verifier and Reviewer sheets say about a rules save (#787),
+ * kept apart from the React so it can be tested without a DOM, and shared so the
+ * three sheets cannot drift: a save either lands on the base branch at once
+ * (`configChanges: "commit"`, the default) or opens a config PR (`"pr"`, or when
+ * the direct push was refused).
  */
 import type { ConfigChanges, RulesSaveResult } from "../contracts";
 import type { Tone } from "./agents-model";
 
+/** What a form says after a save: every form on the draft session (`form-draft-session.ts`) answers with one, not only the rules sheets. */
 export interface SaveNotice {
   tone: Tone;
   text: string;
@@ -67,8 +68,8 @@ export function rulesSaveCopy(configChanges: ConfigChanges, baseBranch: string, 
 }
 
 /**
- * The On/Off switch on the Sentinel and Verifier sheets, and the line their
- * cards show while off (#789). The state is the base branch's `enabled`,
+ * The On/Off switch on the Sentinel, Verifier and Reviewer sheets, and the line
+ * their cards show while off (#789). The state is the base branch's `enabled`,
  * which the gate re-reads every poll; absent means on, as the harness reads it.
  */
 export interface AgentSwitch {

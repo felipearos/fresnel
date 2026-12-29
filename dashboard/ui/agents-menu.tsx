@@ -1,8 +1,10 @@
 /**
- * The header's Agents menu: one button whose dot is the worst state among
- * the Verifier, Sentinel, Reviewer and Difficulty routing sheets, and whose rows say
- * each one's state before it is opened. Each row opens its sheet, which asks
- * before closing over unsaved edits. The words are `agents-menu-model.ts`'s.
+ * The header's Agents menu: one button whose dot is the worst state among the
+ * Verifier, Sentinel, Reviewer and Difficulty routing sheets, and whose rows say
+ * each one's state before it is opened. The button's accessible name lists the
+ * same states, since the dot alone says nothing to a screen reader. Each row opens
+ * its sheet, which asks before closing over unsaved edits. The words are
+ * `agents-menu-model.ts`'s.
  */
 import { useCallback, useEffect, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
@@ -144,7 +146,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
             aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
           >
             <SlidersHorizontal className="size-4" />
-            {/* The worst of the three, on the icon's corner like a rail tile's health. */}
+            {/* The worst of the rows, on the icon's corner like a rail tile's health. */}
             <span className={cn("absolute top-1 right-1 size-2 rounded-full ring-2 ring-background", DOT[tone])} aria-hidden />
           </Button>
         </DropdownMenuTrigger>
