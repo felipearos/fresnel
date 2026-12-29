@@ -12,11 +12,11 @@
  * for a run.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { experimentsRoot } from "./eval-runs";
-import { writeJsonAtomically } from "../loop/loop-state";
+import { withFileLock, writeRecord } from "../loop/locked-file";
 
 export interface InboxEntry {
   id: string;
@@ -90,37 +90,16 @@ export function readInbox(project: string): InboxEntry[] {
   return parseInbox(raw, path).entries;
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
 /**
- * Run `critical` under an exclusive lock file beside the inbox: an agent may
- * add while the dashboard dismisses, and each is a read-modify-write. Each
- * critical section is a few milliseconds; a lock older than 10s belongs to a
- * process that died inside one, and is broken. The attempt cap (about 20s of
- * 50ms waits) outlasts that threshold, so a dead holder's lock is always
- * broken before a waiter gives up, and both stay inside the dashboard's 30s
- * exec timeout, so the page reads the refusal rather than a killed command.
- * `critical` may be async, so a caller holding a lock on another path (the
- * proposals, #874) can await an inbox add inside its own section.
+ * Run `critical` under the lock beside `path`: an agent may add while the
+ * dashboard dismisses, and each is a read-modify-write. `critical` may be
+ * async, so a caller holding a lock on another path (the proposals, #874) can
+ * await an inbox add inside its own section; that section still has to end
+ * within the 10 seconds after which its lock is another process's to break.
  */
 export async function withLock<T>(path: string, critical: () => T | Promise<T>): Promise<T> {
-  const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 10_000) unlinkSync(lock); } catch {}
-      if (attempt > 400) throw new Error(`inbox: the inbox is locked: ${lock}`);
-      await sleep(50);
-      continue;
-    }
-    try {
-      return await critical();
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+  return withFileLock(`${path}.lock`, critical);
 }
 
 /** A short kebab-safe slug, unique in the inbox it joins. */
@@ -142,7 +121,7 @@ export function addEntry(project: string, add: { plan: Record<string, unknown>; 
     const entry: InboxEntry = { id: newId(new Set(entries.map((e) => e.id))), plan: add.plan, recommendedBy: add.recommendedBy, reason: add.reason, addedAt: now };
     // Parsed as stored, so nothing the reader would refuse is ever written.
     const next = parseInbox({ version: 1, entries: [...entries, entry] }, path);
-    writeJsonAtomically(path, next);
+    writeRecord(path, next);
     return entry;
   });
 }
@@ -154,7 +133,7 @@ export function removeEntry(project: string, id: string): Promise<InboxEntry | n
     const entries = readInbox(project);
     const found = entries.find((e) => e.id === id);
     if (found === undefined) return null;
-    writeJsonAtomically(path, { version: 1, entries: entries.filter((e) => e.id !== id) });
+    writeRecord(path, { version: 1, entries: entries.filter((e) => e.id !== id) });
     return found;
   });
 }
@@ -170,7 +149,7 @@ export function restoreEntry(project: string, entry: InboxEntry): Promise<void> 
     if (entries.some((e) => e.id === entry.id)) return;
     // Back in its place by age, so the inbox still lists oldest first.
     const next = [...entries, entry].sort((a, b) => Date.parse(a.addedAt) - Date.parse(b.addedAt));
-    writeJsonAtomically(path, parseInbox({ version: 1, entries: next }, path));
+    writeRecord(path, parseInbox({ version: 1, entries: next }, path));
   });
 }
 

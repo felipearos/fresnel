@@ -6153,6 +6153,16 @@ missing on this host says nothing about a holder on another one, so a reader
 of those leases still honours their expiry. A role that registers no store,
 which is every coder and triager, reads no file and takes no lock.
 
+The small JSON records that loops, gates and the dashboard's commands share
+(the host lease, the blockers, the parks, the gate verdicts, each role's store,
+the eval inbox, a local tracker's file, the push devices, the project list) are each changed under a lock file beside
+them, held for milliseconds. A process killed while it holds one leaves the file
+behind. The next change waits until that file is 10 seconds old, clears it and
+goes on; it gives up only after 20 seconds, so nobody has to delete such a lock
+by hand. An alert that is out of its own time budget waits less, and leaves the
+change to the next send. The rules are in `loop/locked-file.ts`. The claim lock
+below is another kind, with rules of its own.
+
 The heartbeat's pulse breaks a `next-tasks-claim.lock` whose holder pid is
 dead, or that is empty (or unreadable) and older than two minutes, and says so
 in the watcher's log; it never breaks one a live process holds, whatever its
