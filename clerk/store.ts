@@ -526,7 +526,7 @@ function setStoreAside(path: string, store: ClerkStore, problem: string, raw: st
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * Read-modify-write under an exclusive lock, as `ci-doctor/store.ts` does. The
+ * Read-modify-write under an exclusive lock. The
  * gate and the read CLI both open it, so a write is never half-seen. No network
  * inside the critical section; a lock older than 30s belongs to a process that
  * died holding it and is broken.

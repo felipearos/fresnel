@@ -96,8 +96,7 @@ const unlinkIfHeld = (lock: string, token: string): void => {
 };
 
 /**
- * Run `critical` under the file's exclusive lock, as `withStore` in
- * `claims/host-lease.ts` does. The lock holds a token naming its holder: a stale
+ * Run `critical` under the file's exclusive lock. The lock holds a token naming its holder: a stale
  * lock is broken only if it still holds the token that was seen stale, and a
  * holder releases only its own, so a slow holder whose lock was broken cannot
  * delete its successor's.
