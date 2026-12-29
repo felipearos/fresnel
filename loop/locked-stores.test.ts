@@ -1,9 +1,10 @@
 /**
- * What the stores on the locked-file module have in common: a writer that was
- * killed holding the lock costs the next one a wait and never the change, and
- * none of them keeps a lock or an atomic write of its own. What each does with
- * a file it cannot read is its own, and is pinned here side by side. A store
- * that moves onto the module gets a row.
+ * What the loops' shared stores on the locked-file module have in common: a
+ * writer that was killed holding the lock costs the next one a wait and never
+ * the change, and none of them keeps a lock or an atomic write of its own. What
+ * each does with a file it cannot read is its own, and is pinned here. A store
+ * that moves onto the module gets a row; the small host records that only call
+ * `changeLocked` have nothing of their own to hold to it.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

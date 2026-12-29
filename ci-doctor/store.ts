@@ -4,8 +4,7 @@
  *
  * It lives in Git's common directory (`<git-common-dir>/ralph/ci-health.json`),
  * beside the claim and host lease stores, so every loop on the project reads
- * the same file, and it is locked with the same `withStore` pattern as
- * `claims/host-lease.ts`.
+ * the same file, and it is changed under the lock of `loop/locked-file.ts`.
  *
  * Most of it is a CACHE: `builds`, `failures`, `cases`, `cursor`, `jobsSeen`,
  * `main`, `retries`, `reverts`, `metrics`, `backfill` and the rest are rebuilt
