@@ -10,12 +10,12 @@ import {
   stuckGroups,
   stuckReasonsByNumber,
   stuckWord,
-  ticketActors,
   whoActs,
   yours,
   type ActorLoop,
   type ActorTicket,
 } from "./blocked-model";
+import { ticketActors } from "./ticket-read";
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
 const up = (loop: string, role: ActorLoop["role"]): ActorLoop => ({ loop, role, supervisor: "alive" });

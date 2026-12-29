@@ -36,6 +36,13 @@ ticket, `<loop>-blocked` when it is stuck on one, `<loop>-done` once its work
 is merged, or handed to the merge queue or to a person to merge.
 _Avoid_: status labels, claim tags
 
+**Next actor**:
+Who has to act before a ticket can move: the operator, a loop, another person,
+something it waits for, or nobody. "Nobody" means its pull request is red and no
+one is on it. A ticket that is ready, or whose pull request is green or in
+tests, needs no one and has no next actor.
+_Avoid_: owner, assignee (the tracker's own field)
+
 ## Connectors
 
 **Connector**:

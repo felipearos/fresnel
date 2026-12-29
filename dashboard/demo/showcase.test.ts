@@ -34,7 +34,8 @@ import {
 import { SENTINEL_MODES } from "../../loop/sentinel-rules";
 import { STOP_CONFIRMATIONS } from "../control-adapter";
 import { historyView, mergeFeeds, notificationFeed } from "../records";
-import { ACTOR_KINDS, ticketActors, yours } from "../ui/blocked-model";
+import { ACTOR_KINDS, yours } from "../ui/blocked-model";
+import { ticketActors } from "../ui/ticket-read";
 import { overviewOf } from "../overview";
 import { cardLabel, cardStatus, pipeline, stoppedTickets } from "../ui/factory-views-model";
 import { demoConnectors } from "./connectors";

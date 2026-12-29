@@ -8,7 +8,8 @@
  * from the same open `gh pr list` read that colours the backlog's chips.
  */
 import type { FrontierTreeNode, FrontierView, HumanReason, PullRowView, PullState, PullStatusView, TicketFactsView, TreeState } from "../contracts";
-import { type ActorLoop, type NextActor, ticketActors, yours } from "./blocked-model";
+import { type ActorLoop, type NextActor, yours } from "./blocked-model";
+import { ticketActors } from "./ticket-read";
 
 /* ------------------------------------------------------------------ sizing */
 
