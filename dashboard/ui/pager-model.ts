@@ -25,18 +25,23 @@ export interface Page<T> {
  * reader on an empty page.
  */
 export function paginate<T>(items: readonly T[], page: number, size: number): Page<T> {
+  return paginateSlice(items, 0, items.length, page, size);
+}
+
+/** `paginate` over the part of a list that was read: `items` starts at `offset` of the `total` there are. */
+export function paginateSlice<T>(items: readonly T[], offset: number, total: number, page: number, size: number): Page<T> {
   const per = Math.max(1, Math.floor(size));
-  const pages = Math.max(1, Math.ceil(items.length / per));
+  const pages = Math.max(1, Math.ceil(total / per));
   const at = Math.min(Math.max(0, Math.floor(page)), pages - 1);
   const start = at * per;
-  const rows = items.slice(start, start + per);
+  const rows = start < offset ? [] : items.slice(start - offset, start - offset + per);
   return {
     rows,
     page: at,
     pages,
     from: rows.length === 0 ? 0 : start + 1,
     to: start + rows.length,
-    total: items.length,
+    total,
   };
 }
 

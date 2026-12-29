@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -98,16 +98,6 @@ describe("local tracker", () => {
     const bodies = (await createLocalTracker({ file, key: "LOC" }).comments(1)).map((comment) => comment.body);
     expect(bodies).toHaveLength(writers * 5);
     expect(new Set(bodies).size).toBe(writers * 5);
-  });
-
-  it("breaks a lock left by a holder that died, rather than failing", async () => {
-    const file = join(scratchDir(), "tracker.json");
-    await seedLocalTracker(file, { key: "LOC", issue: { number: 1, title: "One" } });
-    writeFileSync(`${file}.lock`, "4242 dead-holder");
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(`${file}.lock`, old, old);
-    await createLocalTracker({ file, key: "LOC" }).comment(1, "after the crash");
-    expect(existsSync(`${file}.lock`)).toBe(false);
   });
 
   it("replaces the file atomically and leaves it whole when an op throws", async () => {

@@ -173,12 +173,13 @@ export function copyConflicts(draft: SettingsDraft): FieldProblem[] {
 }
 
 /**
- * The Add step menu's presets: a copy of each untracked env file the main
- * checkout holds, and the install its lockfile names, marked as the
- * dependency install. A preset whose step is already in the draft (by name,
- * or the install by flag) is left out, so the menu never offers a duplicate,
- * and so is a copy of a file `refuseFiles` lists: copied in, it would stop
- * every new loop from starting.
+ * The Add step menu's presets: a copy of each untracked env file the main checkout
+ * holds, and the install its lockfile names, marked as the dependency install. A
+ * preset whose step is already in the draft (a copy by the file it copies,
+ * whatever the step is called, the install by its flag) is left out, so the menu
+ * never offers a duplicate, and so is a copy of a file `refuseFiles` lists: copied
+ * in, it would stop every new loop from starting. A name already taken gets a
+ * suffix (`-2`).
  */
 export function setupPresets(suggestions: SettingsSuggestionsView | null, steps: readonly Step[], refuseFiles: readonly string[] = []): SetupPreset[] {
   if (suggestions === null) return [];
@@ -228,7 +229,7 @@ export function listOffers(candidates: readonly string[], current: readonly stri
   return candidates.filter((candidate) => !current.includes(candidate));
 }
 
-/** Files that shadow the injected env in most projects: the usual entries of "Files that block startup". */
+/** Files that shadow the injected env in most projects: the usual entries of "Files that block startup". A fixed list, so it is offered on the remote page too. */
 export const BLOCKING_FILE_OFFERS = [".env.local", ".env.development.local"] as const;
 
 /**

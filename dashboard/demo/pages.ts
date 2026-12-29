@@ -33,6 +33,7 @@ import type { DemoPageContext } from "./page-context";
 import { demoPull, demoPullDiff, demoTicket } from "./full-reads";
 import { demoIntake, demoIntakeMetrics, demoIntakeSession } from "./intake-pages";
 import { demoJav, demoUsage } from "./models-pages";
+import { parseUsageAsk, usageAnswer } from "../usage-tasks";
 import {
   demoAddProgress,
   demoAgentGuide,
@@ -95,7 +96,7 @@ function settingsContext(context: DemoPageContext, search: URLSearchParams): Dem
 
 /** The page rows' handlers. */
 export const DEMO_PAGE_READS = {
-  "GET /api/usage": ({ context }) => ({ body: demoUsage(context.page(), context.projectIds()) }),
+  "GET /api/usage": ({ context, search }) => ({ body: usageAnswer(demoUsage(context.page(), context.projectIds()), parseUsageAsk(search)) }),
   "GET /api/jav": ({ context }) => ({ body: demoJav(context.page()) }),
   "GET /api/settings": ({ context, search }) => {
     settingsContext(context.page(), search);

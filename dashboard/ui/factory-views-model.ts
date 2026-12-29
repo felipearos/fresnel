@@ -10,9 +10,9 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, FrontierTreeNode, LoopRole, Phase, PullCap, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
+import type { DashboardLoop, DashboardOverview, LoopRole, Phase, PullCap, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
-import { HUMAN_WHY, type NextActor, type TicketActor, ticketActors, yours } from "./blocked-model";
+import { HUMAN_WHY, type NextActor, type TicketActor, yours } from "./blocked-model";
 import { capHeld, capOf } from "./cap-model";
 import {
   AGENT_STATES,
@@ -24,11 +24,13 @@ import {
   type CellState,
   factoryFloor,
   type ProjectRead,
+  projectTickets,
   type ReadOutcome,
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
-import { hrefOn, issueHref } from "./issue-link";
+import { hrefOn, refOn } from "./issue-link";
 import { pullHref } from "./repositories";
+import type { Ticket, TiedToTicket } from "./ticket-read";
 
 /** An agent with what it is doing spelled out, for the views that write it instead of hovering it. */
 export interface AgentLine extends AgentCell {
@@ -36,6 +38,8 @@ export interface AgentLine extends AgentCell {
   issue: number | null;
   /** The ticket's title, or the ci-doctor's case subject. */
   title: string | null;
+  /** `issue` as its project's tracker writes it: `#184`, `AND-184`. */
+  issueRef: string | null;
   issueUrl: string | null;
   phase: Phase | null;
   /** A few words: the phase, "PR wait", "between tickets", why it stopped. */
@@ -63,9 +67,12 @@ function doing(loop: DashboardLoop, state: AgentState, cap: PullCap | undefined)
   return loop.supervisor === "alive" ? loop.loopStatus : "not running";
 }
 
-/** `cap`: the project's open pull requests against its cap, which is what an idle coder may be held by (#928). */
-export function agentLine(id: string, loop: DashboardLoop, nowMs: number, cap?: PullCap): AgentLine {
-  const cell = agentCell(id, loop, nowMs);
+/**
+ * `tracker`: the loop's own project's, not the page's.
+ * `cap`: the project's open pull requests against its cap, which is what an idle coder may be held by (#928).
+ */
+export function agentLine(id: string, loop: DashboardLoop, tracker: DashboardOverview["tracker"], nowMs: number, cap?: PullCap): AgentLine {
+  const cell = agentCell(id, loop, tracker, nowMs);
   // A live loop between tickets keeps its last issue number; only a busy one is on it.
   const busy = cell.state === "working" || cell.state === "waiting" || cell.state === "blocked";
   const issue = busy ? (loop.case?.issue ?? loop.issue) : null;
@@ -75,7 +82,8 @@ export function agentLine(id: string, loop: DashboardLoop, nowMs: number, cap?: 
     role: loop.role,
     issue,
     title,
-    issueUrl: issue === null ? null : issueHref(loop.repoUrl, issue),
+    issueRef: issue === null ? null : refOn(tracker, issue),
+    issueUrl: issue === null ? null : hrefOn(tracker, loop.repoUrl, issue),
     phase: cell.state === "working" ? loop.phase : null,
     doing: doing(loop, cell.state, cap),
     lastAt: loop.lastEvent?.at ?? loop.heartbeat,
@@ -115,7 +123,7 @@ const zero = <K extends string>(keys: readonly K[]): Record<K, number> =>
 
 export function projectSummary(read: ProjectRead, nowMs: number): ProjectSummary {
   const { id, dashboard, outcome } = read;
-  const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, nowMs, capOf(read.frontier))).sort(byAgentOrder);
+  const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, dashboard?.tracker, nowMs, capOf(read.frontier))).sort(byAgentOrder);
   const states = zero(AGENT_STATES);
   for (const agent of agents) states[agent.state] += 1;
   const tickets = zero(CELL_STATES);
@@ -177,9 +185,6 @@ export interface AttentionItem {
   at: string | null;
 }
 
-const walk = (nodes: readonly FrontierTreeNode[]): FrontierTreeNode[] =>
-  nodes.flatMap((node) => [node, ...walk(node.children)]);
-
 /**
  * Tickets that wait on the operator in one project, for one reason. They are
  * counted, not listed one per line: a project with thirty untriaged reports
@@ -190,7 +195,7 @@ export interface TicketAsk {
   project: string;
   why: string;
   /** `detail` is the ticket's own reason; null for one that waits on a person by its labels, where `why` already says it. */
-  tickets: { number: number; title: string; url: string | null; detail: string | null }[];
+  tickets: { number: number; /** The number as the project's tracker writes it. */ ref: string; title: string; url: string | null; detail: string | null }[];
   /** The project's backlog, where these are worked. */
   href: string;
 }
@@ -217,19 +222,6 @@ const ASK_ORDER = [
 /** Where a reason stands in that order, for a list that mixes the asks of several projects. */
 export const askRank = (why: string): number => ASK_ORDER.indexOf(why);
 
-/**
- * Who acts next on every open ticket of one project; empty until both of its
- * reads are in. Its PRs count only where the tickets are GitHub issues: they
- * are tied to tickets by GitHub's closing references, whose numbers are not a
- * Linear or Jira project's tickets.
- */
-export function projectActors({ dashboard, frontier }: ProjectRead, nowMs: number): Map<number, TicketActor> {
-  const view = frontier?.view ?? null;
-  if (dashboard === null || view === null) return new Map();
-  const linked = (dashboard.tracker?.kind ?? "github") === "github";
-  return ticketActors(view, linked ? frontier?.prs : null, dashboard.loops, nowMs, frontier?.tickets);
-}
-
 /** The group a ticket of the operator's is asked under; null for a held one, which asks nothing. */
 function askWhy({ actor, human, reason }: TicketActor & { actor: NextActor }): string | null {
   if (actor.because === "human") return human === null || human === "held" ? null : HUMAN_WHY[human];
@@ -249,14 +241,16 @@ export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): Ticket
   const asks: TicketAsk[] = [];
   for (const read of reads) {
     const { id, dashboard } = read;
-    const repoUrl = dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
+    // Until its overview is in, nobody can say which agents run.
+    if (dashboard === null) continue;
+    const repoUrl = dashboard.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
     const byWhy = new Map<string, TicketAsk>();
-    for (const ticket of yours(projectActors(read, nowMs))) {
+    for (const ticket of yours(projectTickets(read, nowMs).open)) {
       const why = askWhy(ticket);
       if (why === null) continue;
       const ask = byWhy.get(why) ?? { key: `${id}:${why}`, project: id, why, tickets: [], href: `/p/${encodeURIComponent(id)}/backlog` };
       const detail = ticket.actor.because === "human" ? ticket.detail : ticket.actor.line;
-      ask.tickets.push({ number: ticket.number, title: ticket.title, url: issueHref(repoUrl, ticket.number), detail });
+      ask.tickets.push({ number: ticket.number, ref: refOn(dashboard.tracker, ticket.number), title: ticket.title, url: hrefOn(dashboard.tracker, repoUrl, ticket.number), detail });
       byWhy.set(why, ask);
     }
     asks.push(...[...byWhy.values()].sort((x, y) => askRank(x.why) - askRank(y.why)));
@@ -286,7 +280,7 @@ export function attention(reads: readonly ProjectRead[], nowMs: number): Record<
   for (const { id, dashboard, frontier } of reads) {
     if (dashboard === null) continue;
     for (const loop of dashboard.loops) {
-      const agent = agentLine(id, loop, nowMs, capOf(frontier));
+      const agent = agentLine(id, loop, dashboard.tracker, nowMs, capOf(frontier));
       groups[GROUP_OF[agent.state]].push({
         key: agent.key,
         project: id,
@@ -625,8 +619,9 @@ export interface StoppedTicket {
 
 /**
  * The tickets that stay stopped until a person moves, out of every project:
- * the operator's, and the ones nobody has. The ones holding up most others
- * come first, then the stopped ones before the merely assigned.
+ * the operator's, less the ones they put aside, and the ones nobody has. The
+ * ones holding up most others come first, then the stopped ones before the
+ * merely assigned.
  */
 export function stoppedTickets(rows: readonly PipelineRow[], nowMs: number): { you: StoppedTicket[]; nobody: StoppedTicket[] } {
   const all = rows.flatMap((row) =>
@@ -649,8 +644,17 @@ export function stoppedTickets(rows: readonly PipelineRow[], nowMs: number): { y
 }
 
 /** Held out of scope by the plan, or triaged for the operator and then put on `hold` by them. */
-const isAside = (ticket: TicketActor | undefined, labels: readonly string[]): boolean =>
-  ticket?.human === "held" || (ticket?.actor?.because === "human" && labels.includes("hold"));
+const isAside = ({ human, actor, labels }: Ticket): boolean =>
+  human === "held" || (actor?.because === "human" && labels.includes("hold"));
+
+/** Why a ticket in the queue is not moving, in words and by kind; both null when it is simply next. */
+function heldBy({ stuck, human, state }: Ticket): Pick<TicketChip, "held" | "heldKind"> {
+  if (stuck) return { held: `stuck (${stuck})`, heldKind: "stuck" };
+  if (human) return { held: HUMAN_WHY[human], heldKind: "human" };
+  if (state === "blocked") return { held: "blocked behind another ticket", heldKind: "blocked" };
+  if (state === "occupied") return { held: "waits behind a pick", heldKind: "occupied" };
+  return { held: null, heldKind: null };
+}
 
 export interface PipelineRow {
   id: string;
@@ -664,7 +668,8 @@ export interface PipelineRow {
  * CODING until it has an open pull request, then in REVIEW (the PR, its CI and
  * the merge) until the PR merges; a merge in the last day is SHIPPED. The
  * agent holding a ticket rides on its chip, so the row reads who is pushing
- * what, and an agent on no ticket sits on the bench.
+ * what, and an agent on no ticket sits on the bench. On a Linear or Jira
+ * project no PR is tied to a ticket, so a claimed one stays in CODING.
  */
 export function pipeline(reads: readonly ProjectRead[], nowMs: number): PipelineRow[] {
   const rows: PipelineRow[] = [];
@@ -672,121 +677,90 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     const { id, dashboard, frontier } = read;
     if (dashboard === null) continue;
     // The tree and the PRs are the full frontier's (#67); the overview has neither.
-    const view = frontier?.view ?? null;
+    const tickets = projectTickets(read, nowMs);
     const repoUrl = dashboard.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
     // From this project's own read: the floor draws every project, and the page's repositories are one's.
-    const pullUrl = (pull: PullStatusView) => pullHref(repoUrl, pull.pr, pull.repo, frontier?.repos ?? []);
+    const prOf = (pull: PullStatusView): TicketChip["pr"] => ({
+      number: pull.pr,
+      state: pull.state,
+      url: pullHref(repoUrl, pull.pr, pull.repo, frontier?.repos ?? []),
+      known: pull.labels !== undefined,
+    });
     const loops = new Map(dashboard.loops.map((loop) => [loop.loop, loop]));
-    const prs = frontier?.prs ?? [];
-    const openPr = new Map(prs.filter((pull) => pull.state !== "merged").map((pull) => [pull.issue, pull]));
     const columns = Object.fromEntries(STAGE_COLUMNS.map((column) => [column, [] as TicketChip[]])) as Record<StageColumn, TicketChip[]>;
-    const actors = projectActors(read, nowMs);
-    const labelsOf = new Map((frontier?.tickets ?? []).map((ticket) => [ticket.number, ticket.labels]));
-    const nodes = new Map((view?.tree ?? []).flatMap((group) => walk(group.roots)).map((node) => [node.number, node]));
-    const blockersOf = new Map((view?.blocked ?? []).map((ticket) => [ticket.number, ticket.blockers]));
-    const isYours = (number: number): boolean => actors.get(number)?.actor?.who === "you";
-    const behindOf = (number: number): TicketChip["behind"] => {
-      const blockers = blockersOf.get(number) ?? [];
-      const first = blockers.find(isYours) ?? blockers[0];
-      return first === undefined ? null : { number: first, yours: isYours(first) };
-    };
-    const trails = new Map((frontier?.trails ?? []).map((trail) => [trail.issue, trail]));
-    const trailOf = (number: number) => {
-      const trail = trails.get(number);
-      return trail === undefined ? null : chipTrail(trail, nowMs);
-    };
     const seen = new Set<number>();
     const onTicket = new Set<string>();
 
     const holder = (loopName: string | null) => {
       const loop = loopName === null ? undefined : loops.get(loopName);
       if (loop === undefined) return null;
-      const line = agentLine(id, loop, nowMs);
+      const line = agentLine(id, loop, dashboard.tracker, nowMs);
       return { loop: line.loop, state: line.state, href: line.href };
     };
-    const chip = (
-      number: number,
-      title: string,
-      agent: TicketChip["agent"],
-      held: string | null,
-      heldKind: HeldKind | null = null,
-    ): TicketChip => {
-      const pull = openPr.get(number);
+    const isYours = (number: number): boolean => tickets.get(number)?.actor?.who === "you";
+    const behindOf = (blockers: readonly number[]): TicketChip["behind"] => {
+      const first = blockers.find(isYours) ?? blockers[0];
+      return first === undefined ? null : { number: first, yours: isYours(first) };
+    };
+    const chip = (number: number, title: string, { pull, trail, labels }: TiedToTicket, over: Partial<TicketChip>): TicketChip => {
+      const ticket = tickets.get(number);
       return {
         key: `${id}:${number}`,
         number,
         title,
         // This project's own tracker: the page draws several, and the shell knows one.
         url: hrefOn(dashboard.tracker, repoUrl, number),
-        agent,
-        pr: pull === undefined ? null : { number: pull.pr, state: pull.state, url: pullUrl(pull), known: pull.labels !== undefined },
-        held,
-        heldKind,
+        agent: null,
+        pr: pull === null ? null : prOf(pull),
+        held: null,
+        heldKind: null,
         shippedAt: null,
-        trail: held === null ? trailOf(number) : null,
-        act: actors.get(number)?.actor ?? null,
-        labels: labelsOf.get(number) ?? [],
-        frees: nodes.get(number)?.frees ?? 0,
-        behind: behindOf(number),
-        aside: isAside(actors.get(number), labelsOf.get(number) ?? []),
+        trail: trail === null ? null : chipTrail(trail, nowMs),
+        act: ticket?.actor ?? null,
+        labels,
+        frees: ticket?.frees ?? 0,
+        behind: behindOf(ticket?.queueBlockers ?? []),
+        aside: ticket !== undefined && isAside(ticket),
+        ...over,
       };
     };
+    const claimed = (number: number, title: string, tied: TiedToTicket, agent: TicketChip["agent"]): void => {
+      seen.add(number);
+      columns[tied.pull === null ? "coding" : "review"].push(chip(number, title, tied, { agent }));
+    };
 
-    const titles = new Map<number, string>();
-    if (view !== null) {
-      for (const ticket of view.inFlight) {
-        const agent = holder(ticket.loop);
+    for (const ticket of tickets.open) {
+      if (ticket.claim !== null) {
+        const agent = holder(ticket.claim.loop);
         if (agent !== null) onTicket.add(agent.loop);
-        columns[openPr.has(ticket.number) ? "review" : "coding"].push(chip(ticket.number, ticket.title, agent, null));
+        claimed(ticket.number, ticket.title, ticket, agent);
+      } else if (ticket.place === "ticket" && ticket.state !== "in-flight") {
         seen.add(ticket.number);
-      }
-      for (const node of view.tree.flatMap((group) => walk(group.roots))) {
-        titles.set(node.number, node.title);
-        if (node.state === "done" || node.state === "in-flight" || seen.has(node.number)) continue;
-        seen.add(node.number);
-        const held = node.stuck
-          ? `stuck (${node.stuck})`
-          : node.human
-            ? HUMAN_WHY[node.human]
-            : node.state === "blocked"
-              ? "blocked behind another ticket"
-              : node.state === "occupied"
-                ? "waits behind a pick"
-                : null;
-        const heldKind: HeldKind | null = node.stuck
-          ? "stuck"
-          : node.human
-            ? "human"
-            : node.state === "blocked"
-              ? "blocked"
-              : node.state === "occupied"
-                ? "occupied"
-                : null;
-        columns.queued.push(chip(node.number, node.title, null, held, heldKind));
+        const held = heldBy(ticket);
+        columns.queued.push(chip(ticket.number, ticket.title, ticket, { ...held, ...(held.held === null ? {} : { trail: null }) }));
       }
     }
     // A non-coder working a ticket the tree does not hold (a PR it tends, a CI case) still rides a chip.
     for (const loop of dashboard.loops) {
-      const line = agentLine(id, loop, nowMs);
+      const line = agentLine(id, loop, dashboard.tracker, nowMs);
       if (onTicket.has(line.loop) || line.issue === null || seen.has(line.issue)) continue;
       if (line.state !== "working" && line.state !== "waiting" && line.state !== "blocked") continue;
       onTicket.add(line.loop);
-      seen.add(line.issue);
-      columns[openPr.has(line.issue) ? "review" : "coding"].push(
-        chip(line.issue, line.title ?? `#${line.issue}`, { loop: line.loop, state: line.state, href: line.href }, null),
-      );
+      claimed(line.issue, line.title ?? `#${line.issue}`, tickets.tied(line.issue), { loop: line.loop, state: line.state, href: line.href });
     }
-    for (const pull of prs) {
-      if (pull.state !== "merged" || pull.mergedAt === null) continue;
-      if (nowMs - Date.parse(pull.mergedAt) > SHIPPED_WINDOW_MS || seen.has(pull.issue)) continue;
+    for (const pull of tickets.merged) {
+      if (pull.mergedAt === null || nowMs - Date.parse(pull.mergedAt) > SHIPPED_WINDOW_MS || seen.has(pull.issue)) continue;
       seen.add(pull.issue);
+      const ticket = tickets.closed(pull.issue) ?? tickets.get(pull.issue);
+      // A spec's own pull request goes by its number: the card is for that work, not for all under the spec.
+      const title = ticket?.place === "ticket" ? ticket.title : `PR #${pull.pr}`;
       columns.shipped.push({
         key: `${id}:${pull.issue}`,
         number: pull.issue,
-        title: titles.get(pull.issue) ?? `PR #${pull.pr}`,
+        title,
         url: hrefOn(dashboard.tracker, repoUrl, pull.issue),
         agent: null,
-        pr: { number: pull.pr, state: "merged", url: pullUrl(pull), known: pull.labels !== undefined },
+        pr: prOf(pull),
         held: null,
         heldKind: null,
         shippedAt: pull.mergedAt,
@@ -805,7 +779,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
 
     const bench = dashboard.loops
       .filter((loop) => !onTicket.has(loop.loop))
-      .map((loop) => agentLine(id, loop, nowMs, capOf(frontier)))
+      .map((loop) => agentLine(id, loop, dashboard.tracker, nowMs, capOf(frontier)))
       .sort(byAgentOrder);
     rows.push({ id, columns, bench });
   }
@@ -941,7 +915,7 @@ export function sampleOf(reads: readonly ProjectRead[], nowMs: number): Sample {
   const agents: Sample["agents"] = {};
   for (const { id, dashboard } of reads) {
     for (const loop of dashboard?.loops ?? []) {
-      const line = agentLine(id, loop, nowMs);
+      const line = agentLine(id, loop, dashboard?.tracker, nowMs);
       if (TRACKED.has(line.state)) agents[line.key] = { state: line.state, phase: line.phase, issue: line.issue };
     }
   }

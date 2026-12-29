@@ -3257,6 +3257,18 @@ reviewer, CI doctor, PR medic, clerk, verifier and sentinel run uncapped, since
 the gate spawns nothing without work and each iteration has its own token cap.
 `RALPH_MAX_ITERATIONS` overrides it for one launch, `0` meaning no cap.
 
+`frontier/next.ts` runs the frontier from the harness's `origin/main`, not from
+the checkout: each run fetches, asks git which commit `origin/main` is, and runs
+that commit's code. The code itself is kept per commit in
+`${XDG_CACHE_HOME:-~/.cache}/ralph/frontier/` (`frontier/kept-tree.ts`), about
+2 MB each, and shared by every loop of the host, so git reads the ~60 modules
+once per commit instead of on every poll. Every file is checked against its hash
+before a run, and a damaged tree is rebuilt. A tree is removed when it was last
+used over an hour ago and no running process names it, each time a new one is
+built. When the folder cannot be written, or git fails half way through a build,
+the run makes a temp copy instead, as every run once did. The folder is safe to
+delete while no loop is polling.
+
 Run bare, `frontier/next.ts` assigns every READY NOW ticket to the project's
 owner, which is the operator's bulk claim. Inside a loop session (`RALPH_RUN_ID`
 set, which `ralph.sh` exports) a run that is neither `--take-one` nor
@@ -3308,11 +3320,17 @@ the first 8 hex digits of the SHA-256 of the worktree's real path. It takes that
 name too when a dead supervisor's children cannot be stopped in time. Every start
 looks under both names for a live supervisor of its worktree first. Without
 `systemd-run --user`, when it refuses, or when other worktrees hold both names,
-it falls back to `nohup setsid`; `loop.stdout` says which path it took. After a
-`systemd-run` that refused or stalled, a background step then moves the running
-loop into the `<hash>` scope, waiting up to a minute for a slow user manager
-(#1301); until it has, or if it fails, the loop shares the cgroup it was
-launched from, such as the dashboard's, and that cgroup's memory limit.
+it falls back to `nohup setsid`; `loop.stdout` says which path it took. A user
+manager that gives no answer within 3 seconds, as after a boot on a loaded host,
+does not hold up the start either: the loop is launched the same way. After a
+stalled manager, or a `systemd-run` that refused or stalled, a background step
+then moves the running loop into the `<hash>` scope (#1301). It waits up to 15
+minutes for the manager to answer, and ends early when the manager refuses or the
+loop ends. Until it has moved the loop, or if it cannot, the loop shares the
+cgroup it was launched from, such as the dashboard's, and that cgroup's memory
+limit. Memory that a process already had in use when it was moved stays counted
+there until the process frees it or ends. Every question to systemd has a time limit, so a start fits the
+dashboard's 30 second limit however many of them hang.
 `RALPH_LOOP_SCOPE=off` forces the fallback (the test suite sets it). A reboot is covered by the dashboard's
 reconciler, which restarts every loop that died without choosing to stop and,
 since #6, every loop the shutdown itself stopped: a supervisor's trap records
@@ -3820,7 +3838,8 @@ work, and the merge steps and the CI wait go on as before.
   the 60 minutes start again. When each loop started is in
   `quota-stand-down.json`, in the same directory.
 - Only projects whose tickets are GitHub issues stand down, and `--once` never
-  does. A quota or a start that cannot be read or written means no stand-down.
+  does. An answer from the shared reading below costs no points, so it is given
+  while the quota is low too. A quota or a start that cannot be read or written means no stand-down.
 - A stand-down is no failed read for the `gate-blind` alert, but it does not end
   a count that has begun, and a pull request or claim list that could not be
   read in the same poll counts as ever. It keeps an active hold, and gives the
@@ -3847,6 +3866,32 @@ timestamp from the future, or a last full read six hours old all fall back to th
 full read and rewrite the file (write-then-rename, so concurrent loops never
 leave a torn one). Deleting the file is always safe. Linear and Jira projects
 read their closed issues as before. See `tracker/closed-census.ts`.
+
+**Waiting loops share one reading of the backlog** (`frontier/shared-backlog.ts`).
+From its second poll on, a waiting coder or triager first asks GitHub what
+changed last: the five most recently updated issues and pull requests, one REST
+call and no GraphQL points. If a loop of the same project on this host has read
+the backlog since that change, its reading answers, and the 7 or so points of a
+poll are not spent.
+
+- A shared reading can only say that there is nothing to do. Whatever else it
+  shows (a ticket, the loop's own pull request or claim, a doubt) is asked again
+  live, and a claim always reads live. The first poll after an iteration, `--once`
+  and a loop that holds a verdict (#771) read live too.
+- A new ticket, a label, an edit, a comment, a close or a merge is seen by the next poll,
+  as before. GitHub does not stamp a blocker link that is added or removed, a
+  blocker closed in another repository, or a deleted issue: those can stay
+  unseen for up to 10 minutes, and the loop's poll after that.
+- The reading is `<git-common-dir>/ralph-shared-backlog.<key>.json`. The key
+  covers the repository, the GitHub account and the harness code, so loops that
+  differ in one never share. There is no lock: loops that find it out of date
+  together each read for themselves. Missing, damaged, too old or not writable,
+  it means a live read. Deleting it is always safe.
+- Nothing is kept within 10 seconds of a change, so that GitHub's servers agree
+  on it first. A backlog that changes every half minute gains nothing.
+- Loops that share wait their poll interval give or take a tenth, so
+  that they do not drift onto the same moment and race for a ticket.
+- Linear and Jira projects, and a project of several repositories, read as before.
 
 The open issues are read newest first and stop at 500 (`OPEN_ISSUE_CENSUS_LIMIT`
 in `tracker/github.ts`). When more remain, the frontier prints `warning: the
@@ -5193,6 +5238,12 @@ names, or by its age for a log with another name, so a loop with no log yet
 normally costs one directory listing (#1205). A run id that does not end in a
 start time and a pid is looked for in every log.
 
+`loop-state.ts status` needs only the last activity of each log, so it parses
+the log's last 64 KB and searches the bytes before them for a later receipt
+time. When the tail does not prove the answer (no activity of the run in it, or
+a later one before it) it parses a larger tail, and in the end the whole log.
+`observe.ts` and `timeline.ts` use every event and always parse the whole log.
+
 Use the timeline to correlate stages and the failure record to distinguish a
 runner denial, provider outage, timeout, or model-level stop. Absence of a signal
 is unknown state, not successful execution. A turn that ends in an error of its
@@ -6146,6 +6197,16 @@ cleared from that store, under the rule `abandon` follows above — a pid
 missing on this host says nothing about a holder on another one, so a reader
 of those leases still honours their expiry. A role that registers no store,
 which is every coder and triager, reads no file and takes no lock.
+
+The small JSON records that loops, gates and the dashboard's commands share
+(the host lease, the blockers, the parks, the gate verdicts, each role's store,
+the eval inbox, a local tracker's file, the push devices, the project list) are each changed under a lock file beside
+them, held for milliseconds. A process killed while it holds one leaves the file
+behind. The next change waits until that file is 10 seconds old, clears it and
+goes on; it gives up only after 20 seconds, so nobody has to delete such a lock
+by hand. An alert that is out of its own time budget waits less, and leaves the
+change to the next send. The rules are in `loop/locked-file.ts`. The claim lock
+below is another kind, with rules of its own.
 
 The heartbeat's pulse breaks a `next-tasks-claim.lock` whose holder pid is
 dead, or that is empty (or unreadable) and older than two minutes, and says so

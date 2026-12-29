@@ -86,6 +86,10 @@ const sleptToast = (project: string): void => {
  * The confirmation a sleep asks for, with its optional reason. Shared by the
  * top bar and a rail tile's menu; it posts to `project` by name, so a tile can
  * put to sleep a project the page is not showing.
+ *
+ * It also asks when the project wakes: when somebody wakes it, or by itself at a
+ * time. That time is read in the zone the Time zone setting gives the page, so the
+ * dialog names the zone and the instant before anything is sent.
  */
 export function ProjectSleepDialog({
   project,

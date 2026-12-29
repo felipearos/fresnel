@@ -1,6 +1,6 @@
 /**
- * The Settings page's Edit form (#691): its draft, its checks and what a
- * proposal came to, kept apart from the React so they are tested without a DOM.
+ * The Settings page's config fields, edited in place (#691): their draft, its checks and
+ * what a proposal came to, kept apart from the React so they are tested without a DOM.
  *
  * The gate and worktree setup checks are the harness's own, from the rule leaf
  * `loop/gate-rules.ts`: a form that offers Save for what the proposal then
@@ -87,7 +87,7 @@ export function projectEditProblems(form: ProjectForm, view: ProjectSettingsView
   ].filter((problem): problem is string => problem !== null);
 }
 
-/** The Gates form's draft: the gates as rows, the two lists as textareas, one entry per line. */
+/** The Gates form's draft: the gates as rows, the two lists as text, one entry per line, which the page draws as chips. */
 export interface GatesForm {
   gates: { name: string; command: string }[];
   requiredChecks: string;
@@ -104,9 +104,8 @@ export function gatesFormFromView(view: ProjectSettingsView): GatesForm {
 }
 
 /**
- * A textarea as the list it stands for. Blank lines and the spaces around an
- * entry are dropped: they are how a textarea is typed in, not entries the
- * operator meant to send.
+ * A list's text as the list it stands for. Blank lines and the spaces around an
+ * entry are dropped: they are not entries the operator meant to send.
  */
 export function gatesFormList(text: string): string[] {
   return text
@@ -697,7 +696,8 @@ const RELAY_STAMP = { id: "00000000-0000-0000-0000-000000000000", via: "remote" 
 /**
  * Whether an edit is too long to relay (9B): the remote function stores the
  * body with its stamps and refuses one past the cap with a bare 413. The page
- * says so beside the edit instead, and the local page proposes it as usual.
+ * says so beside the edit and keeps Review off instead, and the local page
+ * proposes it as usual.
  */
 export function relayedEditTooLarge(edit: ProjectEdit | null): boolean {
   if (edit === null) return false;

@@ -1,3 +1,8 @@
+/**
+ * The CLI read module over a recording executor and a fake clock, so no CLI runs and no test
+ * waits: the invocation a surface becomes, which failure counts as unavailable and which as
+ * drift, what each degrade policy makes of both, and how the TTL cache keeps, shares and drops.
+ */
 import { describe, expect, it, vi } from "vitest";
 
 import { createCliReader, createTtlCache, RalphContractError, RalphUnavailableError, type CliSurface } from "./cli-read";

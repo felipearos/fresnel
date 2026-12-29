@@ -4,6 +4,7 @@
 // plus keep-alive and prefetch, which replace its forget-on-last-unsubscribe.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { firstUsageAsk } from "../usage-tasks";
 import { bindRead, bindReads, createQueryReads, KEEP_ALIVE_MS, type ReadClock, type ReadVisibility } from "./query-reads";
 import {
   agentsRead,
@@ -1482,7 +1483,7 @@ describe("the polled reads on the Query layer (#733)", () => {
     ["projectSetupRead", projectSetupRead("alpha")],
     ["projectSleepRead (local)", projectSleepRead("alpha", false)],
     ["bridgeStatusRead (remote)", bridgeStatusRead("alpha", true)],
-    ["usageRead", usageRead("alpha")],
+    ["usageRead", usageRead("alpha", firstUsageAsk(null))],
     ["sentinelRead", sentinelRead("alpha")],
     ["reviewerRead", reviewerRead("alpha")],
     ["notificationsRead", notificationsRead("alpha")],

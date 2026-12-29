@@ -4,8 +4,8 @@
  * models.ts by `lineup.test.ts`). One handler per route-table row, typed by
  * that row (`RouteHandler<Id, DemoContext>`), as `edits.ts`'s `DEMO_EDITS`. A
  * saved view is one more `DemoEdit`, appended through `DemoContext.log`, the
- * router's simulated store; the crew ignores it, and the catalogue stays
- * refused.
+ * router's simulated store; the crew ignores it. The editor's catalogue and
+ * model updates are reads in `world-reads.ts`.
  *
  * A refused request answers in the live lineup server's `{ error, message }`
  * shape, as a `RouteRefusal`. A save the resolver refuses answers its

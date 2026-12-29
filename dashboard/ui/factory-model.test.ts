@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import type {
@@ -8,8 +8,10 @@ import type {
   FrontierView,
   LoopRole,
   PullStatusView,
+  TrackerLinkView,
 } from "../contracts";
 import { agentState, factoryFloor, type ProjectRead } from "./factory-model";
+import { setTrackerLinks } from "./issue-link";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 
@@ -155,6 +157,55 @@ describe("the factory floor", () => {
     expect(floor).toMatchObject({ tasks: 6, active: 1, shipped: 0 });
   });
 
+  const RUNS = loop("ralph", "coder", { issue: 1 });
+  const BETWEEN = loop("remo", "coder", { loopStatus: "idle" });
+  const DOWN = loop("rafa", "coder", { supervisor: "dead" });
+  const laneOf = (view: Partial<FrontierView>, prs: PullStatusView[] = []) =>
+    factoryFloor([{ id: "acme", ...snapshot([RUNS, BETWEEN, DOWN], frontier(view), prs) }], NOW).lanes[0]!.cells;
+
+  it.each<[string, FrontierTreeNode, string | null | undefined, string, string]>([
+    ["its loop works it", node(1, "in-flight"), "ralph", "working", "ralph is working it"],
+    ["its loop works it, whatever its label says", node(1, "in-flight", { stuck: "ralph-blocked" }), "ralph", "working", "ralph is working it"],
+    ["its loop is between iterations", node(1, "in-flight"), "remo", "waiting", "claimed by remo, which is between iterations"],
+    ["its loop is down", node(1, "in-flight"), "rafa", "waiting", "claimed by rafa, whose loop is not running"],
+    ["no loop holds it", node(1, "in-flight", { detail: "PR #9" }), null, "waiting", "claimed by PR #9"],
+    ["nobody says who holds it", node(1, "in-flight"), null, "waiting", "claimed by someone"],
+    ["it is stuck", node(1, "in-flight", { stuck: "remo-blocked", human: "needs-info" }), "remo", "waiting", "stuck (remo-blocked)"],
+    ["it is on a person", node(1, "open", { human: "needs-info" }), undefined, "waiting", "waits on you"],
+    ["it is blocked", node(1, "blocked"), undefined, "queued", "blocked behind another ticket"],
+    ["its group is taken", node(1, "occupied"), undefined, "queued", "waits behind a pick"],
+    ["nobody took it", node(1, "ready"), undefined, "queued", "not started"],
+  ])("says why a ticket is where it is when %s", (_when, ticket, owner, state, why) => {
+    const cells = laneOf({ tree: roots(ticket), inFlight: owner === undefined ? [] : [inFlight(1, owner)] });
+    expect(cells.map((cell) => [cell.number, cell.state, cell.why])).toEqual([[1, state, why]]);
+  });
+
+  it("draws no cell for a spec that heads a group, nor for a ticket only a flat list names", () => {
+    const spec = { number: 30, title: "a spec", state: "open" as const, detail: null, stuck: "ralph-blocked", blockers: [] };
+    const cells = laneOf({
+      tree: [{ ...roots(node(1, "ready", { children: [node(2, "blocked")] }))[0]!, spec }],
+      inFlight: [inFlight(5, "ralph")],
+      human: [{ number: 6, title: "ticket 6", reason: "needs-info" }],
+    });
+    expect(cells.map((cell) => cell.number)).toEqual([1, 2]);
+  });
+
+  it("ships no ticket the tree still has open, and names one it does not have by its PR", () => {
+    const merged = (issue: number): PullStatusView => ({ issue, pr: issue * 10, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" });
+    const cells = laneOf({ tree: roots(node(7, "ready")) }, [merged(7), merged(8)]);
+    expect(cells.map((cell) => [cell.number, cell.state, cell.title, cell.why])).toEqual([
+      [7, "queued", "ticket 7", "not started"],
+      [8, "shipped", "PR #80", "merged in PR #80"],
+    ]);
+  });
+
+  it("names a shipped spec by its pull request, as the pipeline does", () => {
+    const spec = { number: 30, title: "a spec", state: "done" as const, detail: null, stuck: null, blockers: [] };
+    const merged: PullStatusView = { issue: 30, pr: 300, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" };
+    const cells = laneOf({ tree: [{ ...roots(node(1, "ready"))[0]!, spec }] }, [merged]);
+    expect(cells.map((cell) => [cell.number, cell.title])).toEqual([[1, "ticket 1"], [30, "PR #300"]]);
+  });
+
   it("ships a PR merged in the last day and drops an older one", () => {
     const prs: PullStatusView[] = [
       { issue: 7, pr: 70, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" },
@@ -168,6 +219,56 @@ describe("the factory floor", () => {
       { number: 7, state: "shipped", title: "ticket 7", url: "https://github.com/o/r/pull/70" },
     ]);
     expect(floor.shipped).toBe(1);
+  });
+
+  it.each<[string, TrackerLinkView | undefined, number[]]>([
+    // A PR closes GitHub numbers: ACM-7 is not what PR #70 merged (#1281).
+    ["ships nothing from a merged PR on Linear", { kind: "linear", prefix: "ACM-", link: null }, []],
+    ["ships a merged PR's ticket on GitHub", { kind: "github", prefix: "#", link: null }, [7]],
+    ["ships a merged PR's ticket with no tracker named", undefined, [7]],
+  ])("%s", (_, tracker, shipped) => {
+    const read = snapshot([loop("ralph", "coder")], frontier({ tree: roots(node(7, "done")) }), [
+      { issue: 7, pr: 70, state: "merged", draft: false, mergedAt: "2026-10-13T09:00:00Z" },
+    ]);
+    const dashboard = tracker === undefined ? read.dashboard! : { ...read.dashboard!, tracker };
+    const floor = factoryFloor([{ id: "acme", ...read, dashboard }], NOW);
+    expect(floor.lanes[0]!.cells.map((cell) => cell.number)).toEqual(shipped);
+    expect(floor.shipped).toBe(shipped.length);
+  });
+
+  it("links a coder lane's ticket on its own project's tracker", () => {
+    const read = snapshot([loop("ralph", "coder")], frontier({ tree: roots(node(7, "ready")) }), []);
+    const tracker: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
+    const floor = factoryFloor([{ id: "acme", ...read, dashboard: { ...read.dashboard!, tracker } }], NOW);
+    expect(floor.lanes[0]!.cells.map((cell) => cell.url)).toEqual(["https://linear.app/acme/issue/ACM-7"]);
+  });
+
+  describe("what an agent holds, on its own project's tracker whichever project the page opened last (#1364)", () => {
+    const linear: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
+    const github: TrackerLinkView = { kind: "github", prefix: "#", link: "https://github.com/o/r/issues/{n}" };
+    afterEach(() => setTrackerLinks(null));
+
+    it.each<[string, TrackerLinkView | undefined, TrackerLinkView | null, string, string]>([
+      ["a GitHub ticket after a Linear project", github, linear, "https://github.com/o/r/issues/", "#"],
+      ["a ticket with no tracker named after a Linear project", undefined, linear, "https://github.com/o/r/issues/", "#"],
+      ["a Linear ticket after a GitHub project", linear, github, "https://linear.app/acme/issue/ACM-", "ACM-"],
+      ["a Linear ticket before any project", linear, null, "https://linear.app/acme/issue/ACM-", "ACM-"],
+    ])("%s", (_, own, last, page, prefix) => {
+      setTrackerLinks(last);
+      const read = snapshot(
+        [
+          loop("tria", "triager", { issue: 40, issueTitle: "triage me" }),
+          loop("doc", "ci-doctor", { case: { key: "red-main", kind: "ci", subject: "main is red", issue: 41 } as unknown as DashboardLoop["case"] }),
+        ],
+        frontier(),
+      );
+      const { tracker: _none, ...rest } = read.dashboard!;
+      const { lanes } = factoryFloor([{ id: "acme", ...read, dashboard: own === undefined ? rest : { ...rest, tracker: own } }], NOW);
+      expect(lanes.map((lane) => lane.cells.map((cell) => cell.url))).toEqual([[`${page}40`], [`${page}41`]]);
+      const [cell] = lanes[0]!.agentCells;
+      expect(cell!.hover.ticket).toBe(`${prefix}40 triage me`);
+      expect(cell!.lines).toContain(`${prefix}40 triage me`);
+    });
   });
 
   it("gives the other agent types their own lanes, across projects", () => {

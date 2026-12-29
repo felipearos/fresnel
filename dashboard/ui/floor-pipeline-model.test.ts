@@ -353,6 +353,7 @@ it("names the agents on no ticket and counts the ones that are down", () => {
     role: "coder",
     issue,
     title: null,
+    issueRef: issue === null ? null : `#${issue}`,
     issueUrl: null,
     phase: null,
     doing: "between tickets",

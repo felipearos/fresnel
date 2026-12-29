@@ -3,11 +3,10 @@
  *
  * Nothing here imports ralph TypeScript but the types of three rule leaves
  * (house rule 3), which the compiler erases. The shapes below are the
- * *narrowed* copies of what the runtime's JSON actually contains: the adapter
- * is the only code that knows the CLI names, flags and raw JSON, and it hands
- * the aggregation these types. That is what makes the GUI extractable — move
- * the files, repoint the adapter, and the projection above the seam is
- * unchanged.
+ * *narrowed* copies of what the runtime's JSON actually contains: the adapters
+ * are the only code that knows the CLI names, flags and raw JSON, and they hand
+ * the pages these types. That is what makes the GUI extractable — move the
+ * files, repoint the adapters, and the projection above the seam is unchanged.
  *
  * The unions are declared as runtime arrays plus a type derived from them so
  * the adapter can validate JSON against the same list the type is built from;
@@ -2369,8 +2368,37 @@ export type MachineSpendView =
   | { state: "reading" }
   | { state: "unavailable"; readAt: string; why: string };
 
-/** `GET /api/p/:project/usage`: the project's own spend, and the account's plan. */
+/**
+ * Where an answer's `tasks` sit in the list, when the request asked for a page
+ * of them (`?offset=&limit=`, `usage-tasks.ts`). `all`, `loops`, `stages` and
+ * `unpriced` are over every task of the project, or of the one loop asked for
+ * (`only`), whatever the page and the filter.
+ */
+export interface TaskPageView {
+  /** The place of the first task sent among those that pass the filter. */
+  offset: number;
+  /** Tasks that pass the filter. */
+  total: number;
+  /** Tasks there are, filtered or not. */
+  all: number;
+  /** The loops with a task, by name. */
+  loops: string[];
+  /** Every stage a task names, in the order the newest tasks name them. */
+  stages: string[];
+  /** Whether any task has unpriced tokens. */
+  unpriced: boolean;
+  /** Tasks asked for by key that are not in `tasks`; one that no longer exists is absent. */
+  also: TaskCostView[];
+}
+
+/**
+ * `GET /api/p/:project/usage`: the project's own spend, and the account's plan.
+ * Asked for one loop (`only`) or for rows alone (`rows`), `loops` holds that
+ * loop or nothing, and `models`, `daily`, the account and the machine are left out.
+ */
 export interface ProjectUsageReport extends UsageReport {
+  /** Present only when the request asked for a page: `tasks` is then that page. A server that does not page leaves it out. */
+  taskPage?: TaskPageView;
   /** Absent when the server observes one project with no registry. */
   account?: AccountUsageView;
   /** Absent when the server has no UsageBar reader. */
@@ -3238,6 +3266,14 @@ export interface NotificationsView {
   unread: number;
   /** Present only when the request asked for a page; a server that does not page leaves it out. */
   page?: NotificationsPage;
+}
+
+/**
+ * `GET /api/notifications/unread`: how many alerts are unread, the `unread` of
+ * `NotificationsView` without the feeds, for a page that draws only the number.
+ */
+export interface UnreadAlertsView {
+  unread: number;
 }
 
 export const HISTORY_SOURCES = ["command", "signal", "repair"] as const;

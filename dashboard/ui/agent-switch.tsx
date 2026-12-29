@@ -1,6 +1,7 @@
 /**
- * The line a sentinel's or verifier's card shows while the config has it off
- * (#789). The switch itself is the sheets' kill switch strip (`rules-ui.tsx`).
+ * The line a sentinel's, verifier's or reviewer's card shows while the config has
+ * it off (#789). The switch itself is the sheets' kill switch strip
+ * (`rules-ui.tsx`).
  *
  * Every word is `rules-save-model.ts`'s, which is tested; this file only draws.
  */
@@ -23,7 +24,7 @@ function OffLine({ text }: { text: string | null }) {
 
 /**
  * Each reads the base branch's rules, which is what the gate re-reads; one hook apiece, so neither is conditional.
- * The rules-only read skips the open-PR lookup: the line never shows it, and it is a `gh` call on every cold load (#65).
+ * The rules-only read (`?pending=skip`) skips the open-PR lookup: the line never shows it, and it is a `gh` call on every cold load (#65).
  */
 function SentinelOff() {
   const read = useSentinelRules().read;
@@ -57,7 +58,8 @@ export function ConfigOffNote({ role }: { role: string }) {
 
 /**
  * The same line for every role of a list at once, by role: a phone's rows say
- * it in their second line (#996). Only the roles of `roles` are read.
+ * it in their second line (#996), and its Following fold says it of the
+ * verifier (#998). Only the roles of `roles` are read.
  */
 export function useSwitchedOff(roles: ReadonlySet<LoopRole>): (role: LoopRole) => string | null {
   const wants = (role: LoopRole): boolean => !isRemote() && roles.has(role);

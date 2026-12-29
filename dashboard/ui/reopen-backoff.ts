@@ -9,6 +9,7 @@
 
 /** The first wait before re-opening, doubled per failure. */
 const REOPEN_FIRST_MS = 5_000;
+/** The longest wait the doubling reaches. */
 const REOPEN_MAX_MS = 60_000;
 
 /** The backoff's timer; real by default, injected by tests. */

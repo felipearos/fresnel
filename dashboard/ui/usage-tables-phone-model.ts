@@ -5,11 +5,13 @@
  * the phone and the desktop's tables never disagree. Pure.
  */
 import type { AccountUsageView, LoopSpendView, StageSpendView, TaskCostView } from "../contracts";
-import { matchesQuery } from "./pager-model";
+import { taskKey } from "../usage-tasks";
 import { providerOf, totalTokens, type SpendDay, type SpendModel, type SpendOverview, type SpendRange } from "./spend-model";
 import { ago, compactTokens, pct, usd } from "./usage-format";
 import { rangeLabel } from "./usage-limits-model";
 import { providerBrand } from "./usagebar-brand";
+
+export { matchingTasks, taskKey } from "../usage-tasks";
 
 export type BreakdownTab = "tasks" | "loops" | "projects" | "models" | "days";
 export type ProjectSpend = AccountUsageView["projectSpend"][number];
@@ -29,22 +31,6 @@ const tokenCount = new Intl.NumberFormat();
 /** A token count to the last token: `1,234,567 tokens`. */
 export const exactTokens = (tokens: number): string => `${tokenCount.format(tokens)} tokens`;
 
-/** The tasks a search text and a loop leave; a null loop is every loop. */
-export function matchingTasks(tasks: readonly TaskCostView[], query: string, loop: string | null): TaskCostView[] {
-  return tasks.filter(
-    (task) =>
-      (loop === null || task.loop === loop) &&
-      matchesQuery(
-        query,
-        task.issue,
-        task.issue === null ? "no issue" : null,
-        task.loop,
-        ...task.stages.map((stage) => stage.stage),
-        ...task.models.map((model) => model.model),
-      ),
-  );
-}
-
 /** `3 of 12 tasks`, beside a filter. */
 export const taskCountText = (matching: number, total: number): string => `${matching} of ${total} tasks`;
 
@@ -61,8 +47,6 @@ export const codexTotal = (loop: LoopSpendView): number =>
 
 /* ----------------------------------------------------------------- keys */
 
-/** One issue in one loop, the same after a refresh that moves the task in the list. */
-export const taskKey = (task: TaskCostView): string => `${task.loop}:${task.issue ?? "none"}`;
 export const loopKey = (loop: LoopSpendView): string => loop.loop;
 export const projectKey = (project: ProjectSpend): string => project.project;
 export const modelKey = (model: SpendModel): string => `${model.provider}:${model.model}`;

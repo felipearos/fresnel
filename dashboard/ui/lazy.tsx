@@ -1,3 +1,20 @@
+/**
+ * Loads a module's exported component on demand, as a chunk of its own (#119):
+ * `lazyNamed` the first time it renders, `lazyDialog` the first time it is
+ * opened, each behind a placeholder. The heavier screens (settings, evals, the
+ * lineup editor, setup, agents, the states gallery, the intake, a ticket's and
+ * a pull request's detail) and the Add project dialog go through it, so the
+ * first load carries only the overview and loop pages.
+ *
+ * A screen is split only if no entry module imports it statically: import it
+ * through here everywhere, or a single static import pulls it back into the
+ * entry. A type-only import does not. `remote/vercel-config.test.ts` builds the
+ * shell and fails when a screen in its `SPLIT_SCREENS` is in the entry, so a
+ * newly split screen is added to that list.
+ *
+ * A chunk that will not load reloads the page once, then says so in its own
+ * place, so the rest of the page keeps working (`lazy-model.ts`).
+ */
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -5,15 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CHUNK_RELOAD_KEY, chunkFailure } from "./lazy-model";
 import { SkeletonCards } from "./loading";
-
-/*
- * The heavier screens (settings, evals, the lineup editor, onboarding, the
- * states gallery, the intake) are their own chunks, fetched the first time
- * one renders, so the first load carries only the overview and loop pages
- * (#119). A screen is split only if no entry module imports it statically:
- * import it through `lazyNamed` everywhere, or a single static import pulls
- * it back into the entry. A type-only import does not.
- */
 
 /** The props a module's exported component takes. */
 type PropsOf<T> = T extends ComponentType<infer P> ? P : never;

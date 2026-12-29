@@ -4,17 +4,18 @@
  * `adapter.ts` owns the read-only commands the dashboard observes with. This
  * module is its sibling for the other direction — handing an operator's
  * command to a loop — and the only code on this side of the process boundary
- * that names the inbox path, the command file's JSON shape, the
- * `loop/controls.ts` read-back, or the JSON shapes of the durable records
- * dispatch consults.
+ * that writes into the inbox or runs `loop/controls.ts`, and that knows the
+ * JSON shapes of the durable records dispatch consults. (`records-adapter.ts`
+ * reads the inbox's files too, for the audit history.)
  *
  * A command is delivered as one file in the loop's own worktree,
  * `.ralph/control/inbox/<id>.json`, which the loop's control poller reads at
- * its next iteration boundary (see `ralph/control-inbox.ts` for the format and
- * the settle-after-record rule). It used to be a message on an external
+ * its next iteration or phase boundary (see `loop/control-inbox.ts` for the
+ * format and the settle-after-record rule). It used to be a message on an external
  * orchestrator's mailbox, and that made every button on the page depend on a
  * bound consumer terminal the dashboard could neither see nor repair. The file
- * needs nothing but the disk the loop is already writing to.
+ * needs nothing but the disk the loop is already writing to, so the controls
+ * work with no plugin enabled, and this module names none.
  *
  * Dispatch above it builds nothing and spawns nothing: it asks this module to
  * deliver a command or to read the record back. The adapter owns the injected
@@ -203,7 +204,8 @@ export interface ControlSendInput {
 /**
  * The control surface one loop's checkout offers. Every read and run here
  * RESOLVES to its failure answer rather than rejecting: dispatch's per-loop
- * recovery queue and Stop now carry no catch of their own and rely on it.
+ * recovery queue, the control view and Stop now carry no catch of their own
+ * around these calls and rely on it.
  */
 export interface ControlAdapter {
   /** Read the loop's observed identity from its durable records. */

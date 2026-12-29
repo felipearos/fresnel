@@ -28,7 +28,7 @@ import { compactTokens } from "./usage-format";
 import { useDetailSheet } from "./use-detail-sheet";
 import { useTimeFormat } from "./use-reads";
 
-/** What a list shows before "Show all". */
+/** What a list shows before "Show all": few, so that a section is at most a screen and a half long as it opens. */
 export const FIRST = 5;
 
 export const recordStatus = (label: string, tone: Tone): RecordStatus => ({ label, tone: tone === "neutral" ? "quiet" : tone });

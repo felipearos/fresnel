@@ -122,7 +122,7 @@ function askSheet(ask: TicketAsk, project: string): SheetRecord {
           {ask.tickets.map((ticket) => {
             const words = (
               <span className="min-w-0 [overflow-wrap:anywhere]">
-                <span className="font-mono text-xs text-muted-foreground">#{ticket.number}</span> {ticket.title}
+                <span className="font-mono text-xs text-muted-foreground">{ticket.ref}</span> {ticket.title}
               </span>
             );
             return (

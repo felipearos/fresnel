@@ -97,7 +97,14 @@ folder by what it does; tests sit beside their sources.
   `harness-update.ts` (what every start of a loop runs first: fast-forward that
   checkout, and name the version the run is on),
   `run-log.ts` (every run's start and end with its version, and the CLI that lists them),
-  `locked-file.ts` (one small JSON record per host, changed under a lock),
+  `locked-file.ts` (the one way to change a JSON record that processes share:
+  its lock, breaking one whose holder died, and the whole write; a new store
+  uses it and writes no lock of its own, #1254; `locked-stores.test.ts` holds
+  the ones that share state between loops to that, one row each, #1255;
+  `lock-files.test.ts` fails, naming the file, when another module opens a file
+  exclusively, but for a short list with reasons, #1257; only
+  `dashboard/projects.ts`, which may not import it, keeps a copy of its rules,
+  held to it by `projects/project-list-lock.test.ts`, #1256),
   `loop-state.ts`, `process-start.ts` (whether a recorded pid is still the
   process that recorded it), `observe.ts`, `timeline.ts`, `speed.ts` (the
   claim-to-hand-off ledger, #578), `push-notification.ts`, `inspect.sh`.
@@ -106,6 +113,8 @@ folder by what it does; tests sit beside their sources.
   `--take-one` claim lock and `<loop>-wip` labels fence loops from each other.
   The coder's gate is one poll (`coderPoll`) on the gate runner, which the
   triager's gate (`triage/gate.ts`) wraps with its hand-off pass (#323).
+  `next.ts` runs `next-tasks.ts` from `origin/main`, out of the copy
+  `kept-tree.ts` keeps per commit for every loop of the host.
   `census.ts` is the backlog as one value, made by the GitHub and the keyed
   reader alike, with every fact on its issue; the loops, the plan apply and the
   simulation get a frontier only by asking `frontierOf` of one (#612).
@@ -123,6 +132,9 @@ folder by what it does; tests sit beside their sources.
   asked for at most once a minute (`--json` prints whether it is low), and
   `quota-stand-down.ts` whether a loop leaves the frontier unasked because of
   it, for an hour at most (#1003).
+  `shared-backlog.ts` is the one reading of a GitHub project's backlog that its
+  waiting loops share: only a dry run uses it, and only to learn that there is
+  nothing to do.
 - `claims/` — `loop-name.ts` (which loop this is, the project's roster, and the
   labels made from a loop's name; it never imports the frontier, #1258),
   `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,
@@ -282,7 +294,8 @@ folder by what it does; tests sit beside their sources.
 - `tools/` — `docs-sync.ts` keeps the docs in step with the code: the Claude
   Code Stop hook in `.claude/settings.json` (reminds an interactive session
   once when it changed code but not the doc that describes it) and the
-  dead-link check `docs-sync.test.ts` runs over every Markdown file.
+  dead-link check `docs-sync.test.ts` runs over every Markdown file; the same
+  suite fails when a path in its `AREAS` table no longer covers a file (#1249).
   `name-guard.ts` is the pre-push hook that refuses a push naming a client
   (house rule 5); install it in every clone a loop pushes from with
   `bun tools/name-guard.ts --install`.
@@ -303,6 +316,8 @@ and `docs/operations.md` the operations manual (5000 lines). Also
 renames or removes a file, a role, a command, a config field or a `RALPH_*`
 setting updates the doc that describes it in the same PR; the Stop hook
 (`tools/docs-sync.ts`, wired in `.claude/settings.json`) reminds an interactive session that has not.
+A dashboard module is described by its own header comment, which changes with
+the code, and `dashboard/README.md` describes what is between modules.
 
 ## House rules
 

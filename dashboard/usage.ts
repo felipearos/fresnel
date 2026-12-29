@@ -22,7 +22,7 @@
  * read stopped, so a long iteration's transcript is not re-read on every poll.
  */
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import type {
@@ -379,13 +379,72 @@ export interface UsageTarget {
   worktree: string;
 }
 
-/** Reads each target's logs, keeping what it already parsed between calls. */
-export function createUsageReader(): { read(targets: readonly UsageTarget[]): LoopLogs[] } {
+/** A log usage is read from that was just written, and the loop it belongs to. */
+export interface UsageFile {
+  loop: string;
+  path: string;
+}
+
+/** What a write to those logs moved. */
+export interface UsageMoves {
+  /** The loops whose own usage moved. */
+  loops: string[];
+  /** Whether a plan reading arrived, which is the project's and no loop's. */
+  plan: boolean;
+}
+
+/** When nobody can say what a write moved: every loop it touched, and the plan. A read too many, never one too few. */
+export const assumeMoved = (files: readonly UsageFile[]): UsageMoves => ({
+  loops: [...new Set(files.map((file) => file.loop))],
+  plan: files.length > 0,
+});
+
+/**
+ * Reads each target's logs, keeping what it already parsed between calls.
+ * `moved` reads only what was appended to the named files, and says whether
+ * any of it counts: a loop writes its transcript many times a second, and a
+ * full read lists every log of every loop.
+ */
+export function createUsageReader(): { read(targets: readonly UsageTarget[]): LoopLogs[]; moved(files: readonly UsageFile[]): UsageMoves } {
   const events = new Map<string, Tailed<UsageEvent>>();
   const ledgers = new Map<string, Tailed<LedgerRow>>();
   const externalCosts = new Map<string, Tailed<number>>();
 
+  /**
+   * How much of each file `moved` has answered for. Its own count, not the
+   * caches': a `read` for one page may take in a line before `moved` is asked
+   * about it, and the other pages must still be told.
+   */
+  const told = new Map<string, { items: readonly unknown[]; count: number }>();
+
+  /** The items a file gained since `moved` last answered for it; all of them when it is new or was replaced. Null when it lost some. */
+  const gained = <T>(cache: Map<string, Tailed<T>>, path: string, parse: (line: string) => T | null): T[] | null => {
+    const items = readAppended(cache, path, parse);
+    const known = told.get(path);
+    told.set(path, { items, count: items.length });
+    if (known === undefined) return items.slice();
+    if (known.items === items) return items.slice(known.count);
+    return known.count > 0 ? null : items.slice();
+  };
+
   return {
+    moved(files) {
+      const loops = new Set<string>();
+      let plan = false;
+      for (const { loop, path } of files) {
+        if (path.endsWith(`/${LEDGER_FILE}`)) {
+          if (gained(ledgers, path, parseLedgerLine)?.length !== 0) loops.add(loop);
+        } else if (EVENTS_FILE.test(basename(path))) {
+          const found = gained(events, path, parseEventLine);
+          if (found === null || found.some((event) => event.kind !== "rate")) loops.add(loop);
+          if (found === null || found.some((event) => event.kind === "rate")) plan = true;
+        } else {
+          // A delegated runner's totals, written once when it ends.
+          loops.add(loop);
+        }
+      }
+      return { loops: [...loops], plan };
+    },
     read(targets) {
       const seen = new Set<string>();
       const logs = targets.map(({ loop, worktree }): LoopLogs => {
@@ -434,7 +493,7 @@ export function createUsageReader(): { read(targets: readonly UsageTarget[]): Lo
         return out;
       });
       // Forget files that are gone, so a pruned worktree does not pin memory.
-      for (const cache of [events, ledgers, externalCosts] as Map<string, unknown>[]) {
+      for (const cache of [events, ledgers, externalCosts, told] as Map<string, unknown>[]) {
         for (const path of cache.keys()) if (!seen.has(path)) cache.delete(path);
       }
       return logs;
@@ -913,6 +972,13 @@ export function sumSpend(spends: readonly SpendWindows[]): SpendWindows {
  * The `/api/usage` source: which worktrees belong to which loop, refreshed at
  * most every `ttlMs` (listing them walks every checkout), and their logs read
  * incrementally on every call.
+ *
+ * The scan, the parsing and the fold run in one worker (`usage-worker.ts`),
+ * which keeps what it has read between calls. Callers that arrive while a
+ * report is being made share it; every other call makes a new one, so the time
+ * windows follow the clock even when no log moved. A worker that fails rejects
+ * the report it was making and the next call starts a fresh one. An idle
+ * worker does not keep the process alive.
  */
 export function createUsageSource({
   targets,
@@ -922,11 +988,13 @@ export function createUsageSource({
   targets: () => Promise<UsageTarget[]>;
   ttlMs?: number;
   now?: () => number;
-}): (() => Promise<UsageReport>) & { close(): void } {
+}): (() => Promise<UsageReport>) & { moved(files: readonly UsageFile[]): Promise<UsageMoves>; close(): void } {
   let listed: { at: number; targets: UsageTarget[] } | null = null;
   let worker: Worker | null = null;
   let pending: { resolve(report: UsageReport): void; reject(error: Error): void } | null = null;
   let inFlight: Promise<UsageReport> | null = null;
+  /** `moved` questions the worker has not answered, oldest first: it answers in order. */
+  const asked: { files: readonly UsageFile[]; resolve(moves: UsageMoves): void }[] = [];
   let closed = false;
 
   const discard = (active: Worker, error: Error) => {
@@ -935,14 +1003,21 @@ export function createUsageSource({
     const request = pending;
     pending = null;
     request?.reject(error);
+    for (const { files, resolve } of asked.splice(0)) resolve(assumeMoved(files));
     void active.terminate();
   };
   const getWorker = (): Worker => {
     if (worker !== null) return worker;
     const active = new Worker(new URL("./usage-worker.ts", import.meta.url));
     worker = active;
-    active.on("message", (message: { report?: UsageReport; error?: string }) => {
-      if (worker !== active || pending === null) return;
+    active.on("message", (message: { report?: UsageReport; error?: string; moved?: UsageMoves | null }) => {
+      if (worker !== active) return;
+      if (message.moved !== undefined) {
+        const question = asked.shift();
+        question?.resolve(message.moved ?? assumeMoved(question.files));
+        return;
+      }
+      if (pending === null) return;
       if (message.error !== undefined) {
         discard(active, new Error(message.error));
         return;
@@ -981,6 +1056,22 @@ export function createUsageSource({
       });
     })().finally(() => { inFlight = null; });
     return inFlight;
+  };
+  // Never rejects, and never starts a worker: with none running nobody has read
+  // the usage yet, and a first read of every log is dear.
+  source.moved = (files: readonly UsageFile[]): Promise<UsageMoves> => {
+    const active = worker;
+    if (active === null) return Promise.resolve(assumeMoved(files));
+    return new Promise((resolve) => {
+      const question = { files, resolve };
+      asked.push(question);
+      try {
+        active.postMessage({ moved: files });
+      } catch {
+        asked.splice(asked.indexOf(question), 1);
+        resolve(assumeMoved(files));
+      }
+    });
   };
   source.close = () => {
     closed = true;

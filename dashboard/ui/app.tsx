@@ -43,6 +43,7 @@ import type {
   ProjectView,
 } from "../contracts";
 import { ROLE_PANELS } from "../contracts";
+import { taskKey } from "../usage-tasks";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Blobatar } from "@/components/ui/blobatar";
@@ -151,8 +152,8 @@ import {
   useLoopHolds,
   useTimeFormat,
   useUnreadAlerts,
-  useUsage,
 } from "./use-reads";
+import { useUsageTasks, type TaskList } from "./use-task-list";
 import { awaitsApproval, BAR_PAGES, badgeCount, barPageOf, needsOperator } from "./bottom-bar-model";
 import { type BarPlace, PhoneDock } from "./bottom-bar";
 import { landingProject, pagePath, parseLocation, projectName } from "./project-model";
@@ -455,12 +456,12 @@ type Feed<T> = Read<T>;
  * set up shows where its setup stands instead: its reads fail by design until
  * the config lands, which is not an outage.
  *
- * Locally a fresh read says how it is kept fresh: **Live** on the change
- * stream, **Polling** (amber) off it, **Connecting…** before it opens, with the
- * update time in the tooltip. On the remote dashboard "Updated" is when the
- * machine pushed the snapshot, not when the page fetched it, and a snapshot
- * over a minute old says so. A failed read that keeps its data also says when
- * that data is from.
+ * Locally a fresh read says how it is kept fresh: **Live** on the change stream,
+ * **Polling** (amber) off it, **Connecting…** before it opens, with the update
+ * time in the tooltip. On the remote dashboard "Updated" is when the machine
+ * pushed the snapshot, not when the page fetched it, and a snapshot over a minute
+ * old says so, with "· polling" beside it off the stream. A failed read that keeps
+ * its data also says when that data is from.
  */
 function FeedStamp<T>({ project, feed, setup = null, live }: { project: string; feed: Feed<T>; setup?: SetupStamp | null; live: LiveStatus }) {
   // Asked beside the feed: an unchanged answer keeps the feed's object, and this alone moves.
@@ -565,7 +566,8 @@ function LoopCard({ entry, cap }: { entry: DashboardLoop; cap: PullCap | undefin
             <Blobatar
               name={entry.loop}
               className="row-span-2 size-16 self-center"
-              blobatar={{ animate: "always", expression: expressionFor(entry) }}
+              // Still until its card is pointed at (`globals.css`): a page of faces that always move takes about half a core.
+              blobatar={{ animate: "hover", expression: expressionFor(entry) }}
               blobatarRef={gazeRef}
             />
             <CardTitle className="text-lg tracking-tight">
@@ -873,7 +875,7 @@ function AgentCard({ entry, cap, navigate, onSent }: { entry: DashboardLoop; cap
 }
 
 function UsagePage({ project, repoUrls, navigate }: { project: string; repoUrls: Record<string, string | null>; navigate: (path: string) => void }) {
-  const { read: usage, refresh } = useUsage();
+  const { read: usage, refresh, tasks } = useUsageTasks(null);
   if (usage.state === "loading") return <UsageLoading />;
   // A failed refresh keeps showing the last report it read, under a line saying so.
   const report = usage.data;
@@ -881,7 +883,7 @@ function UsagePage({ project, repoUrls, navigate }: { project: string; repoUrls:
     return (
       <div className="space-y-3">
         <ReadNote read={usage} />
-        <UsageOverview project={project} report={report} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
+        <UsageOverview project={project} report={report} tasks={tasks} repoUrls={repoUrls} navigate={navigate} onRefresh={refresh} />
       </div>
     );
   }
@@ -1685,7 +1687,8 @@ function LoopRun({ entry, nowMs, onDone }: { entry: OverviewLoop; nowMs: number;
  * made once and drawn in one of two forms: cards and Details rows, or on a
  * phone (#1008) a strip of counters and closed rows, under the first screen
  * that `loop-phone.tsx` draws (#1009). An element that is not placed mounts
- * nothing, so making them all costs nothing.
+ * nothing, so making them all costs nothing. When no live reading is attributed
+ * to the loop, the timeline recorded for its run stands in for the activity.
  */
 function LoopSections({
   project,
@@ -1694,6 +1697,7 @@ function LoopSections({
   panel,
   controlStatus,
   usage,
+  tasks,
   doctor,
   nowMs,
   refresh,
@@ -1705,6 +1709,8 @@ function LoopSections({
   panel: Read<DashboardLoop>;
   controlStatus: ControlView | null;
   usage: Read<ProjectUsageReport>;
+  /** The loop's own tasks out of that usage. */
+  tasks: TaskList;
   doctor: PluginDoctorState;
   nowMs: number;
   refresh: () => void;
@@ -1714,8 +1720,8 @@ function LoopSections({
   const panels = ROLE_PANELS[entry.role];
   const usageData = usage.state === "loading" ? null : usage.data;
   const loopSpend = usageData?.loops.find((row) => row.loop === entry.loop) ?? null;
-  const loopTasks = usageData?.tasks.filter((task) => task.loop === entry.loop) ?? [];
-  const ticket = entry.issue === null ? null : (loopTasks.find((task) => task.issue === entry.issue) ?? null);
+  const taskCount = tasks.slice.page.all;
+  const ticket = entry.issue === null ? null : (tasks.find(taskKey({ loop: entry.loop, issue: entry.issue })) ?? null);
   const lastCommand = controlStatus?.commands[0] ?? null;
   const runFacts = [entry.run, entry.usage?.context.model].filter(Boolean);
   const runsLine = entry.harness === undefined ? "every start, with its harness version" : `now on ${entry.harness.version}`;
@@ -1757,7 +1763,7 @@ function LoopSections({
   const cost = usageData && (
     <>
       <div data-thumb-links className="space-y-4">
-        <LoopUsage report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+        <LoopUsage report={usageData} tasks={tasks} loop={entry.loop} repoUrl={entry.repoUrl} />
       </div>
       <SeeAll to="/usage" navigate={navigate}>
         Every loop's cost in Usage
@@ -1820,10 +1826,10 @@ function LoopSections({
             // There from the start, so the rows under it do not move when the usage lands.
             cost: usageData
               ? {
-                  ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: loopTasks.length }),
+                  ...costSummary({ costUsd: loopSpend?.costUsd ?? 0, tasks: taskCount }),
                   body: (
                     <>
-                      <PhoneLoopCost report={usageData} loop={entry.loop} repoUrl={entry.repoUrl} />
+                      <PhoneLoopCost report={usageData} tasks={tasks} loop={entry.loop} repoUrl={entry.repoUrl} />
                       {seeAll("/usage", "Every loop's cost in Usage")}
                     </>
                   ),
@@ -1896,7 +1902,7 @@ function LoopSections({
         </DetailRow>
 
         {cost && (
-          <DetailRow id="cost" title="Cost" meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${loopTasks.length} tasks`}>
+          <DetailRow id="cost" title="Cost" meta={`${usd(loopSpend?.costUsd ?? 0)} in all logs · ${taskCount} tasks`}>
             {cost}
           </DetailRow>
         )}
@@ -1942,7 +1948,7 @@ function LoopDetail({
   const entry = view.kind === "data" ? view.data : null;
   const controlStatus = control.state === "loading" ? null : control.data;
   const nowMs = feed.state === "ready" ? feed.at.getTime() : Date.now();
-  const usage = useUsage().read;
+  const { read: usage, tasks: costTasks } = useUsageTasks(name, entry === null || entry.issue === null ? null : taskKey({ loop: name, issue: entry.issue }));
   const phone = useIsMobile();
   // Above both forms of the page: a phone on its side is as wide as a desktop, and turning it must not lose a command that is out.
   const controlsMemory = useControlsMemories()(name);
@@ -2079,6 +2085,7 @@ function LoopDetail({
               panel={panel}
               controlStatus={controlStatus}
               usage={usage}
+              tasks={costTasks}
               doctor={doctor}
               nowMs={nowMs}
               refresh={refresh}

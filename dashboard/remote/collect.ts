@@ -4,7 +4,9 @@
  * It reads a closed allowlist of the local dashboard's GET routes over
  * loopback, scrubs every body (`scrub.ts`), and turns each into a gzip
  * snapshot ready to store. It reaches no store and runs no loop; the bridge
- * decides when to collect and writes only what `changed` says moved.
+ * decides when to collect and writes only what `changed` says moved. A round
+ * of reads is handed over in parts (`collectParts`), so that one slow route
+ * does not keep the live ones off the hosted page.
  * One of those routes writes on the local host: `/api/evals/proposals`
  * (#874) recommends a promising proposal's full-set run into the inbox as it
  * lists, once per proposal, so a collect can move a proposal on.
@@ -104,6 +106,26 @@ export interface CollectOptions extends ScrubOptions {
   now?: () => number;
 }
 
+/** What one round reads: the targets named, else every key of the projects named, else every key there is. */
+export interface RoundScope {
+  targets?: readonly SnapshotTarget[];
+  projects?: readonly string[];
+}
+
+export interface PartOptions extends CollectOptions {
+  /** The keys the first part waits for; with none of them in the round, it waits for every key. */
+  first: (key: string) => boolean;
+  /** Default `PART_MS`. */
+  partMs?: number;
+}
+
+/**
+ * How long a part waits for the reads it wants before it goes without them. It
+ * bounds the redactor runs too: one per part, so about one per `PART_MS` while
+ * a read hangs.
+ */
+export const PART_MS = 5_000;
+
 /** The scoped path of a project route: `/api/x` under `/api/p/<project>`. */
 export const scopedPath = (project: string, path: string): string => `/api/p/${encodeURIComponent(project)}${path.slice("/api".length)}`;
 
@@ -173,11 +195,6 @@ async function readOne(target: SnapshotTarget, options: CollectOptions): Promise
   }
 }
 
-/** Read the given targets and scrub them together, with one redactor call. */
-export async function collectTargets(targets: readonly SnapshotTarget[], options: CollectOptions): Promise<CollectResult> {
-  return finish(await Promise.all(targets.map((target) => readOne(target, options))), options);
-}
-
 /** Scrub, compress and hash what was read; all or nothing on the redactor. */
 async function finish(reads: readonly Read[], options: CollectOptions): Promise<CollectResult> {
   const readable = reads.filter((read) => "value" in read);
@@ -231,31 +248,121 @@ const projectsOf = (value: unknown): string[] => {
   });
 };
 
+type Reader = (target: SnapshotTarget) => Promise<Read>;
+
+/** One read on the wire. */
+interface Reading {
+  key: string;
+  answer: Promise<Read>;
+}
+
+const answers = (readings: readonly Reading[]): Promise<Read[]> => Promise.all(readings.map((reading) => reading.answer));
+
+/** Wait for `wanted`, but at most `ms`. */
+async function within(wanted: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([wanted, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
+}
+
 /**
- * Every allowlisted key, for every project or the ones named. The project
- * list and each project's loops come from the `_/projects` and `dashboard`
- * reads themselves, raw, before those are scrubbed with the rest: each route
- * is read once per collection.
+ * Start every read of a round, each route once: the project list and the
+ * `first` keys, then the rest once those have answered (or `partMs` has
+ * passed). The local server answers on one thread, so a `controls` asked for
+ * beside sixty others takes a second or more, and alone a few milliseconds.
+ *
+ * The project list and each project's loops come from the `_/projects` and
+ * `dashboard` reads themselves, raw, before those are scrubbed with the rest.
+ * `started` resolves once every read is on the wire, and never rejects.
  */
+function startRound(
+  { targets, projects }: RoundScope,
+  read: Reader,
+  { first, partMs = PART_MS }: Pick<PartOptions, "first" | "partMs">,
+): { probe: Promise<unknown>; started: Promise<Reading[]> } {
+  const start = (target: SnapshotTarget): Reading => ({ key: target.key, answer: read(target) });
+  const early = (target: SnapshotTarget): boolean => target.key === "_/projects" || first(target.key);
+  /** What `began` holds, then the rest of `wanted` when it has answered. */
+  const thenRest = async (began: readonly Reading[], wanted: readonly SnapshotTarget[]): Promise<Reading[]> => {
+    await within(answers(began), partMs);
+    return [...began, ...wanted.filter((target) => !early(target)).map(start)];
+  };
+
+  const spanning = targets ?? SNAPSHOT_ROUTES.filter((entry) => entry.scope === "global").map((entry) => targetFor(entry, null));
+  const began = spanning.filter(early).map(start);
+  const probe = began.find((reading) => reading.key === "_/projects")?.answer;
+  if (targets) return { probe: Promise.resolve(probe), started: thenRest(began, targets) };
+
+  const startProject = async (project: string): Promise<Reading[]> => {
+    const own = SNAPSHOT_ROUTES.filter((entry) => entry.scope === "project").map((entry) => targetFor(entry, project));
+    const dashboard = start(own.find((target) => target.key === "dashboard")!);
+    const live = [dashboard, ...own.filter((target) => target.key !== "dashboard" && early(target)).map(start)];
+    const loops = loopsOf((await dashboard.answer).value);
+    const perLoop = SNAPSHOT_ROUTES.filter((entry) => entry.scope === "loop").flatMap((entry) => loops.map((loop) => targetFor(entry, project, loop)));
+    live.push(...perLoop.filter(early).map(start));
+    return thenRest(live, [...own.filter((target) => target.key !== "dashboard"), ...perLoop]);
+  };
+  const started = (async () => {
+    // Named projects do not wait even for the project list.
+    const perProject = Promise.all((projects ?? projectsOf((await probe)?.value)).map(startProject));
+    await within(perProject, partMs);
+    const rest = await thenRest(began, spanning);
+    return [...rest, ...(await perProject).flat()];
+  })();
+  return { probe: Promise.resolve(probe), started };
+}
+
+/** Every allowlisted key, for every project or the ones named, as one result. */
 export async function collect(options: CollectOptions & { projects?: readonly string[] }): Promise<CollectResult> {
-  const route = (key: string): SnapshotRoute => SNAPSHOT_ROUTES.find((entry) => entry.key === key)!;
-  const globals = await Promise.all(
-    SNAPSHOT_ROUTES.filter((entry) => entry.scope === "global").map((entry) => readOne(targetFor(entry, null), options)),
-  );
-  const projects = options.projects ?? projectsOf(globals.find((read) => read.target.key === "_/projects")?.value);
-  const perProject = await Promise.all(
-    projects.map(async (project) => {
-      const dashboard = await readOne(targetFor(route("dashboard"), project), options);
-      const loops = loopsOf(dashboard.value);
-      const rest = SNAPSHOT_ROUTES.flatMap((entry): SnapshotTarget[] => {
-        if (entry.scope === "project") return entry.key === "dashboard" ? [] : [targetFor(entry, project)];
-        if (entry.scope === "loop") return loops.map((loop) => targetFor(entry, project, loop));
-        return [];
-      });
-      return [dashboard, ...(await Promise.all(rest.map((target) => readOne(target, options))))];
-    }),
-  );
-  return finish([...globals, ...perProject.flat()], options);
+  const { started } = startRound({ projects: options.projects }, (target) => readOne(target, options), { first: () => false });
+  return finish(await answers(await started), options);
+}
+
+/**
+ * One round of reads, handed over in parts, one part at a time, so a slow read
+ * holds back only itself. The first part goes once every `first` key has
+ * answered, with whatever else has by then; each later one once every read has
+ * answered or `partMs` has passed. Every read is in exactly one part.
+ *
+ * The project list, when it is in the round, is in the first part and nothing
+ * goes before it: it is what says the whole dashboard is down.
+ *
+ * `onPart` answers whether the rest is still wanted. Resolves only once every
+ * read has ended, wanted or not, so the next round never reads a key that is
+ * still being read.
+ */
+export async function collectParts(scope: RoundScope, options: PartOptions, onPart: (part: CollectResult) => Promise<boolean>): Promise<void> {
+  // Handed over in the order they were asked for, not the order they answered.
+  const asked: SnapshotTarget[] = [];
+  const answered = new Map<SnapshotTarget, Read>();
+  const read: Reader = async (target) => {
+    asked.push(target);
+    const answer = await readOne(target, options);
+    answered.set(target, answer);
+    return answer;
+  };
+  const { probe, started } = startRound(scope, read, options);
+  const all = started.then(answers);
+  const first = started.then((readings) => {
+    // The project list alone is no reason for a part of its own.
+    const awaited = readings.filter((reading) => options.first(reading.key));
+    return awaited.length === 0 ? all : answers(awaited);
+  });
+  let led = false;
+  let over = false;
+  void first.then(() => (led = true));
+  void all.then(() => (over = true));
+  try {
+    await probe;
+    while (!over || answered.size > 0) {
+      await within(led ? all : first, options.partMs ?? PART_MS);
+      const part = asked.flatMap((target) => answered.get(target) ?? []);
+      answered.clear();
+      if (part.length > 0 && !(await onPart(await finish(part, options)))) return;
+    }
+  } finally {
+    await all;
+  }
 }
 
 /** Split snapshots into pushes of at most `PUSH_MAX_BYTES` each, in order. */

@@ -7,7 +7,7 @@
  * `.ralph/`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -224,16 +224,6 @@ describe("the record", () => {
     const dir = scratchDir("gate-verdict-");
     writeFileSync(joinPath(dir, "logs"), "a file where the directory should be");
     await expect(writeHeld(joinPath(dir, "logs", "gate-verdict.json"), { kind: "frontier-ticket", ticket: 1 }, T0)).rejects.toThrow();
-  });
-
-  it("breaks a stale lock", async () => {
-    const path = tempStore();
-    mkdirSync(joinPath(path, ".."), { recursive: true });
-    writeFileSync(`${path}.lock`, "");
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(`${path}.lock`, old, old);
-    expect(await writeHeld(path, { kind: "frontier-ticket", ticket: 2 }, T0)).toBe("written");
-    expect(existsSync(`${path}.lock`)).toBe(false);
   });
 });
 

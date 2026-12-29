@@ -6,8 +6,9 @@
  * It is inert on the local dashboard: `isRemote()` is false there and the
  * banner is never mounted. The rules are `remote-model.ts`.
  *
- * A relayed answer is settled only by `command.tsx`, from its route, so no
- * view follows a relay by hand; the local-only note lives there too
+ * A relayed answer is settled only by the command module (`command-model.ts`,
+ * which `command.tsx` binds to the page), from its route, so no view follows a
+ * relay by hand. The local-only note is in `command.tsx` too
  * (`LocalOnlyNote`), driven by its command's route rather than by the page.
  */
 import { createContext } from "react";
@@ -20,7 +21,7 @@ import { bridgeBanner, type BannerTone } from "./remote-model";
 import { signIn } from "./session";
 import { useTimeFormat } from "./use-reads";
 
-/** The bridge's last status, read once per project page; null locally and until the first read. */
+/** The bridge's last status, one poll of `/api/bridge` per project page; null locally and until the first read. */
 export const BridgeContext = createContext<BridgeStatusView | null>(null);
 
 const TONE_DOT: Record<BannerTone, string> = {

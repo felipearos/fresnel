@@ -12,7 +12,12 @@
  * entity kind and index (`streamOf`), so no draw depends on how far the world
  * has run — one big step and many small ones land on the same facts.
  *
- * Browser-safe: it imports only `../contracts`, erased types and `./sim`.
+ * The triager turns untriaged issues into ready ones by itself: live, the
+ * triage panel only reads, so the route table has no triage write for a
+ * visitor to make.
+ *
+ * Browser-safe: it imports only `../contracts`, erased types, `./sim` and the
+ * rule leaf `loop/sentinel-rules.ts`, whose defaults its sentinel starts from.
  */
 import {
   PHASES,
@@ -219,7 +224,12 @@ export const ACME_SHOP: CrewSpec = {
   firstBuild: 5001,
 };
 
-/** An operator's roster edit on a crew project, at simulated ms `at` (#104). */
+/**
+ * An operator's roster edit on a crew project, at simulated ms `at` (#104).
+ * What the project had finished before `at` stays as it was: an added coder
+ * draws from a stream of its own, and a removed one only gives back the ticket
+ * it held.
+ */
 export interface RosterChange {
   at: number;
   name: string;

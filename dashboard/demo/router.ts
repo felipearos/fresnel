@@ -13,7 +13,7 @@
  * `composeControlViews`, `readProjectHealth`, `foldCiHealth` over the
  * ci-doctor's raw store, `notificationFeed` and `mergeFeeds` over each loop's
  * raw notification lines), so the demo can only ever show what the real page
- * would. The pages no simulation drives (usage, the lineup, settings, evals,
+ * would. The pages no simulation drives (usage, Jav, settings, evals,
  * intake, the plugin doctor) are fixed facts laid out beside the clock and
  * answered by `pages.ts`. What the demo does neither is refused plainly
  * with a 501 rather than faked: `DEMO_DECISIONS` in `decisions.ts` is that
@@ -51,8 +51,9 @@
  * The lineup editor is answered on every project (#105): read, preview and
  * save (`./lineup-routes`), over `DEMO_MODELS_JSON` judged by the
  * browser-safe ports in `./lineup` (pinned to models.ts by `lineup.test.ts`).
- * A saved view is one more `DemoEdit`; the crew ignores it, and the catalogue
- * stays refused.
+ * A saved view is one more `DemoEdit`, which the crew ignores. The catalogue
+ * and the model updates are fixed reads (`models-pages.ts`); a hand edit of the
+ * file and an answer to an update stay refused.
  *
  * The push devices are answered too (#871, `push.ts`): a rename or a remove
  * is one more `DemoEdit`, the only ones that name no project, and registering

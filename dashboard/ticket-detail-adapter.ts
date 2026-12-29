@@ -12,7 +12,8 @@
  * travels as `RALPH_PROJECT` (its checkout) and `RALPH_PROJECT_ID` (the key a
  * keyed tracker's credential is stored under).
  *
- * Never thrown: a failed read is a problem the tab shows. Each number is read
+ * It asks through the harness (`cli-read.ts`), which never rejects: a failed
+ * read is a problem the tab shows. Each number is read
  * at most every `ttlMs`, and never twice at once (`keyedCache`).
  */
 import type { Harness, HarnessSurface } from "./cli-read";

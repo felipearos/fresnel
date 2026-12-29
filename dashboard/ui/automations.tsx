@@ -1,9 +1,11 @@
 /**
  * The Automations page: the machine's scheduled loop actions and agent
- * prompts, in two tabs — the automations, grouped Active and Paused, and
- * their recent runs — with the editor that creates and edits one: a dialog,
- * or on a phone a full-height sheet (#1046), two layouts over one draft and one
- * set of fields.
+ * prompts, in two tabs: the automations, grouped Active and Paused, and their
+ * recent runs, under the last day's and week's successes and failures. The
+ * editor creates one, from scratch or a template, or edits one: a dialog, or on
+ * a phone a full-height sheet (#1046), two layouts over one draft and one set
+ * of fields. The sheet folds the timezone, grace, precheck and worktree into
+ * More options, which opens by itself when a save fails on one of them.
  *
  * Under 768 px the lists are rows and sheets (`automations-phone.tsx`, #1047);
  * the reads, what is shown, the editor and the answers are held here for both.

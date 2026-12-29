@@ -27,12 +27,20 @@
  * a subscriber asks for their key and no oftener than their own minimum
  * interval — so a project nobody watches in full never pays for its
  * dashboard read, and a busy one's health is not re-read every second.
+ *
+ * USAGE has its own path. A loop appends to the logs usage is read from many
+ * times a second, and a full read lists every log of every loop, so neither a
+ * recompute per write nor a hash on a timer would do. The names of the written
+ * files are kept, and at most every `usageMinIntervalMs` (the page's old poll)
+ * `usageMoved` reads what was appended to those files alone and says whose
+ * usage moved: `usage/<loop>` for each, and `usage` for any.
  */
 import { watch as fsWatch } from "node:fs";
 import { basename, join, sep } from "node:path";
 
 import { commonGitDir } from "./adapter";
 import { hashOf } from "./remote/collect";
+import { assumeMoved, type UsageFile, type UsageMoves } from "./usage";
 
 export interface SnapshotEvent {
   /** A route-table key (`dashboard`, `controls`, `control/<loop>`, …) or a producer's key. */
@@ -81,6 +89,10 @@ export interface SnapshotHubOptions {
   relevant?: (dir: string, filename: string | null) => boolean;
   /** Keyed producers, run only while some subscriber's `keys` names them. */
   producers?: Record<string, SnapshotProducer>;
+  /** Which of these written logs moved the usage, and whose. Absent, failed or too slow, every one of them did. */
+  usageMoved?: (files: readonly UsageFile[]) => Promise<UsageMoves>;
+  /** The least time between two of those questions, and how long one may take. */
+  usageMinIntervalMs?: number;
 }
 
 export interface SnapshotHub {
@@ -254,6 +266,25 @@ export function fileSignalKeys(kind: LoopDirKind, loop: string, filename: string
   }
 }
 
+/** The logs `usage.ts` reads: the runner streams, the ledger and the delegated runners' totals. */
+const USAGE_LOG = /^iter-.*\.events\.jsonl$|^usage-ledger\.tsv$|\.usage$/;
+
+/**
+ * The loops with a log no watch covers: their logs dir could not be watched,
+ * or they also run in another repository, whose checkout the snapshot does
+ * not name. Their usage is announced on the fallback tick instead.
+ */
+function usageUnwatched(snapshot: unknown, watched: (dir: string) => boolean): string[] {
+  const loops = typeof snapshot === "object" && snapshot !== null ? (snapshot as { loops?: unknown }).loops : undefined;
+  if (!Array.isArray(loops)) return [];
+  const elsewhere = new Set(
+    loops.filter((entry) => Array.isArray(entry?.supervisors) && entry.supervisors.length > 1).map((entry) => entry.loop),
+  );
+  return rosterOf(snapshot)
+    .filter(({ loop, worktree }) => worktree !== null && (elsewhere.has(loop) || !watched(join(worktree, ".ralph", "logs"))))
+    .map(({ loop }) => loop);
+}
+
 /** The dashboard's slot among the hub's computes; a symbol, so no producer key can collide with it. */
 const DASHBOARD: unique symbol = Symbol("dashboard");
 type Slot = typeof DASHBOARD | string;
@@ -270,6 +301,8 @@ export function createSnapshotHub({
   registered,
   relevant = isSnapshotChange,
   producers = {},
+  usageMoved,
+  usageMinIntervalMs = 5_000,
 }: SnapshotHubOptions): SnapshotHub {
   // `keys` null is a full subscriber: the one kind the dashboard is computed for.
   const listeners = new Set<{ listener: (event: SnapshotEvent) => void; keys: ReadonlySet<string> | null }>();
@@ -300,6 +333,14 @@ export function createSnapshotHub({
   // a command moved to `processed/` must not wait out the recompute.
   const pendingKeys = new Set<string>();
   let keyTimer: unknown = null;
+  // The usage logs written since the last question, by path, and the loops
+  // whose usage is taken as moved without one.
+  const usageFiles = new Map<string, UsageFile>();
+  const usageLoops = new Set<string>();
+  let usageTimer: unknown = null;
+  let usageAsking = false;
+  let usageAt = Number.NEGATIVE_INFINITY;
+  let unwatchedUsage: () => string[] = () => [];
   // Once per hub: a dir that cannot be watched stays unwatchable on every
   // recompute, and a line per recompute would bury the log overnight.
   let loggedWatch = false;
@@ -365,14 +406,67 @@ export function createSnapshotHub({
     for (const key of keys) announce(key);
   };
 
+  const armUsage = (delay: number): void => {
+    if (usageTimer !== null || usageAsking || closed || listeners.size === 0) return;
+    if (usageFiles.size === 0 && usageLoops.size === 0) return;
+    usageTimer = timers.setTimeout(() => void askUsage(), Math.max(delay, usageAt + usageMinIntervalMs - timers.now()));
+  };
+
+  // A question that never comes back must not end the announcements: past its time, everything moved.
+  const usageMoves = async (files: readonly UsageFile[]): Promise<UsageMoves> => {
+    if (files.length === 0 || usageMoved === undefined) return assumeMoved(files);
+    let late: unknown = null;
+    try {
+      return await Promise.race([
+        usageMoved(files),
+        new Promise<UsageMoves>((resolve) => {
+          late = timers.setTimeout(() => resolve(assumeMoved(files)), usageMinIntervalMs);
+        }),
+      ]);
+    } catch {
+      return assumeMoved(files);
+    } finally {
+      timers.clearTimeout(late);
+    }
+  };
+
+  async function askUsage(): Promise<void> {
+    usageTimer = null;
+    if (closed || listeners.size === 0) return;
+    const session = generation;
+    const files = [...usageFiles.values()];
+    const loops = new Set(usageLoops);
+    usageFiles.clear();
+    usageLoops.clear();
+    usageAsking = true;
+    usageAt = timers.now();
+    const moves = await usageMoves(files);
+    if (session !== generation) return;
+    usageAsking = false;
+    for (const loop of moves.loops) loops.add(loop);
+    if (loops.size > 0 || moves.plan) announce("usage");
+    for (const loop of loops) announce(`usage/${loop}`);
+    armUsage(0);
+  }
+
+  const signalUsage = (loop: string, dir: string, filename: string | null): void => {
+    const name = filename === null || filename === "" ? null : basename(filename);
+    if (name === null) usageLoops.add(loop);
+    else if (USAGE_LOG.test(name)) usageFiles.set(join(dir, name), { loop, path: join(dir, name) });
+    else return;
+    armUsage(debounceMs);
+  };
+
   // A file whose change names its read: queued for the next key flush. Kept
   // apart from `relevant`, which only decides whether the recompute runs.
   const signalFile = (dir: string, filename: string | null): void => {
     let keys: string[] = [];
     try {
       const owner = dirIndex.get(dir);
-      if (owner !== undefined) keys = fileSignalKeys(owner.kind, owner.loop, filename);
-      else if (targetsOf.get(DASHBOARD)?.includes(dir)) {
+      if (owner !== undefined) {
+        keys = fileSignalKeys(owner.kind, owner.loop, filename);
+        if (owner.kind === "logs") signalUsage(owner.loop, dir, filename);
+      } else if (targetsOf.get(DASHBOARD)?.includes(dir)) {
         // An agent's worktree added or removed, or a fetch that may have moved
         // the base branch's roster under a pending agent.
         const name = filename === null ? null : basename(filename);
@@ -524,7 +618,10 @@ export function createSnapshotHub({
     } catch (error) {
       failedOnce(`snapshot-stream: ${key} could not be hashed: ${reason(error)}`);
     }
-    if (slot === DASHBOARD) dirIndex = loopDirs(value);
+    if (slot === DASHBOARD) {
+      dirIndex = loopDirs(value);
+      unwatchedUsage = () => usageUnwatched(value, (dir) => watches.has(dir));
+    }
     try {
       targetsOf.set(slot, slot === DASHBOARD ? watchTargets(value) : (producers[slot]!.targets?.(value) ?? []));
     } catch (error) {
@@ -587,6 +684,8 @@ export function createSnapshotHub({
       return;
     }
     request(0);
+    for (const loop of unwatchedUsage()) usageLoops.add(loop);
+    armUsage(0);
     armFallback();
   }
 
@@ -597,6 +696,10 @@ export function createSnapshotHub({
     dirty = false;
     pendingKeys.clear();
     wanted.clear();
+    usageFiles.clear();
+    usageLoops.clear();
+    usageAsking = false;
+    unwatchedUsage = () => [];
   };
 
   const start = (): void => {
@@ -613,10 +716,12 @@ export function createSnapshotHub({
     if (pending !== null) timers.clearTimeout(pending);
     if (fallback !== null) timers.clearTimeout(fallback);
     if (keyTimer !== null) timers.clearTimeout(keyTimer);
+    if (usageTimer !== null) timers.clearTimeout(usageTimer);
     pending = null;
     pendingAt = Number.POSITIVE_INFINITY;
     fallback = null;
     keyTimer = null;
+    usageTimer = null;
     reset();
     for (const dir of watches.keys()) dropWatch(dir);
   };

@@ -16,7 +16,6 @@ import type {
   ChatStatus,
   ChatView,
   DashboardLoop,
-  FrontierView,
   HandbackOutcome,
   HandbackResult,
   HandbackStep,
@@ -25,6 +24,7 @@ import type {
 } from "../contracts";
 import { HANDBACK_STEPS } from "../contracts";
 import type { CommandError } from "./command-model";
+import type { Tickets } from "./ticket-read";
 
 /* ----------------------------------------------------------- where Talk is */
 
@@ -57,38 +57,12 @@ export function loopOfBlockLabel(label: string | null): string | null {
  * The loop whose `<loop>-blocked` label a stuck ticket wears, when it is on
  * the roster: the loop a stuck row's Talk opens a chat with.
  *
- * A stuck reason carries no label of its own, so it is looked up wherever the
- * frontier names one — the stuck bucket, the blocked bucket, the ready groups
- * and the tree. A label naming a loop off the roster has no checkout to fork
- * a session in, so it offers no Talk rather than a chat the server refuses.
+ * A label naming a loop off the roster has no checkout to fork a session in, so
+ * it offers no Talk rather than a chat the server refuses.
  */
-export function blockingLoop(view: FrontierView, ticket: number, roster: readonly string[]): string | null {
-  const labels: (string | null)[] = [
-    ...view.stuck.filter((entry) => entry.number === ticket).map((entry) => entry.label),
-    ...view.blocked.filter((entry) => entry.number === ticket).map((entry) => entry.stuck),
-    ...view.ready.flatMap((group) => group.tickets.filter((entry) => entry.number === ticket).map((entry) => entry.stuck)),
-    ...treeLabels(view, ticket),
-  ];
-  for (const label of labels) {
-    const loop = loopOfBlockLabel(label);
-    if (loop !== null && roster.includes(loop)) return loop;
-  }
-  return null;
-}
-
-function treeLabels(view: FrontierView, ticket: number): (string | null)[] {
-  const found: (string | null)[] = [];
-  const walk = (nodes: FrontierView["tree"][number]["roots"]): void => {
-    for (const node of nodes) {
-      if (node.number === ticket) found.push(node.stuck);
-      walk(node.children);
-    }
-  };
-  for (const group of view.tree) {
-    if (group.spec?.number === ticket) found.push(group.spec.stuck);
-    walk(group.roots);
-  }
-  return found;
+export function blockingLoop(tickets: Pick<Tickets, "get">, ticket: number, roster: readonly string[]): string | null {
+  const loop = loopOfBlockLabel(tickets.get(ticket)?.stuck ?? null);
+  return loop !== null && roster.includes(loop) ? loop : null;
 }
 
 /* --------------------------------------------------------------- the header */
@@ -414,7 +388,8 @@ export type StatusTone = "neutral" | "good" | "warn" | "bad" | "info";
  *   ahead of it, so the badge says under which rails the turn ran.
  * - `seed`: the evidence the first turn sent, collapsed by default.
  * - `agent`: one turn's answer, every `agent` line up to the `turn-end`.
- * - `status`: `mode`, `stop`, `handback` and `withheld`, each a line of its own.
+ * - `status`: `mode`, `stop`, `handback` and `withheld`, each a line of its own,
+ *   but for a handback's draft or decision that went well, which draws nothing.
  */
 export type Entry =
   | { kind: "operator"; seq: number; at: string; text: string; fix: boolean }

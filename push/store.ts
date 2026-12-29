@@ -22,9 +22,9 @@ import { createECDH, createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { generateVAPIDKeys } from "web-push";
 
+import { withFileLock } from "../loop/locked-file";
 import { readHostPlugins, setHostPlugin } from "../plugins/plugins";
 import { type Choices, changed, hostProjects, parseChange, storedChoices } from "./choices";
 
@@ -135,61 +135,23 @@ function writePrivate(path: string, value: unknown, exclusive = false): void {
   }
 }
 
-const LOCK_STALE_MS = 10_000;
-/** Longer than the stale limit, so a dead holder's lock is broken before a command gives up. */
-const LOCK_WAIT_MS = 12_000;
-
-/**
- * Clear a lock left by a process that died holding it. Moved, not deleted, and
- * then looked at: another waiter may have cleared it and taken its own lock
- * since this one was judged stale, and that one is put back.
- */
-function takeOverStale(lock: string, mine: string): boolean {
-  const moved = `${lock}.${mine}`;
-  try {
-    const holder = readFileSync(lock, "utf8");
-    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
-    renameSync(lock, moved);
-    const cleared = readFileSync(moved, "utf8") === holder;
-    if (!cleared) linkSync(moved, lock);
-    return cleared;
-  } catch {
-    // Released, or cleared by another waiter: wait for the next turn.
-    return false;
-  } finally {
-    rmSync(moved, { force: true });
-  }
-}
-
 /**
  * Run `body` while no other process changes a device. Adding, renaming and
  * removing each read before they write, and the last removal also takes the
  * plugin off the host's list. `body` is synchronous and takes milliseconds.
  */
-async function withLock<T>(env: Env, waitMs: number, body: () => T): Promise<T> {
+async function withLock<T>(env: Env, body: () => T, waitMs?: number): Promise<T> {
   ensureDir(pushDir(env));
-  const lock = join(pushDir(env), "lock");
-  const mine = randomUUID();
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    try {
-      writeFileSync(lock, mine, { flag: "wx", mode: 0o600 });
-      break;
-    } catch (error) {
-      if (errno(error) !== "EEXIST") throw error;
-    }
-    if (takeOverStale(lock, mine)) continue;
-    if (Date.now() >= deadline) throw new PushError("the device list is locked by another command; try again");
-    await sleep(20);
-  }
+  let entered = false;
   try {
-    return body();
-  } finally {
-    try {
-      if (readFileSync(lock, "utf8") === mine) rmSync(lock);
-    } catch {
-      // Taken over as stale: it is another process's now.
-    }
+    return await withFileLock(join(pushDir(env), "lock"), () => {
+      entered = true;
+      return body();
+    }, { waitMs });
+  } catch (error) {
+    // A lock file that cannot be made has a code, and is reported as itself.
+    if (entered || errno(error) !== undefined) throw error;
+    throw new PushError("the device list is locked by another command; try again");
   }
 }
 
@@ -419,7 +381,7 @@ export async function registerDevice(
   const id = deviceId(input.endpoint);
   // Before the device is written: see `vapidKeys`.
   vapidKeys(env);
-  return withLock(env, LOCK_WAIT_MS, () => {
+  return withLock(env, () => {
     const ids = deviceIds(env);
     const created = !ids.includes(id);
     if (created && ids.length >= MAX_DEVICES) throw new PushError(`there are already ${MAX_DEVICES} devices; remove one first`);
@@ -436,7 +398,7 @@ export async function registerDevice(
 
 /** False when there is no such device. */
 export function renameDevice(id: string, name: unknown, env: Env = process.env, now = new Date()): Promise<boolean> {
-  return withLock(env, LOCK_WAIT_MS, () => {
+  return withLock(env, () => {
     const device = readDevice(id, env);
     if (device === null) return false;
     if ("why" in device) throw new PushError(`device ${id} cannot be renamed: ${device.why}`);
@@ -450,7 +412,7 @@ export function renameDevice(id: string, name: unknown, env: Env = process.env, 
 export async function chooseAlerts(id: string, value: unknown, env: Env = process.env, now = new Date()): Promise<Choices | null> {
   const change = parseChange(value, hostProjects(env));
   if ("problem" in change) throw new PushError(change.problem);
-  return withLock(env, LOCK_WAIT_MS, () => {
+  return withLock(env, () => {
     const device = readDevice(id, env);
     if (device === null) return null;
     if ("why" in device) throw new PushError(`device ${id} cannot be changed: ${device.why}`);
@@ -462,13 +424,13 @@ export async function chooseAlerts(id: string, value: unknown, env: Env = proces
 }
 
 /** Remove a device, a malformed one too. A sender passes what is left of its budget as `waitMs`. */
-export function removeDevice(id: string, env: Env = process.env, waitMs = LOCK_WAIT_MS): Promise<{ removed: boolean; alerts: AlertsState }> {
-  return withLock(env, waitMs, () => {
+export function removeDevice(id: string, env: Env = process.env, waitMs?: number): Promise<{ removed: boolean; alerts: AlertsState }> {
+  return withLock(env, () => {
     const removed = deviceIds(env).includes(id);
     rmSync(devicePath(id, env), { force: true });
     rmSync(resultPath(id, env), { force: true });
     return { removed, alerts: deviceIds(env).length === 0 ? switchAlerts(false, env) : alertsState(env) };
-  });
+  }, waitMs);
 }
 
 /* --------------------------------------------------------------------------

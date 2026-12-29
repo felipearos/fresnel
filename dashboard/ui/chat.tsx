@@ -1,3 +1,16 @@
+/**
+ * The chat's button and its state, kept apart from the sheet that draws it. The
+ * button stands on a halted or stopped loop's card, on a backlog ticket a loop
+ * is stuck on, and on the Connectors page for a chat that writes a connector
+ * (#167); a loop's page on a phone has it as the Ask row of its Controls sheet
+ * instead (#1012). `chat-model.ts` decides where a chat is offered and with
+ * which loop: for a stuck ticket, the one whose `<loop>-blocked` label it wears.
+ *
+ * `useTalk` and `useCreateChat` hold a chat for whoever shows the button: they
+ * start it on the first open, follow its events while it exists, open or not,
+ * and send its writes through the command module. `ChatSheet` here is
+ * `chat-sheet.tsx`, loaded the first time a sheet opens.
+ */
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { MessageSquare } from "lucide-react";
 

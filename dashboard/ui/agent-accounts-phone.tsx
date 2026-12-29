@@ -135,6 +135,18 @@ export function AgentAccountsPhone({ project, phone, view, error, now, refresh, 
 
 type SpentAction = "switch" | "retry";
 
+/** Whether what calls it is still there, for an answer that comes later. */
+function useMounted(): { readonly current: boolean } {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return mounted;
+}
+
 interface SpentAnswer {
   /** The alert as it was when its button was tapped: the refresh after a change takes it away. */
   alert: SpentAlert;
@@ -181,13 +193,7 @@ function useSpentAnswers(project: string, refresh: () => void, view: ClaudeAccou
   const command = useAccountsCommand(project, refresh);
   const [answers, setAnswers] = useState<SpentAnswers>(new Map());
   /** False once the section is left. */
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   const latest = useRef(view);
   useEffect(() => {
     latest.current = view;
@@ -455,17 +461,11 @@ function AssignmentSheet({ project, sheet, view, now, refresh, waits, track }: {
     if (sheet.isOpen) assignment.forget();
   }
 
-  /** Whether an answer that comes now is on the screen: this record's sheet is open, and not another's in its place. */
-  const onScreen = useRef(false);
-  useEffect(() => {
-    onScreen.current = sheet.isOpen;
-    return () => {
-      onScreen.current = false;
-    };
-  }, [sheet.isOpen]);
+  /** Another agent's sheet in between starts this one anew: the record is on show again then, but this answer is not. */
+  const mounted = useMounted();
   const settle = async (answer: Promise<Said>): Promise<void> => {
     const said = await track(target, answer);
-    if (said === null || onScreen.current) return;
+    if (said === null || (mounted.current && sheet.isOn(target))) return;
     toast({ tone: said.ok ? "success" : "error", title: said.ok ? (row?.label ?? target) : `${row?.label ?? target} was not changed`, description: said.text, key: `agent-account-${target}` });
   };
 

@@ -7,7 +7,7 @@
  * into this repository's git dir or `.ralph/`.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -253,31 +253,6 @@ describe("the file", () => {
     await withStore(path, (store) => park(store, input(), T0));
     expect(readFile(path).version).toBe(1);
     expect(readdirSync(joinPath(path, ".."))).toEqual(["ralph-parks.json"]);
-  });
-
-  it("breaks a lock older than 30s", async () => {
-    const path = storeFile();
-    writeFileSync(`${path}.lock`, "");
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(`${path}.lock`, old, old);
-    await withStore(path, (store) => park(store, input(), T0));
-    expect(Object.keys(readStore(path).parks)).toEqual(["12"]);
-  });
-
-  it("gives up on a held lock with a park store error", async () => {
-    const path = storeFile();
-    writeFileSync(`${path}.lock`, "");
-    await expect(withStore(path, () => 1, { attempts: 3, delayMs: 1 })).rejects.toThrow(/the park store is locked/);
-  });
-
-  it("by default waits past the 30s a lock takes to go stale", async () => {
-    const path = storeFile();
-    writeFileSync(`${path}.lock`, "");
-    // 29s old: not stale yet, but it will be within the default wait.
-    const old = new Date(Date.now() - 29_000);
-    utimesSync(`${path}.lock`, old, old);
-    await withStore(path, (store) => park(store, input(), T0));
-    expect(Object.keys(readStore(path).parks)).toEqual(["12"]);
   });
 
   it("refuses to write over a file a newer version wrote, and reads it as empty", async () => {

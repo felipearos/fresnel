@@ -95,6 +95,30 @@ async function rereadAll(page: Page): Promise<void> {
 const loopCard = (page: Page, loop: string): Locator =>
   page.locator("main [data-link-card]", { has: page.locator(`a[href$="/loops/${loop}"]`) });
 
+/** The loops on the page whose face has an animation, a paused one too: the library keeps those, and could run them again. */
+const movingFaces = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const faces = document.getAnimations().map((animation) => (animation.effect as KeyframeEffect | null)?.target?.closest('[data-slot="blobatar"]') ?? null);
+    const names = faces.filter((face) => face !== null).map((face) => face.closest("[data-link-card]")?.querySelector("[data-card-link]")?.textContent?.trim() ?? "off a card");
+    return [...new Set(names)].sort();
+  });
+
+/** The faces the library draws to move: one drawn as an `<img>` cannot, and would make "no animation" mean nothing. */
+const animatedFaces = (page: Page): Locator => page.locator('main [data-link-card] [data-slot="blobatar"] .mo-root');
+
+/**
+ * How a card's face is drawn: where its parts are, and the expression that says
+ * the loop's state. Not the eyes' own place, which follows the pointer.
+ */
+const poseOf = (card: Locator): Promise<string[]> =>
+  card.locator(".mo-root").evaluate((root) => [
+    ...["--mo-esx", "--mo-esy", "--mo-tilt", "--mo-edx", "--mo-edy", "--mo-shake", "--mo-rock"].map((name) => `${name} ${getComputedStyle(root).getPropertyValue(name)}`),
+    ...[root, ...root.querySelectorAll(".mo-breathe, .mo-bob, .mo-eyes, .mo-eye > *")].map((part) => {
+      const { transform, translate, rotate, scale } = getComputedStyle(part);
+      return [part.getAttribute("class"), transform, translate, rotate, scale].join(" ");
+    }),
+  ]);
+
 async function shot(page: Page, name: string): Promise<void> {
   if (SHOTS === null) return;
   mkdirSync(SHOTS, { recursive: true });
@@ -359,6 +383,58 @@ describe.skipIf(CHROMIUM === null)("the chat panel against the preview", () => {
     await page.keyboard.press("Enter");
     await opened();
     await page.context().close();
+  });
+
+  it("runs no face animation on the Agents page until a card is pointed at or focused, and none after", async () => {
+    const page = await openPage(1440, 900, "/p/preview/");
+    const card = loopCard(page, "remo");
+    await card.waitFor();
+    expect(await animatedFaces(page).count()).toBeGreaterThan(2);
+    // Every face that always moves costs the browser a style and a layout on every frame, off screen too.
+    await expect.poll(() => movingFaces(page)).toEqual([]);
+    const still = await poseOf(card);
+    // Mid-blink an eye is squashed by a transform of its own; at rest it has none.
+    expect(await card.locator(".mo-eye > *").evaluateAll((eyes) => eyes.map((eye) => new DOMMatrix(getComputedStyle(eye).transform).isIdentity))).toEqual([true, true]);
+
+    // The corner, not the face: pointing anywhere at the card wakes it, and only it.
+    const box = (await card.boundingBox())!;
+    await card.hover({ position: { x: box.width - 6, y: box.height - 6 } });
+    await expect.poll(() => movingFaces(page)).toEqual(["remo"]);
+    const amplitude = (): Promise<string> => card.locator(".mo-root").evaluate((root) => getComputedStyle(root).getPropertyValue("--mo-amp"));
+    await expect.poll(amplitude).toBe("1");
+    await page.mouse.move(0, 0);
+    await expect.poll(() => movingFaces(page)).toEqual([]);
+
+    await page.locator("main").getByLabel("remo actions").focus();
+    await page.keyboard.press("Tab");
+    await expect.poll(() => movingFaces(page)).toEqual(["remo"]);
+    await expect.poll(amplitude).toBe("1");
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await expect.poll(() => movingFaces(page)).toEqual([]);
+    // Back in the pose it left, with the same expression.
+    await expect.poll(() => poseOf(card)).toEqual(still);
+
+    // The one face of a loop's own page moves by design.
+    await page.goto(`${origin}/p/preview/loops/remo`);
+    await expect.poll(() => movingFaces(page)).toEqual(["off a card"]);
+    await page.context().close();
+  });
+
+  it("runs no face animation on the Agents page with reduced motion, or on a touch screen as wide as a tablet", async () => {
+    const calm = await openPage(1440, 900, "/p/preview/", (page) => page.emulateMedia({ reducedMotion: "reduce" }));
+    const card = loopCard(calm, "remo");
+    await card.hover();
+    expect(await animatedFaces(calm).count()).toBeGreaterThan(2);
+    expect(await movingFaces(calm)).toEqual([]);
+    await calm.context().close();
+
+    const context = await browser!.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });
+    const tablet = await context.newPage();
+    await tablet.goto(`${origin}/p/preview/`);
+    await loopCard(tablet, "remo").waitFor();
+    expect(await animatedFaces(tablet).count()).toBeGreaterThan(2);
+    await expect.poll(() => movingFaces(tablet)).toEqual([]);
+    await context.close();
   });
 
   it("opens a new tab on a modified or middle click anywhere on the card, and leaves the page where it is", async () => {

@@ -21,6 +21,8 @@ Lessons from running Ralph on its own repository (self-hosting). See
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | Setup's `git add` refused ralph's gitignored `.ralph/` files | #181 |
@@ -31,3 +33,4 @@ Lessons from running Ralph on its own repository (self-hosting). See
 | codex-executor's index-rebuild test fails on a loaded host | #356 |
 | fixture-mirror goes red on every branch when loggd's .ralph/config.json changes | #833 |
 | A UI ticket that asks for pictures in the PR has no supported way to publish them here | #895 |
+| backtest-score.test.ts fails with ENOTEMPTY while its scoring clone is removed | #1391 |

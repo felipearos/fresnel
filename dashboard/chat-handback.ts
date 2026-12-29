@@ -25,14 +25,18 @@
  * the top, so every step must be safe to repeat:
  *
  *   - the comment carries a hidden marker naming the chat, and is not posted
- *     again when one is already on the ticket — read off GitHub, not memory;
- *   - the label is removed only when `gh issue view` shows it there;
+ *     again when one is already on the ticket — read off the ticket, not memory;
+ *   - the label is removed only when a read of the ticket shows it there;
  *   - the journal step is skipped once the transcript records it done, and
  *     its draft is named from a timestamp the chat fixes at the first
  *     confirm, so a publish whose push landed but whose answer was lost is
  *     re-published as the same entry, which the publisher reports as
  *     already published;
  *   - `start` is idempotent on its own (`already-running`).
+ *
+ * This module holds the order and the rules. The checkout and the start go
+ * through the lifecycle module, and every other write through
+ * `chat-handback-adapter.ts`, which holds the command lines.
  */
 import { readOnlyCheckoutRoles, type LoopRole } from "./contracts";
 import type { HandbackOutcome, HandbackStep } from "./chat";

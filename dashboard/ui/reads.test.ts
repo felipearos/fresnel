@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
+import { firstUsageAsk } from "../usage-tasks";
 import {
   agentGuideRead,
   agentsRead,
@@ -43,6 +44,7 @@ import {
   promptsRead,
   SLOW_POLL_MS,
   streamUrl,
+  unreadAlertsRead,
   usageRead,
 } from "./reads";
 
@@ -51,7 +53,8 @@ describe("named reads", () => {
     expect(dashboardRead("loggd")).toEqual({ url: "/api/p/loggd/loops", intervalMs: POLL_MS });
     expect(streamUrl("loggd")).toBe("/api/p/loggd/stream");
     expect(projectSetupRead("loggd")).toEqual({ url: "/api/p/loggd/setup", intervalMs: POLL_MS });
-    expect(usageRead("loggd")).toEqual({ url: "/api/p/loggd/usage", intervalMs: POLL_MS });
+    expect(usageRead("loggd", firstUsageAsk(null))).toEqual({ url: "/api/p/loggd/usage?offset=0&limit=50", intervalMs: POLL_MS });
+    expect(usageRead("loggd", firstUsageAsk("rafa")).url).toBe("/api/p/loggd/usage?offset=0&limit=50&only=rafa");
     expect(loopControlRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/control", intervalMs: POLL_MS });
     expect(sentinelRead("loggd")).toEqual({ url: "/api/p/loggd/sentinel", intervalMs: SLOW_POLL_MS });
     expect(sentinelRead(null)).toEqual({ url: "/api/sentinel", intervalMs: SLOW_POLL_MS });
@@ -79,7 +82,7 @@ describe("named reads", () => {
   });
 
   it("leaves usage and control unscoped when the shell has no project, as api() does", () => {
-    expect(usageRead(null)).toEqual({ url: "/api/usage", intervalMs: POLL_MS });
+    expect(usageRead(null, firstUsageAsk(null))).toEqual({ url: "/api/usage?offset=0&limit=50", intervalMs: POLL_MS });
     expect(loopControlRead(null, "rafa")).toEqual({ url: "/api/loops/rafa/control", intervalMs: POLL_MS });
   });
 
@@ -114,6 +117,8 @@ describe("named reads", () => {
       "/api/p/loggd/notifications?offset=15&limit=15&unread=1",
     );
     expect(notificationsRead(null)).toEqual({ url: "/api/notifications", intervalMs: POLL_MS });
+    expect(unreadAlertsRead("loggd")).toEqual({ url: "/api/p/loggd/notifications/unread", intervalMs: POLL_MS });
+    expect(unreadAlertsRead(null)).toEqual({ url: "/api/notifications/unread", intervalMs: POLL_MS });
     expect(loopNotificationsRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/notifications", intervalMs: POLL_MS });
     expect(loopNotificationsRead(null, "rafa")).toEqual({ url: "/api/loops/rafa/notifications", intervalMs: POLL_MS });
     expect(loopHistoryRead("loggd", "rafa")).toEqual({ url: "/api/p/loggd/loops/rafa/history", intervalMs: POLL_MS });

@@ -12,8 +12,13 @@
  * above `The turns themselves`. It never spawns, writes, or reads a clock;
  * every filesystem read goes through an injected `ChatIO`, so the whole
  * resolution is exercised against a temp directory in the tests rather than
- * mocked. (`ChatSessions`, below, does all three.) Resuming the session is `startChat`'s job, in the same module but a
- * separate concern; this half must stay safe to call from any read path.
+ * mocked. This half must stay safe to call from any read path.
+ *
+ * THE OTHER HALF IS `ChatSessions`, which does all three: it resumes the
+ * session, pipes each turn through the live pane's redactor and appends the
+ * transcript. It imports no harness module. The two processes it runs are
+ * `claude` and that redactor; the clone and the lineup of a Create with agent
+ * chat come in through `ChatDeps`.
  *
  * WHERE THE SESSION ID ACTUALLY LIVES. Not in the iteration log, which carries
  * only `runners/stream-render.py`'s rendered output. `ralph.sh`'s `say()` writes the
@@ -361,7 +366,7 @@ export const CHAT_COMMAND = {
    * A Create with agent chat's flags (#167): a loop ORCHESTRATOR's own, as
    * `ralph.sh` passes them — `--dangerously-skip-permissions` under the
    * orchestrator's rails (`ORCHESTRATOR_SETTINGS`, given as `--settings` by
-   * `runTurn`), `--strict-mcp-config` so the agent gets no MCP server (ADR
+   * `createArgs`), `--strict-mcp-config` so the agent gets no MCP server (ADR
    * 0001) and `--setting-sources project`. It writes a connector, commits,
    * pushes its branch and opens the PR, which is what a loop's orchestrator
    * does every night; it does that in a clone of its own
@@ -399,8 +404,9 @@ export const CHAT_COMMAND = {
  *     carries NO bare `Read`/`Grep`/`Glob`. A bare `Read` rule is what let the
  *     first draft read `/etc/hostname`, and with it `~/.ssh`. That departs from
  *     #253's list, which named them, on purpose.
- *   - `--allowedTools` is the rest of #253's list verbatim: the `gh`, `git` and
- *     `ci/bk-log.ts` prefixes. Anything else is DENIED rather than prompted
+ *   - `--allowedTools` is the rest of #253's list verbatim, the `gh`, `git` and
+ *     `ci/bk-log.ts` prefixes, plus `tracker/tracker.ts view` for a ticket kept
+ *     outside GitHub (#339). Anything else is DENIED rather than prompted
  *     (`dontAsk` and `--permission-prompts none` in `CHAT_COMMAND.args`), so
  *     `echo x > f` comes back in the stream's `permission_denials` and the turn
  *     carries on.
@@ -646,9 +652,9 @@ export interface SandboxRoots {
  * the allowlist, and `ASK_WRITE_FLAGS` closes the allowlist's one write
  * (`git log --output=`). The network allowlist is EMPTY: `gh` needs its token file
  * (`~/.config/gh`), which the home mask rightly hides from every sandboxed
- * command, so the ticket's three `gh` reads and `ci/bk-log.ts` are
- * `excludedCommands` instead: they run outside the sandbox, still only when
- * the allowlist approves them, and a call chaining anything else onto one
+ * command, so the ticket's three `gh` reads, `ci/bk-log.ts` and
+ * `tracker/tracker.ts view` are `excludedCommands` instead: they run outside
+ * the sandbox, still only when the allowlist approves them, and a call chaining anything else onto one
  * stays sandboxed (the CLI's rule: every command in the call must match).
  * Opening `github.com` to every sandboxed command would have meant opening
  * the token file to `python3` as well.

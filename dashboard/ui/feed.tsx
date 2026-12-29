@@ -85,7 +85,7 @@ import { RecordRow } from "./record-row";
 import { pullTab, repositories } from "./repositories";
 import { shortAge } from "./side-panel-model";
 import { useDetailSheet, type DetailSheetControl } from "./use-detail-sheet";
-import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, type Polled } from "./use-reads";
+import { useLoopHistory, useLoopNotifications, useNotifications, useTimeFormat, useUnreadRefresh, type Polled } from "./use-reads";
 import { DisabledTip, Tip } from "./tip";
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -170,6 +170,8 @@ function useMarkRead(onDone: () => void) {
   // In an object, so a second failure in the same words is a new answer.
   const [failed, setFailed] = useState<{ error: CommandError | string } | null>(null);
   const command = useCommand("/api/notifications/read");
+  // The bottom bar's number is a read of its own.
+  const recount = useUnreadRefresh();
   /** Answers with why a mark failed; null when none did. */
   const send = async (marks: ReadMarks): Promise<CommandError | string | null> => {
     setBusy(true);
@@ -178,6 +180,7 @@ function useMarkRead(onDone: () => void) {
     setQueued(false);
     setBusy(false);
     onDone();
+    recount();
     return error;
   };
   return { busy, queued, failed, command, send };
@@ -458,7 +461,12 @@ const openedFrom = (sheet: DetailSheetControl, alerts: readonly NotificationView
   },
 });
 
-/** The sheet a phone's row opens: the whole alert, what it is about a tap away, and the way through the rest of its list. */
+/**
+ * The sheet a phone's row opens: the whole alert, what it is about a tap away,
+ * and the way through the rest of its list. Opening an alert never marks it
+ * read, nor does Next. A mark that is taken goes on to the next unread alert of
+ * the list, and closes the sheet when none is left after it.
+ */
 function AlertSheet({
   sheet,
   alerts,
@@ -493,10 +501,10 @@ function AlertSheet({
   const [about, setAbout] = useState<string | null>(null);
   /** What was marked here: the feed can still call it unread when the sheet moves on. */
   const taken = useRef<ReadMarks>([]);
-  // The page as it is once a mark is answered, not as it was at the tap.
-  const live = useRef({ sheet, alerts });
+  // The alerts as they are once a mark is answered, not as they were at the tap.
+  const latest = useRef(alerts);
   useEffect(() => {
-    live.current = { sheet, alerts };
+    latest.current = alerts;
   });
   const mark = async (alert: NotificationView, run: readonly string[]) => {
     const key = alertKey(alert);
@@ -506,12 +514,11 @@ function AlertSheet({
     const error = await send([made]);
     if (error !== null) return setFailures((last) => ({ ...last, [key]: { error } }));
     taken.current.push(made);
-    const now = live.current;
     // Closed meanwhile, or on another alert: the reader has moved on by themselves.
-    if (!now.sheet.isOpen || now.sheet.record !== key) return;
-    const next = nextUnread(key, run, now.alerts, taken.current);
-    if (next === null) now.sheet.close();
-    else now.sheet.open(alertKey(next));
+    if (!sheet.isOn(key)) return;
+    const next = nextUnread(key, run, latest.current, taken.current);
+    if (next === null) sheet.close();
+    else sheet.open(alertKey(next));
   };
   const markFoot = (alert: NotificationView): ReactNode => {
     const key = alertKey(alert);

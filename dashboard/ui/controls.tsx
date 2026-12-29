@@ -1,3 +1,15 @@
+/**
+ * The loop controls: the buttons that start, restart, pause, stop and resume a
+ * loop, decide a gate and give a claim back, the dialog that asks first, the
+ * notices that say what came of a command, and the header of a loop's page.
+ *
+ * Kept out of the shell (`app.tsx`), so the states gallery and the phone's
+ * agent sheet draw the same controls without importing the shell. Which
+ * controls apply, where each is posted and how the state moves is
+ * `control-model.ts`'s; what the menus hold is `agent-actions-model.ts`'s. This
+ * module sends the commands, also for the action bar of a loop's page on a
+ * phone, which `loop-bar.tsx` draws.
+ */
 import { type Dispatch, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useGaze } from "@blobatar/react/gaze";
 import {

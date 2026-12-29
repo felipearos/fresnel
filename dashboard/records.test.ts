@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { FEED_LIMIT, historyView, mergeFeeds, notificationFeed, raisedAt, raisedRows, runsView, type RawFile, type RawHistory } from "./records";
+import { FEED_LIMIT, historyView, mergeFeeds, notificationFeed, raisedAt, raisedRows, runsView, unreadIn, type RawFeed, type RawFile, type RawHistory } from "./records";
 
 const read = (text: string): RawFile => ({ state: "read", text });
 const lines = (...rows: unknown[]): RawFile => read(`${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
@@ -117,6 +117,48 @@ describe("the notification feed", () => {
       ["r:a", true],
     ]);
     expect(feed.unread).toBe(1);
+  });
+
+  /** Both numbers for one record: the feed's own, and the count without the feed. */
+  const bothOf = (raw: RawFeed): [number, number] => [notificationFeed("ralph", raw).unread, unreadIn(raw)];
+  const markedAt = (through: unknown): RawFile => read(JSON.stringify({ version: 1, readThrough: through }));
+
+  it("counts the unread alerts as the feed does, over feeds of every shape", () => {
+    let seed = 7;
+    const under = (max: number): number => (seed = (seed * 48271) % 2147483647) % max;
+    const pick = <T,>(...from: T[]): T => from[under(from.length)]!;
+    const START = Date.parse("2026-09-22T10:00:00.000Z");
+    // Few distinct times and ids, so ties, repeats and alerts written out of order are common.
+    const time = (): string => pick(new Date(START + under(400) * 60_000).toISOString(), new Date(START + under(400) * 60_000).toISOString().replace("Z", "+00:00"), "not a time");
+    const counts = new Set<number>();
+    for (let round = 0; round < 400; round++) {
+      const ids = pick(3, 60, 400);
+      const written = Array.from({ length: pick(0, 5, 99, 100, 101, 300) }, () => {
+        const id = `r:${under(ids)}`;
+        return pick(
+          () => JSON.stringify(raised(id, time(), pick({}, {}, { unsent: "pushes are off" }))),
+          () => JSON.stringify(raised(id, time())),
+          () => JSON.stringify(raised(id, time())).replace('"raised"', '"\\u0072aised"'),
+          () => JSON.stringify({ version: 1, event: "delivery", id, at: time(), channel: "plugin", name: "pager", ok: true, why: pick(null, "raised") }),
+          () => JSON.stringify(raised(id, time(), pick<Record<string, unknown>>({ kind: null }, { kind: " " }, { at: 5 }, { id: "" }, { event: "Raised" }))),
+          () => pick("", "  ", "null", "[]", '"raised"', '{"event":"raised"', JSON.stringify(raised(id, time())).slice(0, -20)),
+        )();
+      });
+      const text = `${written.join(pick("\n", "\r\n"))}${pick("", "\n")}`;
+      const readMark = pick<RawFile>(missing, { state: "unreadable", why: "EACCES" }, read("{"), markedAt("yesterday"), markedAt(5), markedAt(time()), markedAt(time()), markedAt("1960-01-01T00:00:00Z"), markedAt("2030-01-01T00:00:00Z"));
+      const [feed, count] = bothOf({ feed: read(text), readMark });
+      expect(count, `round ${round}`).toBe(feed);
+      counts.add(count);
+    }
+    // The rounds reach none, the limit, and numbers between.
+    expect(counts).toContain(0);
+    expect(counts).toContain(FEED_LIMIT);
+    expect(counts.size).toBeGreaterThan(20);
+  });
+
+  it("counts none where the record is missing or cannot be read", () => {
+    expect(bothOf({ feed: missing, readMark: missing })).toEqual([0, 0]);
+    expect(bothOf({ feed: { state: "unreadable", why: "EACCES" }, readMark: missing })).toEqual([0, 0]);
   });
 
   it("degrades to an explained empty feed, and skips lines it cannot read", () => {

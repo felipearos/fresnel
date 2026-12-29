@@ -113,17 +113,17 @@ export const phone = async (): Promise<BrowserContext> => {
  */
 export const stillPhone = async (): Promise<BrowserContext> => stoodStill(await phone());
 
-/** The same for a context of any other screen. */
-export const stoodStill = async (context: BrowserContext): Promise<BrowserContext> => {
+/** The same for a context of any other screen, at the simulated minute `minute` of the demo. */
+export const stoodStill = async (context: BrowserContext, minute = 0): Promise<BrowserContext> => {
   await context.addInitScript(
-    ({ seed, speed }) => {
+    ({ seed, speed, anchorSim }) => {
       // `STORAGE_KEY` of `boot.ts`, which only runs in a browser. Kept over the pages of one context, as a visitor's is.
       const key = "software-factory.demo";
       if (localStorage.getItem(key) !== null) return;
       const origin = Date.now();
-      localStorage.setItem(key, JSON.stringify({ seed, origin, commands: [], edits: [], clock: { speed, paused: true, anchorReal: origin, anchorSim: 0 } }));
+      localStorage.setItem(key, JSON.stringify({ seed, origin, commands: [], edits: [], clock: { speed, paused: true, anchorReal: origin, anchorSim } }));
     },
-    { seed: DEMO_SEED, speed: DEMO_SPEED },
+    { seed: DEMO_SEED, speed: DEMO_SPEED, anchorSim: minute * 60_000 },
   );
   return context;
 };

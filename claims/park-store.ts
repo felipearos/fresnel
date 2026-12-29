@@ -38,9 +38,9 @@
  * checkout's git dir. RALPH_PARK_BUDGET_HOURS (default 48) sets how long a
  * park waits before it counts as expired. 64 is a usage or validation error.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 
+import { changeLocked } from "../loop/locked-file";
 import { commonStatePath } from "./claim-lease";
 
 export type Condition =
@@ -399,60 +399,20 @@ function readFile(path: string): { store: Store; unread: Record<string, unknown>
   return { store, unread, newer: false };
 }
 
-function writeStore(path: string, store: Store): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
-const STALE_LOCK_MS = 30_000;
-
 /**
- * Wait past the point a lock counts as stale: a caller that gave up sooner
- * would fail every park for the first half-minute after a writer was killed
- * mid-write, which is just when a restarted supervisor parks.
+ * Read, modify, write under the file's lock. A `critical` that throws writes
+ * nothing, and so does a file a newer version wrote. Records this code cannot
+ * read are written back as they were.
  */
-const LOCK_WAIT = { attempts: 700, delayMs: 50 };
-
-/**
- * Read, modify, write under an exclusive lock file. Every critical section is
- * a few milliseconds; a lock older than 30s belongs to a process that died
- * inside one, and is broken. The attempt cap throws rather than spinning
- * forever. A `critical` that throws writes nothing, and so does a file a
- * newer version wrote. Records this code cannot read are written back as they
- * were.
- */
-export async function withStore<T>(
-  path: string,
-  critical: (store: Store) => T,
-  wait: { attempts: number; delayMs: number } = LOCK_WAIT,
-): Promise<T> {
-  const lock = `${path}.lock`;
-  mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > STALE_LOCK_MS) unlinkSync(lock); } catch {}
-      if (attempt >= wait.attempts) throw new Error(`the park store is locked: ${lock}`);
-      await sleep(wait.delayMs);
-      continue;
-    }
-    try {
-      const { store, unread, newer } = readFile(path);
-      if (newer) throw new Error(`the park store was written by a newer ralph; restart this loop to use it: ${path}`);
-      const result = critical(store);
-      // A record this code could not read is kept, unless this write replaced it.
-      for (const [key, raw] of Object.entries(unread)) if (!(key in store.parks)) (store.parks as Record<string, unknown>)[key] = raw;
-      writeStore(path, store);
-      return result;
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+export function withStore<T>(path: string, critical: (store: Store) => T): Promise<T> {
+  return changeLocked(path, () => {
+    const { store, unread, newer } = readFile(path);
+    if (newer) throw new Error(`the park store was written by a newer ralph; restart this loop to use it: ${path}`);
+    const result = critical(store);
+    // A record this code could not read is kept, unless this write replaced it.
+    for (const [key, raw] of Object.entries(unread)) if (!(key in store.parks)) (store.parks as Record<string, unknown>)[key] = raw;
+    return { store, result };
+  });
 }
 
 /**

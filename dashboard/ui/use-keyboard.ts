@@ -1,7 +1,9 @@
 /**
  * Where a phone's keyboard is, for a sheet that has something at its foot. Some
  * phones draw the keyboard over the page and leave its size alone, so what is
- * fixed to the bottom of the screen is under it.
+ * fixed to the bottom of the screen is under it. The detail sheet takes the
+ * keyboard itself (`useKeyboard`); the chat and the Models sheet, which open from
+ * the side, take the place it leaves them (`useSideSheetPlace`).
  */
 import { type CSSProperties, useEffect, useState } from "react";
 

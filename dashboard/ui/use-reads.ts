@@ -14,6 +14,7 @@
  * page's only read layer.
  */
 import type { AlertPageQuery } from "../alert-filter";
+import { firstUsageAsk, type UsageAsk } from "../usage-tasks";
 import type { HoldKind } from "./bottom-bar-model";
 import { FIRST_ALERT_PAGE } from "./feed-model";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -148,11 +149,14 @@ import {
   projectReposRead,
   setupDefaultsRead,
   settingsSuggestionsRead,
+  POLL_MS,
   SLOW_POLL_MS,
   streamUrl,
+  unreadAlertsRead,
   usageRead,
   versionsUrl,
 } from "./reads";
+import { bindUnreadAlerts, NO_UNREAD } from "./unread-alerts";
 
 /** A read taken once when the view opens; `reload` reads it again (after a save, say). */
 export interface OneShot<T> {
@@ -397,8 +401,16 @@ export function preloadPageReads(screen: Screen, project: string | null): void {
  * targets and project arguments as the hooks below, so every URL equals the
  * store key a mounted panel reads: `p` is what the per-loop hooks pass, the
  * shell's `project` what `useDashboard` and `useProjectsHealth` pass.
+ *
+ * `_/health` is the one key about other projects: the server forwards it from
+ * their hubs, and it refreshes the switcher's health read.
+ *
+ * The local stream says whose usage moved, so a loop page is not sent its own
+ * again for another loop's step. The remote page's keys are the store's
+ * snapshots, and the usage is one of them: there `usage` is every page's key.
  */
-function liveReads(project: string, p: string | null, loops: readonly string[]): LiveReads {
+export function liveReads(project: string, p: string | null, loops: readonly string[], remote: boolean): LiveReads {
+  const loopUsage = (loop: string): string => usageRead(p, firstUsageAsk(loop)).url;
   const reads: Record<string, string | readonly string[]> = {
     // The full lists (#67) project from the same snapshot as the overview,
     // so its change refreshes them too; only a mounted page's entry fetches.
@@ -409,11 +421,13 @@ function liveReads(project: string, p: string | null, loops: readonly string[]):
       ...loops.map((loop) => loopPanelRead(project, loop).url),
     ],
     controls: controlsRead(p).url,
-    notifications: [notificationsRead(p, FIRST_ALERT_PAGE).url, ...loops.map((loop) => loopNotificationsRead(p, loop).url)],
+    notifications: [unreadAlertsRead(p).url, notificationsRead(p, FIRST_ALERT_PAGE).url, ...loops.map((loop) => loopNotificationsRead(p, loop).url)],
     agents: agentsRead(p).url,
     "_/health": projectsHealthRead(project).url,
+    usage: [usageRead(p, firstUsageAsk(null)).url, ...(remote ? loops.map(loopUsage) : [])],
   };
   for (const loop of loops) {
+    if (!remote) reads[`usage/${loop}`] = loopUsage(loop);
     reads[`control/${loop}`] = loopControlRead(p, loop).url;
     reads[`history/${loop}`] = loopHistoryRead(p, loop).url;
   }
@@ -423,7 +437,7 @@ function liveReads(project: string, p: string | null, loops: readonly string[]):
 /**
  * The project's change stream (#724), bound to the Query layer: a change
  * refreshes the reads its key names at once (the dashboard, controls,
- * notifications, history, agents and the other projects' health, #729), and
+ * notifications, history, agents, usage and the other projects' health, #729), and
  * while the stream is healthy those reads poll only as a fallback. Bound in
  * an effect, not a memo, because it
  * opens a connection that must close when the project or the page goes. It
@@ -441,7 +455,7 @@ export function useLiveStream(project: string, loops: readonly string[]): LiveSt
   const readsKey = JSON.stringify([project, p, loops]);
   const reads = useMemo(() => {
     const [shell, screen, names] = JSON.parse(readsKey) as [string, string | null, string[]];
-    return liveReads(shell, screen, names);
+    return liveReads(shell, screen, names, isRemote());
   }, [readsKey]);
   // The stream opens on `project` alone; the roster reaches it through these refs.
   const readsRef = useRef(reads);
@@ -557,7 +571,10 @@ export const useProjectSleep = (project: string): Polled<ProjectSleepView> => us
 /** Local only: the accounts live on this machine, so the remote page reads nothing. */
 export const useClaudeAccounts = (project: string): Polled<ClaudeAccountsView> => usePolled(claudeAccountsRead(project, isRemote()));
 export const useBridgeStatus = (project: string): Polled<BridgeStatusView> => usePolled(bridgeStatusRead(project, isRemote()));
-export const useUsage = (): Polled<ProjectUsageReport> => usePolled(usageRead(shellProject()));
+/** The usage cut to `ask`; null reads nothing. A page's own read and its task table go through `use-task-list.ts`. */
+export function useUsage(ask: UsageAsk | null, everyMs: number = POLL_MS): Polled<ProjectUsageReport> {
+  return usePolled(ask === null ? null : { ...usageRead(shellProject(), ask), intervalMs: everyMs });
+}
 /** The Sentinel panel's snapshot (#685); relayed, so the remote page polls it too. */
 export const useSentinelPanel = (): Polled<SentinelPanelView> => usePolled(sentinelRead(shellProject()));
 /** The Reviewer panel's snapshot (#293); relayed, so the remote page polls it too. */
@@ -625,10 +642,22 @@ export function useLoopHolds(loops: readonly string[]): ReadonlyMap<string, Hold
   const holds = useSyncExternalStore(bound.subscribe, bound.getSnapshot, () => "[]");
   return useMemo(() => new Map(JSON.parse(holds) as [string, HoldKind | null][]), [holds]);
 }
-/** How many alerts of the project are unread, by the read its Notifications page opens with; null while unknown, or not `wanted`. */
+/** The page's memory of which projects' servers have no unread count to ask for: it lasts the session. */
+const unreadFallback = createControlsFallback();
+
+/** How many alerts of the project are unread; null while unknown, or not `wanted`. */
 export function useUnreadAlerts(wanted: boolean): number | null {
-  const { read } = usePolled(wanted ? notificationsRead(shellProject(), FIRST_ALERT_PAGE) : null);
-  return read.state === "loading" ? null : (read.data?.unread ?? null);
+  const store = useQueryStore();
+  const project = shellProject();
+  const binding = useMemo(() => (wanted ? bindUnreadAlerts(store, project, unreadFallback) : NO_UNREAD), [wanted, store, project]);
+  return useSyncExternalStore(binding.subscribe, binding.getSnapshot, () => null);
+}
+
+/** Re-reads the unread count after a mark. A no-op where no bar draws it, but for the next one, which then reads at once. */
+export function useUnreadRefresh(): () => void {
+  const store = useQueryStore();
+  const { url } = unreadAlertsRead(shellProject());
+  return useMemo(() => () => store().refresh(url), [store, url]);
 }
 
 /** One answer for several loops at once, so its identity holds until one of the reads changes. */
@@ -679,7 +708,7 @@ export function useAutomations(): Polled<AutomationsView> & { busy: boolean } {
   const store = useQueryStore();
   return { ...useReadOn(store, target), busy: useReadBusyOn(store, target) };
 }
-/** The labels page draws a busy Refresh button, so this read alone carries the flag. */
+/** The labels page draws a busy Refresh button, so this read carries the flag. */
 export function useLabels(): Polled<LabelsView> & { busy: boolean } {
   const target = labelsRead(shellProject());
   const store = useQueryStore();

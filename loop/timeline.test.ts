@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { spawn, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   statSync,
@@ -21,7 +24,13 @@ subprocessSuite("runs the timeline CLI under bun");
 
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof import("node:fs")>();
-  return { ...actual, readFileSync: vi.fn(actual.readFileSync), statSync: vi.fn(actual.statSync) };
+  return {
+    ...actual,
+    fstatSync: vi.fn(actual.fstatSync),
+    openSync: vi.fn(actual.openSync),
+    readFileSync: vi.fn(actual.readFileSync),
+    statSync: vi.fn(actual.statSync),
+  };
 });
 
 const ROOT = dirname(__dirname);
@@ -565,5 +574,183 @@ describe("ruling out the logs of other runs (#1205)", () => {
     expect(reading(root, {}).timeline.path).toBe(newest);
     expect(reading(root, { iteration: 1 }).timeline.path).toBe(newest);
     expect(reading(root, { run: "by-hand" }).timeline.path).toBe(byHand);
+  });
+});
+
+describe("the last activity out of a log's tail", () => {
+  const RUN = "by-hand";
+  const KB = 1024;
+  const at = (second: number): string => new Date(Date.UTC(2026, 11, 25, 12, 0, second)).toISOString();
+
+  const event = (text: string, second: number, extra: Record<string, unknown> = {}): string =>
+    `${JSON.stringify({
+      type: "text",
+      part: { text },
+      ralph_stage: "executor",
+      ralph_received_at: at(second),
+      ralph_iteration: 1,
+      ralph_run: RUN,
+      ...extra,
+    })}\n`;
+  /** `bytes` of events, all received at `second`. */
+  const filler = (bytes: number, second = 0): string => {
+    const line = event("filler ".repeat(100), second);
+    return line.repeat(Math.ceil(bytes / line.length));
+  };
+
+  const logOf = (content: string | Buffer): { root: string; path: string } => {
+    const root = mkdtempSync(join(tmpdir(), "ralph-timeline-tail-"));
+    scratch.push(root);
+    const logs = join(root, ".ralph", "logs");
+    mkdirSync(logs, { recursive: true });
+    const path = join(logs, "iter-1.events.jsonl");
+    writeFileSync(path, content);
+    return { root, path };
+  };
+
+  /** The answer, checked against the full parse, and whether the whole log was read for it. */
+  const last = (root: string, options: { run?: string; iteration?: number } = { run: RUN, iteration: 1 }) => {
+    vi.mocked(readFileSync).mockClear();
+    const found = lastTimelineActivity(root, options);
+    const whole = vi.mocked(readFileSync).mock.calls.length > 0;
+    const full = readTimeline(root, options);
+    expect(found).toEqual({ exists: full.exists, activity: full.activities.at(-1) ?? null });
+    return { ...found, label: found.activity?.label, whole };
+  };
+
+  it("does not read the whole of a log whose tail has the answer", () => {
+    const { root } = logOf(filler(900 * KB) + event("newest", 5));
+    expect(last(root)).toMatchObject({ label: "text — newest", whole: false });
+  });
+
+  it("finds a later stamp before the tail, wherever the scan's chunks cut it", () => {
+    // The scan reads 256 KB at a time: walk the late event's stamp over that edge.
+    const late = event("late", 9);
+    const stampAt = late.indexOf('"ralph_received_at"');
+    for (let shift = -130; shift <= 60; shift += 5) {
+      const padding = event("", 0);
+      const before = 256 * KB + shift - stampAt;
+      const head = event("x".repeat(before - padding.length), 0);
+      expect(head.length).toBe(before);
+      const { root } = logOf(head + late + filler(100 * KB, 1));
+      expect(last(root).label).toBe("text — late");
+    }
+  });
+
+  it("takes the later line on a tie, as the full parse does", () => {
+    const { root } = logOf(filler(200 * KB, 5) + event("tied", 5));
+    expect(last(root)).toMatchObject({ label: "text — tied", whole: false });
+  });
+
+  it("reads past a line longer than the tail", () => {
+    const { root } = logOf(filler(900 * KB) + event("long ".repeat(40 * KB), 5));
+    expect(last(root)).toMatchObject({ whole: false, activity: { at: at(5) } });
+    const only = logOf(event("one line ".repeat(40 * KB), 5));
+    expect(last(only.root)).toMatchObject({ whole: true, activity: { at: at(5) } });
+  });
+
+  it("reads further back past a tail without one activity of the run", () => {
+    const { root } = logOf(
+      filler(900 * KB) + event("ours", 5) + event("theirs", 6, { ralph_run: "other" }).repeat(500),
+    );
+    expect(last(root).label).toBe("text — ours");
+    expect(last(root, {}).label).toBe("text — theirs");
+    expect(last(root, { run: "nobody" })).toMatchObject({ exists: false, activity: null });
+  });
+
+  it("cuts a multi-byte character without a wrong label", () => {
+    const line = event("日本語 café 🚀 ".repeat(20), 5);
+    for (let shift = 0; shift < 6; shift += 1) {
+      const { root } = logOf(event("x".repeat(shift), 0) + line.repeat(400));
+      expect(last(root)).toMatchObject({ whole: false, activity: { at: at(5) } });
+    }
+  });
+
+  it("parses the whole log when an earlier stamp cannot be read from its bytes", () => {
+    for (const odd of [
+      event("spaced", 9).replace('"ralph_received_at":', '"ralph_received_at" : '),
+      event("escaped", 9).replace("2026-12", "2026\\u002d12"),
+    ]) {
+      const { root } = logOf(odd + filler(200 * KB, 1));
+      expect(last(root)).toMatchObject({ whole: true, activity: { at: at(9) } });
+    }
+  });
+
+  it("is not misled by a stamp quoted inside an event's text", () => {
+    const { root } = logOf(event(event("quoted", 9), 0) + filler(200 * KB, 1));
+    expect(last(root).whole).toBe(false);
+  });
+
+  it("skips a line still being written, and has it once it is whole", () => {
+    const next = event("next é", 6);
+    const { root, path } = logOf(filler(200 * KB) + event("done", 5));
+    const bytes = Buffer.from(next);
+    const torn = bytes.indexOf(0xc3) + 1; // half of the é
+    appendFileSync(path, bytes.subarray(0, torn));
+    expect(last(root)).toMatchObject({ label: "text — done", whole: false });
+    appendFileSync(path, bytes.subarray(torn));
+    expect(last(root)).toMatchObject({ label: "text — next é", whole: false });
+  });
+
+  it("falls back to the full read when the log is cut short, or the tail cannot be opened", () => {
+    const { root, path } = logOf(filler(200 * KB) + event("newest", 5));
+    const real = statSync(path);
+    vi.mocked(fstatSync).mockReturnValueOnce({ ...real, size: real.size + 10 } as never);
+    expect(last(root)).toMatchObject({ label: "text — newest", whole: true });
+    vi.mocked(openSync).mockImplementationOnce(() => {
+      throw new Error("EMFILE");
+    });
+    expect(last(root)).toMatchObject({ label: "text — newest", whole: true });
+  });
+
+  it("has nothing for a missing folder, an empty log and a corrupt one", () => {
+    expect(last(join(tmpdir(), "no-such-worktree"))).toMatchObject({ exists: false });
+    expect(last(logOf("").root)).toMatchObject({ exists: false });
+    expect(last(logOf("").root, {})).toMatchObject({ exists: true, activity: null });
+    const noise = Buffer.alloc(200 * KB, 0xff);
+    expect(last(logOf(noise).root)).toMatchObject({ exists: false });
+    expect(last(logOf(Buffer.concat([Buffer.from(event("kept\n", 3)), noise])).root).activity?.at).toBe(at(3));
+  });
+
+  it("agrees with the full parse over generated logs", () => {
+    let seed = 1206;
+    const random = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+    let fromTail = 0;
+    for (let round = 0; round < 80; round += 1) {
+      const target = pick([1, 60, 70, 300, 700]) * KB;
+      // How far a stamp may lag its place in the log: not at all, or a lot.
+      const disorder = pick([0, 0, 2, 40]);
+      // One stamp that is no string sends the whole log to the full parse, so
+      // only some logs have them.
+      const stamps = pick([[undefined, ""], [undefined, ""], [undefined, "", 7]]);
+      const parts: string[] = [];
+      let size = 0;
+      for (let line = 0; size < target; line += 1) {
+        const text = pick(["ok ", "é🚀 ", 'a "quote" \\ \n', "日本 "]).repeat(
+          Math.floor(random() ** 6 * 20 * KB),
+        );
+        const made = pick([
+          () => event(text, line - Math.floor(random() * disorder)),
+          () => event(text, line, { type: "result" }),
+          () => event(text, line, { type: "user", message: { content: [{ type: "tool_result", content: text }] } }),
+          () => event(text, line, { ralph_run: pick([RUN, "other"]), ralph_iteration: pick([1, 1, 2]) }),
+          () => event(text, line, { ralph_received_at: pick([...stamps, at(line)]) }),
+          () => event(text, line).slice(0, -Math.ceil(random() * 40)) + pick(["", "\n"]),
+          () => pick(["\n", "null\n", "[]\n", "{torn\n"]),
+        ])();
+        parts.push(made);
+        size += Buffer.byteLength(made);
+      }
+      const { root } = logOf(parts.join(""));
+      for (const options of [{ run: RUN, iteration: 1 }, { run: RUN }, { iteration: 2 }, {}]) {
+        if (!last(root, options).whole) fromTail += 1;
+      }
+    }
+    // The comparison means nothing if every log took the full read.
+    expect(fromTail).toBeGreaterThanOrEqual(80);
   });
 });

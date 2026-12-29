@@ -6,10 +6,10 @@
  * read and the exec-free factories are recording fakes, so nothing here spawns
  * a process, reads a real CLI or touches the network: what is pinned is the
  * wiring `main()` used to hold inline — which project keeps which scope, which
- * surface's commands run on which executor, and that the scheduled passes read
- * the registry once and the loops only locally.
+ * surface's commands run on which executor, and so under which time limit, and
+ * that the scheduled passes read the registry once and the loops only locally.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -17,7 +17,7 @@ import { composeServer, type ServerDeps } from "./compose";
 import { createLearningsFileAdapter } from "./learnings-file-adapter";
 import { createProjectSleepAdapter } from "./project-sleep-adapter";
 import { coderRoster, type RuntimeSnapshot } from "./contracts";
-import type { Invocation } from "./control-adapter";
+import type { ExecResult, Invocation } from "./control-adapter";
 import type { ProjectEntry, ProjectRegistry, RegisteredProject } from "./projects";
 import { createRecordingExecutor, type RecordingExecutor } from "./recording-executor";
 import { scratchDir } from "../test-support/test-scratch";
@@ -97,7 +97,7 @@ const scriptOf = (invocation: Invocation): string => {
 /** A project config every surface that reads one accepts. */
 const PROJECT_CONFIG = JSON.stringify({ repo: "example/a", baseBranch: "main", loops: ["ralph"] });
 
-function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
+function compose(entries: ProjectEntry[], worktree = tempDir("wt"), controls: ExecResult | null = null) {
   const registry = fakeRegistry(entries);
   // One distinct recording executor per call, keyed back to the timeout it was
   // asked for. Every surface's real adapter runs its commands on one of these,
@@ -110,6 +110,7 @@ function compose(entries: ProjectEntry[], worktree = tempDir("wt")) {
     const recorder = createRecordingExecutor()
       .on((invocation) => scriptOf(invocation) === "loop/project-config.ts", { status: 0, stdout: PROJECT_CONFIG, stderr: "" })
       .on({ command: "git" }, { status: 0, stdout: "", stderr: "" });
+    if (controls !== null) recorder.on((invocation) => scriptOf(invocation) === "loop/controls.ts", controls);
     recorders.push(recorder);
     timeoutOf.set(recorder.exec, timeoutMs);
     return recorder.exec;
@@ -299,6 +300,21 @@ describe("composeServer", () => {
     expect(fallback).toBeDefined();
     expect(fallback).not.toBe(folder);
     expect(basename(fallback!)).toBe("b");
+  });
+
+  it("asks a loop's control record once for the health read and the control views, until it moves", async () => {
+    const worktree = tempDir("wt");
+    mkdirSync(join(worktree, ".ralph", "logs"), { recursive: true });
+    const { composed, callsOf } = compose([entry("a", tempDir("a")), entry("b", tempDir("b"))], worktree, { status: 0, stdout: "null", stderr: "" });
+    for (let i = 0; i < 3; i += 1) {
+      expect((await composed.fetch(get("/api/p/a/controls"))).status).toBe(200);
+      expect((await composed.fetch(get("/api/p/a/loops/ralph/control"))).status).toBe(200);
+      expect((await composed.fetch(get("/api/projects/health?selected=a"))).status).toBe(200);
+    }
+    expect(callsOf("loop/controls.ts")).toHaveLength(1);
+    writeFileSync(join(worktree, ".ralph", "logs", "controls.json"), "{}\n");
+    await composed.fetch(get("/api/p/a/controls"));
+    expect(callsOf("loop/controls.ts")).toHaveLength(2);
   });
 
   it("hands every surface the executor made for its own timeout", async () => {

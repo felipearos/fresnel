@@ -218,6 +218,33 @@ describe.skipIf(CHROMIUM === null)("a project's repositories, from the page", ()
     await phone.getByRole("button", { name: /^Most open pull requests.* 4\b/ }).waitFor();
     expect(JSON.parse(readFileSync(host.projectFile, "utf8")).maxOpenPullRequests).toBe(4);
 
+    // A name whose save is answered once the limit's sheet is open: that sheet stays.
+    let answerSave = (): void => {};
+    const isAnswered = new Promise<void>((resolve) => (answerSave = resolve));
+    const reposRoute = /\/api\/p\/[^/]+\/repos(\?|$)/;
+    await phone.route(reposRoute, async (route) => {
+      if (route.request().method() === "POST") await isAnswered;
+      return route.continue();
+    });
+    await phone.getByRole("button", { name: /^Project name/ }).tap();
+    await sheet.getByLabel("Project name", { exact: true }).fill("Acme shop");
+    const renaming = phone.waitForRequest((request) => request.method() === "POST" && reposRoute.test(request.url()));
+    await sheet.getByRole("button", { name: "Save" }).tap();
+    await renaming;
+    await sheet.getByRole("button", { name: "Close" }).tap();
+    await sheet.waitFor({ state: "detached" });
+    await phone.getByRole("button", { name: /^Most open pull requests/ }).tap();
+    await sheet.getByRole("heading", { name: "Most open pull requests" }).waitFor();
+    answerSave();
+    await phone.getByText("Renamed to Acme shop").first().waitFor();
+    // By its attribute: the page is hidden from role lookups while a sheet is open.
+    await phone.locator("[data-setting-row]").filter({ hasText: /^Project name\s*Acme shop$/ }).waitFor();
+    expect(await sheet.getAttribute("data-state")).toBe("open");
+    expect(await sheet.getByRole("heading").innerText()).toBe("Most open pull requests");
+    await phone.unroute(reposRoute);
+    await sheet.getByRole("button", { name: "Close" }).tap();
+    await sheet.waitFor({ state: "detached" });
+
     // Added again, and removed from its sheet: the plan comes before the button that does it.
     await phone.getByRole("button", { name: "Add repository" }).tap();
     await dialog(phone).getByLabel("Checkout path", { exact: true }).fill(host.web);

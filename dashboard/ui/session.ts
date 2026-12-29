@@ -33,7 +33,11 @@ export function pageSession(): PageSession | null {
   return session;
 }
 
-/** The page's fetch: through the gate where there is one. */
+/**
+ * The page's fetch: through the gate where there is one. A new request to a
+ * route the hosted function serves goes out through it too: with a plain
+ * `fetch`, an ended session would read as a network error.
+ */
 export const pageFetch: PageFetch = (url, init) => (pageSession()?.fetch ?? browserFetch)(url, init);
 
 const subscribe = (listener: () => void): (() => void) => pageSession()?.onChange(listener) ?? (() => {});

@@ -8,6 +8,7 @@
  */
 import { alertQueryString, type AlertPageQuery } from "../alert-filter";
 import type { RouteResponse } from "../route-table";
+import { usageQueryString, type UsageAsk } from "../usage-tasks";
 import { apiPath } from "./project-model";
 
 export interface ReadTarget<T> {
@@ -188,8 +189,13 @@ export function automationsRead(remote: boolean): ReadTarget<RouteResponse<"GET 
   return remote ? null : polled("/api/automations");
 }
 
-export function usageRead(project: string | null): ReadTarget<RouteResponse<"GET /api/usage">> {
-  return polled(scoped(project, "/api/usage"));
+/**
+ * The usage cut to what the page draws (`usage-tasks.ts`): the newest tasks and
+ * the counts of all of them, or one loop's usage alone. A server that does not
+ * cut ignores the query and answers the whole report, which the page then cuts.
+ */
+export function usageRead(project: string | null, ask: UsageAsk): ReadTarget<RouteResponse<"GET /api/usage">> {
+  return polled(`${scoped(project, "/api/usage")}?${usageQueryString(ask)}`);
 }
 
 /**
@@ -212,6 +218,11 @@ export function loopControlRead(project: string | null, loop: string): ReadTarge
 export function notificationsRead(project: string | null, query: AlertPageQuery | null = null): ReadTarget<RouteResponse<"GET /api/notifications">> {
   const path = scoped(project, "/api/notifications");
   return polled(query === null ? path : `${path}?${alertQueryString(query)}`);
+}
+
+/** How many alerts are unread, and nothing else: what a phone's bar draws on every page (`unread-alerts.ts`). */
+export function unreadAlertsRead(project: string | null): ReadTarget<RouteResponse<"GET /api/notifications/unread">> {
+  return polled(scoped(project, "/api/notifications/unread"));
 }
 
 export function loopNotificationsRead(project: string | null, loop: string): ReadTarget<RouteResponse<"GET /api/loops/<loop>/notifications">> {

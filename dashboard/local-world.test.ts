@@ -110,6 +110,7 @@ const EVALS_ROWS: readonly RouteId[] = [
 /** The notification feed's and audit history's rows (#355), handlers once the records are given. */
 const RECORDS_ROWS: readonly RouteId[] = [
   "GET /api/notifications",
+  "GET /api/notifications/unread",
   "GET /api/loops/<loop>/notifications",
   "GET /api/loops/<loop>/history",
   "POST /api/notifications/read",

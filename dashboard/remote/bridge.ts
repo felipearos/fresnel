@@ -24,7 +24,11 @@
  *   lease did not survive is dropped whole, even if the lease is back.
  * - **Snapshots**, on a per-key cadence that is fast for a hot project and
  *   slow for an idle one, never sooner than twice the key's last read time
- *   after the previous read. Only keys whose hash moved are written. A key
+ *   after the previous read. One round of reads at a time, pushed in parts:
+ *   the live keys as soon as they have answered, the slower ones as they come
+ *   (`collectParts`), so a read that hangs holds back only itself. The round
+ *   counts as read when it ends, so pushing sooner reads nothing sooner.
+ *   Only keys whose hash moved are written. A key
  *   whose local read fails three times in a row gets a `problem` on its row,
  *   once, beside the body it last had, so the page does not show old data as
  *   current; its next good read clears it, even with the body unchanged.
@@ -58,14 +62,15 @@ import postgres from "postgres";
 
 import { GLOBAL_SNAPSHOT_PROJECT, SNAPSHOT_SCHEMA, type ProjectsHealthView } from "../contracts";
 import {
-  collect,
-  collectTargets,
+  collectParts,
   pushBatches,
   SNAPSHOT_ROUTES,
   targetFor,
   type Collected,
   type CollectOptions,
   type CollectResult,
+  type PartOptions,
+  type RoundScope,
   type Snapshot,
   type SnapshotProblem,
   type SnapshotTarget,
@@ -249,7 +254,7 @@ export interface RelayHooks {
 export interface BridgeOptions {
   store: BridgeStore;
   /** How the local dashboard is read: its base URL, the redactor and, in tests, `fetch`. */
-  local: Omit<CollectOptions, "now">;
+  local: Omit<CollectOptions, "now"> & Pick<PartOptions, "partMs">;
   timings?: BridgeTimings;
   /** `RALPH_BRIDGE_CONTROLS`: `off` is the kill switch. */
   controls?: "on" | "off";
@@ -368,7 +373,7 @@ export function createBridge(options: BridgeOptions): Bridge {
   const random = options.random ?? Math.random;
   const log = options.log ?? ((line: string) => console.error(`ralph-bridge: ${line}`));
   const instance = options.instance ?? randomUUID();
-  const local: CollectOptions = { ...options.local, now };
+  const local: PartOptions = { ...options.local, now, first: (key) => cadenceClassOf(key) === "live" };
 
   let connected = false;
   let leased = false;
@@ -628,20 +633,32 @@ export function createBridge(options: BridgeOptions): Bridge {
   };
 
   /**
-   * Fold one collection, begun in epoch `from`, into the bridge's picture, then
-   * push what moved. One whose lease was dropped meanwhile leaves no trace: the
-   * full push owed on regaining it reads everything again.
+   * Fold one part of a round begun in epoch `from` into the bridge's picture,
+   * then push what moved. One whose lease was dropped meanwhile leaves no trace:
+   * the full push owed on regaining it reads everything again. `settled` is the
+   * rows of the round's parts so far, which this one's join.
    */
-  const settle = async (result: CollectResult, targets: readonly string[], from: number): Promise<boolean> => {
+  const settle = async (result: CollectResult, settled: Set<string>, from: number): Promise<boolean> => {
     if (epoch !== from) return false;
     const at = now();
     if (!result.ok) {
-      for (const key of targets) reads.set(key, { at, readMs: reads.get(key)?.readMs ?? 0 });
       setLocal("redactor-degraded", result.detail);
       nextProbe = at + timings.localRetryMs;
       return false;
     }
-    for (const entry of result.snapshots) reads.set(rowKey(entry.project, entry.key), { at, readMs: entry.readMs });
+    // The whole round counts as read when its last part is in. Stamped as they
+    // came, the live keys would be due again the moment a slow round ends, and
+    // the bridge would read the dashboard more often than one push a round did.
+    for (const row of settled) {
+      const last = reads.get(row);
+      // Gone when a failing key asked for the project list again; it stays asked for.
+      if (last !== undefined) reads.set(row, { ...last, at });
+    }
+    for (const entry of result.snapshots) {
+      const row = rowKey(entry.project, entry.key);
+      settled.add(row);
+      reads.set(row, { at, readMs: entry.readMs });
+    }
     const probe = result.snapshots.find((entry) => entry.key === "_/projects");
     if (probe !== undefined && !isSnapshot(probe) && probe.problem === "unreadable" && (probe.status === null || probe.status >= 500)) {
       setLocal("dashboard-down", probe.detail);
@@ -680,17 +697,37 @@ export function createBridge(options: BridgeOptions): Bridge {
     return push(result.snapshots, from);
   };
 
+  /**
+   * Read `scope` and push it part by part. True when all of it was settled in
+   * the epoch it began in. Never two at once (`busy`), and it ends only when its
+   * last read has: so a key is read once at a time, and an older read of it can
+   * never land over a newer one.
+   */
+  const round = async (scope: RoundScope): Promise<boolean> => {
+    const from = epoch;
+    const settled = new Set<string>();
+    let ok = true;
+    try {
+      await collectParts(scope, local, async (part) => (ok = await settle(part, settled, from)));
+    } finally {
+      // Read, but dropped (a failed redactor, a dashboard that went down): their
+      // cadence counts from now too, or they would be due on every tick.
+      for (const { project, key } of scope.targets ?? []) {
+        const row = rowKey(project, key);
+        if (!settled.has(row)) reads.set(row, { at: now(), readMs: reads.get(row)?.readMs ?? 0 });
+      }
+    }
+    return ok && epoch === from;
+  };
+
   /** Read and push every key of the given projects, or of every project. */
   const pushFull = async (only?: readonly string[]): Promise<void> => {
     for (const row of Array.from(dirty)) if (!only || only.includes(row.split("\u0000")[0]!)) dirty.delete(row);
     // Only the marks this read answers: a beat beside it may find a new viewer,
     // whose page some of these bodies were read too early for.
     const answered = only ?? Array.from(fullProjects);
-    const from = epoch;
-    const result = await collect({ ...local, ...(only ? { projects: only } : {}) });
-    const ok = await settle(result, [], from);
     // Still owed when the epoch moved: some of it was never written.
-    if (!ok || epoch !== from) return;
+    if (!(await round({ projects: only }))) return;
     for (const project of answered) fullProjects.delete(project);
     if (!only) fullAll = false;
   };
@@ -744,8 +781,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       // The probe is the project list; back up, everything is pushed afresh.
       // The table's list puts it first, which collect.test.ts pins.
       const probe = targetFor(SNAPSHOT_ROUTES[0]!, null);
-      const from = epoch;
-      await settle(await collectTargets([probe], local), [rowKey(null, probe.key)], from);
+      await round({ targets: [probe] });
       return;
     }
     if (fullAll) {
@@ -759,12 +795,10 @@ export function createBridge(options: BridgeOptions): Bridge {
     }
     const targets = due(now());
     if (targets.length === 0) return;
-    const rows = targets.map((target) => rowKey(target.project, target.key));
     // A mark is spent when its read STARTS: an event that lands while the read
     // is on the wire names a change that read may have missed, so it stays.
-    for (const row of rows) dirty.delete(row);
-    const from = epoch;
-    await settle(await collectTargets(targets, local), rows, from);
+    for (const target of targets) dirty.delete(rowKey(target.project, target.key));
+    await round({ targets });
   };
 
   /** Run a tick's work without ever throwing, then bring the streams in line with what it found. */
