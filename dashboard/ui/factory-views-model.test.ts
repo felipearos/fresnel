@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import type {
@@ -25,6 +25,7 @@ import {
   stageHealth,
   type TicketChip,
   projectSummaries,
+  projectSummary,
   remember,
   sampleOf,
   segmentPlace,
@@ -43,6 +44,7 @@ import {
 } from "./factory-views-model";
 import type { NextActor } from "./blocked-model";
 import type { ProjectRead } from "./factory-model";
+import { setTrackerLinks } from "./issue-link";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 
@@ -150,7 +152,7 @@ const inFlight = (number: number, owner: string | null) => ({
 
 describe("an agent's line", () => {
   it("writes out what a busy agent is on and drops a quiet agent's stale ticket", () => {
-    expect(agentLine("loggd", loop("ralph", "coder", { issue: 7, issueTitle: "fix it", phase: "review" }), NOW)).toMatchObject({
+    expect(agentLine("loggd", loop("ralph", "coder", { issue: 7, issueTitle: "fix it", phase: "review" }), null, NOW)).toMatchObject({
       state: "working",
       issue: 7,
       title: "fix it",
@@ -158,20 +160,20 @@ describe("an agent's line", () => {
       doing: "review",
     });
     expect(
-      agentLine("loggd", loop("rulo", "coder", { issue: 8, lastEvent: { name: "pr-wait", at: "2026-10-13T13:50:00Z" } }), NOW),
+      agentLine("loggd", loop("rulo", "coder", { issue: 8, lastEvent: { name: "pr-wait", at: "2026-10-13T13:50:00Z" } }), null, NOW),
     ).toMatchObject({ state: "waiting", issue: 8, doing: "PR wait" });
-    expect(agentLine("loggd", loop("remo", "coder", { ...idle, issue: 9 }), NOW)).toMatchObject({
+    expect(agentLine("loggd", loop("remo", "coder", { ...idle, issue: 9 }), null, NOW)).toMatchObject({
       state: "idle",
       issue: null,
       doing: "nothing to take",
     });
-    expect(agentLine("loggd", loop("rita", "coder", dead), NOW)).toMatchObject({ state: "down", doing: "not running" });
+    expect(agentLine("loggd", loop("rita", "coder", dead), null, NOW)).toMatchObject({ state: "down", doing: "not running" });
   });
 
   it("says the cap on open pull requests is what a coder with no ticket waits on (#928)", () => {
     const cap = { max: 6, open: 6, pulls: 5, claims: 1 };
     const looking = { ...idle, stage: "gate" } as const;
-    const doing = (role: Parameters<typeof loop>[1], over: Parameters<typeof loop>[2], count?: PullCap) => agentLine("loggd", loop("remo", role, over), NOW, count).doing;
+    const doing = (role: Parameters<typeof loop>[1], over: Parameters<typeof loop>[2], count?: PullCap) => agentLine("loggd", loop("remo", role, over), null, NOW, count).doing;
     expect(doing("coder", looking, cap)).toContain("6 of 6 open");
     expect(doing("coder", looking, { unread: "HTTP 502" })).toContain("not counted");
     for (const said of [doing("coder", looking), doing("coder", looking, { ...cap, open: 5 }), doing("triager", looking, cap)]) expect(said).toBe("nothing to take");
@@ -242,6 +244,27 @@ describe("the attention inbox", () => {
     expect(groups.moving.map((item) => item.loop)).toEqual(["rafa", "ralph"]);
     expect(groups.idle.map((item) => item.loop)).toEqual(["tria"]);
     expect(groups.down.map((item) => item.loop)).toEqual(["rita"]);
+  });
+});
+
+describe("a ticket's link and number, whichever project the page opened last (#1364)", () => {
+  const linear: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
+  const github: TrackerLinkView = { kind: "github", prefix: "#", link: "https://github.com/o/r/issues/{n}" };
+  afterEach(() => setTrackerLinks(null));
+
+  it.each<[string, TrackerLinkView | undefined, TrackerLinkView, string, string]>([
+    ["GitHub after Linear", github, linear, "#", "https://github.com/o/r/issues/"],
+    ["no tracker named after Linear", undefined, linear, "#", "https://github.com/o/r/issues/"],
+    ["Linear after GitHub", linear, github, "ACM-", "https://linear.app/acme/issue/ACM-"],
+  ])("%s", (_, own, last, prefix, page) => {
+    setTrackerLinks(last);
+    const read = snapshot([loop("ralph", "coder", { issue: 7, issueTitle: "fix it" })], frontier({ tree: roots(node(5, "open", { human: "needs-info" })) }));
+    const { tracker: _none, ...rest } = read.dashboard!;
+    const reads: ProjectRead[] = [{ id: "acme", ...read, dashboard: own === undefined ? rest : { ...rest, tracker: own } }];
+    const line = { issue: 7, issueRef: `${prefix}7`, issueUrl: `${page}7`, hover: { ticket: `${prefix}7 fix it` } };
+    expect(agentLine("acme", read.dashboard!.loops[0]!, own, NOW)).toMatchObject(line);
+    expect(projectSummary(reads[0]!, NOW).agents).toMatchObject([line]);
+    expect(ticketAsks(reads, NOW).flatMap((ask) => ask.tickets)).toMatchObject([{ number: 5, ref: `${prefix}5`, url: `${page}5` }]);
   });
 });
 
