@@ -177,7 +177,7 @@ const project = (id: string, tracker?: TrackerLinkView): ProjectRead => ({
 
 const sorted = (numbers: number[]): number[] => [...numbers].sort((a, b) => a - b);
 const asked = (reads: ProjectRead[]): number[] => sorted(ticketAsks(reads, NOW).flatMap((ask) => ask.tickets.map((ticket) => ticket.number)));
-const forYou = (read: ProjectRead): number[] => sorted(forYouRows(projectActors(read, NOW)).map((row) => row.number));
+const forYou = (read: ProjectRead): number[] => sorted(forYouRows(projectActors(read, NOW).values()).map((row) => row.number));
 const panel = (tracker: TrackerLinkView["kind"] = "github") => ticketRows(readTickets({ view: VIEW, prs: PRS }, { tracker, loops: LOOPS, nowMs: NOW }));
 const needsYou = (tracker?: TrackerLinkView["kind"]): number[] => sorted(panel(tracker).filter((row) => row.group === "needs-you").map((row) => row.number));
 
@@ -203,7 +203,7 @@ describe("the three lists of what waits for the operator", () => {
   });
 
   it("are what the Backlog's tree draws and counts on its For you filter", () => {
-    const mine = new Set(yours(projectActors(project("acme"), NOW)).map((ticket) => ticket.number));
+    const mine = new Set(yours(projectActors(project("acme"), NOW).values()).map((ticket) => ticket.number));
     // The tree has no row for a ticket only its block record names.
     const drawn = YOURS.filter((number) => number !== 17);
     expect(sorted([...treeNumbers(filterTree(VIEW.tree, "", "you", mine))])).toEqual(drawn);
@@ -266,7 +266,7 @@ describe("a blocked ticket with an open pull request", () => {
     const act = { who: "you", name: "You", running: null, because: "block", line };
     const chip = pipeline([project("acme")], NOW)[0]!.columns.review.find((entry) => entry.number === number);
     expect(chip).toMatchObject({ pr: { number: number + 100, state }, held: null, heldKind: null, act });
-    expect(forYouRows(projectActors(project("acme"), NOW)).find((row) => row.number === number)?.actor).toEqual(act);
+    expect(forYouRows(projectActors(project("acme"), NOW).values()).find((row) => row.number === number)?.actor).toEqual(act);
     expect(panel().find((row) => row.number === number)).toMatchObject({ state: "in-flight", pull: { pr: number + 100 }, act });
   });
 });

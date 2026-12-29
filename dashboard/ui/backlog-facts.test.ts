@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FrontierTreeGroup, FrontierTreeNode, FrontierView, ParkReason, PullStatusView, StuckReason } from "../contracts";
-import { closedFacts, type FactSources, ticketFacts } from "./backlog-facts";
-import { type BacklogLoop, HUMAN_TITLE } from "./backlog-model";
-import { ticketActors } from "./ticket-read";
-import { setTrackerLinks } from "./issue-link";
+import { closedFacts, ticketFacts } from "./backlog-facts";
+import { type BacklogLoop, HUMAN_TITLE, inRepository } from "./backlog-model";
 import { setRepositories } from "./repositories";
+import { readTickets, type TicketContext } from "./ticket-read";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 const minutesAgo = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -79,10 +78,14 @@ const park = (over: Partial<ParkReason> = {}): ParkReason => ({
 
 const pull = (issue: number, pr: number, over: Partial<PullStatusView> = {}): PullStatusView => ({ issue, pr, state: "testing", draft: false, mergedAt: null, ...over });
 
-const factsOf = (issue: number, patch: Partial<FrontierView>, over: Partial<Pick<FactSources, "loops" | "prs">> = {}) => {
-  const from = { view: view(patch), loops: [], prs: null, nowMs: NOW, ...over };
-  return ticketFacts(issue, { ...from, actors: ticketActors(from.view, from.prs, from.loops, NOW) });
-};
+interface Known {
+  loops?: readonly BacklogLoop[];
+  prs?: PullStatusView[] | null;
+  tracker?: TicketContext["tracker"];
+}
+
+const factsOf = (issue: number, patch: Partial<FrontierView>, { loops = [], prs = null, tracker = "github" }: Known = {}) =>
+  ticketFacts(issue, { tickets: readTickets({ view: view(patch), prs }, { tracker, loops, nowMs: NOW }), loops, nowMs: NOW });
 
 describe("ticketFacts", () => {
   it("is null for a ticket the read does not have, and for a closed one", () => {
@@ -111,25 +114,6 @@ describe("ticketFacts", () => {
       spec: null,
       dropped: [],
     });
-  });
-
-  it("takes the state from the tree, a spec's too, else from the list that has the ticket", () => {
-    const ticket = (number: number) => ({ number, title: `#${number}` });
-    const patch: Partial<FrontierView> = {
-      tree: [group({ state: "blocked" }, [node(1, { state: "occupied" })])],
-      ready: [{ spec: null, staffingGroup: null, waiting: 0, tickets: [{ ...ticket(2), frees: 3, stuck: null }] }],
-      inFlight: [{ ...ticket(3), loop: null, claim: "PR #9", queued: true }],
-      occupied: [{ ...ticket(4), heldBy: 2 }],
-      blocked: [{ ...ticket(5), blockers: [2], stuck: null }],
-      human: [{ ...ticket(6), reason: "held" }],
-      // Only the tickets some list names are in `actors`; a ready one gets there by its block.
-      stuckReasons: [stuck(2), stuck(4)],
-    };
-    expect([10, 1, 2, 3, 4, 5, 6].map((number) => factsOf(number, patch)?.state)).toEqual([
-      "blocked", "occupied", "ready", "in-flight", "occupied", "blocked", "open",
-    ]);
-    expect(factsOf(2, patch)?.frees).toBe(3);
-    expect(factsOf(4, patch)?.heldBy).toBe(2);
   });
 
   it("gives the long why of a ticket that waits on a person, unless a block outranks it", () => {
@@ -167,53 +151,31 @@ describe("ticketFacts", () => {
     expect(factsOf(10, { tree })).toMatchObject({ title: "The spec", spec: null });
   });
 
-  it("gives the references the frontier dropped, and none from a view without the field", () => {
+  it("gives what holds it, here and in another repository, and the references the frontier dropped", () => {
+    const foreignBlockers = [{ reference: "example-org/infra#15", state: "open" as const }];
     const references = [{ heading: "Parent", reference: "OPS-12", reason: "not a ticket of ACME" }];
-    const tree = [group(null, [node(1)])];
-    expect(factsOf(1, { tree, dropped: [{ number: 1, title: "#1", references }] })?.dropped).toEqual(references);
-    expect(factsOf(1, { tree, dropped: undefined })?.dropped).toEqual([]);
-  });
-});
-
-describe("a ticket's blockers", () => {
-  it("joins the flat row's, the tree's others and the ticket it hangs under, once each and in order", () => {
-    const tree = [group({}, [node(7, { children: [node(1, { state: "blocked", otherBlockers: [9, 3] })] })])];
-    expect(factsOf(1, { tree, blocked: [{ number: 1, title: "#1", blockers: [9, 7, 2], stuck: null }] })?.blockers).toEqual([2, 3, 7, 9]);
-    expect(factsOf(1, { tree })?.blockers).toEqual([3, 7, 9]);
+    const patch: Partial<FrontierView> = {
+      blocked: [{ number: 1, title: "#1", blockers: [9, 2], foreignBlockers, stuck: null }],
+      dropped: [{ number: 1, title: "#1", references }],
+    };
+    expect(factsOf(1, patch)).toMatchObject({ blockers: [2, 9], foreignBlockers, dropped: references });
   });
 
-  it("gives a spec's own", () => {
-    expect(factsOf(10, { tree: [group({ state: "blocked", blockers: [8, 4] }, [])] })?.blockers).toEqual([4, 8]);
-  });
-
-  it("leaves out a closed one, wherever it is named", () => {
-    const tree = [
-      group({}, [node(7, { state: "done", children: [node(1, { otherBlockers: [3, 4, 20] })] }), node(3, { state: "done" })]),
-      group({ number: 20, state: "done" }, []),
-    ];
-    expect(factsOf(1, { tree })?.blockers).toEqual([4]);
-  });
-
-  it("does not count the holder of its staffing group as one", () => {
-    const tree = [group({}, [node(7, { children: [node(1, { state: "occupied", heldBy: 7 })] })])];
-    expect(factsOf(1, { tree })).toMatchObject({ blockers: [], heldBy: 7 });
-  });
-
-  it("gives the ones in another repository that still hold, from the flat row or else the node", () => {
-    const open = { reference: "example-org/infra#15", state: "open" } as const;
-    const closed = { reference: "example-org/infra#16", state: "closed" } as const;
-    const other = { reference: "example-org/infra#17", state: "unreadable" } as const;
-    const tree = [group(null, [node(1, { foreignBlockers: [other, closed] })])];
-    expect(factsOf(1, { tree })?.foreignBlockers).toEqual([other]);
-    expect(factsOf(1, { tree, blocked: [{ number: 1, title: "#1", blockers: [], foreignBlockers: [open, closed], stuck: null }] })?.foreignBlockers).toEqual([open]);
+  it("still knows, over the whole backlog, a blocker that the cut to one repository hides", () => {
+    const whole = view({
+      tree: [group(null, [node(1, { title: "The API", repo: "api" }), node(3, { state: "done", repo: "api" }), node(2, { state: "blocked", repo: "web", otherBlockers: [1, 3] })])],
+    });
+    const context: TicketContext = { tracker: "github", loops: [], nowMs: NOW };
+    expect(readTickets({ view: inRepository(whole, "web") }, context).open.map((ticket) => ticket.number)).toEqual([2]);
+    const from = { tickets: readTickets({ view: whole }, context), loops: [], nowMs: NOW };
+    // #3 has closed, which the cut no longer says.
+    expect(ticketFacts(2, from)?.blockers).toEqual([1]);
+    expect(ticketFacts(1, from)).toMatchObject({ title: "The API", repo: "api" });
   });
 });
 
 describe("a ticket's pull request", () => {
-  afterEach(() => {
-    setRepositories(null);
-    setTrackerLinks(null);
-  });
+  afterEach(() => setRepositories(null));
 
   it("is the one that closes it", () => {
     const closing = pull(1, 50);
@@ -221,10 +183,9 @@ describe("a ticket's pull request", () => {
   });
 
   it("is only the one its block names on another tracker, whose tickets no PR closes", () => {
-    setTrackerLinks({ kind: "linear", prefix: "ACME-", link: null });
-    const prs = [pull(1, 50)];
-    expect(factsOf(1, { tree: [group(null, [node(1)])] }, { prs })?.pull).toBeNull();
-    expect(factsOf(1, { stuckReasons: [stuck(1, { pr: 50 })] }, { prs })?.pull).toEqual({ pr: 50, standing: prs[0] });
+    const linear: Known = { prs: [pull(1, 50)], tracker: "linear" };
+    expect(factsOf(1, { tree: [group(null, [node(1)])] }, linear)?.pull).toBeNull();
+    expect(factsOf(1, { stuckReasons: [stuck(1, { pr: 50 })] }, linear)?.pull).toEqual({ pr: 50, standing: linear.prs![0] });
   });
 
   it("is the one its block names first, even one that closes another ticket", () => {
@@ -258,7 +219,8 @@ describe("a ticket's pull request", () => {
 });
 
 describe("closedFacts", () => {
-  const closed = (issue: number, tree: FrontierTreeGroup[], prs: PullStatusView[] | null = null) => closedFacts(issue, { view: view({ tree }), prs });
+  const closed = (issue: number, tree: FrontierTreeGroup[], prs: PullStatusView[] | null = null) =>
+    closedFacts(issue, readTickets({ view: view({ tree }), prs }, { tracker: "github", loops: [], nowMs: NOW }));
 
   it("says where a closed ticket was and which PR closed it, and nothing of who acts", () => {
     const merged = pull(1, 7, { state: "merged" });

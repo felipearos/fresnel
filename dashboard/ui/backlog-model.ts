@@ -25,6 +25,7 @@ import { actorName, type NextActor, parkText, stuckWord, type TicketActor, yours
 import { capCount, capHolds, capNote } from "./cap-model";
 import { issueRef } from "./issue-link";
 import { matchesQuery } from "./pager-model";
+import type { Ticket, Tickets } from "./ticket-read";
 
 export type BacklogLoop = Pick<DashboardLoop, "loop" | "role" | "supervisor" | "claims" | "issue" | "phase" | "lastEvent">;
 
@@ -99,18 +100,6 @@ export function since(iso: string | null | undefined, nowMs: number): string | n
 }
 
 /**
- * The claimed tickets a loop is working right now: claimed by a loop whose
- * supervisor is alive. A claim whose loop is down is still in flight on the
- * frontier, but nothing is moving it, and a spinner would say otherwise.
- */
-export function runningTickets(view: FrontierView, loops: readonly Pick<DashboardLoop, "loop" | "supervisor">[]): Set<number> {
-  const alive = new Set(loops.filter((entry) => entry.supervisor === "alive").map((entry) => entry.loop));
-  return new Set(
-    view.inFlight.filter((ticket) => ticket.loop !== null && alive.has(ticket.loop)).map((ticket) => ticket.number),
-  );
-}
-
-/**
  * An in-flight ticket's hover text: who holds it, for how long, and what the
  * loop is doing on it now. The phase and last event are shown only when the
  * loop's current issue IS this ticket: a loop with two claims is working one.
@@ -163,8 +152,8 @@ export type ForYouRow = TicketActor & { actor: NextActor };
  * ticket appears once. Who they are is `whoActs`'s to say, so this list, the
  * factory's and the side panel's hold the same ones (#942).
  */
-export function forYouRows(actors: ReadonlyMap<number, TicketActor>): ForYouRow[] {
-  const rows = yours(actors);
+export function forYouRows(tickets: Iterable<TicketActor>): ForYouRow[] {
+  const rows = yours(tickets);
   const labelled = (row: ForYouRow): boolean => row.actor.because === "human";
   return [...rows.filter(labelled), ...rows.filter((row) => !labelled(row))];
 }
@@ -196,8 +185,8 @@ function forYouGroupOf(row: ForYouRow): ForYouGroup["id"] {
 }
 
 /** The operator's tickets by what they ask for, each in exactly one group; an empty group is left out. */
-export function forYouGroups(actors: ReadonlyMap<number, TicketActor>): ForYouGroup[] {
-  const rows = yours(actors);
+export function forYouGroups(tickets: Iterable<TicketActor>): ForYouGroup[] {
+  const rows = yours(tickets);
   return FOR_YOU_HEADINGS.flatMap(({ id, heading }) => {
     const items = rows.filter((row) => forYouGroupOf(row) === id);
     // The sort is stable, so equal reasons keep the number order of `yours`.
@@ -210,8 +199,8 @@ export function forYouGroups(actors: ReadonlyMap<number, TicketActor>): ForYouGr
 export type WaitingRow = TicketActor & { actor: NextActor };
 
 /** The stuck tickets For you leaves out, in number order: the two together hold every ticket under a block once. */
-export const waitingRows = (actors: ReadonlyMap<number, TicketActor>): WaitingRow[] =>
-  [...actors.values()]
+export const waitingRows = (tickets: Iterable<TicketActor>): WaitingRow[] =>
+  [...tickets]
     .filter((row): row is WaitingRow => underBlock(row) && row.actor !== null && row.actor.who !== "you")
     .sort((a, b) => a.number - b.number);
 
@@ -366,14 +355,6 @@ export function inRepository(view: FrontierView, choice: string): FrontierView {
   };
 }
 
-/**
- * The references the frontier dropped, by ticket: built once per view, read per
- * row. An absent field reads as none: the hosted remote page renders the
- * snapshot an older host dashboard stored, which may predate it.
- */
-export const droppedByNumber = (view: FrontierView): Map<number, FrontierDroppedReference[]> =>
-  new Map((view.dropped ?? []).map((ticket) => [ticket.number, ticket.references]));
-
 /** The chip's word on a ticket with dropped references. */
 export const droppedWord = (references: readonly FrontierDroppedReference[]): string =>
   references.length === 1 ? "ignored ref" : "ignored refs";
@@ -406,26 +387,6 @@ export function foreignBlockerHref(reference: string): string | null {
   if (match === null) return null;
   return `https://github.com/${match[1]}/${match[2]}/issues/${match[3]}`;
 }
-
-/**
- * The foreign blockers that still hold a ticket: open, or unreadable, which
- * the frontier never counts as cleared. The frontier's report carries closed
- * ones too, and a closed issue is no longer a reason the ticket waits.
- */
-export const holdingForeign = (blockers: readonly FrontierForeignBlocker[]): FrontierForeignBlocker[] =>
-  blockers.filter((blocker) => blocker.state !== "closed");
-
-/**
- * Each Blocked row's blockers in another repository, by ticket. The frontier
- * puts them on its flat rows, not on the tree's nodes, so a tree row reads
- * them here; a view from a frontier that predates them yields none.
- */
-export const foreignByNumber = (view: Pick<FrontierView, "blocked">): Map<number, FrontierForeignBlocker[]> =>
-  new Map(
-    (view.blocked ?? []).flatMap((row) =>
-      row.foreignBlockers && row.foreignBlockers.length > 0 ? [[row.number, row.foreignBlockers] as const] : [],
-    ),
-  );
 
 /**
  * What follows a foreign blocker's reference: its state, and for an
@@ -638,92 +599,50 @@ export function nestHeld(roots: readonly FrontierTreeNode[]): DrawnNode[] {
 
 /* ------------------------------------------------- one row, on a phone */
 
-/**
- * The open tickets that hold each ticket or spec, in number order; one that
- * nothing holds has no entry. Built once per view, read per row and by the
- * ticket's sheet, so the two cannot name different blockers.
- */
-export function openBlockers(view: FrontierView): Map<number, number[]> {
-  const holders = new Map<number, Set<number>>();
-  const closed = new Set<number>();
-  const hold = (issue: number, by: readonly number[]): void => {
-    const known = holders.get(issue) ?? new Set<number>();
-    for (const number of by) known.add(number);
-    holders.set(issue, known);
-  };
-  const walk = (node: FrontierTreeNode, parent: FrontierTreeNode | null): void => {
-    if (node.state === "done") closed.add(node.number);
-    hold(node.number, node.otherBlockers);
-    // The frontier nests a ticket only under one that blocks it, and leaves
-    // that one out of `otherBlockers`. The holder of a staffing group is none.
-    if (parent !== null && parent.number !== node.heldBy) hold(node.number, [parent.number]);
-    for (const child of node.children) walk(child, node);
-  };
-  for (const { spec, roots } of view.tree) {
-    if (spec?.state === "done") closed.add(spec.number);
-    if (spec !== null) hold(spec.number, spec.blockers);
-    for (const root of roots) walk(root, null);
-  }
-  for (const row of view.blocked) hold(row.number, row.blockers);
-  return new Map(
-    [...holders].flatMap(([issue, by]) => {
-      const open = [...by].filter((number) => !closed.has(number)).sort((a, b) => a - b);
-      return open.length === 0 ? [] : [[issue, open] as const];
-    }),
-  );
-}
-
-/** Whether tickets name a spec that is in neither the open nor the closed tickets read: then nobody knows how it stands. */
-export const unreadSpec = ({ state, title }: Pick<NonNullable<FrontierTreeGroup["spec"]>, "state" | "title">): boolean => state === null && title === null;
-
 /** What a row reads of its ticket: a tree node is one, and the page can make one of a spec. */
 export type RowTicket = Pick<FrontierTreeNode, "number" | "stuck" | "heldBy" | "frees" | "detail"> & { state: TreeState };
 
-/** What the rows look their tickets up in, each map by ticket number and built once per view. */
+/** What the rows look their tickets up in. */
 export interface RowSources {
-  actors: ReadonlyMap<number, TicketActor>;
-  /** `runningTickets`. */
-  running: ReadonlySet<number>;
-  /** Null when the PRs are unknown, or close another tracker's tickets. */
-  prs: ReadonlyMap<number, PullStatusView> | null;
-  /** `openBlockers`. */
-  blockers: ReadonlyMap<number, readonly number[]>;
-  /** `foreignByNumber`. */
-  foreign: ReadonlyMap<number, readonly FrontierForeignBlocker[]>;
+  tickets: Tickets;
   nowMs: number;
 }
+
+/** The pull request a ticket's row shows: a ticket can stay open after the one that names it merged. */
+export const shownPull = ({ pull, landed }: Pick<Ticket, "pull" | "landed">): PullStatusView | null => pull ?? landed;
 
 export type TicketMark = "yours" | "running" | "claimed" | "ready" | "occupied" | "blocked" | "merging" | "merged" | "closed" | "open";
 
 /** The one mark a row wears. The operator's own outranks the state, so a ticket looks here as it does in For you. */
-export function ticketMark({ number, state }: Pick<RowTicket, "number" | "state">, { actors, running, prs }: RowSources): TicketMark {
-  const pull = prs?.get(number);
-  if (state === "done") return pull?.state === "merged" ? "merged" : "closed";
-  if (actors.get(number)?.actor?.who === "you") return "yours";
+export function ticketMark({ number, state }: Pick<RowTicket, "number" | "state">, { tickets }: RowSources): TicketMark {
+  const { pull, landed } = tickets.tied(number);
+  if (state === "done") return landed === null ? "closed" : "merged";
+  const ticket = tickets.get(number);
+  if (ticket?.actor?.who === "you") return "yours";
   if (pull?.state === "queued") return "merging";
-  if (state === "in-flight") return running.has(number) ? "running" : "claimed";
+  if (state === "in-flight") return ticket?.running ? "running" : "claimed";
   return state;
 }
 
-/** Where an open PR stands, in the words of its chip; null for one that has merged. */
-const pullStanding = (pull: PullStatusView | undefined): { pr: string; word: string } | null =>
-  pull === undefined || pull.state === "merged" ? null : { pr: `PR #${pull.pr}`, word: PULL_LOOK[pull.state].word };
+/** Where an open PR stands, in the words of its chip. */
+const pullStanding = (pull: PullStatusView | null): { pr: string; word: string } | null =>
+  pull === null ? null : { pr: `PR #${pull.pr}`, word: PULL_LOOK[pull.state].word };
 
 /**
  * The one fact a row has room for, or null when its mark says it all. The
  * first that applies wins: what the operator has to do, then what holds the
  * ticket, then who moves it on, and last what it would set free.
  */
-export function rowFact(ticket: RowTicket, { actors, prs, blockers, foreign, nowMs }: RowSources): string | null {
+export function rowFact(ticket: RowTicket, { tickets, nowMs }: RowSources): string | null {
   const { number, state, stuck, heldBy, frees, detail } = ticket;
-  const pull = prs?.get(number);
-  if (state === "done") return pull?.state === "merged" ? `merged in PR #${pull.pr}` : null;
+  const { pull, landed } = tickets.tied(number);
+  if (state === "done") return landed === null ? null : `merged in PR #${landed.pr}`;
 
-  const entry = actors.get(number);
+  const entry = tickets.get(number);
   const actor = entry?.actor ?? null;
   if (actor?.who === "you") return actorWords(actor);
 
-  const holding = [...(blockers.get(number) ?? []).map(issueRef), ...holdingForeign(foreign.get(number) ?? []).map((blocker) => blocker.reference)];
+  const holding = [...(entry?.blockers ?? []).map(issueRef), ...(entry?.foreignBlockers ?? []).map((blocker) => blocker.reference)];
   if (holding.length > 0) return `blocked by ${holding.join(", ")}`;
   if (heldBy !== null) return `held by ${issueRef(heldBy)}`;
   if (actor?.who === "nobody") return actor.line;
@@ -735,7 +654,7 @@ export function rowFact(ticket: RowTicket, { actors, prs, blockers, foreign, now
   if (underBlock({ stuck, reason: entry?.reason })) return stuckWord(stuck ?? "blocked", entry?.reason, nowMs);
   if (actor !== null) return actor.who === "wait" ? actor.line : `${actorName(actor)} ${actor.line}`;
   // A claim that is only its PR says less than where that PR stands.
-  if (state === "in-flight" && detail && detail !== `PR #${pull?.pr}`) return detail;
+  if (state === "in-flight" && detail && detail !== `PR #${shownPull({ pull, landed })?.pr}`) return detail;
   if (standing !== null) return standing;
   return frees > 0 ? `frees ${frees} ${frees === 1 ? "ticket" : "tickets"}` : null;
 }
@@ -747,14 +666,14 @@ export function rowFact(ticket: RowTicket, { actors, prs, blockers, foreign, now
  */
 export function inFlightFact(ticket: RowTicket, sources: RowSources): string | null {
   const fact = rowFact(ticket, sources);
-  const actor = sources.actors.get(ticket.number)?.actor ?? null;
+  const actor = sources.tickets.get(ticket.number)?.actor ?? null;
   // A closed ticket's fact is how it ended: a PR still open on it is no news.
   if (ticket.state === "done" || actor?.who === "you") return fact;
 
   // Whoever holds a claim, a medic too: one that only may take the PR does not work on it.
   const worker = actor?.because === "claim" ? actor : null;
   const working = worker && `${actorName(worker)} ${worker.line}`;
-  const open = pullStanding(sources.prs?.get(ticket.number));
+  const open = pullStanding(sources.tickets.tied(ticket.number).pull);
   if (open === null) return working ?? fact;
 
   const standing = `${open.pr} ${open.word}`;
@@ -794,50 +713,20 @@ export interface StateRows {
   others: StateRow[];
 }
 
-/**
- * What the tree says of each ticket, by number. A ticket can be a spec's
- * heading and a node too: the heading wins, as in the ticket's sheet, and the
- * node says what a heading has no field for.
- */
-function treeTickets(view: Pick<FrontierView, "tree">): Map<number, Partial<RowTicket>> {
-  const found = new Map<number, Partial<RowTicket>>();
-  const walk = ({ number, state, stuck, heldBy, frees, detail, children }: FrontierTreeNode): void => {
-    found.set(number, { state, stuck, heldBy, frees, detail });
-    children.forEach(walk);
-  };
-  for (const { roots } of view.tree) roots.forEach(walk);
-  for (const { spec } of view.tree) {
-    if (spec === null) continue;
-    const node = found.get(spec.number);
-    found.set(spec.number, {
-      ...node,
-      state: spec.state ?? node?.state ?? "open",
-      stuck: spec.stuck ?? node?.stuck ?? null,
-      detail: spec.detail ?? node?.detail ?? null,
-    });
-  }
-  return found;
-}
+const rowTicket = ({ number, state, stuck, heldBy, frees, treeDetail }: Ticket): RowTicket => ({ number, state, stuck, heldBy, frees, detail: treeDetail });
 
 /**
- * The rows of By state on a phone. The tree knows more of a ticket than its
- * list does, so a row starts from the tree and the list fills in the rest:
- * then a ticket reads the same here as in By spec. `choice` is the repository
- * the view is cut to.
+ * The rows of By state on a phone. The view says which ticket is in which list
+ * and in what order; what a row says comes from the ticket, so it reads the
+ * same here as in By spec. `tickets` are that view's, and `choice` is the
+ * repository it is cut to.
  */
-export function stateRows(view: FrontierView, choice: string = EVERY_REPO): StateRows {
-  const tree = treeTickets(view);
-  const row = ({ number, title, repo }: FrontierTicket, state: TreeState, listed: Partial<RowTicket> = {}, otherwise?: string): StateRow => {
-    const known = tree.get(number);
+export function stateRows(view: FrontierView, tickets: Tickets, choice: string = EVERY_REPO): StateRows {
+  const row = ({ number, title, repo }: FrontierTicket, otherwise?: string): StateRow => {
+    const ticket = tickets.get(number);
     return {
-      ticket: {
-        number,
-        state: known?.state ?? state,
-        stuck: known?.stuck ?? listed.stuck ?? null,
-        heldBy: known?.heldBy ?? listed.heldBy ?? null,
-        frees: known?.frees ?? listed.frees ?? 0,
-        detail: known?.detail ?? listed.detail ?? null,
-      },
+      // One list can still have what another repository's later read has closed.
+      ticket: ticket === undefined ? { number, state: "done", stuck: null, heldBy: null, frees: 0, detail: null } : rowTicket(ticket),
       title,
       ...(repo === undefined ? {} : { repo }),
       ...(otherwise === undefined ? {} : { otherwise }),
@@ -846,8 +735,8 @@ export function stateRows(view: FrontierView, choice: string = EVERY_REPO): Stat
 
   const ready: StateRowGroup[] = [];
   let afterStandalone = false;
-  for (const { spec, staffingGroup, waiting, tickets } of view.ready) {
-    const items = tickets.map((ticket) => row(ticket, "ready", { frees: ticket.frees, stuck: ticket.stuck }));
+  for (const { spec, staffingGroup, waiting, tickets: listed } of view.ready) {
+    const items = listed.map((ticket) => row(ticket));
     const last = ready.at(-1);
     if (spec !== null) {
       const heading = [spec.title, issueRef(spec.number), staffingGroup, waiting > 0 && `${waiting} behind this one`].filter(Boolean).join(" · ");
@@ -865,19 +754,21 @@ export function stateRows(view: FrontierView, choice: string = EVERY_REPO): Stat
     ready,
     // The list decides here: the tree's word on a spec that another repository builds can miss its claim.
     inFlight: view.inFlight.map((claimed) => {
-      const { ticket, ...rest } = row(claimed, "in-flight", { detail: claimed.claim });
-      return { ...rest, ticket: { ...ticket, state: "in-flight" } };
+      const { ticket, ...rest } = row(claimed);
+      // A claim in an older read of another repository does not reopen a closed ticket.
+      if (ticket.state === "done") return { ...rest, ticket };
+      return { ...rest, ticket: { ...ticket, state: "in-flight", detail: ticket.detail ?? claimed.claim } };
     }),
-    occupied: view.occupied.map((ticket) => row(ticket, "occupied", { heldBy: ticket.heldBy })),
-    blocked: view.blocked.map((ticket) => row(ticket, "blocked", { stuck: ticket.stuck })),
-    gates: view.gates.map((ticket) => row(ticket, "open")),
+    occupied: view.occupied.map((ticket) => row(ticket)),
+    blocked: view.blocked.map((ticket) => row(ticket)),
+    gates: view.gates.map((ticket) => row(ticket)),
     specsAndStuck: [
-      ...view.specs.map((spec) => row(spec, "open", {}, `parent of ${spec.children} ${spec.children === 1 ? "ticket" : "tickets"}`)),
-      ...view.stuck.map((ticket) => row(ticket, "open", { stuck: ticket.label })),
+      ...view.specs.map((spec) => row(spec, `parent of ${spec.children} ${spec.children === 1 ? "ticket" : "tickets"}`)),
+      ...view.stuck.map((ticket) => row(ticket)),
     ],
     others: [],
   };
-  return { ...rows, others: unlistedRows(view, rows, choice) };
+  return { ...rows, others: unlistedRows(view, tickets, rows, choice) };
 }
 
 const listed = ({ ready, inFlight, occupied, blocked, gates, specsAndStuck, others }: StateRows): Set<number> =>
@@ -887,27 +778,17 @@ const listed = ({ ready, inFlight, occupied, blocked, gates, specsAndStuck, othe
 export const countStateRows = (rows: StateRows): number => listed(rows).size;
 
 /** The open tickets and specs of the tree that no list of By state has. */
-function unlistedRows(view: Pick<FrontierView, "tree" | "human">, rows: StateRows, choice: string): StateRow[] {
+function unlistedRows(view: Pick<FrontierView, "human">, { open }: Tickets, rows: StateRows, choice: string): StateRow[] {
   const seen = listed(rows);
   const kept = keeperOf(view, choice);
-  const found: StateRow[] = [];
-  const add = ({ number, state, stuck, heldBy, frees, detail }: RowTicket, title: string, repo?: string): void => {
-    if (state === "done" || seen.has(number)) return;
-    seen.add(number);
-    found.push({ ticket: { number, state, stuck, heldBy, frees, detail }, title, ...(repo === undefined ? {} : { repo }) });
-  };
-  const walk = (node: FrontierTreeNode): void => {
-    if (kept(node)) add(node, node.title, node.repo);
-    node.children.forEach(walk);
-  };
-  for (const { spec, roots } of view.tree) {
-    // Its state is null when it has closed, or was not read. It has no repository: it stays while a ticket of it does.
-    if (spec !== null && spec.state !== null) {
-      add({ number: spec.number, state: spec.state, stuck: spec.stuck, heldBy: null, frees: 0, detail: spec.detail }, spec.title ?? issueRef(spec.number));
-    }
-    roots.forEach(walk);
-  }
-  return found;
+  return open
+    // A spec has no repository in the tree: it stays while a ticket of it does.
+    .filter((ticket) => !seen.has(ticket.number) && (ticket.place === "spec" || (ticket.place === "ticket" && kept(ticket))))
+    .map((ticket) => ({
+      ticket: rowTicket(ticket),
+      title: ticket.title || issueRef(ticket.number),
+      ...(ticket.place === "spec" || ticket.repo === undefined ? {} : { repo: ticket.repo }),
+    }));
 }
 
 /**

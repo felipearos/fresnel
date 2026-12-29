@@ -250,7 +250,7 @@ export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): Ticket
     const { id, dashboard } = read;
     const repoUrl = dashboard?.loops.find((loop) => loop.repoUrl !== null)?.repoUrl ?? null;
     const byWhy = new Map<string, TicketAsk>();
-    for (const ticket of yours(projectActors(read, nowMs))) {
+    for (const ticket of yours(projectActors(read, nowMs).values())) {
       const why = askWhy(ticket);
       if (why === null) continue;
       const ask = byWhy.get(why) ?? { key: `${id}:${why}`, project: id, why, tickets: [], href: `/p/${encodeURIComponent(id)}/backlog` };
