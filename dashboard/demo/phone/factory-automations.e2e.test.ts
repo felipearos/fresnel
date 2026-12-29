@@ -336,7 +336,7 @@ phoneSuite(SCREEN, () => {
         await sheetOf(page).waitFor({ state: "detached" });
         const answer = bodyOf(page).getByRole("status").getByText(`Deleted “${name}”.`, { exact: true });
         await inSight(answer);
-        expect(await page.evaluate(() => document.activeElement?.id)).toBe("automations-answer");
+        await expect.poll(() => page.evaluate(() => document.activeElement?.id), { timeout: RENDER_TIMEOUT_MS }).toBe("automations-answer");
         expect((await boxOf(answer)).y).toBeLessThan((await boxOf(tabOf(page, "Automations"))).y);
         await countOf(rows(page), count - 1);
         await countOf(rowOf(page, name), 0);

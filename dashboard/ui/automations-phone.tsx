@@ -419,10 +419,11 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
     remove: async (target) => {
       const result = await post(REMOVE, { id: target.id });
       if (result === null) return;
-      const said = result.ok ? { ok: true, text: `Deleted “${target.name}”.` } : { ok: false, text: noticeText(result.error) };
-      if (!result.ok || !automation.isOn(target.id)) return tell(target, said);
-      onSaid(said);
-      automation.leave(() => goToPlace(ANSWER));
+      if (!result.ok) return tell(target, { ok: false, text: noticeText(result.error) });
+      const text = `Deleted “${target.name}”.`;
+      if (automation.isOn(target.id) && automation.leave(() => goToPlace(ANSWER))) onSaid({ ok: true, text });
+      // Closed before, or on a step back from the question: nothing takes the operator to the page's answer.
+      else toast({ tone: "success", title: text });
     },
     seeRuns: ({ name }) => {
       automation.leave(() => {
