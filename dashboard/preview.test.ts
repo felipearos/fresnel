@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import type { Shell } from "./build";
 import { COMMAND_PARSERS, ControlRouteError, parseJsonBody } from "./command-requests";
-import type { ControlsView, Dashboard, HarnessVersionView, ProjectsHealthView, ProjectsView, PushView } from "./contracts";
+import type { ControlsView, ProjectUsageReport, Dashboard, HarnessVersionView, ProjectsHealthView, ProjectsView, PushView } from "./contracts";
 import { PUSH_KINDS } from "./push-kinds";
 import { createPreviewRouter } from "./preview";
 import { decisionKind, type NotPreviewed } from "./preview-decisions";
@@ -428,6 +428,17 @@ describe("the preview's projects", () => {
     expect(page.headers.get("content-type")).toContain("text/html");
     const { loops } = (await (await scoped(id, "/api/controls")).json()) as ControlsView;
     expect(Object.keys(loops)).toEqual([...PROJECTS[id].loops]);
+  });
+
+  it("cuts the usage to what a page asks for, as the server does", async () => {
+    const usage = async (search: string) => (await (await scoped(NEW_PROJECTS[0]!, `/api/usage${search}`)).json()) as ProjectUsageReport;
+    const whole = await usage("");
+    expect(whole).not.toHaveProperty("taskPage");
+    const { loop } = whole.tasks[0]!;
+    const own = await usage(`?offset=0&limit=50&only=${loop}`);
+    // By number: the preview dates its tasks from the moment it answers.
+    expect(own.tasks.map((task) => task.issue)).toEqual(whole.tasks.filter((task) => task.loop === loop).map((task) => task.issue));
+    expect((await usage("?offset=0&limit=1")).taskPage).toMatchObject({ total: whole.tasks.length, all: whole.tasks.length });
   });
 
   it("draws each CI scenario from the project's own store", async () => {

@@ -436,6 +436,29 @@ describe("snapshot routes", () => {
       expect(await problem()).toBeNull();
     });
 
+    it("cuts the pushed usage to the loop and tasks a page asks for, and leaves a bare read whole", async () => {
+      const task = (loop: string, issue: number) => ({ loop, issue, unpricedTokens: 0, stages: [], models: [] });
+      const whole = async (response: Response): Promise<unknown> => JSON.parse(gunzipSync(Buffer.from(await response.arrayBuffer())).toString("utf8"));
+      const report = { spend: { total: 3 }, loops: [{ loop: "ada" }, { loop: "bo" }], tasks: [task("ada", 1), task("bo", 2), task("ada", 3)], models: [], daily: [], account: {} };
+      await pushJson("unread-usage", "usage", report);
+      const { get } = remote();
+      expect(await whole(await get("/api/p/unread-usage/usage"))).toEqual(report);
+      const own = await get("/api/p/unread-usage/usage?offset=0&limit=1&only=ada");
+      expect(own.headers.get("x-ralph-snapshot-at")).not.toBeNull();
+      const body = (await own.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({ loops: [{ loop: "ada" }], tasks: [task("ada", 1)], taskPage: { total: 2, all: 2 } });
+      expect(body).not.toHaveProperty("account");
+    });
+
+    it("sends a usage body it cannot cut whole, with its problem", async () => {
+      await pushJson("unread-uncut", "usage", { from: "another version" });
+      await setProblem("unread-uncut", "HTTP 500");
+      const response = await remote().get("/api/p/unread-uncut/usage?offset=0&limit=50");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-ralph-snapshot-problem")).toBe("HTTP 500");
+      expect(JSON.parse(gunzipSync(Buffer.from(await response.arrayBuffer())).toString("utf8"))).toEqual({ from: "another version" });
+    });
+
     it("is a 503 with the reason when no body was ever pushed", async () => {
       await store.owner("insert into ralph.snapshot (project, key, version, pushed_at, problem) values ('unread-bare', 'usage', 1, null, 'no answer')");
       const response = await remote().get("/api/p/unread-bare/usage");
@@ -1138,6 +1161,8 @@ describe("api/index.ts", () => {
     const files = [...seen].map((file) => file.slice(repo.length + 1)).sort();
     expect(files).toEqual([
       "api/index.ts",
+      // The text match the usage's task search shares with the alert history (`usage-tasks.ts`).
+      "dashboard/alert-filter.ts",
       "dashboard/command-requests.ts",
       "dashboard/contracts.ts",
       "dashboard/overview.ts",
@@ -1145,6 +1170,7 @@ describe("api/index.ts", () => {
       "dashboard/remote/intake-auth.ts",
       "dashboard/route-table.ts",
       "dashboard/routes.ts",
+      "dashboard/usage-tasks.ts",
       // The route table's one import outside the dashboard: the lineup's types, a leaf that imports nothing (#299).
       "lineup/contracts.ts",
       // The names of three roles' modes, which the contracts take for their types only (#1268).

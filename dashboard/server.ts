@@ -167,6 +167,8 @@ export interface ProjectScope {
   adapter: RalphAdapter;
   /** The project's usage and cost; unmounted, its `/usage` API is 404. */
   usage?: () => Promise<UsageReport>;
+  /** Which of the loops' logs just written moved that usage, for the change stream. Absent, any write counts. */
+  usageMoved?: SnapshotHubOptions["usageMoved"];
   /**
    * The lineup editor pinned to this project's keys in `models.json`. Absent,
    * the shared `lineup` handler serves the project.
@@ -922,6 +924,7 @@ export function createHandler({
       ...(producer === undefined
         ? {}
         : { producers: { [HEALTH_KEY]: { ...producer, targets: producer.targets ?? snapshotWatchDirs } } }),
+      ...(scope.usageMoved === undefined ? {} : { usageMoved: scope.usageMoved }),
       // The hub's own fallback tick asks too, so a project removed while
       // no request comes in still ends its streams. An unreadable registry
       // is not a removal.

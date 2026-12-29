@@ -129,6 +129,19 @@ describe("API routes under /api/p/:project", () => {
     expect(await (await get("/api/p/beta/usage")).json()).toMatchObject({ project: "beta" });
   });
 
+  it("cut a project's usage to a loop's own, which reads no other project's", async () => {
+    const task = (loop: string, issue: number) => ({ loop, issue, unpricedTokens: 0, stages: [], models: [] });
+    const { get, scopes } = twoProjects();
+    vi.mocked(scopes[0]!.usage!).mockResolvedValue({ loops: [{ loop: "ralph" }, { loop: "rafa" }], tasks: [task("ralph", 1), task("rafa", 2)] } as never);
+    const own = await (await get("/api/p/alpha/usage?offset=0&limit=50&only=rafa")).json();
+    expect(own).toMatchObject({ loops: [{ loop: "rafa" }], tasks: [task("rafa", 2)], taskPage: { all: 1 } });
+    expect(own).not.toHaveProperty("account");
+    expect(scopes[1]!.usage).not.toHaveBeenCalled();
+    // The Usage page's own read keeps the account's plan beside the first tasks.
+    const page = await (await get("/api/p/alpha/usage?offset=0&limit=1")).json();
+    expect(page).toMatchObject({ tasks: [task("ralph", 1)], taskPage: { total: 2 }, account: { scope: "all-projects" } });
+  });
+
   it("are a 404 for an unknown project, without reading any runtime", async () => {
     const { get, post, scopes } = twoProjects();
     const response = await get("/api/p/nope/loops");
