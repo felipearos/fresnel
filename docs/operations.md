@@ -3892,6 +3892,10 @@ poll are not spent.
 - Loops that share wait their poll interval give or take a tenth, so
   that they do not drift onto the same moment and race for a ticket.
 - Linear and Jira projects, and a project of several repositories, read as before.
+- The dashboard's backlog page uses and makes the same reading. It asks what
+  changed last with `bun frontier/backlog-mark.ts`, which prints `{ mark, settled,
+  order }`, or `null` when GitHub did not say. It only draws what it gets, so it
+  does not ask again live.
 
 The open issues are read newest first and stop at 500 (`OPEN_ISSUE_CENSUS_LIMIT`
 in `tracker/github.ts`). When more remain, the frontier prints `warning: the

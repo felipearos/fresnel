@@ -133,8 +133,10 @@ folder by what it does; tests sit beside their sources.
   `quota-stand-down.ts` whether a loop leaves the frontier unasked because of
   it, for an hour at most (#1003).
   `shared-backlog.ts` is the one reading of a GitHub project's backlog that its
-  waiting loops share: only a dry run uses it, and only to learn that there is
-  nothing to do.
+  waiting loops share: only a dry run uses it, a loop's only to learn that there
+  is nothing to do, and the dashboard's to draw the backlog. `backlog-mark.ts`
+  asks GitHub what changed last, which says whether that reading still holds; its
+  CLI is how the dashboard asks.
 - `claims/` — `loop-name.ts` (which loop this is, the project's roster, and the
   labels made from a loop's name; it never imports the frontier, #1258),
   `claim-lease.ts`, `host-lease.ts` (with `buildkite-fence.ts`,

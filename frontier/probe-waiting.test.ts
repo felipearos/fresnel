@@ -1,7 +1,8 @@
 /**
  * The waiting poll over a shared reading, with the real frontier under it: one
  * process per poll, as a loop's gate makes them, and GitHub's issues behind a
- * fake `gh` (`test-support/fake-issues.ts`).
+ * fake `gh` (`test-support/fake-issues.ts`). And the dashboard's read of the
+ * same backlog, as its adapter makes it: `backlog-mark.ts`, then the frontier.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -129,8 +130,27 @@ function host(config: object = {}) {
         }
       });
     });
+  /** The dashboard's refresh: what the mark CLI printed, the frontier under the order it gave, and what both asked GitHub. */
+  const page = (env: Record<string, string> = {}) => {
+    writeFileSync(join(world, "calls"), "");
+    const run = (script: string, args: string[], extra: Record<string, string> = {}): unknown => {
+      const done = spawnSync(BUN, [join(HOME, "frontier", script), ...args], {
+        cwd: project,
+        encoding: "utf8",
+        env: {
+          ...process.env, PATH: `${bin}:${process.env.PATH}`, RALPH_PROJECT: project,
+          FAKE_WORLD: world, FAKE_ISSUES_CLI: join(HOME, "test-support", "fake-issues.ts"), ...env, ...extra,
+        },
+      });
+      if (done.status !== 0) throw new Error(done.stderr);
+      return JSON.parse(done.stdout);
+    };
+    const mark = run("backlog-mark.ts", []) as { mark: string; settled: boolean; order: string | null } | null;
+    const view = run("next-tasks.ts", ["--dry-run", "--json"], mark?.order == null ? {} : { [ORDER_ENV]: mark.order }) as { ready: { tickets: { number: number }[] }[] };
+    return { mark, ready: view.ready.flatMap(({ tickets }) => tickets.map(({ number }) => number)), asked: readFileSync(join(world, "calls"), "utf8").split("\n").filter((line) => line !== "").sort() };
+  };
   const records = (): string[] => readdirSync(join(project, ".git")).filter((name) => name.startsWith("ralph-shared-backlog")).map((name) => join(project, ".git", name));
-  return { world, project, issues, stamp, pulls, poll, quietPoll, records, orders: () => (existsSync(join(world, "orders")) ? readFileSync(join(world, "orders"), "utf8").trim().split("\n") : []) };
+  return { world, project, issues, stamp, pulls, poll, quietPoll, page, records, orders: () => (existsSync(join(world, "orders")) ? readFileSync(join(world, "orders"), "utf8").trim().split("\n") : []) };
 }
 
 const ready = (number: number, labels: string[] = []): FakeIssue => fakeIssue(number, { labels: ["ready-for-agent", ...labels] });
@@ -277,5 +297,47 @@ describe("a project whose tickets are not GitHub issues", () => {
     const answer = await h.poll();
     expect(answer).toMatchObject({ work: false, sharing: false });
     expect(answer.asked).not.toContain("mark");
+  });
+});
+
+describe("the dashboard's read of the backlog", () => {
+  it("asks GitHub for the backlog once, and again when something changed", () => {
+    const h = host();
+    h.issues([ready(2)]);
+    const first = h.page();
+    expect(first).toMatchObject({ ready: [2], mark: { settled: true } });
+    expect(first.asked).toEqual(expect.arrayContaining(["backlog", "frontier pulls", "mark"]));
+    expect(h.page()).toMatchObject({ ready: [2], asked: ["mark"] });
+
+    h.issues([ready(2), ready(3)]);
+    h.stamp();
+    const moved = h.page();
+    expect(moved.ready).toEqual([2, 3]);
+    expect(moved.asked).toEqual(expect.arrayContaining(["backlog", "frontier pulls"]));
+  });
+
+  it.each([
+    ["the last change is seconds old", (h: ReturnType<typeof host>) => h.stamp(3), { settled: false, order: null }],
+    ["GitHub gives no mark", (h: ReturnType<typeof host>) => writeFileSync(join(h.world, "no-mark"), ""), null],
+  ])("reads live, and keeps nothing, when %s", (_why, spoil, mark) => {
+    const h = host();
+    h.issues([ready(2)]);
+    spoil(h);
+    const { mark: given, ...read } = h.page();
+    if (mark === null) expect(given).toBeNull();
+    else expect(given).toMatchObject(mark);
+    expect(read.ready).toEqual([2]);
+    expect(read.asked).toEqual(expect.arrayContaining(["backlog"]));
+    expect(h.records()).toEqual([]);
+  });
+
+  it("still learns what changed last on a Linear project, whose pull requests are GitHub's", () => {
+    const h = host({ tracker: { kind: "linear", team: "ACME", workspace: "acme" } });
+    const asked = spawnSync(BUN, [join(HOME, "frontier", "backlog-mark.ts")], {
+      cwd: h.project,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(h.world, "..", "bin")}:${process.env.PATH}`, RALPH_PROJECT: h.project, FAKE_WORLD: h.world },
+    });
+    expect(JSON.parse(asked.stdout)).toMatchObject({ settled: true, order: null });
   });
 });

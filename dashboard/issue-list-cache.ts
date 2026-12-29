@@ -32,9 +32,11 @@ export interface IssueListCache<T> {
    * `load` resolves the list, or null when the CLI could not run (degraded); a
    * rejection is drift. `limits` stand in for the cache's own for this get and
    * the load it starts: how often a list is worth a read changes with the
-   * quota left (#1074).
+   * quota left (#1074). `refresh` is true when the kept value has only grown
+   * old, so the load may first ask whether the list moved at all; false for a
+   * first read and after `invalidate`, when it must be read.
    */
-  get(key: string, load: () => Promise<T | null>, limits?: IssueListLimits): Promise<T | null>;
+  get(key: string, load: (refresh: boolean) => Promise<T | null>, limits?: IssueListLimits): Promise<T | null>;
   /**
    * Labels may have moved: the next get reads afresh, for one key (a root
    * whose leases moved) or, with none, every key (an operator's write). A load
@@ -77,14 +79,14 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
 
   const withinMaxStale = (entry: Entry<T>, at: number, limits: IssueListLimits): boolean => at - entry.okAt <= limits.maxStaleMs;
 
-  const start = (key: string, load: () => Promise<T | null>, limits: IssueListLimits): Pending<T> => {
+  const start = (key: string, load: (refresh: boolean) => Promise<T | null>, limits: IssueListLimits, refresh: boolean): Pending<T> => {
     const startedIn = generationOf(key);
     const release = () => {
       if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
     };
     // Wrapped so a load that throws synchronously still rejects this promise
     // and clears its in-flight slot, rather than escaping get().
-    const promise: Promise<T | null> = (async () => load())().then(
+    const promise: Promise<T | null> = (async () => load(refresh))().then(
       (value) => {
         release();
         const at = options.now();
@@ -138,12 +140,13 @@ export function createIssueListCache<T>(options: IssueListCacheOptions): IssueLi
           if (joinable(key) === undefined) {
             // Nobody awaits a background load, so its rejection is handled
             // here; the error handler above already dropped the value.
-            start(key, load, limits).promise.catch(() => undefined);
+            start(key, load, limits, true).promise.catch(() => undefined);
           }
           return Promise.resolve(entry.value);
         }
       }
-      return (joinable(key) ?? start(key, load, limits)).promise;
+      const refresh = entry !== undefined && entry.generation === generationOf(key);
+      return (joinable(key) ?? start(key, load, limits, refresh)).promise;
     },
     invalidate(key) {
       if (key === undefined) shared += 1;
