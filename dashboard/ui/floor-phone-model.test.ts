@@ -166,7 +166,7 @@ describe("an ask's title", () => {
     ["untriaged, and no triager runs", "1 ticket untriaged, and no triager runs", "5 tickets untriaged, and no triager runs"],
   ];
   const tickets = (count: number): TicketAsk["tickets"] =>
-    Array.from({ length: count }, (_, index) => ({ number: index + 1, title: "", url: null, detail: null }));
+    Array.from({ length: count }, (_, index) => ({ number: index + 1, ref: `#${index + 1}`, title: "", url: null, detail: null }));
 
   it.each(titles)("%s", (why, one, many) => {
     expect(askTitle({ why, tickets: tickets(1) })).toBe(one);

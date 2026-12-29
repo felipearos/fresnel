@@ -386,10 +386,10 @@ function AskLine({ ask }: { ask: TicketAsk }) {
                 <div className="truncate max-md:whitespace-normal">
                   {ticket.url ? (
                     <a href={ticket.url} target="_blank" rel="noreferrer" className="font-mono text-xs text-muted-foreground hover:underline">
-                      #{ticket.number}
+                      {ticket.ref}
                     </a>
                   ) : (
-                    <span className="font-mono text-xs text-muted-foreground">#{ticket.number}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{ticket.ref}</span>
                   )}{" "}
                   {ticket.title}
                 </div>
@@ -507,7 +507,7 @@ export function ProjectAgents({ project, nowMs }: { project: ProjectSummary; now
               <Tip content={<AgentCard agent={agent} />} card>
                 {agent.issueUrl ? (
                   <a href={agent.issueUrl} target="_blank" rel="noreferrer" className={cn("truncate text-muted-foreground hover:underline", PHONE_CARD_TITLE)}>
-                    <span className="font-mono text-xs">#{agent.issue}</span> {agent.title}
+                    <span className="font-mono text-xs">{agent.issueRef}</span> {agent.title}
                   </a>
                 ) : (
                   <span className={cn("truncate text-muted-foreground", PHONE_CARD_TITLE)}>{agent.title ?? ""}</span>

@@ -10,7 +10,7 @@
  *
  * Pure, so the views can be tested without a DOM or a server.
  */
-import type { DashboardLoop, LoopRole, Phase, PullCap, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
+import type { DashboardLoop, DashboardOverview, LoopRole, Phase, PullCap, PullState, PullStatusView, TicketLabelEventView, TicketTrailView } from "../contracts";
 import { duration } from "./backlog-model";
 import { HUMAN_WHY, type NextActor, type TicketActor, yours } from "./blocked-model";
 import { capHeld, capOf } from "./cap-model";
@@ -28,7 +28,7 @@ import {
   type ReadOutcome,
   SHIPPED_WINDOW_MS,
 } from "./factory-model";
-import { hrefOn, issueHref } from "./issue-link";
+import { hrefOn, refOn } from "./issue-link";
 import { pullHref } from "./repositories";
 import type { Ticket, TiedToTicket } from "./ticket-read";
 
@@ -38,6 +38,8 @@ export interface AgentLine extends AgentCell {
   issue: number | null;
   /** The ticket's title, or the ci-doctor's case subject. */
   title: string | null;
+  /** `issue` as its project's tracker writes it: `#184`, `AND-184`. */
+  issueRef: string | null;
   issueUrl: string | null;
   phase: Phase | null;
   /** A few words: the phase, "PR wait", "between tickets", why it stopped. */
@@ -65,9 +67,12 @@ function doing(loop: DashboardLoop, state: AgentState, cap: PullCap | undefined)
   return loop.supervisor === "alive" ? loop.loopStatus : "not running";
 }
 
-/** `cap`: the project's open pull requests against its cap, which is what an idle coder may be held by (#928). */
-export function agentLine(id: string, loop: DashboardLoop, nowMs: number, cap?: PullCap): AgentLine {
-  const cell = agentCell(id, loop, nowMs);
+/**
+ * `tracker`: the loop's own project's, not the page's.
+ * `cap`: the project's open pull requests against its cap, which is what an idle coder may be held by (#928).
+ */
+export function agentLine(id: string, loop: DashboardLoop, tracker: DashboardOverview["tracker"], nowMs: number, cap?: PullCap): AgentLine {
+  const cell = agentCell(id, loop, tracker, nowMs);
   // A live loop between tickets keeps its last issue number; only a busy one is on it.
   const busy = cell.state === "working" || cell.state === "waiting" || cell.state === "blocked";
   const issue = busy ? (loop.case?.issue ?? loop.issue) : null;
@@ -77,7 +82,8 @@ export function agentLine(id: string, loop: DashboardLoop, nowMs: number, cap?: 
     role: loop.role,
     issue,
     title,
-    issueUrl: issue === null ? null : issueHref(loop.repoUrl, issue),
+    issueRef: issue === null ? null : refOn(tracker, issue),
+    issueUrl: issue === null ? null : hrefOn(tracker, loop.repoUrl, issue),
     phase: cell.state === "working" ? loop.phase : null,
     doing: doing(loop, cell.state, cap),
     lastAt: loop.lastEvent?.at ?? loop.heartbeat,
@@ -117,7 +123,7 @@ const zero = <K extends string>(keys: readonly K[]): Record<K, number> =>
 
 export function projectSummary(read: ProjectRead, nowMs: number): ProjectSummary {
   const { id, dashboard, outcome } = read;
-  const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, nowMs, capOf(read.frontier))).sort(byAgentOrder);
+  const agents = (dashboard?.loops ?? []).map((loop) => agentLine(id, loop, dashboard?.tracker, nowMs, capOf(read.frontier))).sort(byAgentOrder);
   const states = zero(AGENT_STATES);
   for (const agent of agents) states[agent.state] += 1;
   const tickets = zero(CELL_STATES);
@@ -189,7 +195,7 @@ export interface TicketAsk {
   project: string;
   why: string;
   /** `detail` is the ticket's own reason; null for one that waits on a person by its labels, where `why` already says it. */
-  tickets: { number: number; title: string; url: string | null; detail: string | null }[];
+  tickets: { number: number; /** The number as the project's tracker writes it. */ ref: string; title: string; url: string | null; detail: string | null }[];
   /** The project's backlog, where these are worked. */
   href: string;
 }
@@ -244,7 +250,7 @@ export function ticketAsks(reads: readonly ProjectRead[], nowMs: number): Ticket
       if (why === null) continue;
       const ask = byWhy.get(why) ?? { key: `${id}:${why}`, project: id, why, tickets: [], href: `/p/${encodeURIComponent(id)}/backlog` };
       const detail = ticket.actor.because === "human" ? ticket.detail : ticket.actor.line;
-      ask.tickets.push({ number: ticket.number, title: ticket.title, url: issueHref(repoUrl, ticket.number), detail });
+      ask.tickets.push({ number: ticket.number, ref: refOn(dashboard.tracker, ticket.number), title: ticket.title, url: hrefOn(dashboard.tracker, repoUrl, ticket.number), detail });
       byWhy.set(why, ask);
     }
     asks.push(...[...byWhy.values()].sort((x, y) => askRank(x.why) - askRank(y.why)));
@@ -274,7 +280,7 @@ export function attention(reads: readonly ProjectRead[], nowMs: number): Record<
   for (const { id, dashboard, frontier } of reads) {
     if (dashboard === null) continue;
     for (const loop of dashboard.loops) {
-      const agent = agentLine(id, loop, nowMs, capOf(frontier));
+      const agent = agentLine(id, loop, dashboard.tracker, nowMs, capOf(frontier));
       groups[GROUP_OF[agent.state]].push({
         key: agent.key,
         project: id,
@@ -688,7 +694,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     const holder = (loopName: string | null) => {
       const loop = loopName === null ? undefined : loops.get(loopName);
       if (loop === undefined) return null;
-      const line = agentLine(id, loop, nowMs);
+      const line = agentLine(id, loop, dashboard.tracker, nowMs);
       return { loop: line.loop, state: line.state, href: line.href };
     };
     const isYours = (number: number): boolean => tickets.get(number)?.actor?.who === "you";
@@ -736,7 +742,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
     }
     // A non-coder working a ticket the tree does not hold (a PR it tends, a CI case) still rides a chip.
     for (const loop of dashboard.loops) {
-      const line = agentLine(id, loop, nowMs);
+      const line = agentLine(id, loop, dashboard.tracker, nowMs);
       if (onTicket.has(line.loop) || line.issue === null || seen.has(line.issue)) continue;
       if (line.state !== "working" && line.state !== "waiting" && line.state !== "blocked") continue;
       onTicket.add(line.loop);
@@ -773,7 +779,7 @@ export function pipeline(reads: readonly ProjectRead[], nowMs: number): Pipeline
 
     const bench = dashboard.loops
       .filter((loop) => !onTicket.has(loop.loop))
-      .map((loop) => agentLine(id, loop, nowMs, capOf(frontier)))
+      .map((loop) => agentLine(id, loop, dashboard.tracker, nowMs, capOf(frontier)))
       .sort(byAgentOrder);
     rows.push({ id, columns, bench });
   }
@@ -909,7 +915,7 @@ export function sampleOf(reads: readonly ProjectRead[], nowMs: number): Sample {
   const agents: Sample["agents"] = {};
   for (const { id, dashboard } of reads) {
     for (const loop of dashboard?.loops ?? []) {
-      const line = agentLine(id, loop, nowMs);
+      const line = agentLine(id, loop, dashboard?.tracker, nowMs);
       if (TRACKED.has(line.state)) agents[line.key] = { state: line.state, phase: line.phase, issue: line.issue };
     }
   }

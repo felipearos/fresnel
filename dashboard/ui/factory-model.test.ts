@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { overviewOf } from "../overview";
 import type {
@@ -11,6 +11,7 @@ import type {
   TrackerLinkView,
 } from "../contracts";
 import { agentState, factoryFloor, type ProjectRead } from "./factory-model";
+import { setTrackerLinks } from "./issue-link";
 
 const NOW = Date.parse("2026-10-13T14:00:00Z");
 
@@ -240,6 +241,34 @@ describe("the factory floor", () => {
     const tracker: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
     const floor = factoryFloor([{ id: "acme", ...read, dashboard: { ...read.dashboard!, tracker } }], NOW);
     expect(floor.lanes[0]!.cells.map((cell) => cell.url)).toEqual(["https://linear.app/acme/issue/ACM-7"]);
+  });
+
+  describe("what an agent holds, on its own project's tracker whichever project the page opened last (#1364)", () => {
+    const linear: TrackerLinkView = { kind: "linear", prefix: "ACM-", link: "https://linear.app/acme/issue/ACM-{n}" };
+    const github: TrackerLinkView = { kind: "github", prefix: "#", link: "https://github.com/o/r/issues/{n}" };
+    afterEach(() => setTrackerLinks(null));
+
+    it.each<[string, TrackerLinkView | undefined, TrackerLinkView | null, string, string]>([
+      ["a GitHub ticket after a Linear project", github, linear, "https://github.com/o/r/issues/", "#"],
+      ["a ticket with no tracker named after a Linear project", undefined, linear, "https://github.com/o/r/issues/", "#"],
+      ["a Linear ticket after a GitHub project", linear, github, "https://linear.app/acme/issue/ACM-", "ACM-"],
+      ["a Linear ticket before any project", linear, null, "https://linear.app/acme/issue/ACM-", "ACM-"],
+    ])("%s", (_, own, last, page, prefix) => {
+      setTrackerLinks(last);
+      const read = snapshot(
+        [
+          loop("tria", "triager", { issue: 40, issueTitle: "triage me" }),
+          loop("doc", "ci-doctor", { case: { key: "red-main", kind: "ci", subject: "main is red", issue: 41 } as unknown as DashboardLoop["case"] }),
+        ],
+        frontier(),
+      );
+      const { tracker: _none, ...rest } = read.dashboard!;
+      const { lanes } = factoryFloor([{ id: "acme", ...read, dashboard: own === undefined ? rest : { ...rest, tracker: own } }], NOW);
+      expect(lanes.map((lane) => lane.cells.map((cell) => cell.url))).toEqual([[`${page}40`], [`${page}41`]]);
+      const [cell] = lanes[0]!.agentCells;
+      expect(cell!.hover.ticket).toBe(`${prefix}40 triage me`);
+      expect(cell!.lines).toContain(`${prefix}40 triage me`);
+    });
   });
 
   it("gives the other agent types their own lanes, across projects", () => {
