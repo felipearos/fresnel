@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { FrontierTreeNode, FrontierView, PullRowView } from "../contracts";
+import type { FrontierTreeNode, FrontierView, PullRowView, PullStatusView } from "../contracts";
 import type { ActorLoop } from "./blocked-model";
 import {
   closeTab,
@@ -18,7 +18,9 @@ import {
   tabKeyTarget,
   ticketRows,
   type PanelState,
+  type TicketRow,
 } from "./side-panel-model";
+import { readTickets } from "./ticket-read";
 
 const NOW = Date.parse("2026-12-01T20:00:00Z");
 
@@ -58,6 +60,9 @@ const view = (roots: FrontierTreeNode[], extra: Partial<FrontierView> = {}): Fro
   dropped: [],
   ...extra,
 });
+
+const rowsOf = (read: FrontierView, prs: PullStatusView[] | null = null): TicketRow[] =>
+  ticketRows(readTickets({ view: read, prs }, { tracker: "github", loops: LOOPS, nowMs: NOW }));
 
 const pull = (number: number, extra: Partial<PullRowView> = {}): PullRowView => ({
   number,
@@ -140,21 +145,18 @@ describe("the panel's tabs", () => {
 });
 
 describe("the ticket list", () => {
-  it("groups the open tickets by what they need, operator first, and leaves closed ones out", () => {
-    const rows = ticketRows(
+  it("groups the open tickets by what they need, operator first", () => {
+    const rows = rowsOf(
       view(
         [
           node(10, "ready"),
-          node(11, "in-flight", { children: [node(12, "blocked"), node(13, "done")] }),
+          node(11, "in-flight", { children: [node(12, "blocked")] }),
           node(14, "open", { human: "needs-info" }),
           node(15, "occupied"),
           node(16, "open"),
         ],
         { inFlight: [{ number: 11, title: "ticket 11", loop: "acme-loop", claim: "acme-loop-wip", queued: false }], blocked: [{ number: 12, title: "ticket 12", blockers: [11], stuck: null }] },
       ),
-      [{ issue: 11, pr: 812, state: "failing", draft: false, mergedAt: null }],
-      LOOPS,
-      NOW,
     );
     expect(rows.map((row) => [row.number, row.group])).toEqual([
       [14, "needs-you"],
@@ -164,23 +166,15 @@ describe("the ticket list", () => {
       [15, "ready"],
       [16, "waiting"],
     ]);
-    const working = rows.find((row) => row.number === 11);
-    expect(working?.loop).toBe("acme-loop");
-    expect(working?.pull?.pr).toBe(812);
-    expect(working?.spec).toEqual({ number: 1, title: "spec" });
-    expect(rows.find((row) => row.number === 12)?.blockers).toEqual([11]);
   });
 
   it("puts a stuck ticket under Needs you, and under Blocked when somebody else acts on it, whatever its state", () => {
     const flake = { number: 21, title: "ticket 21", kind: "ci-flake" as const, reason: "flaky", pr: null, migration: null, at: null, park: null };
-    const rows = ticketRows(
+    const rows = rowsOf(
       view([node(20, "ready", { stuck: "acme-loop-blocked" }), node(21, "ready", { stuck: "acme-loop-blocked" }), node(22, "ready")], {
         // 22's label was not read with its row: the block record alone holds it.
         stuckReasons: [flake, { ...flake, number: 22 }],
       }),
-      null,
-      LOOPS,
-      NOW,
     );
     expect(rows.map((row) => [row.number, row.group, row.act?.who])).toEqual([
       [20, "needs-you", "you"],
@@ -190,7 +184,7 @@ describe("the ticket list", () => {
   });
 
   it("gives a ticket of the operator's a row when neither the tree nor the claims hold it", () => {
-    const rows = ticketRows(
+    const rows = rowsOf(
       view([node(10, "ready")], {
         human: [{ number: 50, title: "ask", reason: "needs-info" }],
         blocked: [
@@ -199,9 +193,6 @@ describe("the ticket list", () => {
           { number: 52, title: "behind", blockers: [10], stuck: null },
         ],
       }),
-      null,
-      LOOPS,
-      NOW,
     );
     expect(rows).toMatchObject([
       { number: 50, title: "ask", group: "needs-you", state: "open", human: "needs-info", stuck: null, blockers: [] },
@@ -210,18 +201,27 @@ describe("the ticket list", () => {
     ]);
   });
 
-  it("lists an open spec as a ticket of its own, even with no open children", () => {
-    const specOnly: FrontierView = {
-      ...view([]),
-      tree: [{ spec: { number: 40, title: "a spec", state: "in-flight", detail: null, stuck: null, blockers: [] }, under: null, subSpecs: [], total: 0, complete: false, specStillOpen: true, roots: [] }],
-    };
-    expect(ticketRows(specOnly, null, LOOPS, NOW).map((row) => [row.number, row.group, row.spec])).toEqual([[40, "in-flight", null]]);
-    const doneSpec: FrontierView = { ...specOnly, tree: [{ ...specOnly.tree[0]!, spec: { ...specOnly.tree[0]!.spec!, state: "done" } }] };
-    expect(ticketRows(doneSpec, null, LOOPS, NOW)).toEqual([]);
-  });
-
-  it("lists a ticket the tree repeats only once", () => {
-    expect(ticketRows(view([node(30, "ready"), node(31, "open", { children: [node(30, "ready")] })]), null, LOOPS, NOW)).toHaveLength(2);
+  it("makes its own choices where a ticket says a thing twice", () => {
+    const MERGED: PullStatusView = { issue: 41, pr: 812, state: "merged", draft: false, mergedAt: null };
+    const OPEN: PullStatusView = { ...MERGED, issue: 43, pr: 813, state: "green" };
+    const read = view([node(41, "blocked", { detail: "held by #45", otherBlockers: [7] }), node(42, "blocked", { otherBlockers: [8] })], {
+      inFlight: [
+        { number: 40, title: "a spec", repo: "api", loop: "rafa", claim: "rafa-wip", queued: true },
+        { number: 43, title: "ticket 43", repo: "api", loop: "rafa", claim: "rafa-wip", queued: true },
+      ],
+      blocked: [{ number: 41, title: "ticket 41", blockers: [9, 7], stuck: null }],
+      human: [{ number: 40, title: "a spec", reason: "held" }],
+    });
+    read.tree[0]!.spec = { number: 40, title: "a spec", state: "in-flight", detail: "the tree's words", stuck: null, blockers: [6] };
+    const rows = new Map(rowsOf(read, [MERGED, OPEN, { ...MERGED, issue: 43 }]).map((row) => [row.number, row]));
+    // The queue's blockers over the tree's, the tree's detail, and a merged pull request where none is open.
+    expect(rows.get(41)).toMatchObject({ blockers: [9, 7], detail: "held by #45", pull: { pr: 812, state: "merged" }, spec: { number: 40, title: "a spec" } });
+    expect(rows.get(42)).toMatchObject({ blockers: [8], detail: null, pull: null });
+    // A spec is a ticket of its own, never a person's to answer, and in no one repository.
+    expect(rows.get(40)).toMatchObject({ state: "in-flight", loop: "rafa", blockers: [6], detail: "the tree's words", human: null, spec: null });
+    expect(rows.get(40)).not.toHaveProperty("repo");
+    // Outside the tree the claim is all there is to say. An open pull request comes before a merged one.
+    expect(rows.get(43)).toMatchObject({ detail: "rafa-wip", repo: "api", blockers: [], pull: { pr: 813 } });
   });
 });
 
@@ -250,9 +250,9 @@ describe("the PR list", () => {
 });
 
 describe("what the backlog alone knows (#862)", () => {
-  it("lists a ticket in flight that no spec's tree holds, once", () => {
+  it("lists a ticket in flight that no spec's tree holds after the tree's own", () => {
     const inFlight = [12, 14].map((number) => ({ number, title: `flying ${number}`, loop: "rafa", claim: "rafa-wip", queued: true }));
-    const rows = ticketRows(view([node(12, "in-flight")], { inFlight }), null, LOOPS, NOW);
+    const rows = rowsOf(view([node(12, "in-flight")], { inFlight }));
     expect(rows.map(({ number, title, loop, group }) => [number, title, loop, group])).toEqual([
       [12, "ticket 12", "rafa", "in-flight"],
       [14, "flying 14", "rafa", "in-flight"],
@@ -277,17 +277,17 @@ describe("what the backlog alone knows (#862)", () => {
   });
 
   it("names the loop whose ticket the pull request closes", () => {
-    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null, LOOPS, NOW), true)).toBe("rafa");
-    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), ticketRows(flying, null, LOOPS, NOW), true)).toBeNull();
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), rowsOf(flying), true)).toBe("rafa");
+    expect(loopOfPull(pull(40, { closes: [13], head: "fix" }), rowsOf(flying), true)).toBeNull();
     // On Linear or Jira, 12 is an unrelated GitHub issue.
-    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), ticketRows(flying, null, LOOPS, NOW), false)).toBeNull();
+    expect(loopOfPull(pull(40, { closes: [12], head: "fix" }), rowsOf(flying), false)).toBeNull();
   });
 
   it("names it from the branch where a pull request names no ticket", () => {
-    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), ticketRows(flying, null, LOOPS, NOW), false)).toBe("rafa");
-    expect(loopOfPull(pull(40, { head: "rafa/12" }), ticketRows(flying, null, LOOPS, NOW), false)).toBe("rafa");
-    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), ticketRows(flying, null, LOOPS, NOW), false)).toBeNull();
-    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), ticketRows(flying, null, LOOPS, NOW), false)).toBeNull();
+    expect(loopOfPull(pull(40, { head: "rafa/12-poster" }), rowsOf(flying), false)).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/12" }), rowsOf(flying), false)).toBe("rafa");
+    expect(loopOfPull(pull(40, { head: "rafa/120-poster" }), rowsOf(flying), false)).toBeNull();
+    expect(loopOfPull(pull(40, { head: "remo/12-poster" }), rowsOf(flying), false)).toBeNull();
   });
 });
 
@@ -340,21 +340,19 @@ describe("a project of several repositories (#925)", () => {
   });
 
   it("says which repository builds a ticket, and which loop is on a pull request of the same number", () => {
-    const rows = ticketRows(
-      view([node(1, "in-flight", { repo: "api" }), node(2, "in-flight", { repo: "web" }), node(3, "open")], {
+    const rows = rowsOf(
+      view([node(21, "in-flight", { repo: "api" }), node(22, "in-flight", { repo: "web" }), node(23, "open")], {
         inFlight: [
-          { number: 1, title: "t", repo: "api", loop: "ada", claim: "ada-wip", queued: true },
-          { number: 2, title: "t", repo: "web", loop: "wes", claim: "wes-wip", queued: true },
+          { number: 21, title: "t", repo: "api", loop: "ada", claim: "ada-wip", queued: true },
+          { number: 22, title: "t", repo: "web", loop: "wes", claim: "wes-wip", queued: true },
         ],
       }),
       [
-        { issue: 1, pr: 12, state: "green", draft: false, mergedAt: null },
-        { issue: 2, pr: 12, repo: "web", state: "green", draft: false, mergedAt: null },
+        { issue: 21, pr: 12, state: "green", draft: false, mergedAt: null },
+        { issue: 22, pr: 12, repo: "web", state: "green", draft: false, mergedAt: null },
       ],
-      LOOPS,
-      NOW,
     );
-    expect(rows.map((row) => [row.number, row.repo])).toEqual([[1, "api"], [2, "web"], [3, undefined]]);
+    expect(rows.map((row) => [row.number, row.repo])).toEqual([[21, "api"], [22, "web"], [23, undefined]]);
     expect(loopOfPull(pull(12, { head: "x" }), rows, true)).toBe("ada");
     expect(loopOfPull(pull(12, { head: "x", repo: "web" }), rows, true)).toBe("wes");
   });
