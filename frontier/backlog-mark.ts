@@ -12,9 +12,9 @@
  * commented on, closed, merged. It does NOT move when a check run finishes, so
  * nothing that shows checks may be kept under it.
  */
-import { runProbe } from "../loop/probe-run";
 import { RALPH_HOME, projectRoot } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
+import { gh } from "../tracker/command";
 import { frontierTracker } from "./next-tasks";
 import { planIdentity } from "./plan";
 import {
@@ -48,8 +48,8 @@ interface AskedMark {
 /** Null whenever GitHub did not give a mark: the caller reads live. */
 async function askMark(): Promise<AskedMark | null> {
   const askedAt = Date.now();
-  const asked = await runProbe("gh", MARK_ARGS, { timeoutMs: MARK_TIMEOUT_MS });
-  const answer = asked.ok ? parseMark(asked.stdout) : null;
+  const asked = await gh(MARK_ARGS, { timeoutMs: MARK_TIMEOUT_MS });
+  const answer = asked.outcome === "ok" ? parseMark(asked.stdout) : null;
   return answer === null ? null : { ...answer, askedAt };
 }
 
