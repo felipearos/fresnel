@@ -216,7 +216,7 @@ export interface RoleLeaseRenewal {
  * read a version it does not know, which `readStore` answers with an empty
  * store — truncate the scanner's cache to nothing. And the lock is the
  * scanner's; a beat with nothing to renew must not queue behind it for the
- * ten seconds `withStore` is willing to wait. A lease taken between the read
+ * seconds `withStore` is willing to wait. A lease taken between the read
  * and the next beat is renewed by that next beat.
  */
 export async function renewRoleLeaseStore(

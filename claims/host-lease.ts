@@ -74,12 +74,13 @@
  * command in the inbox — the supervisor applies it and asks again.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { hasPendingCommand } from "../loop/control-inbox";
 import { controlSliceSeconds, outcomeLine } from "../loop/gate-runner";
+import { changeLocked } from "../loop/locked-file";
 import { parseCheck, readCommitChecks, requiredFromBase, type Check, type Gh } from "../ci/check-reading";
 import { projectRoot } from "../loop/paths";
 import { sharedStateDir } from "../projects/project-file";
@@ -560,41 +561,17 @@ export function readStore(path: string): HostLeaseStore {
   return { ...emptyStore(), ...value } as HostLeaseStore;
 }
 
-function writeStore(path: string, store: HostLeaseStore): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
-}
-
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * Read-modify-write under an exclusive lock file. Every critical section is a
- * few milliseconds; a lock older than 30s belongs to a process that died
- * inside one, and is broken.
+ * Read-modify-write under the store's lock. Every critical section is a few
+ * milliseconds. A store that cannot be read throws and is left as it is.
  */
-export async function withStore<T>(path: string, critical: (store: HostLeaseStore) => T): Promise<T> {
-  const lock = `${path}.lock`;
-  mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock); } catch {}
-      if (attempt > 200) throw new Error(`the host lease store is locked: ${lock}`);
-      await sleep(50);
-      continue;
-    }
-    try {
-      const store = readStore(path);
-      const result = critical(store);
-      writeStore(path, store);
-      return result;
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+export function withStore<T>(path: string, critical: (store: HostLeaseStore) => T): Promise<T> {
+  return changeLocked(path, () => {
+    const store = readStore(path);
+    return { result: critical(store), store };
+  });
 }
 
 /* --------------------------------------------------------------------------

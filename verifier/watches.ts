@@ -9,10 +9,11 @@
  * refused on write rather than replaced by an empty store.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
+import { changeLocked } from "../loop/locked-file";
 import type { VerifierMode } from "../loop/verifier-rules";
 import type { GatheredHealth, GatheredTraffic } from "./sentry";
 import type { AcceptanceResult, DeployedPr, VerdictKind } from "./verdict";
@@ -534,44 +535,18 @@ export function readStore(path: string): WatchStore {
   return loaded.kind === "ok" ? loaded.store : emptyStore();
 }
 
-function writeStore(path: string, store: WatchStore): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(store, null, 2)}\n`);
-  renameSync(temp, path);
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
 /**
- * Read-modify-write under an exclusive lock file, as `ci-doctor/store.ts`
- * does. Keep the critical section short: no network inside it. A lock older
- * than 30s belongs to a process that died inside one, and is broken. An
- * unreadable store throws: overwriting it would reopen every watch it held.
+ * Read-modify-write under the store's lock. Keep the critical section short,
+ * with no network inside it: every other gate waits for it. An unreadable
+ * store throws: overwriting it would reopen every watch it held.
  */
-export async function withStore<T>(path: string, critical: (store: WatchStore) => T): Promise<T> {
-  const lock = `${path}.lock`;
-  mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; ; attempt++) {
-    let fd: number | null = null;
-    try { fd = openSync(lock, "wx"); } catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock); } catch {}
-      if (attempt > 200) throw new Error(`the verifier watch store is locked: ${lock}`);
-      await sleep(50);
-      continue;
+export function withStore<T>(path: string, critical: (store: WatchStore) => T): Promise<T> {
+  return changeLocked(path, () => {
+    const loaded = loadStore(path);
+    if (loaded.kind === "unreadable") {
+      throw new Error(`the verifier watch store at ${path} is unreadable (${loaded.why}); refusing to overwrite it — fix or move the file by hand`);
     }
-    try {
-      const loaded = loadStore(path);
-      if (loaded.kind === "unreadable") {
-        throw new Error(`the verifier watch store at ${path} is unreadable (${loaded.why}); refusing to overwrite it — fix or move the file by hand`);
-      }
-      const store = loaded.kind === "ok" ? loaded.store : emptyStore();
-      const result = critical(store);
-      writeStore(path, store);
-      return result;
-    } finally {
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  }
+    const store = loaded.kind === "ok" ? loaded.store : emptyStore();
+    return { result: critical(store), store };
+  });
 }
