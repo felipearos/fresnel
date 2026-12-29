@@ -1,6 +1,7 @@
 /**
- * A preview of the remote dashboard: the unchanged shell, flagged remote,
- * served by the real remote handler over a store holding a pushed snapshot.
+ * A preview of the remote dashboard: the unchanged shell, flagged remote
+ * (`<meta name="ralph-remote">`, `flagRemote` in `../build.ts`), served by the
+ * real remote handler over a store holding a pushed snapshot.
  *
  *   bun run dashboard:remote-preview
  *
@@ -19,7 +20,7 @@
  * `../push-alerts.e2e.test.ts`) and by hand:
  *
  * - `POST /bridge` `{ live?, seenSecondsAgo?, local?, wake?, controls?, schema?, hot? }`
- *   rewrites the bridge row;
+ *   rewrites the bridge row, a field left out going back to a healthy bridge's;
  * - `POST /age` `{ seconds }` makes every snapshot that old;
  * - `POST /relay` `{ delayMs }` holds each command that long before applying it;
  * - `POST /snapshot` `{ project, key, value }` pushes one body of your own;
@@ -37,8 +38,10 @@
  * Vercel Authentication: without a session every address but these hooks
  * answers a 302 to a login on another origin (a second port).
  *
- * `RALPH_REMOTE_PREVIEW_PORT` (default 8793, 0 for any) and
- * `RALPH_REMOTE_PREVIEW_WAIT_MS` (the handler's command wait, default 25 s).
+ * `RALPH_REMOTE_PREVIEW_PORT` (default 8793, 0 for any),
+ * `RALPH_PREVIEW_HOST` (default 127.0.0.1; the design preview behind it stays
+ * on loopback) and `RALPH_REMOTE_PREVIEW_WAIT_MS` (the handler's command wait,
+ * default 25 s).
  */
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -55,7 +58,7 @@ import { createTestStore } from "./test-store";
 const PORT = Number(process.env.RALPH_REMOTE_PREVIEW_PORT ?? 8793);
 const HOST = process.env.RALPH_PREVIEW_HOST ?? "127.0.0.1";
 const WAIT_MS = Number(process.env.RALPH_REMOTE_PREVIEW_WAIT_MS ?? 25_000);
-/** The design preview's one project. */
+/** The design preview's default project, which the hooks act on unless a body names another. */
 const PROJECT = "preview";
 
 /* ------------------------------------------------------------- the machine */

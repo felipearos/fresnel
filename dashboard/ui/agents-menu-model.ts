@@ -1,8 +1,9 @@
 /**
- * The header's Agents menu: one button in place of the Verifier, Sentinel
- * and Routing buttons, whose rows say each sheet's state before it is opened
- * (on in observe, off, not set up, a routing with problems). Kept apart from
- * the React so the words and tones are tested without a DOM.
+ * The header's Agents menu: one button for the Verifier, Sentinel, Reviewer and
+ * Difficulty routing sheets, whose rows say each sheet's state before it is opened
+ * (on in observe, off, not set up, a routing with problems) or why there is none
+ * (no loop, local only). Kept apart from the React so the words and tones are
+ * tested without a DOM.
  */
 import type { JavView, ReviewerView, SentinelView, VerifierView } from "../contracts";
 
@@ -22,9 +23,9 @@ export interface MenuEntry {
 const LABELS: Record<MenuSheet, string> = { verifier: "Verifier", sentinel: "Sentinel", reviewer: "Reviewer", routing: "Difficulty routing" };
 
 /**
- * A verifier's or sentinel's row. Without a loop holding the role, or on the
- * remote dashboard (whose server has no rules routes), there is no sheet, and
- * the row says which; a read still in flight is neutral, never a guess.
+ * A verifier's, sentinel's or reviewer's row. Without a loop holding the role, or
+ * on the remote dashboard (whose server has no rules routes), there is no sheet,
+ * and the row says which; a read still in flight is neutral, never a guess.
  */
 export function agentEntry(
   sheet: "verifier" | "sentinel" | "reviewer",

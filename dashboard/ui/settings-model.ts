@@ -1,7 +1,8 @@
 /**
  * The Settings page's read-only overview (#689), as the page draws it: the
- * project's fields, the config's problems, and one row per worktree. Pure, so
- * every state the server can answer is tested without React.
+ * project's fields (its merge rule among them), the config's problems, and one row
+ * per worktree. Pure, so every state the server can answer is tested without
+ * React.
  */
 import type { MergeRuleView, ProjectSettingsView, WorktreeSetupStepConfig, WorktreeUse } from "../contracts";
 

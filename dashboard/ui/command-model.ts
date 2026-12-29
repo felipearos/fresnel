@@ -18,6 +18,12 @@ import { apiPath } from "./project-model";
 import { controlLock, LOCAL_ONLY, settleRelay } from "./remote-model";
 import { SessionEndedError } from "./session-model";
 
+/**
+ * Why a command failed. `kind` is the server's own `error` word, or one this
+ * module mints: `Network` (no answer came), `Malformed` (one that cannot be
+ * read), `LocalOnly` (refused here, before the network), `SignedOut` (the
+ * session had ended) and `Aborted` (the caller cancelled).
+ */
 export interface CommandError {
   kind: string;
   message: string;
@@ -31,7 +37,7 @@ export interface CommandError {
 
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
-/** What the remote page does with a route: relay it, refuse it, or send it to the function as is. */
+/** What the remote page does with a route: relay it, refuse it, or send it to the function as is (the intake's login and logout). */
 export type RemoteBehaviour = "relay" | "local-only" | "open";
 
 export type CommandMethod = "POST" | "DELETE";
@@ -192,7 +198,9 @@ const failure = <T>(error: unknown, signal?: AbortSignal): Result<T, CommandErro
 /**
  * A response as a result. 2xx is the body (null when empty); any other status
  * is the `{ error, message, problems? }` refusal every route answers with,
- * and anything that is not one is `Malformed`, so a caller never parses.
+ * and anything that is not one is `Malformed`, so a caller never parses. The few
+ * plain GETs outside the read layer (the chat's polls, the controls' checkout
+ * read, the agent dialog's preflight and progress) decode their answer here too.
  */
 export async function decodeAnswer<T>(response: Response, signal?: AbortSignal): Promise<Result<T | null, CommandError>> {
   let text: string;

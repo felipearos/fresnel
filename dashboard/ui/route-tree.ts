@@ -1,3 +1,21 @@
+/**
+ * The shell's routes, on TanStack Router (spec #723): the code-based tree, the
+ * router's options, and `screenOf`, which names the page a committed match
+ * draws.
+ *
+ * Every page has a typed route of its own, so a router `<Link>` to a route that
+ * does not exist fails the typecheck. A project's pages sit under
+ * `/p/$project`, whose splat draws Agents for a page it does not know. The All
+ * projects floor (`/factory`) and the Factory's settings
+ * (`/settings/$section`) belong to no project. `/` and every other unscoped
+ * address draw the landing, which moves into the project used last.
+ *
+ * A new page goes in three places: this tree, `SHELL_PAGES` in `../routes.ts`
+ * (what the local server answers with the shell) and the rewrites in
+ * `vercel.json` (the same for the hosted page). One left out can open in one of
+ * the two and be a 404 in the other; `route-consistency.test.ts` fails until
+ * they agree.
+ */
 import type { ReactNode } from "react";
 import { Outlet, createRootRoute, createRoute, createRouter, redirect, type RouterHistory } from "@tanstack/react-router";
 

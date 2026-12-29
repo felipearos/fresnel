@@ -164,7 +164,7 @@ export function gateWaitingFor(run: GateRunView | null, gate: string): string | 
   return `Waits for ${run.gate}`;
 }
 
-/** The last run ended badly: the nav flags the Gates band, and the row opens its output. */
+/** The last run ended badly, which the Gates section says in its blurb. */
 export function gateRunFailed(run: GateRunView | null): boolean {
   return run !== null && (run.state === "failed" || run.state === "timeout");
 }

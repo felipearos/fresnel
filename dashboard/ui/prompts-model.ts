@@ -1,6 +1,7 @@
 /**
- * The Settings page's Prompts section (#695), as the page draws it: each
- * fragment the config names and the chosen role's rendered prompt. Pure, so
+ * The Settings page's Prompts section (#695), as the page draws it, over
+ * `GET /api/settings/prompts`: each fragment the config names, flagged when its
+ * file is missing, and the chosen role's rendered prompt. Pure, so
  * every state the server can answer is tested without React.
  */
 import type { ProjectPromptsView, PromptFragmentView, PromptRenderView } from "../contracts";

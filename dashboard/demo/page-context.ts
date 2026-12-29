@@ -1,7 +1,7 @@
 /**
  * What a demo page's fixed facts are built from: the project the page is about
  * and the instant the request was answered at. The pages the simulation does
- * not drive (usage, the lineup, evals, settings, intake) are laid out beside
+ * not drive (usage, Jav, evals, settings, intake) are laid out beside
  * the clock from this, as `automations.ts` lays out the schedule: every stamp
  * is `nowMs` less an age, so nothing on them ever reads stale.
  *

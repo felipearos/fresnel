@@ -1,5 +1,5 @@
 /**
- * The loop page's live pane: what the loop is printing, as it prints it.
+ * The loop page's Raw log row: what the loop is printing, as it prints it.
  *
  * The source is the rendered iteration log, `.ralph/logs/iter-<ts>.log` — what
  * `runners/stream-render.py` writes for a human, not the raw event stream. The newest
@@ -11,7 +11,8 @@
  * stdout filter without `--done`, so it writes nothing to disk. The filter's
  * stdin carries the log's lines and this module's own reset markers and skip
  * notes; no request body reaches it, and nothing here can write to a loop's
- * terminal or start a loop.
+ * terminal or start a loop. A line goes in whole: one still being written
+ * waits for its end, unless it passes 1 MB or a newer log takes over.
  *
  * REDACTED OR NOTHING. Every byte shown has come out of that filter, the same
  * `runners/runner-signals.json` redaction notifications and failure records use, so

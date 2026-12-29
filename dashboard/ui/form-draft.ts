@@ -2,6 +2,7 @@
  * The form draft session (#328) bound to React: one session per mount, fed by
  * the form's read and sending through its command. No rule lives here; the
  * session (`form-draft-session.ts`) holds them all and is tested without a DOM.
+ * What a new form supplies is said there, on `FormFields`.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 

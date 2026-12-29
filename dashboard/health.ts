@@ -5,8 +5,9 @@
  * Only the selected project gets the full snapshot (`gh` issues, frontier,
  * claims, usage tails, timeline). Every other one is read locally: the
  * adapter's local read (`loop-state status --json` and the cached project
- * config) and `controls status --json` per roster worktree. Never `gh`, and at
- * most once per `HEALTH_TTL_MS` whatever polls it.
+ * config) and `controls status --json` per roster worktree. Never `gh`. A poll
+ * gets an answer up to `HEALTH_TTL_MS` old; only the change stream reads past
+ * that cache, at most every `HEALTH_PRODUCER_MIN_MS` (`liveHealth`).
  *
  * `projectHealth` is the pure half; `readProjectHealth` gathers its inputs
  * through injected reads, and a project that cannot be read is `unknown` with

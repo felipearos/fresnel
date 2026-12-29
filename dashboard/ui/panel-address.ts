@@ -4,7 +4,8 @@
  * panel where that fits and as a full-screen sheet where it does not. In a
  * project of several repositories `&repo=<key>` says whose pull request it is;
  * without it, it is the home repository's (#925). Pure:
- * the shell (`app.tsx`) reads the router and hands it here.
+ * `usePanelAddress` in `app.tsx` reads the router's address, hands it here and
+ * writes the answer to the history.
  */
 import { tabKey, type PanelState, type PanelTab } from "./side-panel-model";
 

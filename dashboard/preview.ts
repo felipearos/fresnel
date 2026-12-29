@@ -17,6 +17,8 @@
  * canned adapters with no process behind it, so every panel is what
  * `aggregateDashboard` derives. The control buttons act on an in-memory copy
  * of the snapshot's facts.
+ * Those commands move no file a watch could see, so each one also nudges the
+ * change stream, which is served from the same composed read.
  * The lineup editor reads the harness's real `models.json`, but a save only
  * validates: it never writes.
  *
@@ -24,7 +26,14 @@
  * page can be clicked through over different shapes: "preview", the gallery
  * of every panel state and the default, and the scenarios in
  * `preview-projects.ts`. Each project's routes answer its own snapshot and
- * its commands act on its own loops.
+ * its commands act on its own loops. A decision is made per row, not per
+ * project, so every project answers the same routes.
+ *
+ * Not everything reaches the registry. The setup routes under
+ * `RALPH_PREVIEW_SETUP=1`, the lineup editor's paths, the build version the
+ * open page polls, the shell's pages and the assets are answered before it, in
+ * that order. `/states` is one of those pages: every state of the loop header
+ * and the pieces of the phone pages (`ui/states.tsx`).
  *
  * `createPreviewRouter` is the request handler on its own, so a test can call
  * it in-process; building, watching and serving happen only when this file
