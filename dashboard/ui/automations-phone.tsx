@@ -5,7 +5,7 @@
  * marks are `automations-model.ts`'s; the editor is `automations.tsx`'s.
  */
 import { ChevronRight, CircleAlert, Pause, Pencil, Play, Plus, RotateCw, Trash2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
@@ -384,19 +384,11 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
   const { send, pending, disabled } = useCommand(SAVE);
   const [held, setHeld] = useState<{ id: string; said: Said } | null>(null);
 
-  // An answer comes long after the render that sent it: the sheet may be closed by then, or on another automation.
-  const open = automation.isOpen ? automation.record : null;
-  const now = useRef(open);
-  useEffect(() => {
-    now.current = open;
-  }, [open]);
   /** Off the state: a second tap comes before the page has drawn the first. */
   const sending = useRef(false);
-  /** Where to go once the sheet is closed: closing is a step back in the history, after which the page's scroll and focus are put back. */
-  const goTo = useRef<{ runsOf: string } | "answer" | null>(null);
 
   const tell: AutomationSheetsControl["tell"] = ({ id, name }, said) => {
-    if (now.current === id) setHeld({ id, said });
+    if (automation.isOn(id)) setHeld({ id, said });
     else if (said.ok) toast({ tone: "success", title: said.text });
     else toast({ tone: "error", title: name, description: said.text });
   };
@@ -428,25 +420,20 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
       const result = await post(REMOVE, { id: target.id });
       if (result === null) return;
       const said = result.ok ? { ok: true, text: `Deleted “${target.name}”.` } : { ok: false, text: noticeText(result.error) };
-      if (!result.ok || now.current !== target.id) return tell(target, said);
+      if (!result.ok || !automation.isOn(target.id)) return tell(target, said);
       onSaid(said);
-      goTo.current = "answer";
-      automation.close();
+      automation.leave(() => goToPlace(ANSWER));
     },
     seeRuns: ({ name }) => {
-      goTo.current = { runsOf: name };
-      automation.close();
+      automation.leave(() => {
+        // Drawn first: the list that comes is shorter, and the place moves with it.
+        flushSync(() => onRuns(name));
+        goToPlace(TOP);
+      });
     },
     onClosed: () => {
-      const to = goTo.current;
-      goTo.current = null;
       setHeld(null);
-      if (to === "answer") goToPlace(ANSWER);
-      else if (to !== null) {
-        // Drawn first: the list that comes is shorter, and the place moves with it.
-        flushSync(() => onRuns(to.runsOf));
-        goToPlace(TOP);
-      } else if (document.activeElement === document.body) {
+      if (document.activeElement === document.body) {
         // The row went into the closed fold with a pause, so there was none to give the focus back to.
         const top = document.getElementById(TOP);
         top?.setAttribute("tabindex", "-1");
@@ -456,13 +443,8 @@ export function useAutomationSheets({ onSaid, onSent, onRuns }: { onSaid: (said:
   };
 }
 
-/** A record that is gone has nothing left to say or to do here. */
-function useLeaves(sheet: DetailSheetControl, gone: boolean): void {
-  const { isOpen, close } = sheet;
-  useEffect(() => {
-    if (isOpen && gone) close();
-  }, [isOpen, gone, close]);
-}
+/** The record in the page's data: undefined while there is none to look in. */
+const findIn = <T extends { id: string }>(items: readonly T[] | undefined, id: string): T | null | undefined => (items === undefined ? undefined : (items.find((item) => item.id === id) ?? null));
 
 export function AutomationSheets({
   view: read,
@@ -481,12 +463,9 @@ export function AutomationSheets({
   const view = read === null || listUnread(read) ? null : read;
   const why = unread ?? read?.problem ?? null;
   const texts = why === null ? undefined : { loading: `This could not be read (${why}).` };
-  const findIn = useCallback(<T extends { id: string }>(items: readonly T[] | undefined, id: string) => (items === undefined ? undefined : (items.find((item) => item.id === id) ?? null)), []);
-  useLeaves(sheet, sheet.record !== null && findIn(view?.automations, sheet.record) === null);
-  useLeaves(runSheet, runSheet.record !== null && findIn(view?.runs, runSheet.record) === null);
   return (
     <>
-      <DetailSheet sheet={sheet} texts={texts} find={(id) => findIn(view?.automations, id)} onClosed={control.onClosed}>
+      <DetailSheet sheet={sheet} texts={texts} find={(id) => findIn(view?.automations, id)} onClosed={control.onClosed} whenGone="close">
         {(automation) => ({
           title: automation.name,
           body: <AutomationBody automation={automation} control={control} />,
@@ -494,7 +473,7 @@ export function AutomationSheets({
           views: { [DELETE]: deleteView(automation, control) },
         })}
       </DetailSheet>
-      <DetailSheet sheet={runSheet} texts={texts} find={(id) => findIn(view?.runs, id)}>
+      <DetailSheet sheet={runSheet} texts={texts} find={(id) => findIn(view?.runs, id)} whenGone="close">
         {(run) => ({ title: run.automationName, body: <RunBody run={run} /> })}
       </DetailSheet>
     </>
