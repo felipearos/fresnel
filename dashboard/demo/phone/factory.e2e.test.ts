@@ -6,6 +6,7 @@
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 
+import type { Dashboard } from "../../contracts";
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { SHOWCASE_ID } from "../page-context";
 import { auditPage, budgetLine, verdict } from "../phone-audit";
@@ -815,6 +816,43 @@ phoneSuite(SCREEN, () => {
           await panel.locator("[data-chip]").first().click();
           await page.getByRole("dialog").getByRole("tab", { name: /^Ticket #\d+$/ }).waitFor();
           expect(await sheetOn(page).count()).toBe(0);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it("gives a card's drawer on a desktop its own project's tracker, whichever project was opened last (#1281)", async () => {
+        // At this minute the Linear project has an open pull request that closes a number one of its tickets has too.
+        const context = await stoodStill(await browser!.newContext({ viewport: { width: 1280, height: 900 } }), 30);
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+          for (const last of ["pocket", SHOWCASE_ID]) {
+            await open(page, `/p/${last}`);
+            await open(page, "/factory");
+            const linear = await page.evaluate(async () => {
+              const { frontier } = (await (await fetch("/api/p/pocket/dashboard")).json()) as Dashboard;
+              return frontier?.prs?.find((pull) => pull.state !== "merged") ?? null;
+            });
+            if (linear === null) throw new Error("the demo's pocket has no open pull request at this minute: pick another");
+            await page.getByRole("tab", { name: "Pipeline" }).click();
+            for (const card of [
+              // Its full view is not in the demo, so only the closing reference can name its pull request.
+              { project: SHOWCASE_ID, number: 4103, ref: "#4103", pull: "#7103", tied: true },
+              { project: "pocket", number: linear.issue, ref: `POC-${linear.issue}`, pull: `#${linear.pr}`, tied: false },
+            ]) {
+              const where = `${card.ref}, after ${last}`;
+              await page.locator(`[data-pipeline-row="${card.project}"] [data-chip]`).filter({ hasText: String(card.number) }).locator(".font-mono").first().click();
+              const drawer = page.getByRole("dialog");
+              expect((await drawer.getByRole("tab", { name: /^Ticket / }).innerText()).trim(), where).toBe(`Ticket ${card.ref}`);
+              await still(page);
+              const panel = drawer.getByRole("tabpanel");
+              expect(await panel.innerText(), where).toContain(card.ref);
+              expect(await panel.getByRole("button").filter({ hasText: card.pull }).count(), `${where}: ${card.pull}`).toBe(card.tied ? 1 : 0);
+              await page.keyboard.press("Escape");
+              await drawer.waitFor({ state: "detached" });
+            }
+          }
         } finally {
           await context.close();
         }
