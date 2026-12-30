@@ -5,6 +5,14 @@ split.
 
 ## Open: fix these
 
+### A PR that changes bun.lock times out mobile Jest beside a cold lint, and every re-run starts cold again (2026-12-30)
+<!-- learning: cold-lint-starves-jest-lockfile-pr -->
+- **Seen:** PR #6780 (#5969, ralph), Buildkite builds 8985 and 8989, quality job, 2026-12-30. Three mobile tests the diff does not touch timed out, different ones each time. Jest took 320 s and 509 s; build 8988, the same 825 suites with a warm lint cache, took 115 s. Both red logs say `buildkite-eslint-cache-seed: no other agent has a cache for this key`: `bun.lock` is in the key. The full type-aware lint therefore ran beside Jest in the 10 GB agent container. When Jest failed, the step's EXIT trap killed the lint before it saved, so `/data/buildkite/cache/eslint` holds only this key's `.eslintbaselines.json` copies and no `.eslintcache`. The cold lint as the cause of the slow Jest is inferred from this, not tested in isolation; the host was also busy (load average 30).
+- **Workaround:** check the log for that `no other agent has a cache` line. Do not re-run at once. Re-run when no other quality or E2E job is running; one green run saves the cache and ends the loop. Jest's own cache is not involved (it was warm).
+- **Fix:** https://github.com/felipearos/loggd/issues/6785
+- **Change:** in `.buildkite/pipeline.yml`'s quality step, run the lint in the background only when this agent has, or could be seeded with, an ESLint cache for the key. With no cache, run it to completion before mobile Jest starts, so it neither competes with Jest nor is killed unsaved. Update `scripts/buildkite-pipeline.test.ts` to match.
+- **Verify:** a PR build whose `bun.lock` gives a new key logs the lint finishing before `$ jest` starts, and leaves `<agent>-<key>.eslintcache` in the cache directory even when Jest then fails. A build with a warm key still runs the two together.
+
 ### The build host runs out of memory and E2E times out on unrelated tests (2026-12-23)
 <!-- learning: host-swap-thrash-reds-e2e -->
 - **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
