@@ -5,13 +5,6 @@ split.
 
 ## Open: fix these
 
-### Mobile jest tests time out at 15 s in the quality job when the CI host is loaded (2026-12-29)
-<!-- learning: mobile-jest-15s-timeouts-loaded-host -->
-- **Seen:** PR #6584 (no mobile files in its diff), builds 8724, 8730, 8736 and 8777, 2026-12-29 and 30: 1 to 3 of 813 mobile test files failed on 15000 ms timeouts, no file twice, mobile Jest took 367 to 612 s. The PR edits `bun.lock`, which `scripts/unit-test-selection.mjs` treats as a full-run trigger, so every push runs all 813 files. Five passing PR builds from the same night (8760, 8761, 8768, 8769, 8776) ran related mobile tests only (483 files, 105 s in 8769) or skipped mobile. #4117 closed the same symptom at the old 5000 ms limit.
-- **Workaround:** look for `unit-test-selection: mobile Jest runs every test` in the quality log. If it is there, other PRs passing says nothing about this one, and each re-run has met the same odds: four of four were red. Park the ticket on #6593 instead of spending re-runs. A timeout can also make the NEXT test in the same file fail an assertion, and `bk-log.ts` then prints `kind: error`: check for a timeout just before it and run the file locally before treating it as real.
-- **Fix:** https://github.com/felipearos/loggd/issues/6593
-- **Seen again:** 2026-12-30
-
 ### The build host runs out of memory and E2E times out on unrelated tests (2026-12-23)
 <!-- learning: host-swap-thrash-reds-e2e -->
 - **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
@@ -382,6 +375,8 @@ split.
 
 
 
+
+
 | Problem | Fixed by |
 | --- | --- |
 | A migration's own comment can delete it from the PGlite replay | #2848 |
@@ -423,6 +418,7 @@ split.
 | Playwright E2E still goes red on unrelated specs while the host is overloaded | #6014 |
 | The E2E job dies before any test because the TMDB stub's port is taken | #5998 |
 | The Likes tabs can ask for the same next page twice | #6049 |
+| Mobile jest tests time out at 15 s in the quality job when the CI host is loaded | #6691 |
 
 ## Host hygiene: check these first when loops go slow or red
 
