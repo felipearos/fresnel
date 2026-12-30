@@ -5,6 +5,12 @@ split.
 
 ## Open: fix these
 
+### Mobile jest tests time out at 15 s in the quality job when the CI host is loaded (2026-12-29)
+<!-- learning: mobile-jest-15s-timeouts-loaded-host -->
+- **Seen:** PR #6584 (no mobile files in its diff), builds 8724 and 8730, 2026-12-29. Build 8724: `home-books-popular-reviewers.test.tsx` timed out at 15000 ms, file took 147 s. Build 8730: `book-search-log-save`, `home-landing-hero` (258 s) and `book-detail-your-reads` (252 s) timed out; a passing file, `list-comment-compose`, took 245 s. Different tests each time. Load average minutes later was 21.7 / 36.4 / 33.7 on this host with 6 of 55 GB swap used, so this does not look like the swap thrash in `host-swap-thrash-reds-e2e`. #4117 closed the same symptom at the old 5000 ms limit.
+- **Workaround:** a timeout can make the NEXT test in the same file fail an assertion (`book-detail-your-reads.test.tsx:168`, expected 1 request, received 2), and `bk-log.ts` then prints `kind: error`. Check for a timeout just before it in the full log before treating it as real. Read `uptime` before re-running; if the load is still high, end RETRY_LATER.
+- **Fix:** https://github.com/felipearos/loggd/issues/6593
+
 ### The build host runs out of memory and E2E times out on unrelated tests (2026-12-23)
 <!-- learning: host-swap-thrash-reds-e2e -->
 - **Seen:** PR #5998, builds 7947 and 7956 (2026-12-23): E2E red on different tests each time, `[host-load]` mean 101 and 98 on 16 CPUs. At 15:46 local, load average 274 with 29 of 40 GB swap used, I/O pressure 84-90% and CPU pressure 5%, so processes were waiting on swap, not CPU. Running at once: two Buildkite builds, and typecheck, lint and Swift builds from several loops. The largest swap holder was `usagebar serve` at 5.8 GB after four days up. #5764 made the E2E log report load; it does not reduce it.
