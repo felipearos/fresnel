@@ -1257,6 +1257,12 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     `    printf '%s' "$downs" > ${JSON.stringify(join(root, 'put-down.count'))}`,
     '    set -- ${FAKE_PUT_DOWN:-1}; [ "$downs" -le $# ] && code="${!downs}" || code="${!#}"',
     '    echo "put-down: status $code"; exit "$code" ;;',
+    // A coder's spent backoff (#1413), pinned by `claims/block-spent-ticket.test.ts`.
+    // FAKE_BLOCK_SPENT_HANG never answers, FAKE_BLOCK_SPENT_STATUS is its exit.
+    // Unset, it leaves the label.
+    '  *block-spent-ticket.ts)',
+    '    [ -n "${FAKE_BLOCK_SPENT_HANG:-}" ] && exec sleep 600',
+    '    echo "block-spent-ticket: status ${FAKE_BLOCK_SPENT_STATUS:-1}"; exit "${FAKE_BLOCK_SPENT_STATUS:-1}" ;;',
     // The merge hand-off sweep, pinned by `claims/merge-handoff.test.ts`: here
     // it only has to be called for a project that hands off, and be harmless.
     '  *merge-handoff.ts)',

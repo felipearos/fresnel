@@ -3482,6 +3482,90 @@ describe("a real ralph.sh iteration inside a trial sandbox", () => {
     expectNoLeaks(fx, trial, started, before.source, runId);
   }, 180_000);
 
+  it("blocks the ticket a coder spent its waiting budget on, so the next coder is not given it (#1413)", async () => {
+    const fx = sandboxFixture();
+    const { state, source, home, scratch } = fx;
+    // Every session ends as #1264's did: in `select`, with no PHASE, no phase
+    // ledger and no pull request. Only the lease says which ticket it was.
+    writeClaude(fx, [
+      'echo session >> "$st/sessions"',
+      'ls .ralph/logs/phase* >> "$st/phases" 2>/dev/null',
+      'printf \'%s\' \'{"key":"loops-restarted","summary":"every loop of the host has to be restarted","clearedBy":null}\' > .ralph/logs/retry-blocker.json',
+      'emit "<ralph>RETRY_LATER</ralph>"',
+    ]);
+
+    const started = Date.now();
+    const before = { source: leaseFacts(source) };
+    const trial = await buildTrial({ source, base: "main", home, scratchParent: scratch, ticket: TICKET, lineup: LINEUP });
+    let runId: string | null = null;
+    const env: NodeJS.ProcessEnv = {
+      ...trialEnv(trial),
+      PATH: `${FAKE_GH_BIN}:${fx.bin}:${fx.verifierBin}:${process.env.PATH ?? ""}`,
+      RALPH_BACKOFF_BASE_SECONDS: "1",
+      RALPH_BACKOFF_MAX_SECONDS: "1",
+      RALPH_BACKOFF_POLL_SECONDS: "1",
+      RALPH_BACKOFF_BUDGET_SECONDS: "1",
+    };
+    const out = join(scratch, "supervisor.out");
+    const said = (): string => (existsSync(out) ? readFileSync(out, "utf8") : "");
+    try {
+      expect(trialPreflight(trial, env)).toMatchObject({ ok: true });
+      const fd = openSync(out, "a");
+      const child = spawn("bash", [join(trial.harness, "ralph.sh"), "5"], { cwd: trial.work, env, detached: true, stdio: ["ignore", fd, fd] });
+      closeSync(fd);
+      supervisors.push(child);
+      if (child.pid !== undefined) rememberSupervisor(child.pid);
+      const exited = new Promise<number | null>((settle) => child.on("close", (code) => settle(code)));
+      try {
+        const code = await Promise.race([exited, new Promise<"timeout">((settle) => setTimeout(() => settle("timeout"), 90_000))]);
+        expect(code, said()).toBe(0);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
+          try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
+          await exited;
+        }
+      }
+      runId = /run (\S+-run-\S+) —/.exec(said())?.[1] ?? null;
+      // One strike, one wait, the re-check, and the budget is spent.
+      expect(readFileSync(join(state, "sessions"), "utf8").trim().split("\n"), said()).toHaveLength(2);
+      expect(readFileSync(join(state, "phases"), "utf8")).toBe("");
+
+      // The stop is the one it always was, and its alert still names the ticket.
+      const now = JSON.parse(readFileSync(join(trial.work, ".ralph/logs/state.json"), "utf8")) as Record<string, unknown>;
+      expect(now, said()).toMatchObject({ lastEvent: { name: "backoff-exhausted" }, stopReason: { kind: "blocked" } });
+      const feed = readFileSync(join(trial.work, ".ralph/logs/notifications.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(feed, said()).toEqual(expect.arrayContaining([expect.objectContaining({ event: "raised", kind: "ticket-blocked", ticket: 7, subject: "Ticket #7 blocked" })]));
+
+      const ticket = (JSON.parse(readFileSync(trial.trackerFile, "utf8")) as { issues: { number: number; labels: string[] }[] }).issues.find((issue) => issue.number === 7)!;
+      expect(ticket.labels, said()).toContain(`${trial.loopName}-blocked`);
+      expect(ticket.labels).not.toContain(`${trial.loopName}-wip`);
+      expect(ticket.labels).toContain("ready-for-agent");
+      expect(said()).toContain("restarting the loop is not enough");
+
+      // The dead loop's lease has lapsed: from here only the label keeps the next coder off.
+      const storePath = join(trial.work, ".git", "ralph-claim-leases.json");
+      const store = JSON.parse(readFileSync(storePath, "utf8")) as { leases: Record<string, { expiresAt: string; heartbeatAt: string; pid: number | null }> };
+      for (const lease of Object.values(store.leases)) Object.assign(lease, { expiresAt: "2026-01-01T00:00:00.000Z", heartbeatAt: "2026-01-01T00:00:00.000Z", pid: null });
+      writeFileSync(storePath, JSON.stringify(store));
+      const config = join(trial.work, ".ralph", "config.json");
+      const project = JSON.parse(readFileSync(config, "utf8")) as { loops: unknown[] };
+      writeFileSync(config, JSON.stringify({ ...project, loops: [...project.loops, "rival"] }));
+      const rival = (...args: string[]) => spawnSync(BUN, [join(trial.harness, args[0]!), ...args.slice(1)], {
+        cwd: trial.work, encoding: "utf8", timeout: 60_000,
+        env: { ...env, RALPH_LOOP_NAME: "rival", RALPH_RUN_ID: "rival-run" },
+      });
+      const refused = rival("frontier/next.ts", "--take-one");
+      expect(JSON.parse(refused.stdout), refused.stderr).toMatchObject({ loop: "rival", ticket: null, error: null, obstructed: [] });
+      // It was the label that refused it, and a person taking it off gives the ticket back.
+      expect(rival("tracker/tracker.ts", "label", "remove", "7", `${trial.loopName}-blocked`).status).toBe(0);
+      const given = rival("frontier/next.ts", "--take-one");
+      expect(JSON.parse(given.stdout), given.stderr).toMatchObject({ loop: "rival", ticket: 7, claimed: true });
+    } finally {
+      disposeTrial(trial);
+    }
+    expectNoLeaks(fx, trial, started, before.source, runId);
+  }, 180_000);
+
   it("keeps the trial's speed ledger under its root: claimed, the iteration, and the hand-off with its PR", async () => {
     const fx = sandboxFixture();
     const { state, source, home, scratch } = fx;

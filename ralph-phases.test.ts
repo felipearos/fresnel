@@ -67,6 +67,20 @@ describe('phase boundaries', () => {
     ]);
   });
 
+  it.each([
+    ['drops the ledger of a ticket it blocked over a spent budget', '0', true],
+    ['keeps it when the label was left, since the claim may come back', '1', false],
+  ])('%s (#1413)', (_case, status, cleared) => {
+    const run = runSupervisor(scratchWorktree(), ['3'], {
+      FAKE_SIGIL_SEQUENCE: '<ralph>PHASE implement 612</ralph>|<ralph>RETRY_LATER</ralph>',
+      FAKE_BACKOFF_EXHAUSTED: JSON.stringify({ event: 'backoff-exhausted', why: 'it did not clear' }),
+      FAKE_BLOCK_SPENT_STATUS: status,
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(run.argv.some((line) => line.includes('block-spent-ticket.ts'))).toBe(true);
+    expect(run.argv.some((line) => line.includes('phase.ts clear --ticket 612'))).toBe(cleared);
+  });
+
   it('lets AWAIT_PR win over the boundary, and resumes a phase in the fresh session it starts', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       FAKE_SIGIL_SEQUENCE: [

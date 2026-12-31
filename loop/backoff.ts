@@ -34,6 +34,12 @@
  * loop. `pr-medic/put-down.ts` labels the pull request `<loop>-blocked`, tells
  * the operator, and the loop asks its gate for the next one.
  *
+ * A coder still stops, but not with its ticket left for the next coder to wait
+ * on just as long (#1413): when the wait was on a ticket with no pull request,
+ * `claims/block-spent-ticket.ts` makes `<loop>-wip` `<loop>-blocked`. Restarting
+ * the loop does not give that ticket back: a person takes the label off, or the
+ * triager's Rescue changes the ticket.
+ *
  * Usage (from the project root, as `ralph.sh` calls it):
  *   backoff.ts fingerprint <pr>          print the PR's state fingerprint; 1 if unreadable
  *   backoff.ts settle --sigil retry-later|done|other [--pr N] [--before FP] [--blocker-file PATH]
@@ -49,7 +55,9 @@
  *                                        before it began to wait on it (#940)
  *
  * The state lives in `.ralph/logs/backoff.json`; `ralph.sh` deletes it when a
- * supervisor starts, because a restart is an operator saying "try now".
+ * supervisor starts, because a restart is an operator saying "try now". Its
+ * `ticket` is the one this run held a lease on at every settle of the streak
+ * that could read the lease store, or null when there is no such ticket.
  *
  * Knobs, all whole seconds: RALPH_BACKOFF_BASE_SECONDS (300),
  * RALPH_BACKOFF_MAX_SECONDS (3600), RALPH_BACKOFF_BUDGET_SECONDS (21600),
@@ -63,7 +71,7 @@
  * is the branch that lookup reads.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import {
@@ -77,6 +85,7 @@ import {
   type Alive,
   type Blocker,
 } from "../claims/blocker-store";
+import { currentLeaseOf, leasePathFromGit, readLeaseStore } from "../claims/claim-lease";
 import { hasPendingControl } from "./control-inbox";
 import { identity } from "../claims/host-lease";
 import { RALPH_HOME } from "./paths";
@@ -145,6 +154,13 @@ export interface BackoffState {
    * PR red on another step of the same check still arms the probe.
    */
   prFailing?: boolean;
+  /**
+   * The ticket of the run's current lease while the streak ran, or null when
+   * no single ticket was held all through it. Null stays null until a new
+   * streak: the time waited so far is not all one ticket's, so a spent budget
+   * must not be blamed on one.
+   */
+  ticket?: number | null;
 }
 
 export interface BackoffConfig {
@@ -298,6 +314,34 @@ export function derivedBlocker(pr: number, snapshot: PrSnapshot): BlockerRef | n
   };
 }
 
+/**
+ * The ticket this run holds a lease on (null: it holds none), or "unread" when
+ * nothing could be learned. The two are kept apart because no lease is a fact
+ * that ends a ticket's claim on the streak, and a failed read is not.
+ */
+export type LeaseRead = { ticket: number | null } | "unread";
+
+/**
+ * Ask the lease store which ticket this run is on. A local read that never
+ * throws: a store nobody can read must not cost the loop its backoff.
+ */
+export function readLeaseTicket(env: Record<string, string | undefined>, cwd: string): LeaseRead {
+  const run = env.RALPH_RUN_ID?.trim();
+  const loop = env.RALPH_LOOP_NAME?.trim();
+  if (!run || !loop) return "unread";
+  try {
+    const path = env.RALPH_CLAIM_LEASE_PATH?.trim() || leasePathFromGit(cwd);
+    // A missing file reads as an empty store there. This run claimed through that
+    // file, so its absence is a path git could not resolve, not a claim given up.
+    if (!existsSync(path)) return "unread";
+    const lease = currentLeaseOf(readLeaseStore(path), { run, loop });
+    if (lease === null) return { ticket: null };
+    return isTicket(lease.issue) ? { ticket: lease.issue } : "unread";
+  } catch {
+    return "unread";
+  }
+}
+
 export interface SettleInput {
   sigil: Sigil;
   /** The PR the gate named to shepherd before this iteration, if any. */
@@ -309,6 +353,15 @@ export interface SettleInput {
   blocker?: BlockerRef | null;
   /** The PR's checks after the iteration, or null when there is no PR or no read. */
   checks?: Check[] | null;
+  /** The run's lease after the iteration; absent is "unread". It decides only `ticket`. */
+  lease?: LeaseRead;
+}
+
+/** The streak's ticket after a settle; see `BackoffState.ticket`. */
+function streakTicket(prev: BackoffState | null, lease: LeaseRead): number | null {
+  if (prev === null) return lease === "unread" ? null : lease.ticket;
+  const held = prev.ticket ?? null;
+  return lease === "unread" || lease.ticket === held ? held : null;
 }
 
 /**
@@ -351,6 +404,7 @@ export function settle(prev: BackoffState | null, input: SettleInput): BackoffSt
     since: sameTarget ? prev.since : input.now,
     blocker: input.blocker ?? null,
     prFailing,
+    ticket: streakTicket(sameTarget ? prev : null, input.lease ?? "unread"),
   };
 }
 
@@ -549,9 +603,13 @@ const isBlocker = (value: unknown): value is BlockerRef => {
   );
 };
 
-// `blocker` is not checked here: a state file from before it existed, or one
-// with a mangled blocker, is still a good backoff — `readState` reads it as null.
-const isState = (value: unknown): value is Omit<BackoffState, "blocker"> => {
+const isTicket = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+// `blocker` and `ticket` are not checked here: a state file from before they
+// existed, or one with a mangled value, is still a good backoff — `readState`
+// reads that field as null.
+const isState = (value: unknown): value is Omit<BackoffState, "blocker" | "ticket"> => {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return (
@@ -573,8 +631,8 @@ export function readState(path: string): BackoffState | null {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!isState(parsed)) return null;
-    const blocker = (parsed as { blocker?: unknown }).blocker;
-    return { ...parsed, blocker: isBlocker(blocker) ? blocker : null };
+    const { blocker, ticket } = parsed as { blocker?: unknown; ticket?: unknown };
+    return { ...parsed, blocker: isBlocker(blocker) ? blocker : null, ticket: isTicket(ticket) ? ticket : null };
   } catch {
     return null;
   }
@@ -1176,6 +1234,7 @@ export async function main(
         now: new Date().toISOString(),
         blocker,
         checks: snapshot?.checks ?? null,
+        lease: readLeaseTicket(env, cwd),
       });
       writeState(path, next);
       if (next !== null) {

@@ -145,7 +145,8 @@ folder by what it does; tests sit beside their sources.
   would put this loop back on, #281), `loop-turn.ts` (which one of a loop's
   supervisors, one in each repository of its project, may work now, #920), the park and
   blocker stores, `park-blocked-pr.ts` (parks a PR that waits on a `hold` or on
-  an open issue, so its loop takes other work), `merge-handoff.ts` (a coder's
+  an open issue, so its loop takes other work), `block-spent-ticket.ts` (makes a coder's
+  ticket `<loop>-blocked` when its backoff budget is spent there with no pull request, #1413), `merge-handoff.ts` (a coder's
   green PR handed to the merge queue so its loop takes its next ticket, and the
   sweep that looks after it until it merges), and `gate-verdict-store.ts` (the verdict a holding gate
   waits on after an iteration refuted it, #771), and `migration-lane.ts` (which

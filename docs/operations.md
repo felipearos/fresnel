@@ -1605,7 +1605,9 @@ says `backoff-put-down`, and the gate is asked for the next case at once.
   spends the budget again, the label and the alert come back without a second
   comment.
 
-Every other role, the ci-doctor included, still stops on a spent budget.
+Every other role, the ci-doctor included, still stops on a spent budget. A coder
+that waited on a ticket with no pull request also leaves it `<loop>-blocked`, so
+that no other coder waits on it in turn; remove the label to give it back.
 
 The five project fragment sections the prompt places — `PR_MEDIC` in the
 preamble, `PR_MEDIC_STALE` (what goes red on a branch merely behind the base:
@@ -3466,6 +3468,27 @@ waited `RALPH_BACKOFF_BUDGET_SECONDS` (21600) it stops as blocked for a human,
 except a pr-medic, which puts the pull request down and goes on (see
 [the pr-medic's section](#a-spent-backoff-ends-the-case-not-the-loop)).
 A restart clears the backoff. See `loop/backoff.ts`.
+
+A coder that stops this way on a ticket with no pull request also changes the
+ticket's `<loop>-wip` to `<loop>-blocked` (`claims/block-spent-ticket.ts`,
+#1413). Without that the ticket stays `ready-for-agent`, and once the stopped
+loop's lease lapses the next coder claims it and waits just as long.
+**Restarting the loop does not give the ticket back: remove `<loop>-blocked`, or
+let the triager's Rescue change the ticket.** The supervisor's log says the same.
+
+- The ticket is the one the run held a lease on at every settle of the streak. A
+  streak that saw two tickets, or a settle with no lease, names none; a settle
+  that could not read the leases changes nothing.
+- The label is left as it was when the wait was on a pull request or on a CI step
+  (a `ci:` blocker), when the ticket is closed, no longer this loop's or has an
+  open pull request, and when any of that cannot be read. The log says which.
+- The stop itself does not change. The script runs after the stop is recorded,
+  and is ended after `RALPH_SPENT_TICKET_TIMEOUT` seconds (180).
+- When no alert has said on the ticket why it is blocked (another loop escalated
+  the shared blocker, or the alert's comment did not land), the script first
+  comments `blocked:` and what the loop waited on. Rescue needs a reason there.
+- The ticket's phase notes are dropped with the claim, so whoever gets it back
+  starts from the top.
 
 A coder does not wait out that backoff when the end of the wait is something a
 probe can see. Once the backoff is armed the supervisor runs
