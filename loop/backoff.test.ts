@@ -39,12 +39,14 @@ import {
   parseClearedBy,
   parseConfig,
   readBlockerFile,
+  readLeaseTicket,
   readProjectRepo,
   readState,
   settle,
   writeState,
   type BackoffConfig,
   type BackoffState,
+  type LeaseRead,
   type ProbeReader,
   type SharedBlockerView,
   type WaitDeps,
@@ -635,6 +637,7 @@ describe('the state file', () => {
       waitedSeconds: 0,
       since: NOW,
       blocker: null,
+      ticket: 1413,
     };
     writeState(path, state);
     expect(readState(path)).toEqual(state);
@@ -645,6 +648,141 @@ describe('the state file', () => {
     writeFileSync(path, JSON.stringify({ ...state, strikes: 0 }));
     expect(readState(path)).toBeNull();
     expect(readFileSync(path, 'utf8')).toContain('strikes');
+  });
+});
+
+describe('the ticket a backoff waits for (#1413)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ralph-backoff-ticket-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  let n = 0;
+  const step = (prev: BackoffState | null, lease?: LeaseRead, pr: number | null = 12) =>
+    settle(prev, { sigil: 'retry-later', pr, before: null, after: 'x', now: NOW, lease });
+  const on = (ticket: number | null): LeaseRead => ({ ticket });
+
+  it('starts a streak with the lease’s ticket, or none', () => {
+    expect(step(null, on(7))?.ticket).toBe(7);
+    expect(step(null, on(null))?.ticket).toBeNull();
+    expect(step(null, 'unread')?.ticket).toBeNull();
+    expect(step(null)?.ticket).toBeNull();
+  });
+
+  it('keeps it while the lease stays on that ticket, and when the store cannot be read', () => {
+    const second = step(step(null, on(7)), on(7));
+    expect(second).toMatchObject({ strikes: 2, ticket: 7 });
+    expect(step(second, 'unread')).toMatchObject({ strikes: 3, ticket: 7 });
+  });
+
+  it.each([['another ticket', 8], ['no ticket', null]])('drops it for the rest of the streak once the lease is on %s', (_, ticket) => {
+    const dropped = step(step(null, on(7)), on(ticket));
+    expect(dropped).toMatchObject({ strikes: 2, ticket: null });
+    expect(step(dropped, 'unread')?.ticket).toBeNull();
+    expect(step(dropped, on(7))).toMatchObject({ strikes: 3, ticket: null });
+  });
+
+  it('starts afresh with a new streak', () => {
+    const dropped = step(step(null, on(7)), on(8));
+    expect(step(dropped, on(8), 13)).toMatchObject({ strikes: 1, ticket: 8 });
+    // Another target's ticket is not this one's, even when nothing can be read.
+    expect(step(step(null, on(7)), 'unread', 13)).toMatchObject({ strikes: 1, ticket: null });
+  });
+
+  it('changes no strike, wait or delay', () => {
+    const streak = (leases: LeaseRead[]) => {
+      let prev: BackoffState | null = null;
+      return leases.map((lease) => {
+        const next = step(prev, lease);
+        if (next === null) throw new Error('RETRY_LATER always backs off');
+        const { ticket: _, ...rest } = next;
+        const delay = delaySeconds(next.strikes, config);
+        prev = { ...next, waitedSeconds: next.waitedSeconds + delay };
+        return { ...rest, delay };
+      });
+    };
+    const without = streak([on(null), on(null), on(null), on(null)]);
+    expect(without.map(({ strikes, waitedSeconds, delay }) => [strikes, waitedSeconds, delay])).toEqual([
+      [1, 0, 300],
+      [2, 300, 600],
+      [3, 900, 1200],
+      [4, 2100, 2400],
+    ]);
+    expect(streak([on(7), on(7), on(7), on(7)])).toEqual(without);
+    expect(streak([on(7), on(8), 'unread', on(7)])).toEqual(without);
+  });
+
+  describe('through the CLI', () => {
+    const base = { version: 1, reason: 'external', pr: null, fingerprint: null, strikes: 1, waitedSeconds: 0, since: NOW, blocker: null };
+    const project = () => {
+      const cwd = join(dir, `project-${++n}`);
+      mkdirSync(join(cwd, '.ralph/logs'), { recursive: true });
+      const store = join(cwd, 'leases.json');
+      const env = { RALPH_LOOP_NAME: 'rita', RALPH_RUN_ID: 'rita-run', RALPH_CLAIM_LEASE_PATH: store };
+      return { cwd, store, env, path: join(cwd, '.ralph/logs/backoff.json') };
+    };
+    const lease = (issue: number, claimedAt = NOW, over: Record<string, unknown> = {}) => ({
+      version: 1, issue, run: 'rita-run', loop: 'rita', claimedAt, ...over,
+    });
+    const hold = (store: string, ...leases: ReturnType<typeof lease>[]): void =>
+      writeFileSync(store, JSON.stringify({ version: 1, leases: Object.fromEntries(leases.map((l) => [l.issue, l])) }));
+    const run = async (p: ReturnType<typeof project>, args: string[], env: Record<string, string> = {}): Promise<BackoffState | null> => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        expect(await main(args, { ...p.env, ...env }, p.cwd)).toBe(0);
+        return readState(p.path);
+      } finally {
+        log.mockRestore();
+      }
+    };
+    const settleOnce = (p: ReturnType<typeof project>) => run(p, ['settle', '--sigil', 'retry-later']);
+
+    it('records the lease’s ticket, and keeps it when the store turns corrupt', async () => {
+      const p = project();
+      hold(p.store, lease(7));
+      expect(await settleOnce(p)).toMatchObject({ strikes: 1, ticket: 7 });
+      writeFileSync(p.store, '{"version":1,"leases":');
+      expect(await settleOnce(p)).toMatchObject({ strikes: 2, ticket: 7 });
+    });
+
+    it('still backs off when the store is corrupt from the start', async () => {
+      const p = project();
+      writeFileSync(p.store, 'nonsense');
+      expect(await settleOnce(p)).toMatchObject({ strikes: 1, ticket: null });
+    });
+
+    it('names no ticket for the rest of a streak that an old file began', async () => {
+      const p = project();
+      hold(p.store, lease(7));
+      writeFileSync(p.path, JSON.stringify(base));
+      expect(await settleOnce(p)).toMatchObject({ strikes: 2, ticket: null });
+      expect(await settleOnce(p)).toMatchObject({ strikes: 3, ticket: null });
+    });
+
+    it.each([['7'], [0], [-7], [7.5]])('reads the malformed ticket %j as none, and the backoff as good', (ticket) => {
+      const p = project();
+      writeFileSync(p.path, JSON.stringify({ ...base, ticket }));
+      expect(readState(p.path)).toEqual({ ...base, ticket: null });
+    });
+
+    it('keeps the ticket when a wait writes the state back', async () => {
+      const p = project();
+      writeFileSync(p.path, JSON.stringify({ ...base, ticket: 7 }));
+      const knobs = { RALPH_BACKOFF_BASE_SECONDS: '1', RALPH_BACKOFF_POLL_SECONDS: '1' };
+      expect(await run(p, ['wait'], knobs)).toEqual({ ...base, waitedSeconds: 1, ticket: 7 });
+    });
+
+    it('tells a lease, no lease and an unreadable store apart', () => {
+      const p = project();
+      const read = (env: Record<string, string | undefined> = p.env) => readLeaseTicket(env, p.cwd);
+      // No file says nothing about a claim: git may have failed to say where it is.
+      expect(read()).toBe('unread');
+      hold(p.store, lease(9, NOW, { run: 'other-run' }), lease(10, NOW, { loop: 'rafa' }));
+      expect(read()).toEqual({ ticket: null });
+      hold(p.store, lease(7, '2026-09-23T03:20:00Z'), lease(8, '2026-09-23T03:18:00Z'));
+      expect(read()).toEqual({ ticket: 7 });
+      expect(read({ ...p.env, RALPH_RUN_ID: ' ' })).toBe('unread');
+      expect(read({ ...p.env, RALPH_LOOP_NAME: undefined })).toBe('unread');
+      writeFileSync(p.store, '{}');
+      expect(read()).toBe('unread');
+    });
   });
 });
 
@@ -683,6 +821,7 @@ describe('the blocker a backoff waits on', () => {
       waitedSeconds: 300,
       since: NOW,
       blocker: null,
+      ticket: null,
     });
   });
 
