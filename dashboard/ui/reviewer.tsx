@@ -32,7 +32,7 @@ import { DisabledTip } from "./tip";
 
 const MODES: readonly ModeOption[] = [
   { value: "observe", label: "Observe", hint: "Runs the panel on each pull request and records what it would post. Writes nothing to GitHub." },
-  { value: "comment", label: "Comment", hint: "Posts the merged findings as one advisory review with inline P1–P3 comments.", danger: true },
+  { value: "comment", label: "Comment", hint: "Posts the merged findings as one advisory review, tagged P1–P3, and files the serious, credible ones as tickets.", danger: true },
 ];
 
 const DAILY_CAP = {

@@ -3125,33 +3125,43 @@ findings already posted on the pull request are never posted again.
 
 **A pull request that merged first.** Nothing waits for the review, so a pull
 request often merges while its panel runs. Its review is still published, on
-the gate's next poll and by the project's mode, P1 tickets included, when it
-merged at the head the panel read (#642). When it was closed without merging,
-or merged at another head, the review is dropped and the gate's log says
-which. One missing from a full list but still open is treated as any open one:
-published at the same head, started over at a new one. A state GitHub does not answer keeps the review for the next poll,
-three failed attempts at most, as for a failed post. A pull request that
-closes with no review finished or running is forgotten, and none is handed to
-a session once it has left the open list. That list stops at 100 pull
-requests: a full one proves nothing about those missing from it, so their
-records stay.
+the gate's next poll and by the project's mode, follow-up tickets included,
+when it merged at the head the panel read (#642). When it was closed without
+merging, or merged at another head, the review is dropped and the gate's log
+says which. One missing from a full list but still open is treated as any open
+one: published at the same head, started over at a new one. A state GitHub does
+not answer keeps the review for the next poll, three failed attempts at most,
+as for a failed post. A pull request that closes with no review finished or
+running is forgotten, and none is handed to a session once it has left the open
+list. That list stops at 100 pull requests: a full one proves nothing about
+those missing from it, so their records stay.
 
-**P1 follow-up tickets.** Before posting, the gate files each fresh `P1` as one
-ticket in the project's tracker (through the `Tracker` interface, so GitHub,
-Linear or Jira), labelled `needs-triage` so the triager routes it. The ticket
-links the pull request and the head sha, and the review names the ticket
-beside the finding. Its body carries a one-word token
-(`ralphreviewerpr<pr>k<finding key>end`) the gate searches for first, so a
-retry, a re-review of the same head or a later head with the same finding
-files nothing twice. `P2` and `P3` stay on the pull request only. A tracker
-error fails that publish and the next poll retries it; a tracker that cannot
-be built at all (an unconnected Linear or Jira) still lets the review post,
-and the review and the gate's log line say the P1 was not filed and why.
+**Follow-up tickets.** Before posting, the gate files some of the fresh
+findings, each as one ticket (#1424):
+
+- a `P1`, unless its only reviewer runs on OpenCode;
+- a `P2` that two or more reviewers reported.
+
+Every other finding, each `P3` included, stays in the review's comment only. A
+`P1` whose only reviewer has no run on record is filed: a gap in the record
+must not hide a serious bug.
+
+The ticket goes to the project's tracker (through the `Tracker` interface, so
+GitHub, Linear or Jira), labelled `needs-triage` so the triager routes it. It
+gives the finding's severity and the reviewers that reported it, and links the
+pull request and the head sha. The review names the ticket beside the finding.
+Its body carries a one-word token (`ralphreviewerpr<pr>k<finding key>end`) the
+gate searches for first, so a retry, a re-review of the same head or a later
+head with the same finding files nothing twice. A tracker error fails that
+publish and the next poll retries it; a tracker that cannot be built at all (an
+unconnected Linear or Jira) still lets the review post, and the review and the
+gate's log line say how many findings were not filed and why.
 
 **Modes.** `observe` (the default) does every read and records what it would
-have posted and how many P1 tickets it would have filed, in the store and the
-gate's log line, and writes nothing to GitHub or the tracker. `comment` posts. Switch with a merged config change; the gate reads
-the rules from the base branch on each poll, so no restart is needed:
+have posted and how many tickets it would have filed, in the store and the
+gate's log line, and writes nothing to GitHub or the tracker. `comment` posts
+the review and files the tickets. Switch with a merged config change; the gate
+reads the rules from the base branch on each poll, so no restart is needed:
 
 ```json
 "reviewer": { "mode": "comment" }
@@ -3197,7 +3207,8 @@ bun ~/ralph/reviewer/pulls.ts --json   # the pull store and today's count; empty
 ```
 
 Nothing the reviewer posts is a review thread, so nothing it says waits for
-an answer: a P1 is read through its ticket, not through a held merge.
+an answer: a finding that matters is read through its ticket, not through a
+held merge.
 
 ### The ci-doctor's diff guard
 
