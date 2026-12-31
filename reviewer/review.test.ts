@@ -253,7 +253,7 @@ describe("why a run failed (#1426)", () => {
     const models = ["opencode-go/first", "opencode-go/second"] as const;
     const result = await runAxis({
       reviewer: { name: "go", runner: "opencode", model: models[0], fallback: [models[1]], axes: ["correctness"] },
-      axis: "correctness", root, head, base: "main", brief: "Review it.\n", diff: null, logs: scratchDir("review-logs-"),
+      axis: "correctness", root, number: 41, head, base: "main", brief: "Review it.\n", diff: null, logs: scratchDir("review-logs-"),
     });
 
     // Both runs did meet the denial that used to be reported.
