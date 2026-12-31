@@ -124,7 +124,8 @@ import { PHONE_BODIES_LOADING, PhoneActivity, PhoneIssues, PhoneRepositories, Ph
 import { CardStopReason, CopyRaw, Fact, issueWord, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
 import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
-import { SESSION_ENDED, sessionEndedText, snapshotStamp } from "./remote-model";
+import { connectionOf, SESSION_ENDED, sessionEndedText, snapshotStamp, type BridgeRead } from "./remote-model";
+import { shortTime } from "./time-format";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
@@ -2797,6 +2798,11 @@ function ProjectApp({
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
   const sessionEnded = useSessionEnded();
+  const bridgeRead: BridgeRead = {
+    status: bridgeStatus,
+    error: bridge.state === "error" ? bridge.message : null,
+    snapshotAt: feed.state === "ready" ? (feed.snapshotAt ?? null) : feed.state === "error" && feed.pushed === true ? (feed.at ?? null) : null,
+  };
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
   // One rail for the sidebar and the header's switcher. In Settings a tile
   // stays in Settings: on a Factory page it opens that project's General
@@ -2901,6 +2907,8 @@ function ProjectApp({
                   rail={rail}
                   floorPath={FACTORY_PATH}
                   go={go}
+                  // An ended session reads nothing more, so nobody knows; its strip says how old the page is.
+                  connection={isRemote() && !sessionEnded ? connectionOf(bridgeRead, { nowMs: Date.now(), time: (at) => shortTime(at, new Date(), tf) }) : null}
                 />
               )}
               {settingsMode ? (
@@ -2961,7 +2969,7 @@ function ProjectApp({
             {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. On a phone it is a button too, so there it is only on the project's own pages. */}
             {!(phone && (onFloor || screen.page === "host-settings")) && <ProjectSleepBanner project={project} />}
             {/* About the host, so the same on every project's pages and on the floor. */}
-            <HarnessNotice />
+            <HarnessNotice projects={projects} />
             {sessionEnded ? (
               <SessionEndedStrip
                 text={sessionEndedText({
@@ -2972,11 +2980,7 @@ function ProjectApp({
                 })}
               />
             ) : isRemote() && (
-              <BridgeBanner
-                status={bridgeStatus}
-                error={bridge.state === "error" ? bridge.message : null}
-                snapshotAt={feed.state === "ready" ? (feed.snapshotAt ?? null) : null}
-              />
+              <BridgeBanner {...bridgeRead} />
             )}
             {/*
               The page keeps scrolling the window, as every page's scroll-to-top,

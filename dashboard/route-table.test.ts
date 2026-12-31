@@ -184,6 +184,7 @@ describe("the bridge lists", () => {
       "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
       "settings-propose": "/api/settings/project",
       "push-device": "/api/push/devices",
+      "harness-update": "/api/harness-update",
     });
     expect(Object.keys(RELAY_ROUTES).sort()).toEqual([...RELAYED_COMMAND_KINDS].sort());
     expect(Object.keys(RELAY_ROUTES).sort()).toEqual(Object.keys(COMMAND_PARSERS).sort());
@@ -344,6 +345,8 @@ describe("the projections", () => {
         loops: [{ loop: "ralph", presence: { loop: "ralph", recent: recent.slice(-5), recentTotal: 12 } }],
         ownership: { claims: [] },
         frontier: { readAt: "t", view: { ready: [] }, problem: null },
+        openLearnings: 0,
+        mainCi: [],
       },
     });
   });

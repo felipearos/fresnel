@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { readInbox, settledOutcome } from "./control-inbox";
+import { changeLocked, hostStatePath } from "./locked-file";
 
 /** The record, as `loop/controls.ts` names it; its test holds the two together. */
 const CONTROL_RECORD = ".ralph/logs/controls.json";
@@ -100,5 +101,40 @@ function waitingReload(root: string, run: string | null): boolean {
     if (entry.kind !== "command" || entry.value.command !== "reload") return false;
     const named = text(entry.value.run);
     return (named === null || run === null || named === run) && settledOutcome(root, entry.stem) === null;
+  });
+}
+
+/* --------------------------------------------------------------------------
+ * Who was asked in the last update of a checkout. An agent that has reloaded
+ * says nothing of having been asked, so how far an update has got ("17 of 26")
+ * can be told only against this list. One entry per checkout, kept for the host.
+ * ----------------------------------------------------------------------- */
+
+export const askedPath = (env: NodeJS.ProcessEnv): string => hostStatePath(env, "harness-update.json");
+
+/** The worktrees asked in the last update, by checkout. A missing or damaged file, or entry, is nobody. */
+export function readAsked(path: string): Record<string, string[]> {
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!isRow(value) || value.version !== 1 || !isRow(value.checkouts)) return {};
+    return Object.fromEntries(Object.entries(value.checkouts).filter(
+      (entry): entry is [string, string[]] => Array.isArray(entry[1]) && entry[1].every((worktree) => typeof worktree === "string"),
+    ));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Record who an update asked. `more`: some of them still wait from the update
+ * before it, so it is the same one going on and its list grows; otherwise the
+ * list starts again. Throws when it cannot be written.
+ */
+export async function noteAsked(checkout: string, worktrees: readonly string[], more: boolean, env: NodeJS.ProcessEnv): Promise<void> {
+  const path = askedPath(env);
+  await changeLocked(path, () => {
+    const checkouts = readAsked(path);
+    checkouts[checkout] = [...new Set([...(more ? (checkouts[checkout] ?? []) : []), ...worktrees])];
+    return { store: { version: 1, checkouts }, result: undefined };
   });
 }

@@ -76,6 +76,7 @@ import {
   type GuideView,
   type HandbackResult,
   type HistoryView,
+  type HarnessUpdateResult,
   type HarnessVersionView,
   type HostSettingsView,
   type IntakeMetricsView,
@@ -725,6 +726,10 @@ const ROWS = [
   // Whether the harness the loops run is missing merged changes
   // (harness-version-group.ts, #941): one reading for the host, taken in the background.
   answers<HarnessVersionView>()(snapshot("global", "/api/harness-version", "_/harness-version")),
+  // The Update button: updates that harness and asks the agents on older code
+  // to go on with the new one. Relayed, since it stops nobody and names nothing:
+  // the machine decides what to update.
+  answers<HarnessUpdateResult>()(command("/api/harness-update", "harness-update", { scope: "global" })),
   // Automations are the machine's, not a project's: one may reach every
   // project. Local-only, since a run starts and stops loops and agents on it.
   answers<AutomationsView>()(localOnly("global", "GET", "/api/automations")),

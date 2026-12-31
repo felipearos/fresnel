@@ -15,7 +15,8 @@
  * nothing could be updated; 2 is a command line it does not know. `--dry-run`
  * fetches and prints what would happen, and writes nothing else. Run twice, the
  * second asks nobody again. How far the agents have got is
- * `loop/harness-version.ts`'s to say.
+ * `loop/harness-version.ts`'s to say, from who was asked, which is recorded
+ * here (`noteAsked`).
  *
  * It ends within {@link UPDATE_LIMIT_MS} and {@link JUDGE_LIMIT_MS} together.
  */
@@ -32,7 +33,7 @@ import {
 } from "./harness-version";
 import { UPDATE_STATES, type UpdateState } from "./harness-update";
 import { listSupervisors } from "./loop-state";
-import { CANNOT_RELOAD, reloadStanding } from "./reload-state";
+import { CANNOT_RELOAD, noteAsked, reloadStanding } from "./reload-state";
 
 /** `ralph.sh`'s own bound on the same update, its wait for the lock included. */
 export const UPDATE_LIMIT_MS = 240_000;
@@ -207,6 +208,12 @@ export async function reloadHarness(home: string, { dryRun = false, world = syst
       // One worktree that cannot be read must not keep the others from being asked.
       agents.push({ ...agent, result: "failed", paused: false, why: error instanceof Error ? error.message : String(error) });
     }
+  }
+  const asked = agents.filter(({ result }) => result === "asked" || result === "already-asked");
+  if (asked.length > 0 && !dryRun) {
+    // Only how far the update has got is lost without it: the agents are asked.
+    await noteAsked(checkout, asked.map(({ worktree }) => worktree), asked.some(({ result }) => result === "already-asked"), world.env)
+      .catch((error: unknown) => console.error(`harness-reload: who was asked was not recorded: ${error instanceof Error ? error.message : String(error)}`));
   }
   return answer(null, current, agents);
 }

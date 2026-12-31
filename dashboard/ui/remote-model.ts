@@ -72,6 +72,45 @@ export function bridgeBanner(
   return lines;
 }
 
+/** The machine's status as the page holds it; `status` null with `error` set means `/api/bridge` itself failed. */
+export interface BridgeRead {
+  status: BridgeStatusView | null;
+  error: string | null;
+  /** The dashboard snapshot's push time. */
+  snapshotAt: Date | null;
+}
+
+export function bridgeLines({ status, error, snapshotAt }: BridgeRead, clock: { nowMs: number; time: (at: Date) => string }): BannerLine[] {
+  if (status !== null) return bridgeBanner(status, { ...clock, snapshotAt });
+  if (error !== null) return [{ tone: "bad", text: `The machine's status could not be read: ${error}` }];
+  return [{ tone: "info", text: "Checking whether the machine is there…" }];
+}
+
+/** The lines a phone's strip still says: the dot on the project's mark says the rest. */
+export const alarmLines = (lines: readonly BannerLine[]): BannerLine[] => lines.filter(({ tone }) => tone === "bad" || tone === "warn");
+
+/** What the dot on a phone's project mark shows and is called, and what the foot of its sheet says. */
+export interface Connection {
+  /** Null until the machine's status has been read. */
+  tone: "good" | "warn" | "bad" | null;
+  /** The dot in words, for the name of the button it sits on. */
+  name: string;
+  words: string;
+}
+
+export function connectionOf(read: BridgeRead, clock: { nowMs: number; time: (at: Date) => string }): Connection {
+  const from = read.snapshotAt === null ? "" : ` What you see is from ${clock.time(read.snapshotAt)}.`;
+  if (read.status === null && read.error === null) return { tone: null, name: "checking the connection", words: `Checking the connection…${from}` };
+  const alarms = alarmLines(bridgeLines(read, clock));
+  if (alarms.length === 0) return { tone: "good", name: "connected", words: `Connected.${from}` };
+  const tone = alarms.some((line) => line.tone === "bad") ? "bad" : "warn";
+  return {
+    tone,
+    name: read.status?.live === false ? "offline" : tone === "bad" ? "connection problem" : "connected, with a warning",
+    words: `${alarms.map(({ text }) => (text.endsWith(".") ? text : `${text}.`)).join(" ")}${from}`,
+  };
+}
+
 /** The strip's words on a page with nothing read to date. */
 export const SESSION_ENDED = "Your session has ended.";
 

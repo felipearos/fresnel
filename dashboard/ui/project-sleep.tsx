@@ -40,6 +40,7 @@ import {
 } from "./project-sleep-model";
 import { LOCAL_ONLY } from "./remote-model";
 import { toast } from "./toast";
+import { shortTime } from "./time-format";
 import { useProjectSleep, useTimeFormat, useTimeZone } from "./use-reads";
 import { zoneLabel } from "./wake-time";
 import { DisabledTip, Tip } from "./tip";
@@ -462,6 +463,8 @@ export function ProjectSleepBanner({ project }: { project: string }) {
   const { read, refresh } = useProjectSleep(project);
   const state = sleepState(read, tf.stamp, tf.zone);
   if (state.kind !== "asleep") return null;
+  // A phone has no room for a full stamp and the reason beside Wake; the opened notice has them.
+  const short = asleepLine({ ...state, why: null }, (iso) => shortTime(new Date(iso), new Date(), tf), tf.zone);
   const since = state.by === null ? state.since : `${state.since}, by ${state.by}`;
   return (
     // On a phone the opened notice says it: a tap there would focus its button and open the tooltip over the header.
@@ -472,7 +475,14 @@ export function ProjectSleepBanner({ project }: { project: string }) {
         data-sleep-banner
         className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur max-md:flex-nowrap max-md:py-0"
       >
-        <NoticeWords>
+        <NoticeWords
+          short={
+            <>
+              <Moon aria-hidden className="mr-2 inline size-3.5 text-status-info" />
+              {short}
+            </>
+          }
+        >
           <span className="inline-flex items-center gap-2 text-foreground max-md:inline">
             <Moon className="size-3.5 text-status-info max-md:mr-2 max-md:inline" />
             {state.line}

@@ -12,7 +12,7 @@ import { TOAST_MS } from "../../ui/toast-model";
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { auditPage, auditPageFrame, controlsUnderInsets, FIRST_LINE_MAX, GUTTER } from "../phone-audit";
 import SCREEN from "./frame.screen";
-import { chipOf, ofProject, projectsOf } from "./screen";
+import { chipOf, ofProject, projectsOf, updateOf } from "./screen";
 import { boxOf, browser, demo, onEachScreen, open, openSheet, PAGES_AT_ONCE, panelsStill, phone, phoneSuite, SCREENS } from "./suite";
 import { NONE, SIDEWAYS, UPRIGHT, withInsets } from "./insets";
 
@@ -38,7 +38,7 @@ phoneSuite(SCREEN, () => {
       return problems;
     }
 
-    it.each(SCREENS)("has no fault at $width px: header, sleep banner, harness notice, projects sheet, dialog and toast", async (screen) => {
+    it.each(SCREENS)("has no fault at $width px: header, sleep banner, update strip, projects sheet, dialog and toast", async (screen) => {
       const context = await phone();
       try {
         const page = await context.newPage();
@@ -67,12 +67,13 @@ phoneSuite(SCREEN, () => {
         await open(page, ofProject("/"));
         problems.push(...(await frameProblems(page, "header", screen.width)));
 
-        // About the host, so every page has it; opened, it holds a path, a command and its copy button.
-        const harness = page.locator("[data-harness-notice]");
-        await harness.getByRole("button", { expanded: false }).click();
-        await harness.getByRole("button", { name: "Copy update command" }).waitFor();
-        problems.push(...(await frameProblems(page, "harness notice", screen.width)));
-        await harness.getByRole("button", { expanded: true }).click();
+        // About the host, so every page has it.
+        const sheet = page.locator("[data-detail-sheet]");
+        await updateOf(page).click();
+        await sheet.getByRole("button", { name: "Update all agents" }).waitFor();
+        problems.push(...(await frameProblems(page, "update sheet", screen.width)));
+        await sheet.getByRole("button", { name: "Not now" }).click();
+        await sheet.waitFor({ state: "detached" });
 
         await chipOf(page).click();
         await projectsOf(page).waitFor();
@@ -134,28 +135,76 @@ phoneSuite(SCREEN, () => {
       }
     });
 
-    it("cuts the sleep and the harness notice to one line, and a tap shows all of it", async () => {
+    it("cuts the sleep notice to one line, whose time is short and whole, and a tap shows all of it", async () => {
       await onEachScreen("/p/night-batch/", async (page, width) => {
-        // The sleep notice holds the button that wakes the project, so it is as high as a thumb.
-        for (const [selector, line] of [["[data-sleep-banner]", 45], ["[data-harness-notice]", 32]] as const) {
-          const notice = page.locator(selector);
-          await notice.getByRole("button", { expanded: false }).waitFor();
-          expect((await boxOf(notice)).height, `${selector} at ${width}px`).toBeLessThanOrEqual(line);
-          await notice.getByRole("button", { expanded: false }).tap();
-          await notice.getByRole("button", { expanded: true }).waitFor();
-          expect((await boxOf(notice)).height, `${selector} opened at ${width}px`).toBeGreaterThan(line);
-          const cut = await notice.evaluate((box) =>
-            [...box.querySelectorAll("button *")].filter((part) => part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflow === "hidden").map((part) => part.textContent),
-          );
-          expect(cut).toEqual([]);
-        }
+        const notice = page.locator("[data-sleep-banner]");
+        const closed = notice.getByRole("button", { expanded: false });
+        await closed.waitFor();
+        // It holds the button that wakes the project, so it is as high as a thumb.
+        expect((await boxOf(notice)).height, `at ${width}px`).toBeLessThanOrEqual(45);
+        // No seconds, zone or reason, which the opened notice has.
+        const line = await closed.innerText();
+        expect(line).toMatch(/^Asleep since (\w+ \d+, )?\d\d:\d\d( [AP]M)?( — wakes|$)/);
+        const time = await closed.evaluate((button) => {
+          const words = button.querySelector("span")!;
+          const text = [...words.childNodes].find((node) => (node.textContent ?? "").startsWith("Asleep"))!;
+          const range = document.createRange();
+          range.setStart(text, 0);
+          range.setEnd(text, /:\d\d(.[AP]M)?/.exec(text.textContent!)!.index + 3);
+          return { right: range.getBoundingClientRect().right, room: words.getBoundingClientRect().right };
+        });
+        expect(time.right, `the time is cut at ${width}px`).toBeLessThanOrEqual(time.room);
+        await closed.tap();
+        await notice.getByRole("button", { expanded: true }).waitFor();
+        expect((await boxOf(notice)).height, `opened at ${width}px`).toBeGreaterThan(45);
+        const cut = await notice.evaluate((box) =>
+          [...box.querySelectorAll("button *")].filter((part) => part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflow === "hidden").map((part) => part.textContent),
+        );
+        expect(cut).toEqual([]);
+        expect(await notice.innerText()).toMatch(/Asleep since \S+, \d+:\d\d:\d\d/);
         // Nothing hangs a hover text on it: a tap that focuses its button would open that over the header.
         expect(await page.locator('[data-sleep-banner][data-slot="tooltip-trigger"]').count()).toBe(0);
         const sleep = await page.locator("[data-sleep-banner]").innerText();
         expect(sleep).toContain("Agents wait before their next iteration until you wake the project.");
-        const problems = await frameProblems(page, "opened notices", width);
+        const problems = await frameProblems(page, "the opened notice", width);
         expect(problems, problems.join("\n")).toEqual([]);
       });
+    });
+
+    it("updates every agent from the strip, and says how far it has got until only what needs a person is left", async () => {
+      const context = await phone();
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+        await open(page, ofProject("/backlog"));
+        const strip = page.locator("[data-harness-notice]");
+        expect(await strip.innerText()).toMatch(/^Update ready · 3 changes\s+Update$/);
+        await updateOf(page).tap();
+        const sheet = page.locator("[data-detail-sheet]");
+        const words = await sheet.innerText();
+        for (const said of ["Update the agents?", "claims: one lane for the migrations of a project (#853)", "14 in Kitchen sink", "Finishes first", "Needs one restart from you", "cannot be installed"]) expect(words).toContain(said);
+        // Neither a command nor, but for the copy that is stuck, a folder.
+        expect(words).not.toContain("git ");
+        await sheet.getByRole("button", { name: "Update all agents" }).tap();
+        await sheet.waitFor({ state: "detached" });
+        await strip.getByText(/^Updating/).waitFor();
+
+        // It is the server's, so a page opened now says the same.
+        await page.reload();
+        await strip.getByText(/^Updating · \d+ of 14 agents$/).waitFor();
+        await updateOf(page).tap();
+        await sheet.getByText("bo finishes #4102").waitFor();
+        expect(await sheet.innerText()).toContain("You can close the app. It goes on without you.");
+        expect(await sheet.getByRole("button", { name: /^(Update all agents|Try again)$/ }).count()).toBe(0);
+        // The sheet stays open through the end of it, and then offers what is left.
+        await page.locator('[data-harness-sheet="blocked"]').waitFor({ timeout: 3 * RENDER_TIMEOUT_MS });
+        expect(await sheet.innerText()).toContain("fay is paused, and updates when you resume it");
+        await sheet.getByRole("link", { name: /^ada/ }).tap();
+        await page.waitForURL(/\/loops\/ada$/);
+        await sheet.waitFor({ state: "detached" });
+      } finally {
+        await context.close();
+      }
     });
 
     describe("the help button", () => {

@@ -132,7 +132,12 @@ export type DemoEdit =
    */
   | { kind: "push-rename"; at: number; device: string; name: string }
   | { kind: "push-choose"; at: number; device: string; kinds?: Record<string, boolean>; projects?: string[] | null }
-  | { kind: "push-remove"; at: number; device: string };
+  | { kind: "push-remove"; at: number; device: string }
+  /**
+   * The operator pressed Update. The harness is the host's too; `pressedAt` is
+   * REAL ms, since the page compares it with the answer it was given.
+   */
+  | { kind: "harness-update"; at: number; pressedAt: number };
 
 export interface DemoProjectFacts {
   project: ProjectView;

@@ -193,7 +193,7 @@ function machine(over: { usage?: () => Promise<unknown>; clock?: () => number; e
     }),
     hostSettingsEnv: { XDG_CONFIG_HOME: join(f.root, "xdg") },
     push: { view: async () => ({ ok: true, value: { publicKey: null, keyProblem: null, alerts: { on: false, why: null }, kinds: [], projects: [], devices: [], malformed: [] } }), act: async () => ({ ok: false, refused: true, message: "not in this fixture" }) },
-    harnessVersion: { latest: () => ({ readAt: null, problem: null, loops: "unreadable", checkouts: [] }) },
+    harnessVersion: { latest: () => ({ readAt: null, problem: null, loops: "unreadable", checkouts: [] }), update: () => ({ ok: false, why: "not in this fixture" }) },
   });
   const fetchLocal = (url: string) => handler(new Request(url));
   return {

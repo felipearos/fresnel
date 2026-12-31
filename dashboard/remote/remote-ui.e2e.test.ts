@@ -86,7 +86,7 @@ async function openPage(path: string, width = 1280, height = 900): Promise<Page>
 async function shot(page: Page, name: string): Promise<void> {
   if (SHOTS === null) return;
   mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, name) });
+  await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
 }
 
 const banner = (page: Page) => page.locator("[data-bridge-banner]");
@@ -251,6 +251,87 @@ describe.skipIf(CHROMIUM === null)("the remote dashboard's page over a pushed sn
       expect(await banner(page).innerText()).toContain("Commands may take up to 30 s");
     } finally {
       // Left open it polls on, and the suites below count every request.
+      await page.context().close();
+    }
+  });
+
+  it("says on a phone that all is well with a dot on the project's mark, and with a strip only what is wrong", async () => {
+    const page = await openPage("/p/preview/backlog", 390, 844);
+    const chip = page.locator("[data-frame-header]").getByRole("button", { name: /switch project$/ });
+    const dot = chip.locator("[data-connection]");
+    const states: Array<[string, Record<string, unknown>, tone: string, name: string, strip: RegExp | null]> = [
+      ["connected", {}, "good", "connected", null],
+      ["idle", { hot: false }, "good", "connected", null],
+      ["slow", { wake: "poll-only" }, "warn", "connected, with a warning", /^Commands may take up to 30 s$/],
+      ["offline", { live: false, seenSecondsAgo: 300 }, "bad", "offline", /^Machine offline since /],
+      ["dashboard-down", { local: "dashboard-down" }, "bad", "connection problem", /^Machine up, local dashboard down$/],
+    ];
+    try {
+      for (const [state, row, tone, name, strip] of states) {
+        await drive("bridge", row);
+        await page.reload();
+        await chip.locator(`[data-connection="${tone}"]`).waitFor();
+        // Never the colour alone.
+        expect(await chip.getAttribute("aria-label"), state).toBe(`Project preview, ${name}, switch project`);
+        if (strip === null) expect(await banner(page).count(), state).toBe(0);
+        else await banner(page).getByText(strip).waitFor();
+        await shot(page, `remote-dot-${state}.png`);
+      }
+
+      // The sheet of projects says it in words, with how old the page is.
+      await drive("bridge", {});
+      await page.reload();
+      await chip.locator('[data-connection="good"]').waitFor();
+      await chip.click();
+      await page.locator("[data-connection-words]").getByText(/^Connected\. What you see is from .*\d\d:\d\d( [AP]M)?\.$/).waitFor();
+      await shot(page, "remote-dot-sheet.png");
+
+      // Wider, the strip says every state, and there is no chip to hold a dot.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`${origin}/p/preview/backlog`);
+      await banner(page).getByText(/^Live, machine seen/).waitFor();
+      expect(await dot.count()).toBe(0);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it("starts an update from the hosted page, and follows it by what the machine pushes", async () => {
+    const page = await openPage("/p/preview/backlog", 390, 844);
+    try {
+      const strip = page.locator("[data-harness-notice]");
+      await strip.getByText("Update ready · 2 changes").waitFor();
+      await strip.getByRole("button", { name: "Update" }).click();
+      await page.locator("[data-detail-sheet]").getByRole("button", { name: "Update all agents" }).click();
+      await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
+      // The snapshot may be older than the press; the page goes by the answer it got.
+      await strip.getByText(/^Updating/).waitFor();
+      await shot(page, "remote-updating.png");
+
+      const startedAt = new Date(Date.now() + 1_000).toISOString();
+      await drive("snapshot", {
+        project: "_",
+        key: "_/harness-version",
+        value: {
+          readAt: startedAt,
+          problem: null,
+          loops: "found",
+          checkouts: [
+            {
+              path: "/home/dev/ralph", state: "current", reason: null, missing: null, update: null,
+              loops: [
+                { project: "preview", loop: "ralph", harness: "current", asked: true },
+                { project: "preview", loop: "rafa", harness: "old", reload: { state: "asked", why: null, ticket: 1310 }, asked: true },
+              ],
+            },
+          ],
+          update: { startedAt, endedAt: startedAt, problem: null, failed: [] },
+        },
+      });
+      await strip.getByText("Updating · 1 of 2 agents").waitFor();
+      await strip.getByRole("button", { name: "Details" }).click();
+      await page.locator("[data-detail-sheet]").getByText("rafa finishes #1310").waitFor();
+    } finally {
       await page.context().close();
     }
   });

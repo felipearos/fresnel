@@ -108,7 +108,7 @@ import type { RecordsAdapter } from "./records-adapter";
 import type { ProjectSleepAdapter } from "./project-sleep-adapter";
 import { HostSettingsError, mergeHostSettings } from "./host-settings";
 import { RALPH_HOME } from "../loop/paths";
-import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, parsePushDevice, readBody, type DispatchRequest } from "./command-requests";
+import { ControlRouteError, invalid, parseHostSettingsRequest, parseProjectEdit, parseHarnessUpdate, parsePushDevice, readBody, type DispatchRequest } from "./command-requests";
 import { DEFAULT_PUSH_CHOICES, PUSH_KINDS, patchPushChoices, pushPatchProblem } from "./push-kinds";
 import { dispatchRoute, type RouteRefusal, type RouteRequest } from "./route-table";
 import { COMPOSED, notPreviewed, previewWorld, type PreviewDecisions } from "./preview-decisions";
@@ -2045,14 +2045,19 @@ function cannedPushDevices(nowMs: number): PushDeviceView[] {
   ];
 }
 
-/** The harness the canned loops run: behind by two changes, with `ralph` started before its last update. */
-function cannedHarnessVersion(nowMs: number): HarnessVersionView {
+/** How long the preview's pressed update takes to get the code, and to have every agent on it. */
+const PREVIEW_UPDATE_MS = { gets: 2_000, all: 12_000 };
+
+/** The harness the canned loops run: behind by two changes, until Update is pressed. `ralph` is done at once then, and `rafa` finishes its ticket first. */
+function cannedHarnessVersion(nowMs: number, pressedAt: number | null): HarnessVersionView {
   const before = (ms: number): string => new Date(nowMs - ms).toISOString();
   const path = "/home/dev/ralph";
-  return {
+  const project = PREVIEW_WORLD.project.id;
+  const waiting: HarnessVersionView = {
     readAt: before(4 * 60_000),
     problem: null,
     loops: "found",
+    update: null,
     checkouts: [
       {
         path,
@@ -2066,8 +2071,32 @@ function cannedHarnessVersion(nowMs: number): HarnessVersionView {
         },
         update: { command: `git -C ${path} pull --ff-only` },
         loops: [
-          { project: PREVIEW_WORLD.project.id, loop: "ralph", harness: "old" },
-          { project: PREVIEW_WORLD.project.id, loop: "rafa", harness: "current" },
+          { project, loop: "ralph", harness: "old", reload: { state: "not-asked", why: null, ticket: null } },
+          { project, loop: "rafa", harness: "current" },
+        ],
+      },
+    ],
+  };
+  if (pressedAt === null) return waiting;
+  const passed = nowMs - pressedAt;
+  const startedAt = new Date(pressedAt).toISOString();
+  if (passed < PREVIEW_UPDATE_MS.gets) return { ...waiting, update: { startedAt, endedAt: null, problem: null, failed: [] } };
+  return {
+    ...waiting,
+    readAt: before(0),
+    update: { startedAt, endedAt: new Date(pressedAt + PREVIEW_UPDATE_MS.gets).toISOString(), problem: null, failed: [] },
+    checkouts: [
+      {
+        path,
+        state: "current",
+        reason: null,
+        missing: null,
+        update: null,
+        loops: [
+          { project, loop: "ralph", harness: "current", asked: true },
+          passed < PREVIEW_UPDATE_MS.all
+            ? { project, loop: "rafa", harness: "old", reload: { state: "asked", why: null, ticket: 1310 }, asked: true }
+            : { project, loop: "rafa", harness: "current", asked: true },
         ],
       },
     ],
@@ -2084,6 +2113,7 @@ export function createPreviewRouter(
   let hostSettings: HostSettingsView = { version: 1, timeZone: null, loopMemory: null, ticketApps: true };
   // The push devices, held in memory for the same reason.
   let pushDevices = cannedPushDevices(Date.now());
+  let harnessPressedAt: number | null = null;
   const pushProjects = WORLDS.map((world) => world.project.id);
   const pushAlerts = (): PushAlertsView => ({ on: pushDevices.length > 0, why: null });
   // Asked as the project's scoped path on loopback: the page may be opened on
@@ -2151,7 +2181,20 @@ export function createPreviewRouter(
         return refusalOf(error instanceof HostSettingsError ? invalid(error.message) : error);
       }
     },
-    "GET /api/harness-version": () => ({ body: cannedHarnessVersion(Date.now()) }),
+    "GET /api/harness-version": () => ({ body: cannedHarnessVersion(Date.now(), harnessPressedAt) }),
+    // Held in memory: no checkout is updated and no agent asked.
+    "POST /api/harness-update": async ({ context }) => {
+      try {
+        parseHarnessUpdate(await readBody(context.request));
+      } catch (error) {
+        return refusalOf(error);
+      }
+      if (harnessPressedAt !== null && Date.now() - harnessPressedAt >= PREVIEW_UPDATE_MS.gets) {
+        return { status: 409, error: "NothingToUpdate", message: "There is nothing to update now." };
+      }
+      harnessPressedAt ??= Date.now();
+      return { body: { startedAt: new Date(harnessPressedAt).toISOString() } };
+    },
     // Held in memory too: nothing is sent, and a registration's address and keys are dropped once parsed.
     "GET /api/push": () => ({
       body: { publicKey: PUSH_PUBLIC_KEY, keyProblem: null, alerts: pushAlerts(), kinds: [...PUSH_KINDS], projects: pushProjects, devices: pushDevices, malformed: [] },

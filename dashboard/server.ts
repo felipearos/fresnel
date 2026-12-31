@@ -397,7 +397,7 @@ export interface HandlerOptions {
   /** The host's push devices, through `push/push.ts` (#871); the machine's as the settings are. Absent, not served. */
   push?: PushAdapter;
   /** The last reading of the harness the loops run (#941); the host's, as the settings are. Absent, not served. */
-  harnessVersion?: Pick<HarnessVersionKeeper, "latest">;
+  harnessVersion?: Pick<HarnessVersionKeeper, "latest" | "update">;
   /**
    * The change stream's timings, file watch and log (#724). Tests shorten
    * the timings and fake the watch; the composition routes the log to the
@@ -827,6 +827,7 @@ const HOST_WORLD_ROWS: ReadonlySet<RouteId> = new Set<RouteId>([
   "GET /api/push",
   "POST /api/push/devices",
   "GET /api/harness-version",
+  "POST /api/harness-update",
 ]);
 
 export function createHandler({

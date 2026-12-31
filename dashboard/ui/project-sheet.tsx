@@ -21,6 +21,7 @@ import { pagePath } from "./project-model";
 import type { RailTile, RailView } from "./project-rail-model";
 import { type SheetPick, useSheetLeave } from "./sheet-leave";
 import { committedPath } from "./route-tree";
+import type { Connection } from "./remote-model";
 import { useDetailSheet } from "./use-detail-sheet";
 
 const AddProjectDialog = lazyDialog(() => import("./add-project"), "AddProjectDialog");
@@ -31,6 +32,8 @@ const TAP = cn(
   ROW,
   "outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted disabled:cursor-not-allowed disabled:opacity-50",
 );
+
+const CONNECTION_DOT = { good: "bg-status-good", warn: "bg-status-warn", bad: "bg-status-bad", unread: "bg-muted-foreground" } as const;
 
 /** An icon in the place of a project's mark, so the words of every row line up. */
 function IconMark({ icon: Icon }: { icon: typeof Plus }) {
@@ -93,11 +96,11 @@ export interface ProjectSheetProps {
   /** The address of All projects. */
   floorPath: string;
   go: (path: string) => void;
-  /** What to say at the foot of the sheet, under the projects and always in sight; null draws no foot. */
-  foot?: ReactNode;
+  /** The hosted page's: whether the machine is there, as a dot on the mark and in words at the foot of the sheet. Null on the local page, which is on the machine. */
+  connection?: Connection | null;
 }
 
-export function ProjectSheet({ phone, project, title, rail, floorPath, go, foot }: ProjectSheetProps) {
+export function ProjectSheet({ phone, project, title, rail, floorPath, go, connection = null }: ProjectSheetProps) {
   const sheet = useDetailSheet("projects");
   const { pick, question } = useSheetLeave(sheet);
   const addLock = useCommandAvailability("/api/projects");
@@ -119,7 +122,7 @@ export function ProjectSheet({ phone, project, title, rail, floorPath, go, foot 
             data-record={record}
             aria-haspopup="dialog"
             aria-expanded={sheet.isOpen}
-            aria-label={project === null ? "All projects, switch project" : `Project ${name}, switch project`}
+            aria-label={[project === null ? name : `Project ${name}`, ...(connection === null ? [] : [connection.name]), "switch project"].join(", ")}
             // Where both do not fit, the project's name gives way: its mark still says which it is, and the page draws no title of its own (#990).
             // Not past its mark and its chevron, which cannot shrink and would be drawn over the title.
             className="-ml-1 flex h-11 min-w-14.5 shrink-[999] items-center gap-1.5 rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:bg-accent"
@@ -129,7 +132,17 @@ export function ProjectSheet({ phone, project, title, rail, floorPath, go, foot 
               onOpen();
             }}
           >
-            {project === null ? <IconMark icon={LayoutGrid} /> : own && <Mark tile={own} />}
+            <span className="relative shrink-0">
+              {project === null ? <IconMark icon={LayoutGrid} /> : own && <Mark tile={own} />}
+              {/* Its words are in the button's name, and the strip says what is wrong. */}
+              {connection !== null && (
+                <span
+                  aria-hidden
+                  data-connection={connection.tone ?? "unread"}
+                  className={cn("absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-background", CONNECTION_DOT[connection.tone ?? "unread"])}
+                />
+              )}
+            </span>
             <span className="min-w-0 truncate font-medium">{name}</span>
             <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
@@ -142,7 +155,12 @@ export function ProjectSheet({ phone, project, title, rail, floorPath, go, foot 
       <DetailSheet sheet={sheet} find={() => rail}>
         {() => ({
           title: "Projects",
-          foot,
+          foot: connection === null ? null : (
+            <p data-connection-words className="flex min-w-0 items-start gap-2 text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+              <span aria-hidden className={cn("mt-1 size-2 shrink-0 rounded-full", CONNECTION_DOT[connection.tone ?? "unread"])} />
+              {connection.words}
+            </p>
+          ),
           body: (
             <nav aria-label="Projects" className="-mx-2">
               <PlaceRow href={floorPath} current={project === null} onPick={pick} onCurrent={sheet.close}>

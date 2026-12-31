@@ -57,6 +57,16 @@ export function calendarDay(yyyyMmDd: string): string {
   return calendarDayFormat.format(ms);
 }
 
+/** The three forms a short moment is written with: `TimeFormat` in the shell, Chile's clock on the intake. */
+export interface ShortClock {
+  date(at: Date): string;
+  time(at: Date): string;
+  dayTime(at: Date): string;
+}
+
+/** "16:17", or with its day when that is not today: where there is no room for a full stamp. */
+export const shortTime = (at: Date, now: Date, clock: ShortClock): string => (clock.date(at) === clock.date(now) ? clock.time(at) : clock.dayTime(at));
+
 export function timeFormat(zone: string, locale?: string): TimeFormat {
   const used = isKnownTimeZone(zone) ? zone : FALLBACK_TIME_ZONE;
   // Built once per call, not per format: a page formats hundreds of stamps a render.

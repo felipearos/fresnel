@@ -522,7 +522,8 @@ phoneSuite(null, () => {
           await page.getByRole("list", { name: "Waiting for the next start" }).getByText(/^ada: moved 1 stage/).waitFor();
           // Its row stays until the list is read again, and the next tap is for the one after it.
           await expect.poll(() => fold.innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/2 agents run an older model, 1 not asking$/);
-          await page.getByRole("button", { name: "Update", exact: true }).first().tap();
+          // In the list: the strip across the page has an Update of its own.
+          await list.getByRole("button", { name: "Update", exact: true }).first().tap();
           // Everybody moved or stays by choice: the count is down to the pinned one.
           await expect.poll(() => fold.innerText(), { timeout: RENDER_TIMEOUT_MS }).toMatch(/1 agent runs an older model, not asking$/);
           expect((await asked(page)).map(({ body }) => body)).toEqual([{ block: "ada", answer: "update" }, { block: "bo", answer: "update" }]);

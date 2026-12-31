@@ -6,23 +6,27 @@
  * (`loop/harness-update.ts`) or somebody pulls it. This CLI is the one reading
  * of how far behind it is, and the dashboard shells out to it.
  *
- *   harness-version.ts --json [--worktree <dir>]... --start <path of start.sh>
+ *   harness-version.ts --json [--no-fetch] [--worktree <dir>]... --start <path of start.sh>
  *   harness-version.ts --home <dir> --json
  *   harness-version.ts told --checkout <path> --commit <sha>
  *
  * Only the checkouts that running loops were started from are read; a loop
  * counts when it runs in one of the given worktrees. A reading always prints
  * and exits 0: what could not be read is `unknown`, never `current`.
+ * `--no-fetch` compares with the origin/main of the last fetch, for a caller
+ * that follows an update and has just made one.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { currentLeaseOf, readLeaseStore } from "../claims/claim-lease";
+import { sharedStateDir } from "../projects/project-file";
 import { changeLocked, hostStatePath } from "./locked-file";
 import { STATE_RELATIVE_PATH, listSupervisors, parseLoopState, type LoopState, type SupervisorProcess } from "./loop-state";
 import { processStartedAtMs } from "./process-start";
-import { CANNOT_RELOAD, reloadStanding } from "./reload-state";
+import { CANNOT_RELOAD, askedPath, readAsked, reloadStanding } from "./reload-state";
 
 export interface HarnessLoop {
   /** The `--worktree` value exactly as given. */
@@ -32,9 +36,17 @@ export interface HarnessLoop {
   /**
    * Whether an old one has been asked to reload (`loop/harness-reload.ts`);
    * only on one that is old. `paused` was asked and waits for an operator's
-   * hold or question; `cannot` says in `why` what is in the way and what to do.
+   * hold or question; `cannot` has a script with no reload, and `failed` was
+   * asked and did not reload: `why` says what is in the way and what to do.
    */
-  reload?: { state: "not-asked" | "asked" | "paused" | "cannot"; why: string | null };
+  reload?: {
+    state: "not-asked" | "asked" | "paused" | "cannot" | "failed";
+    why: string | null;
+    /** The ticket an asked one works on before it reloads; null between two iterations, and when it is not known. */
+    ticket: number | null;
+  };
+  /** It was asked in the last update of its checkout, whether or not it has reloaded since. */
+  asked?: true;
 }
 
 export interface HarnessCheckout {
@@ -79,6 +91,8 @@ export interface World {
   now: () => number;
   /** For the whole reading, however many checkouts it has. */
   limitMs: number;
+  /** Compare with the origin/main of the last fetch, and make none. */
+  noFetch?: boolean;
 }
 
 export const LIMIT_MS = 90_000;
@@ -276,12 +290,26 @@ export function stateOf(worktree: string, pid: number): LoopState | null {
   }
 }
 
-function reloadOf(worktree: string, pid: number): NonNullable<HarnessLoop["reload"]> {
-  const { able, asked, held, failed } = reloadStanding(worktree, stateOf(worktree, pid)?.run ?? null);
-  if (asked) return { state: held ? "paused" : "asked", why: null };
-  if (able === false) return { state: "cannot", why: CANNOT_RELOAD };
-  if (failed !== null) return { state: "cannot", why: `${failed.why}; it goes on as it was, and updating again asks it again` };
-  return { state: "not-asked", why: null };
+/** The ticket of the iteration a loop is in; null between two, and when its claim cannot be read. */
+async function ticketOf(worktree: string, state: LoopState | null, git: Git): Promise<number | null> {
+  if (state?.stage !== "iteration") return null;
+  const common = await git(["-C", worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (common.code !== 0) return null;
+  try {
+    const store = readLeaseStore(join(sharedStateDir(common.out.trim()), "ralph-claim-leases.json"));
+    return currentLeaseOf(store, { run: state.run, loop: state.owner.loop })?.issue ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function reloadOf(worktree: string, pid: number, git: Git): Promise<NonNullable<HarnessLoop["reload"]>> {
+  const state = stateOf(worktree, pid);
+  const { able, asked, held, failed } = reloadStanding(worktree, state?.run ?? null);
+  if (asked) return { state: held ? "paused" : "asked", why: null, ticket: await ticketOf(worktree, state, git) };
+  if (able === false) return { state: "cannot", why: CANNOT_RELOAD, ticket: null };
+  if (failed !== null) return { state: "failed", why: `${failed.why}; it goes on as it was, and updating again asks it again`, ticket: null };
+  return { state: "not-asked", why: null, ticket: null };
 }
 
 /** Whether each loop started on code other than `head`, the commit its checkout holds. Local, so it needs no fetch. */
@@ -311,7 +339,7 @@ export async function judgeLoops(git: Git, head: string, loops: readonly Started
   };
   return Promise.all(loops.map(async (loop) => {
     const harness = await judged(loop);
-    return { worktree: loop.worktree, harness, ...(harness === "old" ? { reload: reloadOf(loop.worktree, loop.pid) } : {}) };
+    return { worktree: loop.worktree, harness, ...(harness === "old" ? { reload: await reloadOf(loop.worktree, loop.pid, git) } : {}) };
   }));
 }
 
@@ -347,9 +375,11 @@ async function readCheckout(
     };
     const headNow = (): Promise<string> => commit("HEAD", "the checkout's HEAD");
     // Before the fetch, which may use up the whole limit.
-    checkout.loops = await judgeLoops(git, await headNow(), loops);
+    const asked = new Set((readAsked(askedPath(world.env))[path] ?? []).map((worktree) => realOrNull(worktree) ?? worktree));
+    checkout.loops = (await judgeLoops(git, await headNow(), loops)).map((loop) =>
+      asked.has(realOrNull(loop.worktree) ?? loop.worktree) ? { ...loop, asked: true } : loop);
 
-    await fetchMain(git, world);
+    if (world.noFetch !== true) await fetchMain(git, world);
     // Shas from here on, so that a pull meanwhile cannot mix two answers.
     const head = await headNow();
     const main = await commit("refs/remotes/origin/main", "origin/main");
@@ -508,10 +538,10 @@ export async function noteTold(checkout: string, commit: string, env: NodeJS.Pro
  * ----------------------------------------------------------------------- */
 
 const USAGE =
-  "usage: harness-version.ts --json [--worktree <dir>]... --start <start.sh> | --home <dir> --json | told --checkout <path> --commit <sha>";
+  "usage: harness-version.ts --json [--no-fetch] [--worktree <dir>]... --start <start.sh> | --home <dir> --json | told --checkout <path> --commit <sha>";
 
 type Command =
-  | { kind: "loops"; worktrees: string[]; start: string }
+  | { kind: "loops"; worktrees: string[]; start: string; noFetch: boolean }
   | { kind: "home"; home: string }
   | { kind: "told"; checkout: string; commit: string };
 
@@ -524,17 +554,17 @@ function parseCommand(argv: string[]): Command {
     if (!checkout || !commit || !isCommit(commit)) throw new Error("told needs --checkout and a full --commit");
     return { kind: "told", checkout, commit };
   }
-  const { json, home, start, worktree } = parseArgs({
+  const { json, home, start, worktree, "no-fetch": noFetch = false } = parseArgs({
     args: argv,
-    options: { json: flag, home: string, start: string, worktree: { type: "string", multiple: true } },
+    options: { json: flag, home: string, start: string, worktree: { type: "string", multiple: true }, "no-fetch": flag },
   }).values;
   if (home !== undefined) {
-    if (home === "" || start !== undefined || worktree !== undefined || !json) throw new Error("--home takes a directory and --json");
+    if (home === "" || start !== undefined || worktree !== undefined || noFetch || !json) throw new Error("--home takes a directory and --json");
     return { kind: "home", home };
   }
   // An empty path would resolve to the current directory.
   if (!json || !start || worktree?.includes("")) throw new Error("--json needs --start, and a directory for each --worktree");
-  return { kind: "loops", worktrees: worktree ?? [], start };
+  return { kind: "loops", worktrees: worktree ?? [], start, noFetch };
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -555,7 +585,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   stopGitsOnSignal();
-  const reading = command.kind === "home" ? await readHome(command.home) : await readLoops(command.worktrees, command.start);
+  const reading = command.kind === "home" ? await readHome(command.home) : await readLoops(command.worktrees, command.start, { ...systemWorld(), noFetch: command.noFetch });
   console.log(JSON.stringify(reading));
   return 0;
 }

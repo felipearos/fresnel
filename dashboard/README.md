@@ -190,9 +190,9 @@ below). Then:
 systemctl --user restart ralph-dashboard ralph-bridge
 ```
 
-Running loops keep the `ralph.sh` they were started with, so restart them too
-(Restart on each loop's page, which waits for the iteration to end). The page
-names the ones still to do: see "The harness notice" below.
+Running agents keep the code they were started with until they are asked to go on
+with the new one: press **Update** in the strip under the header, or run
+`loop/harness-reload.ts`. See "The harness notice" below.
 
 ## Remote dashboard
 
@@ -1089,7 +1089,22 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   the harness the loops run (#941), taken in the background, so it answers at
   once; `readAt` is null before the first one. About the host, so it is served
   at the top level and published once, as the global snapshot
-  `_/harness-version`.
+  `_/harness-version`. `update` is the last press of the Update button this
+  server took: when it started, when it ended (null while it runs), why nobody
+  was asked, and the agents that could not be.
+- `POST /api/harness-update` `{}` — `HarnessUpdateResult` `{ startedAt }`: get the
+  merged changes and ask every running agent on older code to go on with them.
+  The server answers at once and does it in the background, since the new code
+  alone can take minutes; how it goes is in `GET /api/harness-version`. A press
+  while one is running is that one. A 409 when the last reading shows nothing to
+  update, or a harness that cannot be. About the host, so it is at the top level, and
+  relayed as `harness-update` under the global project `_`, expiring after a
+  minute. It is never run twice: one that a restarted bridge finds unsettled ends
+  as failed, and the page shows from the reading whether it had begun. A store
+  created before it needs
+  `remote/migrations/20261231-harness-update-command.sql`, after the one of
+  20261223 and safe to run twice; until then the remote function answers a 503
+  `StoreOutdated` ("the hosted store needs an update first…").
 - `GET /api/push` — `PushView`: the operator's phones and desktops, as
   `push/push.ts view` lists them (#871): the public key a browser subscribes
   with, whether alerts are on, every kind of alert with its default, the ids of
@@ -2816,7 +2831,7 @@ A module says what it does, why and its limits in its own header comment. This i
 | `iteration-output.ts` | Follows a loop's newest iteration log, redacted, for the **Raw log** row |
 | `snapshot-stream.ts` | One project's change stream: which reads moved, never their bodies |
 | `projects.ts`, `repositories.ts` | The project list, and a project of several repositories |
-| `jav-adapter.ts`, `intake-adapter.ts`, `connectors-adapter.ts`, `evals-adapter.ts`, `harness-version*.ts` | One page or notice each, over its own script |
+| `jav-adapter.ts`, `intake-adapter.ts`, `connectors-adapter.ts`, `evals-adapter.ts`, `harness-version*.ts`, `harness-update-adapter.ts` | One page or notice each, over its own script |
 
 **The server's write side**
 
@@ -3333,19 +3348,34 @@ proves the restart dedupe and the plugin delivery with the real
 #### The harness notice: when the loops run a harness that is out of date
 
 Fixes merged to this repository reach a loop when it next starts, which updates
-the checkout it runs from (`docs/operations.md`, "The harness updates itself");
-until then, or when that update is held, the notice says so (#941). The server runs `loop/harness-version.ts --json`
+the checkout it runs from (`docs/operations.md`, "The harness updates itself"),
+or when somebody presses **Update**; until then the notice says so (#941). The server runs `loop/harness-version.ts --json`
 with every registered project's loop worktrees (`harness-version-adapter.ts`)
 and keeps the last answer (`harness-version.ts`). A page read or a reconcile
 pass takes that answer at once, and starts the next reading when the last one
 began ten minutes ago or more. So a slow network delays neither, and the notice
 can stay up to ten minutes after an update or a restart.
 
-The strip under the top bar (`ui/harness-notice.tsx`) shows when a checkout is
-missing merged changes, when a running loop runs older code than its checkout
-holds, or when the check could not be made. It opens to the changes, the update
-command and the loops that need a restart. The page never updates anything. On a
-phone it is one line, and a tap shows all of it ("Phone width", below).
+The strip under the top bar (`ui/harness-notice.tsx`, its words in
+`ui/harness-notice-model.ts`) is one line on every page, at every width, and its
+button opens a sheet. When every agent runs the newest code there is none.
+
+| The strip says | When | The sheet |
+| --- | --- | --- |
+| Update ready · 3 changes | a checkout is missing merged changes, or an agent runs older code than its checkout | the changes, how many agents restart in how many projects, **Update all agents** and **Not now** |
+| Updating · 17 of 26 agents | an update is under way | each project's count, and who still finishes what |
+| amber, with **Details** | the code cannot be installed, the last update or an agent's reload failed, an agent needs a restart by hand, or the check failed | what is wrong, whose it is, and what to do |
+
+Update posts `harness-update`. The server (`harness-version.ts`) runs
+`loop/harness-reload.ts` (`harness-update-adapter.ts`) for each checkout that
+needs it. That stops no agent: each finishes its iteration, then replaces itself.
+From then on the server reads again every 15 seconds without a fetch, or every
+two minutes when only paused agents are left, and a page that shows the strip
+polls faster too. Who was asked is the harness's own record, so the count is
+the same after a reload of the page, on another device and after a restart of the
+server. An agent whose `ralph.sh` is from before there was a reload is named with
+what to do: restart it once, on its own page. A folder's path shows only when the
+agents run from more than one checkout, or when the reason names it.
 
 After each reconcile pass `watchHarness` raises one `harness-behind` alert for the
 host when a checkout with a running loop has been missing a change for more than
@@ -3644,7 +3674,7 @@ nothing at 768 px or wider. A page tells the frame what it needs to:
 | other help, such as the key to its marks | `<PageHelp>` around a node that is a constant of its module | it is behind the `?` too, and nowhere on the page |
 | a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
 | a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
-| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; a notice that folds more than its words takes `ONE_LINE` alone. The sleep notice is 44 px, since it holds the Wake button |
+| a notice across the page | `<NoticeWords>` around its words, with `short` for what the closed line says when the whole would be cut | one 32 px line, which a tap opens. The sleep notice and the update strip are 44 px, since they hold a button; the sleep notice's closed line has a short time, with the day only when it is not today |
 | several views under one address | `useNamedView(name)` | the header says the view's name after `All projects /` |
 
 The footer's "Refreshes every 5 seconds" is in the help text there too.
@@ -3660,10 +3690,10 @@ loses its box and side padding. The exceptions say so with a mark:
   reaches both edges, and that padding is the gutter.
 
 `auditPageFrame` (`demo/phone-audit.ts`) runs on every page of the walk. It fails
-when the first line of content is more than 110 px from the top, when a notice
-is over 32 px high, when a title is cut or drawn twice, when an intro is left
+when the first line of content is more than 123 px from the top, when the
+update strip is over 45 px high, when a title is cut or drawn twice, when an intro is left
 on the page, or when page-level text starts more than 16 px from the edge.
-The walk runs with the harness notice shown, but on the intake page, which has none.
+The walk runs with the update strip shown, but on the intake page, which has none.
 
 #### The header and the ways around
 
@@ -3673,8 +3703,15 @@ the gear beside it on All projects. The button opens the sheet of projects
 (`ui/project-sheet.tsx`): All projects, then every project by its full name with
 what is wrong in words (stopped, asleep, not read, not set up), then Add
 project. Another project keeps the page; from All projects it opens Agents. A
-page with unsent changes asks first. `foot` draws words at the foot of the
-sheet, always in sight. In Settings the title opens the sections instead (#1038).
+page with unsent changes asks first. In Settings the title opens the sections instead (#1038).
+
+On the hosted page the mark has a dot: green while the machine is there, amber
+for a caveat, red when it is offline, grey until the first answer. The button's
+accessible name says it too, and the foot of the sheet says it in words, with the
+time of what the page shows (`connectionOf`, `ui/remote-model.ts`). So on a phone
+the strip about the machine is drawn only when something is wrong, and for a session that
+has ended. A wide screen keeps its strip and has no dot, and the local page has
+neither.
 
 **Project** (`/p/:project/project`, `ui/project-page.tsx`) lists every page of
 the project the bar has no place for, and what the header of a wide screen

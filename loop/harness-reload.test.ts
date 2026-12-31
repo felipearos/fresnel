@@ -15,8 +15,8 @@ import { settledOutcome, readInbox, settleInboxEntry } from "./control-inbox";
 import { blankControlState } from "./controls";
 import { reloadHarness, type HarnessReload } from "./harness-reload";
 import { readLoops, type World } from "./harness-version";
-import { applyRecord } from "./loop-state";
-import { CANNOT_RELOAD, blankReload, type ReloadRecord } from "./reload-state";
+import { applyRecord, type LoopState } from "./loop-state";
+import { CANNOT_RELOAD, askedPath, blankReload, noteAsked, readAsked, type ReloadRecord } from "./reload-state";
 
 subprocessSuite("git and bun");
 
@@ -233,12 +233,54 @@ describe("the reading of an old agent", () => {
     h.git(h.home, "pull", "-q", "--ff-only");
     const { checkouts } = await readLoops(worktrees, join(h.home, "ralph.sh"), h.world());
     expect(checkouts[0]?.loops.map(({ harness, reload }, at) => [names[at], harness, reload])).toEqual([
-      ["not-asked", "old", { state: "not-asked", why: null }],
-      ["asked", "old", { state: "asked", why: null }],
-      ["paused", "old", { state: "paused", why: null }],
-      ["before", "old", { state: "cannot", why: CANNOT_RELOAD }],
-      ["failed", "old", { state: "cannot", why: expect.stringContaining("no room") }],
+      ["not-asked", "old", { state: "not-asked", why: null, ticket: null }],
+      ["asked", "old", { state: "asked", why: null, ticket: null }],
+      ["paused", "old", { state: "paused", why: null, ticket: null }],
+      ["before", "old", { state: "cannot", why: CANNOT_RELOAD, ticket: null }],
+      ["failed", "old", { state: "failed", why: expect.stringContaining("no room"), ticket: null }],
     ]);
+  });
+
+  it("says who the last update asked, before and after they reload, and what one still works on", async () => {
+    const h = host();
+    const second = h.merge("loop/a.ts", "two");
+    const [slow, quick, fresh] = [h.agent("slow", h.first), h.agent("quick", h.first), h.agent("fresh", second)];
+    const worktrees = [slow, quick, fresh];
+    const read = async () => (await readLoops(worktrees, join(h.home, "ralph.sh"), { ...h.world(), noFetch: true })).checkouts[0]!.loops.map(({ harness, reload, asked }) => [harness, reload?.state, asked]);
+    await h.reload({ dryRun: true });
+    expect(existsSync(askedPath(h.env))).toBe(false);
+    await h.reload();
+    expect(await read()).toEqual([["old", "asked", true], ["old", "asked", true], ["current", undefined, undefined]]);
+    // It replaced itself: the same process, now on the new code.
+    const reloaded = (worktree: string, commit: string): void => {
+      const pid = readdirSync(join(h.root, "proc")).find((name) => /^\d+$/.test(name) && realpathSync(join(h.root, "proc", name, "cwd")) === worktree)!;
+      writeFileSync(join(h.root, "proc", pid, "environ"), `RALPH_HARNESS_PID=${pid}\0RALPH_HARNESS_COMMIT=${commit}\0`);
+    };
+    reloaded(quick, second);
+    expect(await read()).toEqual([["old", "asked", true], ["current", undefined, true], ["current", undefined, undefined]]);
+    // Pressed again while one still waits: the same update, so nobody drops out of it.
+    await h.reload();
+    expect((await read()).filter(([, , asked]) => asked)).toHaveLength(2);
+
+    h.git(h.root, "init", "-q", slow);
+    const state = JSON.parse(readFileSync(join(slow, ".ralph", "logs", "state.json"), "utf8")) as LoopState;
+    writeFileSync(join(slow, ".ralph", "logs", "state.json"), JSON.stringify({ ...state, stage: "iteration" }));
+    const claimed = { issue: 6310, run: "slow-run", loop: "slow", claimedAt: "2026-12-30T10:00:00.000Z" };
+    writeFileSync(join(slow, ".git", "ralph-claim-leases.json"), JSON.stringify({ version: 1, leases: { 6310: claimed } }));
+    const [checkout] = (await readLoops(worktrees, join(h.home, "ralph.sh"), h.world())).checkouts;
+    expect(checkout!.loops[0]!.reload).toEqual({ state: "asked", why: null, ticket: 6310 });
+  });
+
+  it("starts the list again with an update nobody waits from", async () => {
+    const env = { XDG_STATE_HOME: scratchDir("ralph-asked-") };
+    await noteAsked("/h", ["/a", "/b"], false, env);
+    await noteAsked("/h", ["/c"], true, env);
+    expect(readAsked(askedPath(env))).toEqual({ "/h": ["/a", "/b", "/c"] });
+    await noteAsked("/h", ["/c"], false, env);
+    await noteAsked("/other", ["/d"], false, env);
+    expect(readAsked(askedPath(env))).toEqual({ "/h": ["/c"], "/other": ["/d"] });
+    writeFileSync(askedPath(env), "{");
+    expect(readAsked(askedPath(env))).toEqual({});
   });
 });
 

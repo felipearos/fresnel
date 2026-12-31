@@ -16,8 +16,9 @@ import { createContext } from "react";
 import type { BridgeStatusView } from "../contracts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { NoticeWords } from "./page-frame";
-import { bridgeBanner, type BannerTone } from "./remote-model";
+import { alarmLines, bridgeLines, type BannerTone, type BridgeRead } from "./remote-model";
 import { signIn } from "./session";
 import { useTimeFormat } from "./use-reads";
 
@@ -74,25 +75,19 @@ export function SessionEndedStrip({ text, action = "Sign in" }: { text: string; 
 
 /**
  * The strip under the header: is the machine there, and how old is what the
- * page shows. `status` null with `error` set means `/api/bridge` itself failed.
+ * page shows. On a phone it is there only when something is wrong: the rest is
+ * the dot on the project's mark (`project-sheet.tsx`).
  */
 export function BridgeBanner({
   status,
   error,
   snapshotAt,
-}: {
-  status: BridgeStatusView | null;
-  error: string | null;
-  /** The dashboard snapshot's push time. */
-  snapshotAt: Date | null;
-}) {
+}: BridgeRead) {
   const tf = useTimeFormat();
-  const lines =
-    status !== null
-      ? bridgeBanner(status, { nowMs: Date.now(), snapshotAt, time: tf.time })
-      : error !== null
-        ? [{ tone: "bad" as const, text: `The machine's status could not be read: ${error}` }]
-        : [{ tone: "info" as const, text: "Checking whether the machine is there…" }];
+  const phone = useIsMobile();
+  const all = bridgeLines({ status, error, snapshotAt }, { nowMs: Date.now(), time: tf.time });
+  const lines = phone ? alarmLines(all) : all;
+  if (lines.length === 0) return null;
   return (
     <div
       role="status"

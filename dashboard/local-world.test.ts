@@ -125,6 +125,7 @@ const HOST_ROWS: readonly RouteId[] = [
   "GET /api/push",
   "POST /api/push/devices",
   "GET /api/harness-version",
+  "POST /api/harness-update",
   "GET /api/intake",
   "GET /api/intake/metrics",
   "GET /api/intake/session",

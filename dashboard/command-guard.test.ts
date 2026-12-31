@@ -38,8 +38,9 @@ const COMMAND_MODULE = new Set(["command-model.ts", "command.tsx"]);
  */
 const IS_REMOTE_ALLOWED: Record<string, { count: number; why: string }> = {
   "command.tsx": { count: 2, why: "the command module: it is the one place a write is locked for the remote" },
-  "use-reads.ts": { count: 14, why: "read-side: picks the bridge-status target, skips reads the remote does not serve (the project sleep, what is open in other apps, the Claude accounts, the automations, the model-updates report, the Settings suggestions and the list of a project's repositories among them), waits on the hosted versions instead of the stream (#731), asks for answer tags only of the local server, which alone gives them, builds a hovered page's preload targets the same way (#739), and names the usage key the hosted versions know" },
-  "app.tsx": { count: 1, why: "page shell: the BridgeBanner, where the session has not ended" },
+  "use-reads.ts": { count: 15, why: "read-side: picks the bridge-status target, skips reads the remote does not serve (the project sleep, what is open in other apps, the Claude accounts, the automations, the model-updates report, the Settings suggestions and the list of a project's repositories among them), waits on the hosted versions instead of the stream (#731), asks for answer tags only of the local server, which alone gives them, builds a hovered page's preload targets the same way (#739), names the usage key the hosted versions know, and asks the hosted store half as often while an update goes on" },
+  "app.tsx": { count: 2, why: "page shell: the BridgeBanner and the connection dot, where the session has not ended" },
+  "project-page.tsx": { count: 1, why: "page shell: which rows of the Project page lead somewhere, since the remote server serves no rules or sleep routes" },
   "session.ts": { count: 1, why: "page shell: only the hosted page has a session that can end, so only it gets the gate (#860)" },
   "agents-menu.tsx": { count: 1, why: "page shell: which Agents menu rows open a sheet, since the remote server serves no rules routes" },
   "labels.tsx": { count: 1, why: "read-side: the labels read is one the remote does not relay" },

@@ -47,7 +47,6 @@ import { demoLineupCatalog, demoModelUpdates } from "./models-pages";
 import { SHOWCASE_ID, type DemoPageContext } from "./page-context";
 import { showcaseRepos } from "./repositories";
 import type { DemoHandlers } from "./decisions";
-import { showcaseHarnessVersion } from "./showcase";
 import type { DemoProjectFacts } from "./world";
 
 /** The demo host's home: where its projects sit and where a GitHub clone lands. */
@@ -324,8 +323,6 @@ export const DEMO_WORLD_READS = {
   },
   // The demo's host has no settings file: its times follow the visitor's browser, and its loops' memory limit is the default.
   "GET /api/host-settings": () => ({ body: { version: 1, timeZone: null, loopMemory: null, ticketApps: true } }),
-  // The host's own harness, with the showcase project's loops on it.
-  "GET /api/harness-version": ({ context }) => ({ body: showcaseHarnessVersion(context.nowMs, DEMO_LINEUP_ROOT) }),
   // Fixed facts beside the clock: the demo runs no timer, and its writes are refused.
   "GET /api/automations": ({ context }) => ({ body: demoAutomations(context.projects().map((facts) => facts.project.id), context.nowMs) }),
 } satisfies DemoHandlers;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { schemaMismatch, type BridgeStatusView, type RelayedCommandView } from "../contracts";
 import { bridgeView } from "../remote/handler";
-import { bridgeBanner, controlLock, relayAnswer, sessionEndedText, settleRelay, snapshotAtOf, snapshotProblemOf, snapshotStamp } from "./remote-model";
+import { alarmLines, bridgeBanner, connectionOf, controlLock, relayAnswer, sessionEndedText, settleRelay, snapshotAtOf, snapshotProblemOf, snapshotStamp } from "./remote-model";
 
 const NOW = Date.parse("2026-10-09T21:05:00.000Z");
 /** Wall-clock time, pinned so the sentences do not depend on the host's locale. */
@@ -97,6 +97,36 @@ describe("the bridge banner", () => {
 
   it("never shows a negative age when the clocks disagree", () => {
     expect(banner(bridge({ lastSeenAt: "2026-10-09T21:05:04.000Z" }))[0]!.text).toBe("Live, machine seen 0 s ago");
+  });
+});
+
+describe("the connection dot", () => {
+  const snapshotAt = new Date("2026-10-09T21:02:10.000Z");
+  const of = (status: BridgeStatusView | null, error: string | null = null, at: Date | null = snapshotAt) => connectionOf({ status, error, snapshotAt: at }, { nowMs: NOW, time });
+
+  it("is green, and leaves the strip empty, while nothing is wrong", () => {
+    for (const status of [bridge(), bridge({ snapshots: "idle" })]) {
+      expect(of(status)).toEqual({ tone: "good", name: "connected", words: "Connected. What you see is from 21:02." });
+      expect(alarmLines(banner(status))).toEqual([]);
+    }
+    expect(of(bridge(), null, null).words).toBe("Connected.");
+  });
+
+  it("has no colour before the first answer", () => {
+    expect(of(null, null, null)).toEqual({ tone: null, name: "checking the connection", words: "Checking the connection…" });
+  });
+
+  it("is red when the machine is not there or cannot be read, in words too", () => {
+    const offline = bridge({ live: false, lastSeenAt: "2026-10-09T20:41:00.000Z", controls: "disabled", why: "offline" });
+    expect(of(offline)).toEqual({ tone: "bad", name: "offline", words: "Machine offline since 20:41. Everything below is the last known state. What you see is from 21:02." });
+    expect(of(bridge({ local: "dashboard-down" }))).toMatchObject({ tone: "bad", name: "connection problem", words: "Machine up, local dashboard down. What you see is from 21:02." });
+    expect(of(null, "HTTP 500")).toMatchObject({ tone: "bad", name: "connection problem" });
+  });
+
+  it("is amber for a caveat, and only the caveat is left for a phone's strip", () => {
+    const slow = bridge({ wake: "poll-only" });
+    expect(of(slow)).toMatchObject({ tone: "warn", name: "connected, with a warning", words: "Commands may take up to 30 s. What you see is from 21:02." });
+    expect(alarmLines(banner(slow))).toEqual([{ tone: "warn", text: "Commands may take up to 30 s" }]);
   });
 });
 

@@ -89,13 +89,21 @@ The answer is `current`, `behind` or `unknown`; a failed fetch is `unknown`. The
 second form reads the checkout each running loop was started from, and says
 which loops run older code than that checkout now holds: by the commit the
 supervisor carries in its environment, else by its start time. An old loop also
-has `reload`: `{"state": "not-asked" | "asked" | "paused" | "cannot", "why": …}`.
-`asked` is one still finishing what it is on, `paused` one that was asked and
-waits for its hold to be lifted, `cannot` one whose `ralph.sh` has no reload, and `why`
-says what to do or why its last reload did not happen. A reading takes at most
-90 seconds.
+has `reload`: `{"state": "not-asked" | "asked" | "paused" | "cannot" | "failed", "why": …, "ticket": …}`.
+`asked` is one still finishing what it is on (`ticket`, when it is known),
+`paused` one that was asked and waits for its hold to be lifted, `cannot` one whose
+`ralph.sh` has no reload, `failed` one that was asked and did not reload, and `why`
+says what is in the way and what to do. A loop with `"asked": true` was asked in
+the last update of its checkout, also once it has reloaded: that is how a page
+counts them. `--no-fetch`, on the second form, compares with the `origin/main` of
+the last fetch. A reading takes at most 90 seconds.
 
 ### Moving running agents to the newest harness
+
+Press **Update** in the strip under the dashboard's header, on the local page or
+the hosted one, or run what it runs. A hosted store made before the button needs
+`dashboard/remote/migrations/20261231-harness-update-command.sql` run once; until
+then only the local page can update.
 
 ```bash
 bun ~/ralph/loop/harness-reload.ts --home ~/ralph --dry-run
@@ -133,7 +141,8 @@ it does not know:
   does not stop the others.
 - It ends in about five and a half minutes at worst: the update has 240
   seconds, as at a start, and the rest is local git. How far the agents have got is
-  `loop/harness-version.ts`'s to say.
+  `loop/harness-version.ts`'s to say, from the
+  record of who was asked, `harness-update.json` in `$XDG_STATE_HOME/ralph/`.
 
 Before it replaces itself, an agent has the new `ralph.sh` go through its startup
 checks and its preflight in a child. When that refuses, for a config the new
@@ -144,7 +153,8 @@ iterations goes on with the ones it has left. See `loop/reload.sh`.
 
 When a checkout that running loops use has been missing a change for more than
 24 hours, the dashboard raises one `harness-behind` alert for the whole host,
-through the harness's own project when it is registered. The ones already told
+through the harness's own project when it is registered. It says to press Update,
+or why the update cannot be installed. The ones already told
 are in `$XDG_STATE_HOME/ralph/harness-behind.json` (default `~/.local/state/…`),
 by checkout and oldest missing commit, so more merges do not raise it again. An
 update that leaves another change missing for a day does.

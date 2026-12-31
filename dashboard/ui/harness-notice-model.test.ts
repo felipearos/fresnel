@@ -1,125 +1,154 @@
 import { describe, expect, it } from "vitest";
 
-import type { HarnessCheckoutView, HarnessVersionView } from "../contracts";
-import { harnessNotice } from "./harness-notice-model";
+import type { HarnessCheckoutView, HarnessLoopView, HarnessVersionView } from "../contracts";
+import { followsUpdate, harnessNotice } from "./harness-notice-model";
 
-const NOW = Date.parse("2026-12-23T12:00:00Z");
-const HOUR = 3_600_000;
-const ago = (ms: number): string => new Date(NOW - ms).toISOString();
+const AT = "2026-12-31T12:00:00.000Z";
+const LATER = "2026-12-31T12:05:00.000Z";
 
-const current: HarnessCheckoutView = { path: "/h/ralph", state: "current", reason: null, missing: null, update: null, loops: [] };
-const behind = (count: number, age: number, over: Partial<HarnessCheckoutView> = {}): HarnessCheckoutView => ({
-  ...current,
+const current = (...loops: HarnessLoopView[]): HarnessCheckoutView => ({ path: "/h/ralph", state: "current", reason: null, missing: null, update: null, loops });
+const behind = (count: number, ...loops: HarnessLoopView[]): HarnessCheckoutView => ({
+  ...current(...loops),
   state: "behind",
-  missing: { count, oldestAt: ago(age), subjects: ["gates: a fix (#2)"], more: count - 1 },
+  missing: { count, oldestAt: AT, subjects: ["gates: a fix (#2)"], more: count - 1 },
   update: { command: "git -C /h/ralph pull --ff-only" },
-  ...over,
 });
-const unknown: HarnessCheckoutView = { ...current, path: "/h/other", state: "unknown", reason: "git fetch failed twice" };
-const loop = (name: string, harness: "current" | "old" | "unknown") => ({ project: "acme-app", loop: name, harness });
-const view = (over: Partial<HarnessVersionView> = {}): HarnessVersionView => ({
-  readAt: ago(60_000),
-  problem: null,
-  loops: "found",
-  checkouts: [current],
-  ...over,
-});
-const lineOf = (over: Partial<HarnessVersionView>): string | undefined => harnessNotice(view(over), NOW)?.line;
+const stuck = (path = "/h/ralph"): HarnessCheckoutView => ({ ...behind(1), path, update: { why: "its branch does not track origin/main" } });
+const unknown = (path = "/h/ralph"): HarnessCheckoutView => ({ ...current(), path, state: "unknown", reason: "git fetch failed twice" });
 
-describe("when the harness notice shows", () => {
-  it("not before a reading, however it looks", () => {
-    expect(harnessNotice(null, NOW)).toBeNull();
-    expect(harnessNotice(view({ readAt: null, loops: "unreadable", checkouts: [] }), NOW)).toBeNull();
-    expect(harnessNotice(view({ readAt: null, checkouts: [behind(1, HOUR)] }), NOW)).toBeNull();
+const fresh = (loop: string, over: Partial<HarnessLoopView> = {}): HarnessLoopView => ({ project: "acme-app", loop, harness: "current", ...over });
+const old = (loop: string, state: NonNullable<HarnessLoopView["reload"]>["state"], over: Partial<HarnessLoopView> = {}, ticket: number | null = null): HarnessLoopView =>
+  fresh(loop, { harness: "old", reload: { state, why: state === "failed" ? "disk full" : null, ticket }, ...over });
+const view = (checkouts: HarnessCheckoutView[], over: Partial<HarnessVersionView> = {}): HarnessVersionView => ({ readAt: AT, problem: null, loops: "found", checkouts, update: null, ...over });
+const run = (over: Partial<NonNullable<HarnessVersionView["update"]>> = {}) => ({ update: { startedAt: AT, endedAt: AT, problem: null, failed: [], ...over } });
+const other = { project: "acme-site" };
+
+describe("when the update strip shows", () => {
+  it("not before a reading, nor while everything is current", () => {
+    expect(harnessNotice(null)).toBeNull();
+    expect(harnessNotice(view([behind(1)], { readAt: null }))).toBeNull();
+    expect(harnessNotice(view([current(fresh("ada", { asked: true }))]))).toBeNull();
+    expect(harnessNotice(view([], { loops: "none" }))).toBeNull();
   });
 
-  it("not for current checkouts, a loop whose start is unknown, or loops that were not found or read", () => {
-    expect(harnessNotice(view(), NOW)).toBeNull();
-    expect(harnessNotice(view({ checkouts: [{ ...current, loops: [loop("ada", "unknown"), loop("bo", "current")] }] }), NOW)).toBeNull();
-    expect(harnessNotice(view({ loops: "none" }), NOW)).toBeNull();
-    expect(harnessNotice(view({ loops: "unreadable" }), NOW)).toBeNull();
-    expect(harnessNotice(view({ loops: "none", checkouts: [] }), NOW)).toBeNull();
+  it("not for an agent whose version cannot be told, or agents that could not be listed", () => {
+    expect(harnessNotice(view([current(fresh("ada", { harness: "unknown" }))]))).toBeNull();
+    expect(harnessNotice(view([current()], { loops: "unreadable" }))).toBeNull();
   });
 });
 
-describe("the harness notice's line", () => {
-  it("counts what is missing and says how old it is", () => {
-    expect(lineOf({ checkouts: [behind(3, 50 * HOUR)] })).toBe("The harness the loops run is missing 3 merged changes, the oldest from 2 days ago.");
-    expect(lineOf({ checkouts: [behind(1, HOUR)] })).toBe("The harness the loops run is missing 1 merged change, from 1 hour ago.");
-    expect(lineOf({ checkouts: [behind(2, 5 * 60_000)] })).toContain("the oldest from 5 minutes ago.");
-    expect(lineOf({ checkouts: [behind(2, 0)] })).toContain("the oldest merged just now.");
+describe("an update that is ready", () => {
+  it("counts the changes, and the agents a press restarts", () => {
+    const notice = harnessNotice(view([behind(1, fresh("ada"), fresh("bo"), fresh("cy", other), fresh("dex", { harness: "unknown" }))]))!;
+    expect(notice).toMatchObject({ kind: "ready", warn: false, line: "Update ready · 1 change", restarts: "3 in 2 projects", action: "Update all agents", changes: { subjects: ["gates: a fix (#2)"], more: 0 } });
+    expect(notice.unsure).toEqual([{ project: "acme-app", loop: "dex" }]);
+    expect(harnessNotice(view([behind(3, fresh("ada"))]))).toMatchObject({ line: "Update ready · 3 changes", restarts: "1 in acme-app" });
+    expect(harnessNotice(view([behind(3, fresh("ada"))]), null, () => "Acme app")).toMatchObject({ restarts: "1 in Acme app" });
+    expect(harnessNotice(view([behind(3)], { loops: "none" }))).toMatchObject({ restarts: "None", action: "Update" });
   });
 
-  it("does not say the loops run it when none was found", () => {
-    expect(lineOf({ loops: "none", checkouts: [behind(2, 24 * HOUR)] })).toBe("The harness is missing 2 merged changes, the oldest from 1 day ago.");
+  it("never holds the command or the path of the normal case", () => {
+    expect(JSON.stringify(harnessNotice(view([behind(2, fresh("ada"))])))).not.toMatch(/git |\/h\//);
   });
 
-  it("does not add up two checkouts, and takes the older date", () => {
-    const checkouts = [behind(3, 5 * HOUR), behind(1, 72 * HOUR, { path: "/h/second" })];
-    expect(lineOf({ checkouts })).toBe("2 harness checkouts are missing merged changes, the oldest from 3 days ago.");
+  it("counts the agents left on old code when there is nothing to install", () => {
+    expect(harnessNotice(view([current(old("ada", "not-asked"), old("bo", "not-asked"), fresh("cy"))]))).toMatchObject({ kind: "ready", line: "Update ready · 2 agents", restarts: "2 in acme-app", changes: null });
+    // A snapshot an older bridge pushed says nothing of a reload.
+    expect(harnessNotice(view([current(fresh("ada", { harness: "old" }))]))).toMatchObject({ line: "Update ready · 1 agent" });
   });
 
-  it("names the restart, for one loop and for more, over every checkout", () => {
-    const one = { ...current, loops: [loop("ada", "old"), loop("bo", "current")] };
-    expect(lineOf({ checkouts: [one] })).toBe("1 loop runs an older harness and needs a restart.");
-    expect(lineOf({ checkouts: [one, { ...one, path: "/h/second" }] })).toBe("2 loops run an older harness and need a restart.");
-    expect(lineOf({ checkouts: [behind(1, HOUR, { loops: one.loops })] })).toBe(
-      "The harness the loops run is missing 1 merged change, from 1 hour ago. 1 loop runs an older harness and needs a restart.",
-    );
-  });
-
-  it("says a check could not be made", () => {
-    const sentence = "Could not check whether the harness is missing merged changes.";
-    expect(lineOf({ checkouts: [unknown] })).toBe(sentence);
-    expect(lineOf({ problem: "harness-version.ts did not finish", loops: "unreadable", checkouts: [] })).toBe(sentence);
-    expect(lineOf({ checkouts: [behind(1, HOUR), unknown] })).toBe(
-      "The harness the loops run is missing 1 merged change, from 1 hour ago. Could not check 1 other checkout.",
-    );
+  it("does not add up two copies, which mostly miss the same changes", () => {
+    expect(harnessNotice(view([behind(3, fresh("ada")), { ...behind(1, fresh("bo", other)), path: "/h/two" }]))).toMatchObject({ line: "Update ready · 3 changes", restarts: "2 in 2 projects" });
   });
 });
 
-describe("what the harness notice opens to", () => {
-  it("a checkout behind: its subjects, how many more, the command and its loops", () => {
-    const loops = [loop("ada", "old"), loop("bo", "current"), loop("cy", "unknown")];
-    expect(harnessNotice(view({ checkouts: [behind(3, 48 * HOUR, { loops })] }), NOW)).toMatchObject({
-      problem: null,
-      loops: null,
-      checkouts: [
-        {
-          path: "/h/ralph",
-          status: "It is missing 3 merged changes, the oldest from 2 days ago.",
-          subjects: ["gates: a fix (#2)"],
-          more: "and 2 more",
-          update: { lead: "Restarting one of its loops updates it. To update it by hand, run this, then restart its loops:", command: "git -C /h/ralph pull --ff-only" },
-          old: { text: "1 loop started before the last update and needs a restart to pick it up:", loops: [{ project: "acme-app", loop: "ada" }] },
-          unsure: { text: "Could not tell which version this loop runs:", loops: [{ project: "acme-app", loop: "cy" }] },
-        },
+describe("an update that is under way", () => {
+  it("is starting until the agents are asked, from the press on", () => {
+    const starting = { kind: "starting", line: "Updating…", action: null };
+    expect(harnessNotice(view([behind(1, fresh("ada"))], run({ endedAt: null })))).toMatchObject(starting);
+    // The reading a hosted page has is older than its press.
+    expect(harnessNotice(view([behind(1, fresh("ada"))]), LATER)).toMatchObject(starting);
+    expect(harnessNotice(view([behind(1, fresh("ada"))], run()), LATER)).toMatchObject(starting);
+    expect(harnessNotice(view([behind(1, fresh("ada"))], run()), AT)).toMatchObject({ kind: "ready" });
+  });
+
+  it("counts the asked agents from the reading alone, and says who finishes what", () => {
+    const notice = harnessNotice(
+      view([
+        current(
+          fresh("ada", { asked: true }),
+          old("rita", "asked", { asked: true }, 6310),
+          old("mia", "asked", { asked: true }),
+          old("pam", "paused", { ...other, asked: true }),
+          // Done, though the code has moved on again since.
+          old("bo", "not-asked", { ...other, asked: true }),
+          // Neither was asked.
+          fresh("new"),
+          old("cy", "cannot"),
+        ),
+      ]),
+    )!;
+    expect(notice).toMatchObject({ kind: "updating", line: "Updating · 2 of 5 agents", action: null, cannot: [{ loop: "cy" }] });
+    expect(notice.progress).toEqual({
+      done: 2,
+      total: 5,
+      rows: [
+        { project: "acme-app", done: 1, total: 3, waiting: ["rita finishes #6310", "mia finishes its work"] },
+        { project: "acme-site", done: 1, total: 2, waiting: ["pam is paused, and updates when you resume it"] },
       ],
     });
   });
 
-  it("why a pull cannot work, in place of the command", () => {
-    const why = "it has commits of its own that are not on origin/main";
-    const [checkout] = harnessNotice(view({ checkouts: [behind(1, HOUR, { update: { why } })] }), NOW)!.checkouts;
-    expect(checkout).toMatchObject({ more: null, update: { why: `A pull cannot update it: ${why}.` }, old: null, unsure: null });
+  it("is still shown while only a paused agent is left, and asks no more often for it", () => {
+    const waiting = harnessNotice(view([current(fresh("ada", { asked: true }), old("pam", "paused", { asked: true }))]));
+    expect(waiting).toMatchObject({ kind: "waiting", line: "Updating · 1 of 2 agents" });
+    expect(followsUpdate(waiting)).toBe(false);
+    expect(followsUpdate(harnessNotice(view([current(old("ada", "asked"))])))).toBe(true);
+    expect(followsUpdate(null)).toBe(false);
+  });
+});
+
+describe("what needs somebody", () => {
+  it("says an update that did not work, with its reason, and offers it again", () => {
+    const notice = harnessNotice(view([behind(1, fresh("ada"))], run({ problem: "The harness could not be checked." })));
+    expect(notice).toMatchObject({ kind: "failed", warn: true, line: "The update did not work", problems: ["The harness could not be checked."], action: "Try again" });
   });
 
-  it("why a checkout is unknown, beside one that is current", () => {
-    const { checkouts } = harnessNotice(view({ checkouts: [unknown, current] }), NOW)!;
-    expect(checkouts.map(({ status }) => status)).toEqual([
-      "Could not check whether it is missing merged changes: git fetch failed twice.",
-      "It has every merged change.",
-    ]);
+  it("names the agents that did not take it, each once", () => {
+    const failed = [{ project: "acme-app", loop: "ada", why: "again" }, { project: "acme-app", loop: "bo", why: "locked" }, { project: "acme-app", loop: "cy", why: "gone" }];
+    const notice = harnessNotice(view([current(old("ada", "failed"), fresh("bo"), fresh("cy", { harness: "unknown" }))], run({ failed })))!;
+    expect(notice).toMatchObject({ kind: "failed", line: "ada did not update", action: "Try again" });
+    // `bo` runs the newest code by now.
+    expect(notice.failed).toEqual([{ project: "acme-app", loop: "ada", why: "disk full" }, { project: "acme-app", loop: "cy", why: "gone" }]);
   });
 
-  it("that no loop was found, that they could not be read, and why the reading failed", () => {
-    const none = harnessNotice(view({ loops: "none", checkouts: [behind(1, HOUR)] }), NOW)!;
-    expect(none.loops).toBe("No running loop was found.");
-    expect(none.checkouts[0]!.update).toMatchObject({ lead: "To update it, run:" });
-    expect(harnessNotice(view({ problem: "harness-version.ts exited 1", loops: "unreadable", checkouts: [] }), NOW)).toMatchObject({
-      problem: "The check failed: harness-version.ts exited 1.",
-      loops: "Could not tell which loops are running.",
-      checkouts: [],
+  it("says why new code cannot be installed, in place of the button", () => {
+    const notice = harnessNotice(view([stuck()]))!;
+    expect(notice).toMatchObject({ kind: "blocked", warn: true, line: "An update cannot be installed", action: null, restarts: null });
+    expect(notice.problems).toEqual(["The new code cannot be installed: its branch does not track origin/main. This has to be fixed on the machine first."]);
+  });
+
+  it("names the copy only when there are several", () => {
+    expect(harnessNotice(view([behind(1, fresh("ada")), stuck("/h/two"), unknown("/h/three")]))).toMatchObject({
+      kind: "ready",
+      problems: [expect.stringContaining("cannot be installed in /h/two: "), "Could not check for new code in /h/three: git fetch failed twice."],
     });
+  });
+
+  it("names the agents that need one restart by hand", () => {
+    expect(harnessNotice(view([current(old("ada", "cannot"))]))).toMatchObject({ kind: "restart", line: "ada needs a restart", action: null, cannot: [{ project: "acme-app", loop: "ada" }] });
+    expect(harnessNotice(view([current(old("ada", "cannot"), old("bo", "cannot"), old("pam", "paused"))]))).toMatchObject({ line: "2 agents need a restart", progress: { done: 0, total: 1 } });
+    // A press restarts the others only.
+    expect(harnessNotice(view([behind(1, fresh("cy"), old("ada", "cannot"))]))).toMatchObject({ kind: "ready", restarts: "1 in acme-app", cannot: [{ loop: "ada" }] });
+  });
+
+  it("says that the check itself failed", () => {
+    expect(harnessNotice(view([], { problem: "harness-version.ts did not finish", loops: "unreadable" }))).toMatchObject({
+      kind: "unchecked",
+      warn: true,
+      line: "Could not check for updates",
+      problems: ["The check failed: harness-version.ts did not finish."],
+    });
+    expect(harnessNotice(view([unknown()]))).toMatchObject({ kind: "unchecked", problems: ["Could not check for new code: git fetch failed twice."] });
   });
 });

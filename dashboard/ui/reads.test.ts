@@ -13,6 +13,7 @@ import {
   floorRead,
   frontierRead,
   fullDashboardRead,
+  harnessFollowRead,
   harnessVersionRead,
   githubReposRead,
   intakeMetricsRead,
@@ -105,6 +106,9 @@ describe("named reads", () => {
 
   it("reads the host's harness slowly, whatever the project", () => {
     expect(harnessVersionRead()).toEqual({ url: "/api/harness-version", intervalMs: SLOW_POLL_MS });
+    // While an update goes on, and half as often from the hosted store.
+    expect(harnessFollowRead(false)).toEqual({ url: "/api/harness-version", intervalMs: POLL_MS });
+    expect(harnessFollowRead(true)).toEqual({ url: "/api/harness-version", intervalMs: 2 * POLL_MS });
   });
 
   it("polls the minute reads at sixty seconds", () => {

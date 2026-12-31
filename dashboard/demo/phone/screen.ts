@@ -67,6 +67,8 @@ export async function toPage(page: Page, name: string): Promise<void> {
 /** The project's name in the header, which opens the sheet of every project. */
 export const chipOf = (page: Page): Locator => page.locator("[data-frame-header]").getByRole("button", { name: /switch project$/ });
 export const projectsOf = (page: Page): Locator => page.locator("[data-detail-sheet]").getByRole("navigation", { name: "Projects" });
+/** The button of the update strip, on every page, which opens its sheet. */
+export const updateOf = (page: Page): Locator => page.locator("[data-harness-notice]").getByRole("button", { name: /^(Update|Details)$/ });
 /** The title of a Settings page, which opens the sheet of sections (#1038). */
 export const settingsTitle = (page: Page): Locator => page.locator("[data-frame-header] h1").getByRole("button");
 

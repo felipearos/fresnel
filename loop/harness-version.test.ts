@@ -217,6 +217,16 @@ describe("a fetch that fails", () => {
     expect(only(reading)).toMatchObject({ state: "unknown", reason: "origin/main could not be fetched, tried twice" });
   });
 
+  it("is not made when the caller asks for none, and what was fetched last is compared", async () => {
+    const h = host();
+    const home = h.clone("ralph");
+    h.merge(T0, "missing", "loop/a.ts");
+    const read = () => readHome(home, { ...h.world(), noFetch: true });
+    expect(only(await read()).state).toBe("current");
+    h.git(home, T0, "fetch", "-q", "origin", "main");
+    expect(only(await read())).toMatchObject({ state: "behind", missing: { count: 1 } });
+  });
+
   it("is made up for by a second one that works", async () => {
     const h = host();
     const home = h.clone("ralph");
@@ -376,7 +386,7 @@ describe("which loops are old", () => {
     // Another loop's word, inherited: its own start decides.
     h.supervisor(inherited, join(home, "ralph.sh"), T0 + 30 * MINUTE, () => ({ RALPH_HARNESS_PID: 1, RALPH_HARNESS_COMMIT: first }));
     expect(only(await readLoops([updated, stale, inherited], join(home, "start.sh"), h.world())).loops).toEqual([
-      { worktree: updated, harness: "current" }, { worktree: stale, harness: "old", reload: { state: "not-asked", why: null } }, { worktree: inherited, harness: "current" },
+      { worktree: updated, harness: "current" }, { worktree: stale, harness: "old", reload: { state: "not-asked", why: null, ticket: null } }, { worktree: inherited, harness: "current" },
     ]);
   });
 
