@@ -13,7 +13,7 @@ import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { SHOWCASE_ID } from "../page-context";
 import { auditPage } from "../phone-audit";
 import { SHOWCASE_ROSTER } from "../showcase";
-import { addGate, barOf, gateRow, INTAKE, menuOf, moreOf, ofProject, settingsTitle } from "./screen";
+import { addGate, barOf, gateRow, INTAKE, ofProject, projectPlaceOf, settingsTitle, toPage } from "./screen";
 import { PHONE_PAGES } from "./screens";
 import {
   boxOf,
@@ -41,7 +41,7 @@ phoneSuite(null, () => {
       { label: "Agents", path: "/", title: "Agents" },
       { label: "Backlog", path: "/backlog", title: "Backlog" },
       { label: "Alerts", path: "/notifications", title: "Notifications" },
-      { label: "CI", path: "/ci", title: "CI health" },
+      { label: "Project", path: "/project", title: "Project" },
     ] as const;
 
     const placeOf = (page: Page, label: string): Locator => barOf(page).getByRole("link", { name: new RegExp(`^${label}`) });
@@ -66,13 +66,6 @@ phoneSuite(null, () => {
       }
     }
 
-    /** As a finger closes the sheet: a tap beside it. */
-    async function closeSheet(page: Page): Promise<void> {
-      const { width, height } = page.viewportSize()!;
-      await page.touchscreen.tap(width - 15, height / 2);
-      await menuOf(page).waitFor({ state: "detached" });
-    }
-
     /** How far above `under` `note` ends, once it stands still: a toast slides in. NaN if it never does. */
     const gapUnder = (note: Locator, under: string): Promise<number> =>
       note.evaluate(
@@ -93,7 +86,7 @@ phoneSuite(null, () => {
         under,
       );
 
-    it("opens each of its pages in one tap, and any other through More", async () => {
+    it("opens each of its pages in one tap, and any other through Project", async () => {
       await onStillPhone(async (page) => {
         for (const { label, path, title } of PLACES) {
           await open(page, ofProject("/ownership"));
@@ -103,15 +96,24 @@ phoneSuite(null, () => {
           expect(new URL(page.url()).pathname).toBe(ofProject(path));
           expect(await rendered(page)).toBe(true);
         }
-        await moreOf(page).tap();
-        await menuOf(page).getByRole("link", { name: "Labels", exact: true }).tap();
-        await page.locator("[data-frame-header] h1", { hasText: "Labels" }).waitFor();
-        expect(new URL(page.url()).pathname).toBe(ofProject("/labels"));
-        await menuOf(page).waitFor({ state: "detached" });
+        // Every page the sidebar of a wide screen has, and none it does not.
+        for (const { row, path } of [
+          { row: "CI", path: "/ci" },
+          { row: "Usage", path: "/usage" },
+          { row: "Ownership", path: "/ownership" },
+          { row: "Reconciliation", path: "/reconciliation" },
+          { row: "Learnings", path: "/learnings" },
+          { row: "Evals", path: "/evals" },
+          { row: "Labels", path: "/labels" },
+          { row: "Settings", path: "/settings/general" },
+        ]) {
+          await toPage(page, row);
+          await page.waitForURL(`**${ofProject(path)}`);
+        }
       });
     });
 
-    it("marks the one place you are at, which is More for a page behind it", async () => {
+    it("marks the one place you are at, which is Agents for an agent and Project for any other page behind it", async () => {
       await onStillPhone(async (page) => {
         const marked = (): Promise<string[]> =>
           barOf(page)
@@ -121,9 +123,24 @@ phoneSuite(null, () => {
           await open(page, ofProject(path));
           expect(await marked(), path).toEqual([`${label}: page`]);
         }
-        for (const path of [ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`), ofProject("/labels"), ofProject("/settings/gates"), "/settings/accounts"]) {
+        await open(page, ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`));
+        expect(await marked()).toEqual(["Agents: true"]);
+        for (const path of [ofProject("/ci"), ofProject("/labels"), ofProject("/settings/gates"), "/settings/accounts"]) {
           await open(page, path);
-          expect(await marked(), path).toEqual(["More: true"]);
+          expect(await marked(), path).toEqual(["Project: true"]);
+        }
+      });
+    });
+
+    it("leads from a page behind a place back to that place, and Back returns", async () => {
+      await onStillPhone(async (page) => {
+        const loop = ofProject(`/loops/${SHOWCASE_ROSTER[0]!.name}`);
+        for (const [from, label, to] of [[ofProject("/usage"), "Project", ofProject("/project")], [loop, "Agents", ofProject("/")]] as const) {
+          await open(page, from);
+          await placeOf(page, label).tap();
+          await page.waitForURL(`**${to}`);
+          await page.goBack();
+          await page.waitForURL(`**${from}`);
         }
       });
     });
@@ -142,16 +159,13 @@ phoneSuite(null, () => {
       });
     });
 
-    it("counts the unread alerts as the Notifications page and the sidebar do", async () => {
+    it("counts the unread alerts as the Notifications page does", async () => {
       await onStillPhone(async (page) => {
         await open(page, ofProject("/notifications"));
         const said = `${/\d+/.exec(await page.locator("[data-page-body]").getByRole("button", { name: /^Mark all \d+ read$/ }).innerText())![0]} unread`;
         const count = barOf(page).locator("[data-bar-count]");
         await count.waitFor();
         expect(`${await count.innerText()} unread`).toBe(said);
-        await moreOf(page).tap();
-        const row = menuOf(page).locator('[data-sidebar="menu-item"]').filter({ has: page.getByRole("link", { name: "Notifications", exact: true }) });
-        expect(`${await row.locator('[data-sidebar="menu-badge"]').innerText()} unread`).toBe(said);
       });
     });
 
@@ -193,7 +207,7 @@ phoneSuite(null, () => {
           return { loops: loops.length, waiting };
         }, project);
       await onStillPhone(async (page) => {
-        const dot = barOf(page).locator("[data-bar-dot]");
+        const dot = placeOf(page, "Agents").locator("[data-bar-dot]");
         await open(page, ofProject("/"));
         expect((await waitingIn(page, SHOWCASE_ID)).waiting).not.toEqual([]);
         await dot.waitFor();
@@ -207,6 +221,34 @@ phoneSuite(null, () => {
         await barOf(page).locator("[data-bar-count]").waitFor();
         await settled(page, SCREENS[0].width);
         expect(await dot.count()).toBe(0);
+      });
+    });
+
+    it("has a red dot on Project while main is red, in words too, from no read of its own", async () => {
+      await onStillPhone(async (page) => {
+        const dot = projectPlaceOf(page).locator("[data-bar-dot]");
+        // The whole dashboard, which only CI health and Learnings need.
+        const heavy: string[] = [];
+        await page.exposeFunction("askedFor", (path: string) => void (path.endsWith("/dashboard") && heavy.push(path)));
+        await open(page, "/p/storefront/backlog");
+        await page.evaluate(() => {
+          const inner = window.fetch;
+          window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+            void (window as unknown as { askedFor: (path: string) => void }).askedFor(new URL(input instanceof Request ? input.url : String(input), location.href).pathname);
+            return inner(input, init);
+          }) as typeof window.fetch;
+        });
+        await barOf(page).locator("[data-bar-count]").waitFor();
+        expect(await dot.count()).toBe(0);
+        expect(await projectPlaceOf(page).textContent()).toBe("Project");
+
+        await page.locator("[data-frame-header]").getByRole("button", { name: /switch project$/ }).tap();
+        await page.locator(`[data-detail-sheet] a[href="${ofProject("/backlog")}"]`).tap();
+        await page.waitForURL(`**${ofProject("/backlog")}`);
+        await dot.waitFor();
+        expect(await dot.getAttribute("class")).toContain("bg-status-bad");
+        expect(await projectPlaceOf(page).textContent()).toBe("Project, main is red");
+        expect(heavy).toEqual([]);
       });
     });
 
@@ -271,7 +313,7 @@ phoneSuite(null, () => {
           await page.setViewportSize(SCREENS[0]);
         };
         await open(page, "/p/night-batch/");
-        await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).tap();
+        await page.locator("[data-sleep-banner]").getByRole("button", { name: "Wake", exact: true }).tap();
         await measure("the toast", page.locator('ol[aria-label="Notifications"] li').first(), "[data-phone-dock]");
 
         await open(page, ofProject("/settings/gates"));
@@ -327,7 +369,7 @@ phoneSuite(null, () => {
         await open(page, ofProject("/states"));
         const toggle = page.locator("#gallery-dock").getByRole("button", { name: "Other places" });
         const names = (): Promise<string[]> => labelsOf(placesOf(page));
-        const four = [...PLACES.map(({ label }) => label), "More"];
+        const four = PLACES.map(({ label }) => label);
         expect(await names()).toEqual(four);
         await toggle.tap();
         await expect.poll(names, { timeout: RENDER_TIMEOUT_MS }).toEqual(["Home", "Inbox", "Views"]);
@@ -399,27 +441,17 @@ phoneSuite(null, () => {
       }
     });
 
-    it("opens the project's pages in Settings, where the title opens the sections", async () => {
+    it("leads out of Settings to the project's pages, where the title opens the sections", async () => {
       await onStillPhone(async (page) => {
-        const link = (name: string): Locator => menuOf(page).getByRole("link", { name, exact: true });
-        const section = page.locator("[data-detail-sheet]").getByRole("link", { name: "Claude accounts" });
-        await open(page, ofProject("/settings/gates"));
-        await moreOf(page).tap();
-        await link("Backlog").waitFor();
-        expect(await link("Settings").getAttribute("aria-current")).toBe("true");
-        expect(await link("Claude accounts").count()).toBe(0);
-        await closeSheet(page);
-        await settingsTitle(page).tap();
-        await section.waitFor();
-        expect(await menuOf(page).count()).toBe(0);
-
         await open(page, ofProject("/backlog"));
-        await moreOf(page).tap();
-        await link("Settings").tap();
+        await toPage(page, "Settings");
         await page.waitForURL(`**${ofProject("/settings/general")}`);
-        await menuOf(page).waitFor({ state: "detached" });
         await settingsTitle(page).tap();
-        await section.waitFor();
+        await page.locator("[data-detail-sheet]").getByRole("link", { name: "Claude accounts" }).tap();
+        await page.waitForURL("**/settings/accounts");
+        // The host's settings are of no project: the way back is into the one used last.
+        await toPage(page, "Labels");
+        await page.waitForURL(`**${ofProject("/labels")}`);
       });
     });
   });

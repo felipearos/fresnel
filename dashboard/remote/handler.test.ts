@@ -363,6 +363,8 @@ describe("snapshot routes", () => {
       loops: [{ loop: "ralph", presence: { loop: "ralph", recent: recent.slice(-5), recentTotal: 40 } }],
       ownership: { claims: [] },
       frontier: { readAt: PUSHED_AT, view: { ready: [] }, problem: null },
+      mainCi: [],
+      openLearnings: 0,
     });
   });
 

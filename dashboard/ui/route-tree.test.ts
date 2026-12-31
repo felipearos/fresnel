@@ -12,6 +12,7 @@ const pages: RoutePages = {
   Agents: stub,
   Loop: stub,
   overview: {
+    project: stub,
     notifications: stub,
     usage: stub,
     backlog: stub,
@@ -42,6 +43,7 @@ describe("dashboard route tree", () => {
     ["/p/loggd", "/p/$project/"],
     ["/p/loggd/", "/p/$project/"],
     // Each overview page has its own route; the address stays the one it was.
+    ["/p/loggd/project", "/p/$project/project"],
     ["/p/loggd/notifications", "/p/$project/notifications"],
     ["/p/loggd/usage", "/p/$project/usage"],
     ["/p/loggd/backlog", "/p/$project/backlog"],

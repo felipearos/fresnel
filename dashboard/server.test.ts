@@ -174,7 +174,7 @@ describe("the dashboard over HTTP", () => {
       const deep = await fetch(`${server.base}/loops/ralph`);
       expect(deep.status).toBe(200);
       // ...and so must each overview page the sidebar links to.
-      for (const page of ["/notifications", "/usage", "/backlog", "/ci", "/learnings", "/ownership", "/reconciliation"]) {
+      for (const page of ["/project", "/notifications", "/usage", "/backlog", "/ci", "/learnings", "/ownership", "/reconciliation"]) {
         expect((await fetch(`${server.base}${page}`)).status).toBe(200);
       }
       expect(deep.headers.get("content-type")).toContain("text/html");

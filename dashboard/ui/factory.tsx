@@ -22,7 +22,7 @@
  * that never answered is named there with the reason (#638).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, LayoutDashboard, type LucideIcon, Menu, TriangleAlert, Workflow } from "lucide-react";
+import { Bot, LayoutDashboard, type LucideIcon, TriangleAlert, Workflow } from "lucide-react";
 import { flushSync } from "react-dom";
 
 import type { DashboardLoop, ProjectView } from "../contracts";
@@ -70,7 +70,7 @@ import { FIRST_STAGE } from "./floor-pipeline-model";
 import { emptyFloorLine, floorNotes, NO_AGENTS, projectRead } from "./floor-reads-model";
 import { InAppLink } from "./in-app-link";
 import { Loading } from "./loading";
-import { PageProse, useOldData } from "./page-frame";
+import { PageProse, useNamedView, useOldData } from "./page-frame";
 import { oldDataOf, oldest, type OldData } from "./page-frame-model";
 import { projectMarks } from "./project-rail-model";
 import { FLOOR_POLL_MS } from "./reads";
@@ -309,14 +309,7 @@ function useHistory(reads: readonly ProjectRead[], loaded: boolean, nowMs: numbe
   return history;
 }
 
-export function Factory({
-  projects,
-  more,
-}: {
-  projects: readonly ProjectView[] | null;
-  /** The sheet that the bottom bar's More opens, on a phone: the shell's. */
-  more: { open: boolean; onOpen: () => void };
-}) {
+export function Factory({ projects }: { projects: readonly ProjectView[] | null }) {
   const { reads, failed, loaded, old } = useFloor(projects);
   useOldData(old);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -331,6 +324,8 @@ export function Factory({
   // As it was left, on a phone or not: only a tap changes it, so a window made narrow and wide again finds its own view.
   const [remembered, setRemembered] = useState(() => stored(VIEW_KEY, (raw) => raw, "overview"));
   const view = phone ? phoneView(remembered) : wideView(remembered);
+  const viewName = phone ? (PHONE_VIEWS.find(([id]) => id === view)?.[1] ?? null) : null;
+  useNamedView(viewName);
   const choose = (next: string) => {
     setRemembered(next);
     store(VIEW_KEY, next);
@@ -366,17 +361,14 @@ export function Factory({
   };
   // The same rows as the Overview's list, so the dot and the list cannot disagree.
   const needsYou = useMemo(() => phone && loaded && needsRows(reads, nowMs).length > 0, [phone, loaded, reads, nowMs]);
-  const places: BarPlace[] = [
-    ...PHONE_VIEWS.map(([id, label]): BarPlace => ({
-      id,
-      label,
-      icon: VIEW_ICON[id],
-      current: view === id,
-      onTap: () => openView(id),
-      ...(id === "overview" && { mark: { dot: needsYou, tone: "bad", says: "something needs you" } }),
-    })),
-    { id: "more", label: "More", icon: Menu, current: false, expanded: more.open, onTap: more.onOpen },
-  ];
+  const places = PHONE_VIEWS.map(([id, label]): BarPlace => ({
+    id,
+    label,
+    icon: VIEW_ICON[id],
+    current: view === id,
+    onTap: () => openView(id),
+    ...(id === "overview" && { mark: { dot: needsYou, tone: "bad", says: "something needs you" } }),
+  }));
   const agents = useMemo(() => reads.reduce((sum, read) => sum + (read.dashboard?.loops.length ?? 0), 0), [reads]);
   // What every view draws a project and an agent from: the rail's letters, and the loop record behind each face.
   const projectIds = useMemo(() => (projects ?? []).map((project) => project.id), [projects]);
@@ -434,7 +426,7 @@ export function Factory({
             <section
               ref={section}
               data-floor-view={view}
-              aria-label={PHONE_VIEWS.find(([id]) => id === view)?.[1]}
+              aria-label={viewName ?? undefined}
               tabIndex={-1}
               className={cn("outline-none", view === "agents" && "space-y-3")}
             >

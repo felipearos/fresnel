@@ -29,6 +29,7 @@ import {
 interface Frame {
   help: Notes<ReactNode>;
   old: Notes<OldData>;
+  view: Notes<string>;
 }
 
 /** Null outside a frame: what a page says there is heard by nobody. */
@@ -36,7 +37,7 @@ const FrameContext = createContext<Frame | null>(null);
 
 /** Holds what the page inside says to the frame. One per header. */
 export function PageFrame({ children }: { children: ReactNode }) {
-  const [frame] = useState<Frame>(() => ({ help: createNotes<ReactNode>(), old: createNotes(sameOldData) }));
+  const [frame] = useState<Frame>(() => ({ help: createNotes<ReactNode>(), old: createNotes(sameOldData), view: createNotes<string>() }));
   return <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>;
 }
 
@@ -57,6 +58,16 @@ function useHeard<T>(notes: Notes<T> | undefined): readonly T[] {
 /** Tells the frame that this page still draws the data of a read that failed; null when it does not. */
 export function useOldData(old: OldData | null): void {
   useSay(useContext(FrameContext)?.old, old);
+}
+
+/** Names the view of the page on screen, for a header that says it: All projects has several under one address. Null names none. */
+export function useNamedView(name: string | null): void {
+  useSay(useContext(FrameContext)?.view, name);
+}
+
+/** What the page said its view is called; null when it named none. */
+export function useViewName(): string | null {
+  return useHeard(useContext(FrameContext)?.view).at(-1) ?? null;
 }
 
 /**

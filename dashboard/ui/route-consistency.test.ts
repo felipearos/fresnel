@@ -19,6 +19,7 @@ const pages: RoutePages = {
   Agents: stub,
   Loop: stub,
   overview: {
+    project: stub,
     notifications: stub,
     usage: stub,
     backlog: stub,

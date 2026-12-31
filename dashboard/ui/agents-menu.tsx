@@ -4,9 +4,10 @@
  * each one's state before it is opened. The button's accessible name lists the
  * same states, since the dot alone says nothing to a screen reader. Each row opens
  * its sheet, which asks before closing over unsaved edits. The words are
- * `agents-menu-model.ts`'s.
+ * `agents-menu-model.ts`'s. `useAgentRules` is what is under the menu, for a
+ * phone's Project page too, whose header has no such button.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
 
 import type { DashboardOverview } from "../contracts";
@@ -78,7 +79,22 @@ const SHEET_COPY: Record<MenuSheet, { title: string; description: string }> = {
   },
 };
 
-export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
+/** The rules of a project's agents, for the menu of a wide header and the Project page of a phone. */
+export interface AgentRules {
+  /** One per sheet, in the order they are listed. */
+  entries: MenuEntry[];
+  /** Reads every state again: each row is as of the moment someone looked, and a switch PR merged elsewhere shows. */
+  reload: () => void;
+  open: (sheet: MenuSheet) => void;
+  /** Whether a sheet is open. */
+  isOpen: boolean;
+  /** Why a row has no sheet, when a role nobody holds is one of them. */
+  note: string | null;
+  /** What reads the states, and the open sheet: drawn once, beside what lists the entries. */
+  parts: ReactNode;
+}
+
+export function useAgentRules(data: DashboardOverview | null): AgentRules {
   const loops = data?.loops ?? [];
   const remote = isRemote();
   const verifierLoop = loops.find((entry) => entry.role === "verifier")?.loop ?? null;
@@ -87,8 +103,8 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
   const javRead = useJav();
   const jav = javRead.read;
   const javView = jav.state === "loading" ? null : jav.data;
-  // A one-shot read, made when the header first draws: re-read it whenever the
-  // menu or the routing sheet opens, so neither shows a routing (or a failed
+  // A one-shot read, made when the list first draws: re-read it whenever the
+  // list or the routing sheet opens, so neither shows a routing (or a failed
   // read) older than the moment someone looked.
   const reloadJav = javRead.reload;
   const refreshVerifier = useRulesOnlyRefresh("verifier");
@@ -120,28 +136,72 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
       : [probeReviewer && probed.reviewer ? probed.reviewer : agentEntry("reviewer", { rostered: true, remote, view: null })]),
     routingEntry(javView, jav.state === "error"),
   ];
-  const tone = worstTone(entries);
+  return {
+    entries,
+    reload: () => {
+      reloadJav();
+      if (probeVerifier) refreshVerifier();
+      if (probeSentinel) refreshSentinel();
+      if (probeReviewer) refreshReviewer();
+    },
+    open: openSheet,
+    isOpen: open !== null,
+    note:
+      verifierLoop === null || sentinelLoop === null
+        ? "Add a loop with the verifier or sentinel role on the Agents page to set it up here."
+        : null,
+    parts: (
+      <>
+        {probeVerifier && <VerifierProbe onView={onVerifier} />}
+        {probeSentinel && <SentinelProbe onView={onSentinel} />}
+        {probeReviewer && <ReviewerProbe onView={onReviewer} />}
+        {open !== null && (
+          <GuardedSheet open onOpenChange={(next) => !next && openSheet(null)} dirty={dirty}>
+            <SheetHeader className="border-b pr-12">
+              <SheetTitle>{SHEET_COPY[open].title}</SheetTitle>
+              <SheetDescription>{SHEET_COPY[open].description}</SheetDescription>
+            </SheetHeader>
+            <div className="p-4">
+              {open === "verifier" && <VerifierSettings loop={verifierLoop} onDirtyChange={setDirty} />}
+              {open === "sentinel" && <SentinelSettings loop={sentinelLoop} onDirtyChange={setDirty} />}
+              {open === "reviewer" && <ReviewerSettings onDirtyChange={setDirty} />}
+              {open === "routing" && (
+                <JavSettings
+                  intake={{ untriaged: data?.frontier?.view?.untriaged.length ?? null, triagers: triagers(loops).map((entry) => entry.loop) }}
+                  onDirtyChange={setDirty}
+                />
+              )}
+            </div>
+          </GuardedSheet>
+        )}
+      </>
+    ),
+  };
+}
 
+/** `onSheet` hears whether a sheet of the menu is open: a phone draws no menu, but one turned upright must keep the sheet and what was typed in it. */
+export function AgentsMenu({ data, onSheet }: { data: DashboardOverview | null; onSheet: (open: boolean) => void }) {
+  const rules = useAgentRules(data);
+  const { isOpen } = rules;
+  useEffect(() => {
+    onSheet(isOpen);
+    return () => onSheet(false);
+  }, [isOpen, onSheet]);
+  const { entries } = rules;
+  const tone = worstTone(entries);
   return (
     <>
-      {probeVerifier && <VerifierProbe onView={onVerifier} />}
-      {probeSentinel && <SentinelProbe onView={onSentinel} />}
-      {probeReviewer && <ReviewerProbe onView={onReviewer} />}
+      {rules.parts}
       <DropdownMenu
         onOpenChange={(next) => {
-          if (!next) return;
-          // Each row as of the moment someone looked: a switch PR merged elsewhere shows here.
-          reloadJav();
-          if (probeVerifier) refreshVerifier();
-          if (probeSentinel) refreshSentinel();
-          if (probeReviewer) refreshReviewer();
+          if (next) rules.reload();
         }}
       >
         <DropdownMenuTrigger asChild>
           <Button
             size="icon"
             variant="ghost"
-            className="relative size-8 text-muted-foreground"
+            className="relative size-8 text-muted-foreground max-md:hidden"
             title="Verifier, Sentinel, Reviewer and Difficulty routing"
             aria-label={`Agents: ${entries.map((entry) => `${entry.label} ${entry.state}`).join(", ")}`}
           >
@@ -157,7 +217,7 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
             <DropdownMenuItem
               key={entry.sheet}
               disabled={!entry.available}
-              onSelect={() => entry.available && openSheet(entry.sheet)}
+              onSelect={() => entry.available && rules.open(entry.sheet)}
               className="flex items-center gap-2"
             >
               <span className={cn("size-1.5 shrink-0 rounded-full", DOT[entry.tone])} aria-hidden />
@@ -165,36 +225,14 @@ export function AgentsMenu({ data }: { data: DashboardOverview | null }) {
               <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground">{entry.state}</span>
             </DropdownMenuItem>
           ))}
-          {(verifierLoop === null || sentinelLoop === null) && (
+          {rules.note !== null && (
             <>
               <DropdownMenuSeparator />
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                Add a loop with the verifier or sentinel role on the Agents page to set it up here.
-              </p>
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">{rules.note}</p>
             </>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-
-      {open !== null && (
-        <GuardedSheet open onOpenChange={(next) => !next && openSheet(null)} dirty={dirty}>
-          <SheetHeader className="border-b pr-12">
-            <SheetTitle>{SHEET_COPY[open].title}</SheetTitle>
-            <SheetDescription>{SHEET_COPY[open].description}</SheetDescription>
-          </SheetHeader>
-          <div className="p-4">
-            {open === "verifier" && <VerifierSettings loop={verifierLoop} onDirtyChange={setDirty} />}
-            {open === "sentinel" && <SentinelSettings loop={sentinelLoop} onDirtyChange={setDirty} />}
-            {open === "reviewer" && <ReviewerSettings onDirtyChange={setDirty} />}
-            {open === "routing" && (
-              <JavSettings
-                intake={{ untriaged: data?.frontier?.view?.untriaged.length ?? null, triagers: triagers(loops).map((entry) => entry.loop) }}
-                onDirtyChange={setDirty}
-              />
-            )}
-          </div>
-        </GuardedSheet>
-      )}
     </>
   );
 }

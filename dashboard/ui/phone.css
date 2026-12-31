@@ -1,5 +1,5 @@
 /*
- * The frame of the dashboard on a phone (#863): the header, the sidebar sheet,
+ * The frame of the dashboard on a phone (#863): the header, the intake's sidebar sheet,
  * the banners, the toasts, the dialogs and the side sheets, with the controls
  * in them (#867). Also what a page fit for a thumb is marked with (#864, #865)
  * and, at the end, what the report pages share (#866).
@@ -202,7 +202,7 @@
   }
 
   /* Opening the sidebar sheet focuses a button, and its tooltip then covered a row. */
-  /* Not under a dialog opened from the sheet (Add project), which has help of its own. */
+  /* Not under a dialog opened from the sheet, which has help of its own. */
   body:has([data-slot="sidebar"][data-mobile="true"]):not(:has([data-slot="dialog-content"])) [data-slot="tooltip-content"] {
     display: none;
   }

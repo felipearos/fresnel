@@ -11,11 +11,15 @@
  */
 import {
   OVERVIEW_RECENT_ROWS,
+  doctors,
+  type CiHealthRead,
   type Dashboard,
   type DashboardLoop,
   type DashboardOverview,
   type FrontierOverviewRead,
   type FrontierRead,
+  type LearningsRead,
+  type MainCiView,
   type OverviewLoop,
   type OverviewPresenceView,
   type PresenceView,
@@ -43,11 +47,31 @@ export const frontierOverviewOf = (frontier: FrontierRead): FrontierOverviewRead
   return { ...rest, view: buckets };
 };
 
+/** Main as one read of a CI store says it; what a partial body leaves out is unread, never green. */
+const mainStateOf = (read: CiHealthRead | null | undefined): MainCiView["state"] => read?.view?.main?.state ?? "unread";
+
+/**
+ * Main in each repository of the project, by the rules the CI page draws it
+ * by: the home one only with a ci-doctor on the roster, since an old store
+ * outlives the doctor that wrote it, and another one unless no doctor has
+ * said a word of its main.
+ */
+export function mainCiOf({ loops, ciHealth, ciHealthOf }: Pick<Dashboard, "loops" | "ciHealth" | "ciHealthOf">): MainCiView[] {
+  const home: MainCiView[] = doctors(loops).length === 0 ? [] : [{ repo: null, state: mainStateOf(ciHealth) }];
+  const others = (ciHealthOf ?? []).map(({ repo, read }): MainCiView => ({ repo, state: mainStateOf(read) }));
+  return [...home, ...others.filter(({ state }) => state !== "unknown")];
+}
+
+const openLearningsOf = (learnings: LearningsRead | null | undefined): number | null =>
+  learnings == null ? null : learnings.sources.reduce((sum, { entries }) => sum + (entries?.length ?? 0), 0);
+
 export function overviewOf(dashboard: Dashboard): DashboardOverview {
-  const { learnings: _learnings, ciHealth: _ciHealth, ciHealthOf: _ciHealthOf, loops, frontier, ...rest } = dashboard;
+  const { learnings, ciHealth: _ciHealth, ciHealthOf: _ciHealthOf, loops, frontier, ...rest } = dashboard;
   return {
     ...rest,
     loops: loops.map(overviewLoopOf),
     frontier: frontier == null ? null : frontierOverviewOf(frontier),
+    mainCi: mainCiOf(dashboard),
+    openLearnings: openLearningsOf(learnings),
   };
 }

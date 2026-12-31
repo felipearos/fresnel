@@ -12,7 +12,7 @@ import { SHOWCASE_ID } from "../page-context";
 import { auditPage, budgetLine, verdict } from "../phone-audit";
 import { DEMO_CLOCK_PATH } from "../router";
 import SCREEN, { FACTORY_PHONE_VIEWS, viewOf } from "./factory.screen";
-import { barOf, menuOf, moreOf, ofProject } from "./screen";
+import { barOf, chipOf, ofProject, projectsOf } from "./screen";
 import { KNOWN_FAULTS } from "./screens";
 import {
   boxOf,
@@ -38,30 +38,34 @@ const FACTORY_WIDE_VIEWS = ["Overview", "Inbox", "Matrix", "Pipeline", "Timeline
 const chosenOf = (page: Page): Locator => barOf(page).locator("[aria-current]");
 
 phoneSuite(SCREEN, () => {
-  it("has no fault in any view of All projects, each opened from the bottom bar, nor in the menu behind More", async () => {
+  it("has no fault in any view of All projects, each opened from the bottom bar, nor in the sheet of projects", async () => {
     const problems: string[] = [];
     await onEachScreen("/factory", async (page, width) => {
       const audit = async (what: string): Promise<void> => {
         const findings = await page.evaluate(auditPage);
         problems.push(...verdict("/factory", findings.map((finding) => ({ ...finding, width })), KNOWN_FAULTS).map((problem) => `${what}: ${problem}`));
       };
-      expect(await labelsOf(placesOf(page))).toEqual([...FACTORY_PHONE_VIEWS, "More"]);
+      expect(await labelsOf(placesOf(page))).toEqual([...FACTORY_PHONE_VIEWS]);
       // A stored world the demo no longer reads would run, and the lengths with it.
       expect(await page.evaluate(async (path) => (await fetch(path)).json(), DEMO_CLOCK_PATH)).toMatchObject({ paused: true, elapsedMs: 0 });
       for (const [at, name] of [...FACTORY_PHONE_VIEWS, "Overview"].entries()) {
         await viewOf(page, name).tap();
         await page.locator(`[data-floor-view="${name.toLowerCase()}"]`).waitFor();
         expect(await labelsOf(chosenOf(page))).toEqual([name]);
+        expect(await page.locator("[data-frame-header] h1").innerText()).toBe(name);
         expect(await page.getByRole("tablist").count(), `${name} has tabs`).toBe(0);
         expect(await rendered(page)).toBe(true);
         await settled(page, width);
         if (width === SCREENS[0].width && at < FACTORY_PHONE_VIEWS.length) problems.push(...(await lengthOf(page, budgetLine("/factory", { tab: name }))));
         await audit(name);
       }
-      await moreOf(page).tap();
-      await menuOf(page).waitFor();
+      await chipOf(page).tap();
+      await projectsOf(page).waitFor();
       await panelsStill(page);
-      await audit("the menu");
+      await audit("the projects");
+      // An open sheet is in the history's entry, so the next size would load with it open.
+      await page.locator("[data-detail-sheet]").getByRole("button", { name: "Close" }).tap();
+      await projectsOf(page).waitFor({ state: "detached" });
     }, stillPhone);
     expect(problems, problems.join("\n")).toEqual([]);
   });
@@ -1191,18 +1195,18 @@ phoneSuite(SCREEN, () => {
       });
     });
 
-    describe("its bottom bar and its menu (#1028)", () => {
-      const PROJECT_PLACES = ["Agents", "Backlog", "Alerts", "CI", "More"];
+    describe("its bottom bar and its sheet of projects (#1028)", () => {
+      const PROJECT_PLACES = ["Agents", "Backlog", "Alerts", "Project"];
       const chosenView = (page: Page, view: string): Locator => page.locator(`[data-floor-view="${view}"]`);
       const dotOf = (page: Page): Locator => barOf(page).locator("[data-bar-dot]");
 
-      async function openMenu(page: Page): Promise<void> {
-        await moreOf(page).tap();
-        await menuOf(page).waitFor();
+      async function openProjects(page: Page): Promise<void> {
+        await chipOf(page).tap();
+        await projectsOf(page).waitFor();
         await panelsStill(page);
       }
 
-      it("stands where a project's bar does, which keeps its five places and its amber dot", async () => {
+      it("stands where a project's bar does, which keeps its four places and its marks", async () => {
         await onEachScreen("/factory", async (page, width) => {
           const own = await boxOf(barOf(page));
           await open(page, ofProject("/backlog"));
@@ -1210,9 +1214,10 @@ phoneSuite(SCREEN, () => {
           const { y, height } = await boxOf(barOf(page));
           expect({ y: own.y, height: own.height }, `at ${width}px`).toEqual({ y, height });
           expect(await labelsOf(placesOf(page))).toEqual(PROJECT_PLACES);
-          await dotOf(page).waitFor();
-          expect(await dotOf(page).count()).toBe(1);
-          expect(await dotOf(page).getAttribute("class")).toContain("bg-status-warn");
+          // An agent that waits, and main that is red.
+          await expect.poll(() => dotOf(page).count(), { timeout: RENDER_TIMEOUT_MS }).toBe(2);
+          expect(await dotOf(page).first().getAttribute("class")).toContain("bg-status-warn");
+          expect(await dotOf(page).last().getAttribute("class")).toContain("bg-status-bad");
         }, stillPhone);
       });
 
@@ -1289,9 +1294,9 @@ phoneSuite(SCREEN, () => {
           for (const { id } of known) overview[`/p/${id}/`] = /\d+ stopped/.exec(await projectRow(page, id).innerText())?.[0] ?? null;
           expect(Object.values(overview).filter((said) => said !== null)).not.toEqual([]);
 
-          await openMenu(page);
+          await openProjects(page);
           const rows = (): Promise<{ href: string; name: string; cut: boolean; text: string }[]> =>
-            menuOf(page).locator("li > a").evaluateAll((links) =>
+            projectsOf(page).locator("li > a").evaluateAll((links) =>
               links.map((link) => {
                 const name = link.querySelector<HTMLElement>(":scope > span:not([aria-hidden])")!;
                 return {
@@ -1302,7 +1307,7 @@ phoneSuite(SCREEN, () => {
                 };
               }),
             );
-          // The menu has a read of its own, which can be in after the sheet is.
+          // The sheet has a read of its own, which can be in after it is open.
           await expect
             .poll(async () => Object.fromEntries((await rows()).map(({ href, text }) => [href, /\d+ stopped/.exec(text)?.[0] ?? null])), { timeout: RENDER_TIMEOUT_MS })
             .toEqual(overview);
@@ -1313,29 +1318,29 @@ phoneSuite(SCREEN, () => {
           expect(drawn.filter(({ text }) => text.includes("Not set up")).map(({ href }) => href)).toContain("/p/status-page/");
           expect(drawn.filter(({ text }) => text.includes("Asleep")).map(({ href }) => href)).toEqual(["/p/night-batch/"]);
 
-          await menuOf(page).locator('a[href="/p/storefront/"]').tap();
+          await projectsOf(page).locator('a[href="/p/storefront/"]').tap();
           await page.waitForURL(`${demo!.origin}/p/storefront/`);
-          await menuOf(page).waitFor({ state: "detached" });
+          await projectsOf(page).waitFor({ state: "detached" });
           await page.locator("[data-frame-header] h1", { hasText: "Agents" }).waitFor();
           await expect.poll(() => labelsOf(placesOf(page)), { timeout: RENDER_TIMEOUT_MS }).toEqual(PROJECT_PLACES);
           expect(await labelsOf(chosenOf(page))).toEqual(["Agents"]);
         }, stillPhone);
       });
 
-      it("adds a project from its menu, in a dialog that outlives the menu", async () => {
+      it("adds a project from the sheet, in a dialog that outlives it", async () => {
         await onEachScreen("/factory", async (page, width) => {
-          await openMenu(page);
-          await menuOf(page).getByRole("button", { name: "Add project" }).tap();
+          await openProjects(page);
+          await projectsOf(page).getByRole("button", { name: "Add project" }).tap();
           const dialog = page.getByRole("dialog", { name: "Add project" });
           const field = dialog.getByLabel("Checkout path", { exact: true });
           await field.fill("~/code/acme-shop");
-          await menuOf(page).waitFor({ state: "detached" });
+          await projectsOf(page).waitFor({ state: "detached" });
           await panelsStill(page);
           // Another width draws the page again, and the dialog has to be the same one.
           await page.setViewportSize({ width: width - 20, height: 700 });
           await settled(page, width - 20);
           expect(await field.inputValue()).toBe("~/code/acme-shop");
-          // Turned on its side a large phone is wide enough for the desktop's page, which has no such menu.
+          // Turned on its side a large phone is wide enough for the desktop's page, whose header has no such chip.
           await page.setViewportSize({ width: 900, height: 430 });
           await settled(page, 900);
           expect(await field.inputValue()).toBe("~/code/acme-shop");
@@ -1346,16 +1351,20 @@ phoneSuite(SCREEN, () => {
           await dialog.waitFor({ state: "detached" });
           expect(new URL(page.url()).pathname).toBe("/factory");
           expect(await chosenView(page, "overview").isVisible()).toBe(true);
-          expect(await menuOf(page).count()).toBe(0);
+          expect(await projectsOf(page).count()).toBe(0);
         }, stillPhone);
       });
 
-      it("opens Settings from its menu, where the title opens the sections", async () => {
+      it("has the way to Settings and the help in its header, and nothing else beside the projects", async () => {
         await onEachScreen("/factory", async (page) => {
-          await openMenu(page);
-          await menuOf(page).getByRole("link", { name: "Settings", exact: true }).tap();
+          const header = page.locator("[data-frame-header]");
+          expect(await header.locator("a:visible, button:visible").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).toEqual([
+            "All projects, switch project",
+            "Settings",
+            "About this page",
+          ]);
+          await header.getByRole("link", { name: "Settings" }).tap();
           await page.waitForURL(`${demo!.origin}/settings/general`);
-          await menuOf(page).waitFor({ state: "detached" });
           await toSettings(page, "/settings/accounts");
         }, stillPhone);
       });

@@ -25,7 +25,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { lazyDialog } from "./lazy";
 import { DisabledTip } from "./tip";
@@ -53,9 +52,9 @@ export interface RailPage {
 export const ADD_PROJECT_KEY = "a";
 
 /**
- * The floor's labelled way in to Add project, beside the rail's tile. It
- * holds its own dialog: on a phone the rail sits in a sheet that is not
- * mounted while closed, so it cannot be asked to open one.
+ * The floor's labelled way in to Add project, beside the rail's tile, with a
+ * dialog of its own. A phone has neither: there it is the last row of the
+ * header's sheet of projects (`project-sheet.tsx`).
  */
 export function AddProjectButton({ go }: { go: (path: string) => void }) {
   const addLock = useCommandAvailability("/api/projects");
@@ -63,10 +62,9 @@ export function AddProjectButton({ go }: { go: (path: string) => void }) {
   return (
     <>
       <DisabledTip why={addLock.why} disabled={addLock.disabled}>
-        <Button size="sm" variant="outline" className="max-md:size-8 max-md:p-0" disabled={addLock.disabled} onClick={() => setAdding(true)}>
+        <Button size="sm" variant="outline" disabled={addLock.disabled} onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
-          {/* On a phone the plus alone: the header has the page's name to hold. */}
-          <span className="max-md:sr-only">Add project</span>
+          Add project
         </Button>
       </DisabledTip>
       <AddProjectDialog
@@ -347,25 +345,14 @@ export function ProjectRail({
   /** Navigate in place to a full path. */
   go: (path: string) => void;
 }) {
-  const { isMobile, setOpenMobile } = useSidebar();
   const [adding, setAdding] = useState(false);
   // The remote function serves no add: the route's availability says so, and why.
   const addLock = useCommandAvailability("/api/projects");
   const preloadHref = usePreloadHref();
   const preloadFloor = (): void => preloadHref(floorPath);
-  const travel = (path: string) => {
-    go(path);
-    if (isMobile) setOpenMobile(false);
-  };
   const add = (): void => {
     if (addLock.disabled) return;
-    // The sidebar's sheet stays open under the dialog on a phone: the dialog is
-    // mounted inside it, and closing the sheet took the dialog with it.
     setAdding(true);
-  };
-  const closeAdd = (): void => {
-    setAdding(false);
-    if (isMobile) setOpenMobile(false);
   };
   // The `a` key opens the same dialog as the tile. Listened for once; the
   // ref holds this render's `add`.
@@ -394,7 +381,7 @@ export function ProjectRail({
         onClick={(event) => {
           if (modified(event)) return;
           event.preventDefault();
-          travel(floorPath);
+          go(floorPath);
         }}
       >
         <LayoutGrid className="size-4" />
@@ -412,11 +399,11 @@ export function ProjectRail({
         </Loading>
       )}
       {view.live.map((tile) => (
-        <ProjectTile key={tile.id} tile={tile} go={travel} pages={pages} />
+        <ProjectTile key={tile.id} tile={tile} go={go} pages={pages} />
       ))}
       {view.dormant.length > 0 && <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-sidebar-border" />}
       {view.dormant.map((tile) => (
-        <ProjectTile key={tile.id} tile={tile} go={travel} pages={pages} dim />
+        <ProjectTile key={tile.id} tile={tile} go={go} pages={pages} dim />
       ))}
       {/* Right after the projects, where the list ends, rather than pinned to the rail's foot. */}
       <RailItem
@@ -441,9 +428,9 @@ export function ProjectRail({
       <span className="flex-1" />
       <AddProjectDialog
         open={adding}
-        onOpenChange={(open) => (open ? setAdding(true) : closeAdd())}
+        onOpenChange={(open) => (open ? setAdding(true) : setAdding(false))}
         onAdded={(result) => {
-          closeAdd();
+          setAdding(false);
           go(pagePath(result.project.id, "/"));
         }}
       />

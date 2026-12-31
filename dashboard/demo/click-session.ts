@@ -28,6 +28,7 @@ export const CHROMIUM = findChromium();
 
 /** The project pages under `/p/<id>/`, besides the agents page at `/p/<id>/` itself. */
 const PROJECT_PAGES = [
+  "project",
   "notifications",
   "usage",
   "backlog",

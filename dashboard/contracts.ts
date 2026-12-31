@@ -175,7 +175,8 @@ export const triagers = <T extends { role: LoopRole }>(loops: readonly T[]): T[]
 
 /** The loops that diagnose CI, in the order given. */
 export const doctors = <T extends { role: LoopRole }>(loops: readonly T[]): T[] =>
-  loops.filter((entry) => ROLE_PANELS[entry.role].ciHealth);
+  // A role this page does not know, from a bridge newer than the hosted dashboard, measures nothing.
+  loops.filter((entry) => ROLE_PANELS[entry.role]?.ciHealth === true);
 
 /** The loops that follow merged work into production, in the order given. */
 export const verifiers = <T extends { role: LoopRole }>(loops: readonly T[]): T[] =>
@@ -1675,14 +1676,28 @@ export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls"
   view: FrontierOverviewView | null;
 }
 
+/** The base branch of one of the project's repositories, in one word. */
+export interface MainCiView {
+  /** The repository's key; null for the home one. */
+  repo: string | null;
+  /** `unread`: its CI store could not be read, so nothing is known of it. */
+  state: CiMainState | "unread";
+}
+
 /**
  * The overview's body: the dashboard without the learnings and the CI health
  * (each read by its own view from `GET /api/dashboard`), with capped loops and
- * a tree-less frontier.
+ * a tree-less frontier. Of those two it keeps a word and a number, for a
+ * phone's bar and its Project page, which would otherwise read the whole
+ * dashboard on every page to draw a dot.
  */
 export interface DashboardOverview extends Omit<Dashboard, "learnings" | "ciHealth" | "ciHealthOf" | "loops" | "frontier"> {
   loops: OverviewLoop[];
   frontier: FrontierOverviewRead | null;
+  /** Main in each repository somebody measures; empty when no ci-doctor does. */
+  mainCi: MainCiView[];
+  /** How many learnings are open; null when they were not read. */
+  openLearnings: number | null;
 }
 
 /* -------------------------------------------------------------- learnings */

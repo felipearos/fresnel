@@ -186,7 +186,7 @@ function LimitRowItem({ row, nowMs }: { row: LimitRow; nowMs: number }) {
 }
 
 /** The report's rows, made once for whichever of the card and the phone's section draws them. */
-function reportLimitRows(report: ProjectUsageReport, nowMs: number): LimitRow[] {
+export function reportLimitRows(report: ProjectUsageReport, nowMs: number): LimitRow[] {
   const { account } = report;
   const daily = account?.daily ?? report.daily ?? [];
   return limitRows({

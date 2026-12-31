@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { RENDER_TIMEOUT_MS } from "../built-demo";
 import { fakeGateRunner } from "./gate-runner";
-import { addGate, barOf, fromMenu, gateRow, ofProject, press } from "./screen";
+import { addGate, barOf, fromRules, gateRow, ofProject, press } from "./screen";
 import SCREEN from "./settings-gates.screen";
 import { boxOf, browser, demo, open, openSheet, phone, phoneSuite, SCREENS, settled, still, stillPhone, toSettings } from "./suite";
 
@@ -256,7 +256,7 @@ phoneSuite(SCREEN, () => {
   describe("the sheets", () => {
     it.concurrent.each([
       { where: "Gates", path: ofProject("/settings/gates"), open: [press(/^Required CI checks/)] },
-      { where: "difficulty routing", path: ofProject("/"), open: [fromMenu("Difficulty routing")] },
+      { where: "difficulty routing", path: ofProject("/project"), open: [fromRules("Difficulty routing")] },
     ])("the chips of $where have remove buttons a thumb can hit, clear of each other", async ({ path, open }) => {
       const context = await phone();
       try {

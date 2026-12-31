@@ -25,6 +25,8 @@ export type BarPlace = {
   label: string;
   icon: LucideIcon;
   current: boolean;
+  /** Current, but on a page behind this place: a tap goes to the place's own page. */
+  behind?: boolean;
   /** A number over the icon, or a dot, amber unless its tone is bad; `says` is what a screen reader hears of it. Zero draws nothing. */
   mark?: { count: number; says: string } | { dot: boolean; tone?: "bad"; says: string };
 } & (
@@ -219,11 +221,12 @@ function Place({ place, onLeave }: { place: BarPlace; onLeave: (href: string) =>
     return (
       <InAppLink
         href={place.href}
-        aria-current={current ? "page" : undefined}
+        // "true" on a page behind it: the link leads to another one.
+        aria-current={current ? (place.behind === true ? "true" : "page") : undefined}
         className={className}
         onClick={(event) => {
           if (!isPlainClick(event)) return;
-          if (current) {
+          if (current && place.behind !== true) {
             event.preventDefault();
             window.scrollTo(0, 0);
           } else if (draftHeld()) {

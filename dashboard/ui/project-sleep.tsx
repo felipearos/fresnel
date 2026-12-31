@@ -1,7 +1,8 @@
 /**
  * Sleep project / Wake project, in the project's top bar and in a project
  * tile's right-click menu in the rail, and the strip under the top bar that
- * says the project is asleep. Both read the same store entry
+ * says the project is asleep. A phone's top bar has neither: there Sleep is a
+ * row of the Project page and Wake a button in the strip. Both read the same store entry
  * (`useProjectSleep`), so the toggle's refresh redraws the strip too.
  *
  * Sleeping asks first, because its effect outlasts the click: every agent
@@ -249,7 +250,7 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
   if (read.state === "loading" && why !== LOCAL_ONLY) {
     return (
       <Loading label="Checking sleep…">
-        <Skeleton className="h-8 w-28 max-md:w-8" />
+        <Skeleton className="h-8 w-28" />
       </Loading>
     );
   }
@@ -278,8 +279,7 @@ export function ProjectSleepToggle({ project, compact = false }: { project: stri
             }}
           >
             <Sun className="size-3.5" />
-            {/* On a phone the sun alone: the words crushed the project's name and the page's title beside them. */}
-            <span className="max-md:sr-only">{waking ? "Waking…" : "Wake project"}</span>
+            {waking ? "Waking…" : "Wake project"}
           </Button>
         </Tip>
       </DisabledTip>
@@ -427,11 +427,40 @@ export function ProjectSleepButton({ project, inSheet = false }: { project: stri
   );
 }
 
+/** The strip's way to wake the project, on a phone: its header has no button for it. */
+function WakeButton({ project, refresh }: { project: string; refresh: () => void }) {
+  const sleeps = useProjectSleeps();
+  const { disabled, why } = useCommandAvailability("/api/sleep");
+  const [waking, setWaking] = useState(false);
+  return (
+    <DisabledTip why={why} disabled={waking || disabled}>
+      {/* A thumb's height, around a button that leaves the strip its look. */}
+      <button
+        type="button"
+        disabled={waking || disabled}
+        className="group flex h-11 shrink-0 items-center outline-none disabled:opacity-50 md:hidden"
+        onClick={() => {
+          setWaking(true);
+          void wakeProject(project, () => {
+            refresh();
+            sleeps.refresh();
+          }).then(() => setWaking(false));
+        }}
+      >
+        <span className="flex h-8 items-center rounded-md border bg-background px-3 font-medium text-foreground group-focus-visible:ring-2 group-focus-visible:ring-ring">
+          {waking ? "Waking…" : "Wake"}
+        </span>
+      </button>
+    </DisabledTip>
+  );
+}
+
 /** The strip under the top bar while the project sleeps; nothing otherwise. */
 export function ProjectSleepBanner({ project }: { project: string }) {
   const tf = useTimeFormat();
   const phone = useIsMobile();
-  const state = sleepState(useProjectSleep(project).read, tf.stamp, tf.zone);
+  const { read, refresh } = useProjectSleep(project);
+  const state = sleepState(read, tf.stamp, tf.zone);
   if (state.kind !== "asleep") return null;
   const since = state.by === null ? state.since : `${state.since}, by ${state.by}`;
   return (
@@ -441,7 +470,7 @@ export function ProjectSleepBanner({ project }: { project: string }) {
         role="status"
         aria-label="Project asleep"
         data-sleep-banner
-        className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur max-md:py-0"
+        className="sticky top-12 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-status-info/25 bg-status-info/[0.06] px-4 py-1.5 text-xs backdrop-blur max-md:flex-nowrap max-md:py-0"
       >
         <NoticeWords>
           <span className="inline-flex items-center gap-2 text-foreground max-md:inline">
@@ -452,6 +481,7 @@ export function ProjectSleepBanner({ project }: { project: string }) {
           {/* The tooltip's words, which a finger never sees. */}
           <span className="ml-2 text-muted-foreground md:hidden">{since}.</span>
         </NoticeWords>
+        <WakeButton project={project} refresh={refresh} />
       </div>
     </Tip>
   );

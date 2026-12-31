@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The phone tests of what every page shares, in the built demo: the header, the menu behind More and the sheets.
+ * The phone tests of what every page shares, in the built demo: the header with its sheet of projects, the notices and the sheets.
  * The bottom bar and the way around Settings are in `frame-bars.e2e.test.ts`.
  * `suite.ts` says how the phone suite works; what is measured is in `frame.screen.ts`.
  */
@@ -12,7 +12,7 @@ import { TOAST_MS } from "../../ui/toast-model";
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { auditPage, auditPageFrame, controlsUnderInsets, FIRST_LINE_MAX, GUTTER } from "../phone-audit";
 import SCREEN from "./frame.screen";
-import { moreOf, ofProject } from "./screen";
+import { chipOf, ofProject, projectsOf } from "./screen";
 import { boxOf, browser, demo, onEachScreen, open, openSheet, PAGES_AT_ONCE, panelsStill, phone, phoneSuite, SCREENS } from "./suite";
 import { NONE, SIDEWAYS, UPRIGHT, withInsets } from "./insets";
 
@@ -38,7 +38,7 @@ phoneSuite(SCREEN, () => {
       return problems;
     }
 
-    it.each(SCREENS)("has no fault at $width px: header, sleep banner, harness notice, sidebar sheet, dialog and toast", async (screen) => {
+    it.each(SCREENS)("has no fault at $width px: header, sleep banner, harness notice, projects sheet, dialog and toast", async (screen) => {
       const context = await phone();
       try {
         const page = await context.newPage();
@@ -58,13 +58,9 @@ phoneSuite(SCREEN, () => {
         problems.push(...(await frameProblems(page, "sleep banner", screen.width)));
 
         // The demo refuses to wake a project, and the refusal is a toast.
-        await page.locator("[data-frame-header]").getByRole("button", { name: "Wake project" }).click();
+        await page.locator("[data-sleep-banner]").getByRole("button", { name: "Wake", exact: true }).click();
         const toast = page.locator('ol[aria-label="Notifications"] li').first();
         await toast.waitFor();
-        // The press can leave the button's tooltip open, over the sleep banner: that is the tooltip's place, not a fault of the frame.
-        await page.mouse.move(0, screen.height - 1);
-        await page.keyboard.press("Escape");
-        await page.locator('[data-slot="tooltip-content"]').waitFor({ state: "detached" });
         problems.push(...(await frameProblems(page, "toast", screen.width)));
         expect(await toast.isVisible(), "the toast left before it was measured").toBe(true);
 
@@ -78,15 +74,14 @@ phoneSuite(SCREEN, () => {
         problems.push(...(await frameProblems(page, "harness notice", screen.width)));
         await harness.getByRole("button", { expanded: true }).click();
 
-        await moreOf(page).click();
-        const sidebar = page.locator('[data-slot="sidebar"][data-mobile="true"]');
-        await sidebar.waitFor();
-        problems.push(...(await frameProblems(page, "sidebar sheet", screen.width)));
-        // As a finger closes it: a tap beside the sheet.
-        await page.touchscreen.tap(screen.width - 15, screen.height / 2);
-        await sidebar.waitFor({ state: "detached" });
+        await chipOf(page).click();
+        await projectsOf(page).waitFor();
+        problems.push(...(await frameProblems(page, "projects sheet", screen.width)));
+        await page.locator("[data-detail-sheet]").getByRole("button", { name: "Close" }).click();
+        await projectsOf(page).waitFor({ state: "detached" });
 
-        await page.locator("[data-frame-header]").getByRole("button", { name: "Sleep project" }).click();
+        await open(page, ofProject("/project"));
+        await page.locator("[data-project-page]").getByRole("button", { name: /^Sleep project/ }).click();
         const dialog = page.locator('[data-slot="dialog-content"]');
         await dialog.waitFor();
         problems.push(...(await frameProblems(page, "dialog", screen.width)));
@@ -127,7 +122,7 @@ phoneSuite(SCREEN, () => {
         const page = await context.newPage();
         await page.setViewportSize({ width: 320, height: 568 });
         await open(page, ofProject("/reconciliation"));
-        const crumb = page.locator("[data-frame-header]").getByRole("button", { name: /switch project$/ });
+        const crumb = chipOf(page);
         const right = async (part: Locator): Promise<number> => {
           const { x, width } = await boxOf(part);
           return x + width;
@@ -141,13 +136,14 @@ phoneSuite(SCREEN, () => {
 
     it("cuts the sleep and the harness notice to one line, and a tap shows all of it", async () => {
       await onEachScreen("/p/night-batch/", async (page, width) => {
-        for (const selector of ["[data-sleep-banner]", "[data-harness-notice]"]) {
+        // The sleep notice holds the button that wakes the project, so it is as high as a thumb.
+        for (const [selector, line] of [["[data-sleep-banner]", 45], ["[data-harness-notice]", 32]] as const) {
           const notice = page.locator(selector);
           await notice.getByRole("button", { expanded: false }).waitFor();
-          expect((await boxOf(notice)).height, `${selector} at ${width}px`).toBeLessThanOrEqual(32);
+          expect((await boxOf(notice)).height, `${selector} at ${width}px`).toBeLessThanOrEqual(line);
           await notice.getByRole("button", { expanded: false }).tap();
           await notice.getByRole("button", { expanded: true }).waitFor();
-          expect((await boxOf(notice)).height, `${selector} opened at ${width}px`).toBeGreaterThan(32);
+          expect((await boxOf(notice)).height, `${selector} opened at ${width}px`).toBeGreaterThan(line);
           const cut = await notice.evaluate((box) =>
             [...box.querySelectorAll("button *")].filter((part) => part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).overflow === "hidden").map((part) => part.textContent),
           );
@@ -166,6 +162,7 @@ phoneSuite(SCREEN, () => {
       const REFRESHES = "Refreshes every 5 seconds.";
       /** Every page with an intro, and words of it. */
       const INTROS: Readonly<Record<string, string>> = {
+        [ofProject("/project")]: "The project's other pages.",
         [ofProject("/notifications")]: "The newest alerts across every loop.",
         [ofProject("/backlog")]: "The frontier as the loops read it",
         [ofProject("/usage")]: "What the loops cost",
@@ -328,11 +325,11 @@ phoneSuite(SCREEN, () => {
   });
 
   describe("the sheets", () => {
-    it("the help of a dialog opened from the sidebar shows on a tap", async () => {
+    it("the help of a dialog opened from the projects shows on a tap", async () => {
       const context = await phone();
       try {
         const page = await context.newPage();
-        await openSheet(page, ofProject("/"), SCREEN.sheets!.find(({ sheet }) => sheet === "add project, from the sidebar")!.open);
+        await openSheet(page, ofProject("/"), SCREEN.sheets!.find(({ sheet }) => sheet === "add project, from the projects")!.open);
         await page.locator('[data-slot="dialog-content"]').getByRole("button", { name: /^About/ }).first().tap();
         await page.locator('[data-slot="tooltip-content"]').waitFor();
       } finally {

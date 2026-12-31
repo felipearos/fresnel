@@ -6,6 +6,7 @@
  * Kept apart from the React so the words and tones are tested without a DOM.
  */
 import type { JavView, ReviewerView, SentinelView, VerifierView } from "../contracts";
+import { LOCAL_ONLY } from "./remote-model";
 
 export type MenuTone = "good" | "warn" | "bad" | "idle";
 export type MenuSheet = "verifier" | "sentinel" | "reviewer" | "routing";
@@ -67,3 +68,39 @@ const RANK: Record<MenuTone, number> = { idle: 0, good: 1, warn: 2, bad: 3 };
 /** The button's dot: the worst row, so a problem shows without opening the menu. */
 export const worstTone = (entries: readonly MenuEntry[]): MenuTone =>
   entries.reduce<MenuTone>((worst, entry) => (RANK[entry.tone] > RANK[worst] ? entry.tone : worst), "idle");
+
+/** What each sheet is for, under its name on a phone's list. */
+export const RULE_LINE: Record<MenuSheet, string> = {
+  verifier: "Checks merges in production",
+  sentinel: "Turns production errors into tickets",
+  reviewer: "Reviews open pull requests",
+  routing: "Which agent takes hard tickets",
+};
+
+/**
+ * All the rows in one short status, the worst first. Null while a row is still
+ * being read and nothing is known to be wrong: "2 on" would be a guess. What
+ * is off was switched off by somebody, so it asks for nothing.
+ */
+export function rulesGlance(entries: readonly MenuEntry[]): { text: string; tone: "warn" | "bad" | "quiet"; unread?: true } | null {
+  const own = entries.filter((entry) => entry.available);
+  const problems = own.filter((entry) => entry.tone === "bad" && entry.state !== "unreadable");
+  if (problems.length > 0) return { text: problems[0]!.state, tone: "bad" };
+  const setup = own.filter((entry) => entry.state === "not set up").length;
+  if (setup > 0) return { text: `${setup} ${setup === 1 ? "needs" : "need"} setup`, tone: "warn" };
+  if (own.some((entry) => entry.state === "unreadable")) return { text: "Not read", tone: "warn", unread: true };
+  if (own.some((entry) => entry.state === "…")) return null;
+  const on = own.filter((entry) => entry.tone === "good").length;
+  // The hosted page reads the routing alone, so it cannot speak for the others.
+  if (entries.some((entry) => entry.state === "local only")) return { text: on === 0 ? "Routing off" : "Routing on", tone: "quiet" };
+  return { text: on === 0 ? "All off" : `${on} on`, tone: "quiet" };
+}
+
+/** A row's state as a phone's list words it; null while it is being read. */
+export function ruleWords({ state }: Pick<MenuEntry, "state">): string | null {
+  if (state === "…") return null;
+  if (state === "not set up") return "Needs setup";
+  if (state === "unreadable") return "Not read";
+  if (state === "local only") return LOCAL_ONLY;
+  return state.charAt(0).toUpperCase() + state.slice(1);
+}

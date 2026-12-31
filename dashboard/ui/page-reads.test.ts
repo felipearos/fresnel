@@ -18,6 +18,7 @@ import {
   loopHistoryRead,
   loopNotificationsRead,
   loopPanelRead,
+  evalProposalsRead,
   notificationsRead,
   projectSetupRead,
   projectSleepRead,
@@ -45,6 +46,12 @@ const BODY: [Screen, string[], string[]?][] = [
     ["/api/p/acme-widgets/usage?offset=0&limit=50&only=rafa", "/api/p/acme-widgets/loops/rafa/notifications", "/api/p/acme-widgets/loops/rafa/history", "/api/p/acme-widgets/loops/rafa"],
   ],
   // The first page of the merged feed: the server pages it (a remote ignores the query).
+  [
+    { page: "project" },
+    ["/api/p/acme-widgets/usage?offset=0&limit=50", "/api/p/acme-widgets/evals/proposals", "/api/p/acme-widgets/labels"],
+    // The hosted page has no labels read.
+    ["/api/p/acme-widgets/usage?offset=0&limit=50", "/api/p/acme-widgets/evals/proposals"],
+  ],
   [{ page: "notifications" }, ["/api/p/acme-widgets/notifications?offset=0&limit=15"]],
   [{ page: "usage" }, ["/api/p/acme-widgets/usage?offset=0&limit=50"]],
   // The remote does not relay labels; its page draws "local only".
@@ -107,6 +114,7 @@ describe("pageReads", () => {
         sentinelRead(P),
         reviewerRead(P),
         usageRead(P, firstUsageAsk(null)),
+        evalProposalsRead(P),
         usageRead(P, firstUsageAsk("rafa")),
         loopNotificationsRead(P, "rafa"),
         loopHistoryRead(P, "rafa"),
