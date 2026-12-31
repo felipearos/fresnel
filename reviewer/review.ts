@@ -270,6 +270,43 @@ export function attemptBudget(models: number, slot: number, usedSeconds: number,
   return left;
 }
 
+/**
+ * The line `runner-failure.ts observe` names the failure with, as `inspect.sh`
+ * prefixes it. Its signal lines are indented, so one quoting this is no match.
+ */
+const RECORDED_KIND = /^inspect: runner-failure: \S+ — ([\w-]+) \((?:live|post-hoc)\);/gm;
+
+/** `inspect.sh`'s own word that the run was killed at its budget, which for a fallback is a fraction. */
+const KILLED = /^inspect: TIMED OUT after (\d+)(?:\.\d+)?s/m;
+
+/**
+ * The failure `observe` recorded, with its own evidence only: the signals
+ * printed after it may be of other kinds, such as a denial the run met before
+ * its timeout (#1426). Null when nothing was recorded.
+ */
+function recordedFailure(stderr: string): { kind: string; evidence: string } | null {
+  const header = [...stderr.matchAll(RECORDED_KIND)].at(-1);
+  const kind = header?.[1];
+  if (header === undefined || kind === undefined) return null;
+  // A run killed at its budget may have recovered from an earlier timeout,
+  // whose signal would then explain the wrong one.
+  const budget = kind === "timeout" ? KILLED.exec(stderr)?.[1] : undefined;
+  if (budget !== undefined) return { kind, evidence: `killed after ${budget}s` };
+  const signal = `inspect:   ${kind}: `;
+  const line = stderr.slice(header.index).split("\n").find((text) => text.startsWith(signal));
+  return { kind, evidence: line?.slice(signal.length).trim() ?? "" };
+}
+
+/** Why an `inspect.sh` run failed, from its exit and stderr: the recorded kind, else the last line it printed. */
+export function failureReason(exit: number, stderr: string): string {
+  if (exit === 5) return "another run of this axis is in progress";
+  const prefix = exit === 2 ? "unavailable" : `failed (exit ${exit})`;
+  const recorded = recordedFailure(stderr);
+  if (recorded === null) return `${prefix}: ${lastLine(stderr.replace(/^inspect: /gm, ""))}`;
+  // "unavailable" is both an exit and a kind: said once.
+  return [prefix, recorded.kind === prefix ? "" : recorded.kind, recorded.evidence].filter(Boolean).join(": ");
+}
+
 /** One model's attempt at an axis, in the axis's worktree. Never rejects. */
 function attempt(options: {
   reviewer: Reviewer;
@@ -322,10 +359,7 @@ function attempt(options: {
       }
       const exit = code ?? 4;
       if (exit !== 0) {
-        const why = exit === 2 ? `unavailable: ${lastLine(stderr.replace(/^inspect: /gm, ""))}`
-          : exit === 5 ? "another run of this axis is in progress"
-          : `failed (exit ${exit}): ${lastLine(stderr.replace(/^inspect: /gm, ""))}`;
-        resolve({ exit, why, stdout, findings: [], dropped: 0 });
+        resolve({ exit, why: failureReason(exit, stderr), stdout, findings: [], dropped: 0 });
         return;
       }
       const parsed = parseReport(stdout);
@@ -351,7 +385,7 @@ function signalFiles(stageLogs: string): string[] {
  * run already in progress (exit 5) — those would fail the same way again.
  * Never rejects.
  */
-async function runAxis(options: {
+export async function runAxis(options: {
   reviewer: Reviewer;
   axis: ReviewAxis;
   root: string;
@@ -447,7 +481,7 @@ function reviewerFindings(results: readonly AxisResult[]): RawFinding[] {
   return out;
 }
 
-function summary(draft: Draft, editable: string): string {
+export function summary(draft: Draft, editable: string): string {
   const lines = [`Head ${draft.head.slice(0, 7)} — ${draft.findings.length} finding${draft.findings.length === 1 ? "" : "s"} after merging.`, "", "Reviewers:"];
   for (const run of draft.runs) {
     lines.push(`  - ${run.name} (${run.runner}, ${run.model}, ${run.axes.join("+")}): ${run.ok ? `${run.findings} finding${run.findings === 1 ? "" : "s"}` : `did not finish — ${run.why}`}`);
