@@ -22,7 +22,6 @@ import {
   readLedger,
   readLedgerHistory,
   resumePrompt,
-  STOP_SIGILS,
 } from "./phase";
 import { roleDescriptor, SIGILS } from "../roles/roles";
 
@@ -44,9 +43,11 @@ describe("the vocabulary the supervisor and the prompt share", () => {
     expect(line).toBe(PHASE_SIGIL_SOURCE);
   });
 
-  it("gives ralph.sh the same stop sigils", () => {
-    const line = /^STOP_SIGILS='<ralph>\((.*)\)<\/ralph>'$/m.exec(RALPH_SH)?.[1];
-    expect(line?.split("|").sort()).toEqual([...STOP_SIGILS].sort());
+  it("gives ralph.sh the same names where it checks an answer and where it falls back", () => {
+    const next = /"\$ENDING_NEXT" =~ \^\((.*)\)\$ \]\]/.exec(RALPH_SH)?.[1];
+    expect(next?.split("|")).toEqual([...PHASES]);
+    const last = /grep -Eo '<ralph>\((.*)\)\[ <\]'/.exec(RALPH_SH)?.[1];
+    expect(last?.split("|").sort()).toEqual([...ENDING_SIGILS].sort());
   });
 
   it("puts every boundary in the prompt, in the roster's order", () => {
