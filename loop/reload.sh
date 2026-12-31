@@ -55,7 +55,7 @@ reload_launch_env() {
   RELOAD_ENV=()
   for entry in "${RELOAD_LAUNCH_ENV[@]}"; do
     case "$entry" in
-      # Without its pid the first pass of ralph.sh updates and names itself again.
+      # The version it was on. reload_supervisor adds the one it goes to.
       RALPH_HARNESS_PID=* | RALPH_HARNESS_VERSION=* | RALPH_HARNESS_COMMIT=* | \
         RALPH_HARNESS_UPDATE=* | RALPH_HARNESS_UPDATE_DETAIL=*) continue ;;
       RALPH_RELOAD=* | RALPH_RELOAD_REHEARSAL=* | RALPH_RUN_ID=*) continue ;;
@@ -72,7 +72,7 @@ reload_launch_env() {
 # launch environment, up to where it would open a run, and then this loop's
 # preflight. A config, a lineup or a prompt that a start would refuse is found
 # here, where refusing costs nothing: after the exec it would end the loop. The
-# child updates nothing, so it reads the code that is on disk now. In the
+# child updates nothing: it reads the code the exec will run. In the
 # background and waited on, so a signal's trap still runs (signal-stop.sh).
 # Sets RELOAD_WHY and fails when it would not.
 reload_rehearse() { # <max iterations>
@@ -114,6 +114,12 @@ reload_rehearse() { # <max iterations>
     return 1
   fi
   rm -f "$verdict"
+  # A start ends when this fails, where a running loop waits before its turn.
+  timeout -k 5 120 "${RALPH_SECRETS_CMD[@]}" "${RALPH_ENV_FILTER[@]}" true >/dev/null 2>&1 </dev/null &
+  if ! wait "$!"; then
+    RELOAD_WHY="the new version would not start: its development environment could not be verified"
+    return 1
+  fi
   return 0
 }
 
@@ -126,7 +132,8 @@ reload_failed() { # <why>
 # Replace this supervisor. Comes back only when that did not happen.
 reload_supervisor() { # <why>
   local reload_left=0 reload_status reload_home="$RALPH_HOME"
-  local -a reload_before=()
+  local -a reload_before=() reload_harness=()
+  local reload_version=".ralph/logs/.reload-version-$$"
   RELOAD_WHY=""
   # Iterations started: none before the main loop has set its counter.
   RELOAD_STARTED=0
@@ -138,6 +145,16 @@ reload_supervisor() { # <why>
   fi
   say "${LOOP_DISPLAY}: reloading — ${1:-asked by an operator}"
   reload_launch_env
+  # Updated before it is tried, and not again by the exec: the request can be
+  # hours old, and a change merged since would start here without having been
+  # tried. In a subshell, since until the exec this run is on its old version.
+  (
+    harness_self_update
+    env -0 | grep -zE '^RALPH_HARNESS_(VERSION|COMMIT|UPDATE|UPDATE_DETAIL)='
+  ) >"$reload_version" 2>/dev/null </dev/null &
+  wait "$!" || true
+  mapfile -d '' -t reload_harness <"$reload_version"
+  rm -f "$reload_version"
   if ! reload_rehearse "$reload_left"; then
     reload_failed "$RELOAD_WHY"
     return 1
@@ -151,7 +168,7 @@ reload_supervisor() { # <why>
   rm -f "$RALPH_MODEL_WARNINGS_FILE" "$GATE_OUTCOME_FILE" "$PREFLIGHT_JSON"
   say "${LOOP_DISPLAY}: starting again on the newest harness, in the same process."
   mapfile -d '' -t reload_before < <(env -0)
-  reload_env "${RELOAD_ENV[@]}"
+  reload_env "${RELOAD_ENV[@]}" ${reload_harness[@]+"${reload_harness[@]}"} RALPH_HARNESS_PID="$$"
   export RALPH_RELOAD="$$:${SUPERVISOR_RUN_ID}"
   shopt -s execfail
   exec bash "${reload_home}/ralph.sh" "$reload_left"

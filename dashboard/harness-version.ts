@@ -136,6 +136,8 @@ export function createHarnessVersionKeeper(deps: {
         loops: found.map(({ worktree, ...loop }) => ({ project: ownerOf(worktree).project, loop: ownerOf(worktree).loop, ...loop })),
       })),
     };
+    // The code arrived another way, as with an agent's own start: the next change is a new update, not that one failing.
+    if (run !== null && run.endedAt !== null && run.problem !== null && !view.checkouts.some(harnessUpdatable)) run = { ...run, problem: null };
     episodes = reading.checkouts.flatMap((checkout) => episodeOf(checkout, (worktree) => ownerOf(worktree).project));
   };
   const fail = (problem: string): void => {

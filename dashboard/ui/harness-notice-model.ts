@@ -63,8 +63,8 @@ const nameOf = ({ project, loop }: HarnessAgent): HarnessAgent => ({ project, lo
 const same = (a: HarnessAgent, b: HarnessAgent): boolean => a.project === b.project && a.loop === b.loop;
 
 const isWaiting = ({ reload }: HarnessLoopView): boolean => reload?.state === "asked" || reload?.state === "paused";
-/** Of the ones asked: a loop that reloaded is done, even when the code has moved on again since. */
-const isDone = (loop: HarnessLoopView): boolean => !isWaiting(loop) && loop.reload?.state !== "failed" && loop.reload?.state !== "cannot";
+/** Of the ones asked: a loop that reloaded is done, even when the code has moved on again since. One whose version is not known is not said to be. */
+const isDone = (loop: HarnessLoopView): boolean => loop.harness !== "unknown" && !isWaiting(loop) && loop.reload?.state !== "failed" && loop.reload?.state !== "cannot";
 
 function waitsFor({ loop, reload }: HarnessLoopView): string {
   if (reload?.state === "paused") return `${loop} is paused, and updates when you resume it`;

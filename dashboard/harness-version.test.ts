@@ -412,6 +412,21 @@ describe("a press of Update", () => {
     expect(keeper.latest()).toMatchObject({ problem: null, checkouts: [{ state: "behind" }], update: { problem: "The update failed." } });
   });
 
+  it("forgets that it did not work once the code is there another way", async () => {
+    const { keeper, reads, updates, settled, pass } = await read(good());
+    keeper.update();
+    updates[0]!.end({ problem: "The harness could not be checked.", failed: [] });
+    await settled();
+    reads.at(-1)!.end(good());
+    await settled();
+    pass(10 * 60_000);
+    keeper.latest();
+    await settled();
+    reads.at(-1)!.end(after("done"));
+    await settled();
+    expect(keeper.latest().update).toMatchObject({ problem: null });
+  });
+
   it("is refused before the first reading, and when nothing can be updated", async () => {
     expect(rig().keeper.update()).toMatchObject({ ok: false, why: expect.stringContaining("not been checked yet") });
     for (const nothing of [NONE, after("asked"), after("cannot"), after("done")]) {

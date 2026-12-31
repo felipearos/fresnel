@@ -71,8 +71,10 @@ end_on_signal() { # <name> <number>
     running | degraded) host_stopping=(--host-stopping no) ;;
     *) ;;
   esac
-  timeout "${RALPH_SIGNAL_RECORD_TIMEOUT:-5}" bun "${RALPH_HOME}/loop/controls.ts" interrupted --self "$$" \
-    --signal "${1}" ${host_stopping[@]+"${host_stopping[@]}"} --key "signal-${RALPH_RUN_ID}" \
+  # A reload unsets the run id for the moment before its exec (reload.sh).
+  local run="${RALPH_RUN_ID:-${SUPERVISOR_RUN_ID:-}}"
+  RALPH_RUN_ID="$run" timeout "${RALPH_SIGNAL_RECORD_TIMEOUT:-5}" bun "${RALPH_HOME}/loop/controls.ts" interrupted --self "$$" \
+    --signal "${1}" ${host_stopping[@]+"${host_stopping[@]}"} --key "signal-${run}" \
     --why "stopped by ${1} (a shutdown, a reboot or a kill)" >/dev/null 2>&1 || true
   # Straight to the file: the terminal a SIGHUP came from is gone.
   printf '%s\n' "${LOOP_DISPLAY:-ralph}: ${1} received — recorded as interrupted; Start or Resume work picks it up." \

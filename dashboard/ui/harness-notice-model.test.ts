@@ -99,6 +99,11 @@ describe("an update that is under way", () => {
     });
   });
 
+  it("does not count an agent as updated when its version cannot be told", () => {
+    const notice = harnessNotice(view([current(fresh("ada", { harness: "unknown", asked: true }), old("rita", "asked", { ...other, asked: true }))]));
+    expect(notice).toMatchObject({ line: "Updating · 0 of 2 agents" });
+  });
+
   it("is still shown while only a paused agent is left, and asks no more often for it", () => {
     const waiting = harnessNotice(view([current(fresh("ada", { asked: true }), old("pam", "paused", { asked: true }))]));
     expect(waiting).toMatchObject({ kind: "waiting", line: "Updating · 1 of 2 agents" });

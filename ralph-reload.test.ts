@@ -313,6 +313,47 @@ describe('when it reloads', () => {
   }, 60_000);
 });
 
+describe('a change merged after the agent was asked', () => {
+  it('is tried before it is run, so one that would not start leaves the agent up', async () => {
+    const loop = reloadable(0);
+    const git = (cwd: string, ...args: string[]): string => {
+      const run = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.org', ...args], { encoding: 'utf8' });
+      if (run.status !== 0) throw new Error(`git ${args.join(' ')}: ${run.stderr}`);
+      return run.stdout.trim();
+    };
+    const origin = join(loop.root, '..', 'origin.git');
+    const dev = join(loop.root, '..', 'dev');
+    git(loop.root, 'init', '-q', '--bare', '-b', 'main', origin);
+    git(loop.home, 'init', '-q', '-b', 'main');
+    git(loop.home, 'add', '-A');
+    git(loop.home, 'commit', '-q', '-m', 'one');
+    git(loop.home, 'remote', 'add', 'origin', origin);
+    git(loop.home, 'push', '-q', '-u', 'origin', 'main');
+    git(loop.root, 'clone', '-q', origin, dev);
+    // Every update is the real one, with the real git, on the scratch checkout.
+    writeExecutable(join(loop.front, 'version'), ['#!/bin/sh', `PATH=${JSON.stringify(process.env.PATH ?? '')} exec ${JSON.stringify(REAL_BUN)} ${JSON.stringify(join(HARNESS, 'loop/harness-update.ts'))} --home ${JSON.stringify(loop.home)}`]);
+    loop.allow(1);
+    loop.start();
+    expect(await until(() => loop.turns().length === 1), loop.log()).toBe(true);
+    const first = loop.run();
+    loop.send('r-1', 'reload', { run: first });
+
+    const script = readFileSync(join(dev, 'ralph.sh'), 'utf8');
+    const anchor = '. "${RALPH_HOME}/loop/reload.sh"\n';
+    expect(script).toContain(anchor);
+    writeFileSync(join(dev, 'ralph.sh'), script.replace(anchor, `${anchor}echo "refused by the newer version" >&2; exit 1\n`));
+    git(dev, 'commit', '-q', '-a', '-m', 'a start refuses this');
+    git(dev, 'push', '-q', 'origin', 'main');
+
+    loop.finish(1);
+    expect(await until(() => loop.controls()?.reload?.failed != null), loop.log()).toBe(true);
+    expect(git(loop.home, 'rev-parse', 'HEAD')).toBe(git(dev, 'rev-parse', 'HEAD'));
+    expect(loop.controls()?.reload?.failed?.why).toContain('refused by the newer version');
+    expect(loop.exited()).toBe(false);
+    expect(loop.run()).toBe(first);
+  }, 90_000);
+});
+
 describe('from an update to the agents on it', () => {
   it('the command moves the checkout, and the loop is on the new code in the same process', async () => {
     const loop = reloadable(0);

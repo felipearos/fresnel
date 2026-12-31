@@ -30,7 +30,8 @@ RALPH_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 # Nothing here stops a loop from starting. The updater bounds its own fetch and
 # install; the outer `timeout` is for one that hangs, and one that fails, or
 # waits too long for another loop's update, leaves the code as it is.
-if [ "${RALPH_HARNESS_PID:-}" != "$$" ]; then
+# Its own function: a reload runs it before it tries the new code (reload.sh).
+harness_self_update() {
   unset RALPH_HARNESS_VERSION RALPH_HARNESS_COMMIT RALPH_HARNESS_UPDATE RALPH_HARNESS_UPDATE_DETAIL
   if HARNESS_GIT_DIR="$(git -C "$RALPH_HOME" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
     # `timeout 0` would wait for ever.
@@ -62,6 +63,9 @@ if [ "${RALPH_HARNESS_PID:-}" != "$$" ]; then
         ;;
     esac
   fi
+}
+if [ "${RALPH_HARNESS_PID:-}" != "$$" ]; then
+  harness_self_update
   export RALPH_HARNESS_PID="$$"
   # A script that cannot be parsed would end the loop; the one already read runs.
   if bash -n "${RALPH_HOME}/ralph.sh" 2>/dev/null; then
