@@ -67,15 +67,6 @@ describe('phase boundaries', () => {
     ]);
   });
 
-  it('lets a terminal sigil in the same message win over the boundary', () => {
-    const run = runSupervisor(scratchWorktree(), ['1'], {
-      FAKE_SIGIL: '<ralph>PHASE review 612</ralph> <ralph>DONE</ralph>',
-    });
-    expect(run.status).toBe(0);
-    expect(turns(run)).toHaveLength(1);
-    expect(events(run)).not.toContain('phase');
-  });
-
   it('lets AWAIT_PR win over the boundary, and resumes a phase in the fresh session it starts', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       FAKE_SIGIL_SEQUENCE: [

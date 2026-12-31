@@ -305,6 +305,17 @@ describe('loop identity', () => {
     }
   });
 
+  it('refuses a sigil outside the role when it falls back to the old patterns too', () => {
+    const run = runSupervisor(withRole('triager'), ['1'], {
+      RALPH_LOOP_NAME: 'tria',
+      FAKE_ENDING: 'fail',
+      FAKE_SIGIL_SEQUENCE: '<ralph>AWAIT_PR 7 ci</ralph>|<ralph>DONE</ralph>',
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(run.stdout).toContain('recovering the missing sigil once');
+    expect(run.argv.some((line) => line.includes('ci/pr-wait.ts'))).toBe(false);
+  });
+
   it('settles a sigil the role may use, and only recovers the ones it may not', () => {
     const ok = runSupervisor(withRole('triager'), ['1'], {
       RALPH_LOOP_NAME: 'tria',
@@ -359,7 +370,11 @@ describe('loop identity', () => {
     // No resume probe, no ledger, no boundary — and no ledger directory either,
     // which is what a later iteration would read as an interrupted ticket.
     expect(run.argv.some((line) => line.includes('prompts/phase-prompt.ts'))).toBe(false);
-    expect(run.argv.some((line) => line.includes('loop/phase.ts'))).toBe(false);
+    // The module is still asked how the turn ended (#1263), as for every role,
+    // and for nothing else.
+    const asked = run.argv.filter((line) => line.includes('loop/phase.ts'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('loop/phase.ts ending ');
     expect(existsSync(join(work.root, '.ralph', 'logs', 'phases'))).toBe(false);
     // And no record claims a phase. This is the assertion that can fail: the
     // fixture has no ledger and no claim, so `phase_resume` would return early

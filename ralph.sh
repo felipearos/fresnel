@@ -850,15 +850,15 @@ speed_record() {
   [ "$RALPH_LOOP_ROLE" = coder ] || return 0
   bun "${RALPH_HOME}/loop/speed.ts" record "$@" >/dev/null 2>> "$SUPERVISOR_LOG" || true
 }
-# The name of the last sigil in <file>, or `no-sigil`: the outcome an
-# iteration-end carries into the speed ledger. Any spelling counts here, the
-# role's set included or not — this describes how the iteration ended, it
-# decides nothing.
+# The name of the last sigil in <file>, or nothing, by the old patterns
+# (`ending_by_patterns`). Any spelling counts here, the role's set included or
+# not: it is the outcome an iteration-end carries into the speed ledger, which
+# describes how the iteration ended and decides nothing.
 last_sigil_name() { # <file>
   local name
   name="$(grep -Eo '<ralph>(DONE|RETRY_LATER|AWAIT_PR|PHASE|NEEDS_TRIAGE|ALL_BLOCKED|COMPLETE|AWAIT_HOST)[ <]' "$1" 2>/dev/null |
     tail -n 1 | sed -E 's/^<ralph>//; s/[ <]$//')"
-  printf '%s' "${name:-no-sigil}"
+  printf '%s' "$name"
 }
 
 # --- What an operator is allowed to tell this loop ---------------------------
@@ -1194,7 +1194,6 @@ done
 # Extra `ci/pr-wait.ts` flags, for a test that cannot wait out a real interval.
 read -r -a RALPH_PR_WAIT_FLAGS <<< "${RALPH_PR_WAIT_ARGS:-}"
 AWAIT_SIGIL='<ralph>AWAIT_PR [0-9]+( (ci|merge))?</ralph>'
-STOP_SIGILS='<ralph>(NEEDS_TRIAGE|COMPLETE|ALL_BLOCKED|DONE|RETRY_LATER)</ralph>'
 # `<ralph>AWAIT_HOST <n></ralph>`: the session needs a heavy local command the
 # project's host fence refuses while CI is busy, for an acceptance criterion CI
 # does not produce. `claims/host-lease.ts` owns the policy; `await_host` below runs it.
@@ -1213,10 +1212,11 @@ HOST_SIGIL='<ralph>AWAIT_HOST #?[0-9]+</ralph>'
 # so a session that yields in a circle hands off rather than spinning.
 PHASE_SIGIL='<ralph>PHASE (select|implement|verify|review|finish)( #?[0-9]+)?</ralph>'
 
-# Those four are the WHOLE vocabulary — every ending the supervisor knows how
-# to read, and the text `loop/phase.test.ts` pins against `ralph/phase.ts`. What a
-# given role may actually end with is a subset of it (`roles/roles.ts`), so each is
-# narrowed here, once, before anything reads them.
+# How a session ended is read by `loop/phase.ts ending` (`read_ending`, below).
+# These patterns, with the role's stop sigils, are what the supervisor falls
+# back to when that command gives no usable answer, and nothing else reads them;
+# `loop/phase.test.ts` pins them against the module. What a given role may
+# actually end with is a subset (`roles/roles.ts`), so each is narrowed here, once.
 #
 # A sigil outside the role's set is not matched at all: an empty pattern, which
 # `has_sigil` treats as "never", so the session falls to the missing-sigil
@@ -1238,14 +1238,6 @@ sigil_allowed() { # <SIGIL>
 has_sigil() { # <pattern> <file>
   [ -n "$1" ] || return 1
   grep -Eq "$1" "$2"
-}
-# One named sigil, honouring the role's set. The settle below reads each stop
-# sigil by its literal text rather than through STOP_SIGILS, and those reads
-# need the same fence: a ci-doctor's COMPLETE must not be settled as "backlog
-# drained" merely because the narrowed STOP_SIGILS missed it first.
-stop_sigil_seen() { # <SIGIL> <file>
-  sigil_allowed "$1" || return 1
-  grep -q "<ralph>$1</ralph>" "$2"
 }
 # Why a sigil-less turn died, when the answer is the subscription's usage
 # limit. On 2026-10-21 thirteen loops stopped within minutes as "ended without
@@ -1279,7 +1271,6 @@ fi
 sigil_allowed AWAIT_PR || AWAIT_SIGIL=""
 sigil_allowed AWAIT_HOST || HOST_SIGIL=""
 sigil_allowed PHASE || PHASE_SIGIL=""
-STOP_SIGILS="<ralph>($(printf '%s' "$RALPH_ROLE_STOP_SIGILS" | tr ' ' '|'))</ralph>"
 
 RALPH_PHASE_YIELDS="${RALPH_PHASE_YIELDS:-12}"
 if [[ ! "$RALPH_PHASE_YIELDS" =~ ^[0-9]+$ ]]; then
@@ -1587,16 +1578,114 @@ take_gate_outcome() { # <file> [once]
   rm -f "$1"
 }
 
-# 0 when <file> carries any sigil this role may use. Each pattern separately,
-# because a disallowed sigil's is empty and an empty alternation branch would
-# match everything — which would read every ending, valid or not, as "a sigil
-# was there".
-any_sigil() { # <file>
-  local pattern
-  for pattern in "$STOP_SIGILS" "$AWAIT_SIGIL" "$HOST_SIGIL" "$PHASE_SIGIL"; do
-    has_sigil "$pattern" "$1" && return 0
+# --- How a session ended ------------------------------------------------------
+# `loop/phase.ts ending` reads the final message, with the one rule of
+# precedence (`sessionSignal`), and answers in fields. `run_turn` asks it once
+# after each turn, and everything that needs to know how the session ended uses
+# the answer kept here. ENDING_KIND is `stop`, `host`, `await`, `phase` or
+# `none`; ENDING_LAST names the last ending in the text whatever the role, for
+# the speed ledger only.
+#
+# The command is read fresh from disk while this supervisor is the script it
+# was started as, so a later version may answer: fields it adds are skipped, and
+# a version this one does not know is no answer.
+ENDING_TIMEOUT_SECONDS=60
+clear_ending() {
+  ENDING_KIND=none ENDING_SIGIL="" ENDING_TICKET="" ENDING_PR=""
+  ENDING_MODE="" ENDING_NEXT="" ENDING_LAST=""
+}
+clear_ending
+
+# 0 with the ENDING_* globals set when <answer> is whole and says something
+# this supervisor can act on; 1 with ENDING_REFUSED saying why otherwise.
+take_ending_answer() { # <answer>
+  local line first=1 ended="" kind=""
+  clear_ending
+  ENDING_REFUSED=""
+  while IFS= read -r line; do
+    if [ -n "$first" ]; then
+      first=""
+      [ "$line" = "version=1" ] || { ENDING_REFUSED="its answer is not version 1"; return 1; }
+      continue
+    fi
+    # `end` is the last line: more after it is not an answer this one knows.
+    [ -z "$ended" ] || { ended=""; break; }
+    case "$line" in
+      end) ended=1 ;;
+      kind=*) kind="${line#*=}" ;;
+      sigil=*) ENDING_SIGIL="${line#*=}" ;;
+      ticket=*) ENDING_TICKET="${line#*=}" ;;
+      pr=*) ENDING_PR="${line#*=}" ;;
+      mode=*) ENDING_MODE="${line#*=}" ;;
+      next=*) ENDING_NEXT="${line#*=}" ;;
+      last=*) ENDING_LAST="${line#*=}" ;;
+      *) ;;
+    esac
+  done <<< "$1"
+  [ -n "$ended" ] || { ENDING_REFUSED="its answer was cut off"; return 1; }
+  # Checked per kind, because the callers use the fields unguarded: a number
+  # that is none would reach a wait, and an ending this role may not use would
+  # be acted on.
+  case "$kind" in
+    none) ENDING_KIND=none; return 0 ;;
+    stop) [[ " $RALPH_ROLE_STOP_SIGILS " == *" ${ENDING_SIGIL:-?} "* ]] && ENDING_KIND=stop ;;
+    host) sigil_allowed AWAIT_HOST && [[ "$ENDING_TICKET" =~ ^[0-9]+$ ]] && ENDING_KIND=host ;;
+    await)
+      sigil_allowed AWAIT_PR && [[ "$ENDING_PR" =~ ^[0-9]+$ && "$ENDING_MODE" =~ ^(ci|merge)$ ]] && ENDING_KIND=await ;;
+    phase)
+      sigil_allowed PHASE && [[ "$ENDING_TICKET" =~ ^[0-9]*$ ]] &&
+        [[ "$ENDING_NEXT" =~ ^(select|implement|verify|review|finish)$ ]] && ENDING_KIND=phase ;;
+  esac
+  [ "$ENDING_KIND" != none ] || { ENDING_REFUSED="its answer names no ending this loop can use"; return 1; }
+}
+
+# The same globals, read out of <file> with the patterns above: how every
+# ending was read before `phase.ts ending`, and what keeps a loop going when
+# that command cannot answer. Each pattern separately, because a disallowed
+# sigil's is empty and an empty alternation branch would match everything.
+ending_by_patterns() { # <file>
+  local sigil
+  clear_ending
+  ENDING_LAST="$(last_sigil_name "$1")"
+  # In the order of precedence: the role's list is `STOP_SIGILS`, filtered.
+  for sigil in $RALPH_ROLE_STOP_SIGILS; do
+    if grep -q "<ralph>${sigil}</ralph>" "$1" 2>/dev/null; then
+      ENDING_KIND=stop ENDING_SIGIL="$sigil"
+      return 0
+    fi
   done
-  return 1
+  if has_sigil "$HOST_SIGIL" "$1"; then
+    ENDING_KIND=host ENDING_SIGIL=AWAIT_HOST
+    ENDING_TICKET="$(grep -Eo "$HOST_SIGIL" "$1" | tail -n 1 | sed -E 's/.*AWAIT_HOST #?([0-9]+).*/\1/')"
+  elif has_sigil "$AWAIT_SIGIL" "$1"; then
+    ENDING_KIND=await ENDING_SIGIL=AWAIT_PR
+    sigil="$(grep -Eo "$AWAIT_SIGIL" "$1" | tail -n 1)"
+    ENDING_PR="$(printf '%s' "$sigil" | sed -E 's/.*AWAIT_PR ([0-9]+).*/\1/')"
+    ENDING_MODE="$(printf '%s' "$sigil" | sed -nE 's/.*AWAIT_PR [0-9]+ (ci|merge).*/\1/p')"
+    ENDING_MODE="${ENDING_MODE:-ci}"
+  elif has_sigil "$PHASE_SIGIL" "$1"; then
+    ENDING_KIND=phase ENDING_SIGIL=PHASE
+    sigil="$(grep -Eo "$PHASE_SIGIL" "$1" | tail -n 1)"
+    ENDING_NEXT="$(printf '%s' "$sigil" | sed -E 's/<ralph>PHASE ([a-z]+).*/\1/')"
+    ENDING_TICKET="$(printf '%s' "$sigil" | sed -nE 's/.* #?([0-9]+)<\/ralph>$/\1/p')"
+  fi
+  return 0
+}
+
+# Sets the ENDING_* globals from the final message in <file>. Never fails, and
+# bounded: a reader that hangs is one that cannot answer.
+read_ending() { # <file>
+  local answer status=0
+  answer="$(timeout --kill-after=5 "$ENDING_TIMEOUT_SECONDS" bun "${RALPH_HOME}/loop/phase.ts" ending \
+    --final "$1" --sigils "$RALPH_ROLE_SIGILS" 2>> "$SUPERVISOR_LOG")" || status=$?
+  if [ "$status" -ne 0 ]; then
+    ENDING_REFUSED="the command exited with ${status}"
+  elif take_ending_answer "$answer"; then
+    return 0
+  fi
+  # Searched for by this exact text (#1263), before the patterns are removed.
+  printf '%s\n' "ending: read by the old patterns (${ENDING_REFUSED})" >> "$SUPERVISOR_LOG" 2>/dev/null || true
+  ending_by_patterns "$1"
 }
 
 # Watches this iteration's events for the cap. Never fatal: a guard that cannot
@@ -1906,9 +1995,10 @@ orchestrator_turn() {
 }
 
 # Every model turn of an iteration, start to finish: the names of its files,
-# the turn, the line about its stderr, the observation, `final`, and one
-# recovery of a missing sigil. The caller says what is about to start and keeps
-# its own record; nothing else calls `orchestrator_turn`.
+# the turn, the line about its stderr, the observation, `final`, how it ended
+# (`read_ending`), and one recovery of a missing sigil. The caller says what is
+# about to start and keeps its own record; nothing else calls
+# `orchestrator_turn`.
 #   run_turn <tag> <prompt> <resume|fresh> [options]
 # <tag> ends the names of the turn's files, which the operator finds it by (the
 # dashboard reads how they begin); the iteration's first turn has none and is
@@ -1918,7 +2008,7 @@ orchestrator_turn() {
 #   --after <command> runs as soon as the turn ends, before everything else here
 #   --no-recovery    a missing sigil is left as it is: the recovery turn itself
 #   --cap-handoff    the token cap's handoff, see below
-# Sets ITER_STATUS, TURN_ERROR and `final`. Always returns 0.
+# Sets ITER_STATUS, TURN_ERROR, `final` and the ENDING_* globals. Always returns 0.
 run_turn() {
   local run_tag="$1" run_prompt="$2" run_session="$3"
   shift 3
@@ -1962,6 +2052,7 @@ run_turn() {
   # remains a pointer; prose in it is never classified.
   observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$run_errlog" --signals "$run_signals"
   final="$run_final"
+  read_ending "$final"
   [ -z "$run_recover" ] || recover_missing_sigil
   return 0
 }
@@ -1976,7 +2067,7 @@ run_turn() {
 recover_missing_sigil() {
   [ "$ITER_STATUS" -eq 0 ] || return 0
   [ -f "$budget_marker" ] && return 0
-  any_sigil "$final" && return 0
+  [ "$ENDING_KIND" = none ] || return 0
   # A turn the usage limit rejected is not a handoff bug: a resumed turn would
   # hit the same wall. The state `detect` armed is what the iteration's end
   # reads to wait instead of stopping.
@@ -2188,10 +2279,8 @@ release_closed_ticket() {
 # `final`. Returns 1 when the iteration should settle on what it has instead —
 # out of yields, or held at the checkpoint.
 phase_boundary() {
-  local sigil next ticket resume_prompt wrapup_prompt from checkpoint retried head branch
-  sigil="$(grep -Eo "$PHASE_SIGIL" "$final" | tail -n 1)"
-  next="$(printf '%s' "$sigil" | sed -E 's/<ralph>PHASE ([a-z]+).*/\1/')"
-  ticket="$(printf '%s' "$sigil" | sed -nE 's/.* #?([0-9]+)<\/ralph>$/\1/p')"
+  local next="$ENDING_NEXT" ticket="$ENDING_TICKET"
+  local resume_prompt wrapup_prompt from checkpoint retried head branch
   [ -n "$ticket" ] || ticket="$(claimed_issue)"
   [[ "$ticket" =~ ^[1-9][0-9]*$ ]] || ticket=""
   from="$ITERATION_PHASE"
@@ -2332,9 +2421,7 @@ release_host_lease() {
 # Once per iteration: a second request is refused without asking the store.
 # Returns 1 only when it could not resume the session at all.
 await_host() {
-  local sigil ticket claimed result outcome host_prompt waited_from
-  sigil="$(grep -Eo "$HOST_SIGIL" "$final" | tail -n 1)"
-  ticket="$(printf '%s' "$sigil" | sed -E 's/.*AWAIT_HOST #?([0-9]+).*/\1/')"
+  local ticket="$ENDING_TICKET" claimed result outcome host_prompt waited_from
   HOST_REQUESTS=$((HOST_REQUESTS + 1))
   # A session that keeps asking after its refusal is not resumed a third time.
   if [ "$HOST_REQUESTS" -gt 2 ]; then
@@ -2374,12 +2461,8 @@ await_host() {
 # fresh session that picks the outcome up. Sets `final`. Returns 1 when there
 # is nothing more to run and the iteration should settle on what it has.
 await_pr() {
-  local sigil pr mode result outcome head_sha extensions ship_prompt handoff waited_from
+  local pr="$ENDING_PR" mode="$ENDING_MODE" result outcome head_sha extensions ship_prompt handoff waited_from
   local refusal refusal_rc
-  sigil="$(grep -Eo "$AWAIT_SIGIL" "$final" | tail -n 1)"
-  pr="$(printf '%s' "$sigil" | sed -E 's/.*AWAIT_PR ([0-9]+).*/\1/')"
-  mode="$(printf '%s' "$sigil" | sed -nE 's/.*AWAIT_PR [0-9]+ (ci|merge).*/\1/p')"
-  mode="${mode:-ci}"
 
   # #807: a number that is no PR at all (the issue number, typically) would
   # be waited on for nothing. Exit 3 is the only refusal; every other exit, a
@@ -4155,6 +4238,9 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # The pipeline itself is `orchestrator_turn`, above, and `run_turn` is its
   # only caller, so every session of the iteration — this one, a sigil recovery,
   # one resumed after a PR wait, a budget handoff — runs through this one shape.
+  # An iteration stopped before its first turn reads no ending, and must not
+  # settle on the last one's.
+  clear_ending
   budget_marker=".ralph/logs/budget-${ts}-$$-${i}.json"
   wait_history=".ralph/logs/pr-wait-${ts}-$$-${i}.jsonl"
   rm -f "$budget_marker"
@@ -4190,10 +4276,9 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # What the iteration's sessions asked for next: the cap's handoff first,
   # because a stopped session's sigil is not an answer; then the supervisor's
   # wait on a PR, as often as the sessions ask and the rounds allow; then a
-  # phase boundary, which resumes the same session. The order IS the
-  # precedence (`sessionSignal` in `ralph/phase.ts` states it once): a stop
-  # sigil ends it, AWAIT_PR outranks PHASE, and anything else — a malformed
-  # PHASE included — falls to the checks below.
+  # phase boundary, which resumes the same session. Each of them ends in a turn
+  # of its own, whose ending `run_turn` has read by the time it returns. A stop
+  # sigil ends it, and so does no sigil, which falls to the checks below.
   while :; do
     if [ -f "$budget_marker" ]; then
       [ -n "$budget_handled" ] && break
@@ -4201,17 +4286,12 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
       budget_handoff
       continue
     fi
-    has_sigil "$STOP_SIGILS" "$final" && break
-    if has_sigil "$HOST_SIGIL" "$final"; then
-      await_host || break
-      continue
-    fi
-    if has_sigil "$AWAIT_SIGIL" "$final"; then
-      await_pr || break
-      continue
-    fi
-    has_sigil "$PHASE_SIGIL" "$final" || break
-    phase_boundary || break
+    case "$ENDING_KIND" in
+      host) await_host || break ;;
+      await) await_pr || break ;;
+      phase) phase_boundary || break ;;
+      *) break ;;
+    esac
   done
 
   # Recovery is part of this iteration, not the event after it. Close usage
@@ -4223,7 +4303,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   "${RALPH_HOME}/usage/usage.py" --step "iteration ${i} end" 2>&1 | tee -a "$log" | sed 's/^/usage: /'
   record --event iteration-end --stage iteration --iteration "$i" --max "$MAX" --detail "$log"
   speed_record iteration-end ${ITERATION_TICKET:+--ticket "$ITERATION_TICKET"} \
-    --outcome "$(last_sigil_name "$final")" --waited "$ITERATION_WAITED"
+    --outcome "${ENDING_LAST:-no-sigil}" --waited "$ITERATION_WAITED"
 
   # Stopped at a phase boundary: the iteration is closed, and so is the run.
   # Acted on here rather than at the next checkpoint, so a control channel
@@ -4247,7 +4327,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # the top of the loop waits out the reset. Not counted against the cap:
   # ~15 loops share one limit and hit it nightly, and a night of waits would
   # otherwise retire a loop that never failed.
-  if ! any_sigil "$final" && usage_limited; then
+  if [ "$ENDING_KIND" = none ] && usage_limited; then
     say "${LOOP_DISPLAY}: iteration ${i} hit the account's usage limit — ${USAGE_WAIT_SAID}; the claim is kept."
     record --event usage-wait --stage gate --detail "$USAGE_WAIT_SAID"
     claude_account_limited
@@ -4268,12 +4348,13 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
 
   # How this iteration ended, for the backoff: RETRY_LATER, a DONE (a strike
   # only if it left its shepherd PR untouched), or anything else, which resets
-  # it. A fault outranks RETRY_LATER here as it does below.
-  if stop_sigil_seen NEEDS_TRIAGE "$final"; then settled_as=other
-  elif stop_sigil_seen RETRY_LATER "$final"; then settled_as=retry-later
-  elif stop_sigil_seen DONE "$final"; then settled_as=done
-  else settled_as=other
-  fi
+  # it. ENDING_SIGIL is the one ending the message was read as, so this and
+  # the stops below can never settle on two different ones.
+  case "$ENDING_SIGIL" in
+    RETRY_LATER) settled_as=retry-later ;;
+    DONE) settled_as=done ;;
+    *) settled_as=other ;;
+  esac
   # Only asked when there is something to decide: frontier work with no
   # backoff pending would come back "no backoff" every time.
   if [ "$settled_as" = retry-later ] || [ -n "$SHEPHERD_PR" ] || [ -f .ralph/logs/backoff.json ]; then
@@ -4294,16 +4375,11 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   fi
   release_closed_ticket
 
-  # Checked FIRST, because these greps are unanchored substring matches and so
-  # the order IS the precedence: a log that somehow carries two sigils resolves
-  # to whichever is tested earliest. A fault has to win that tie — reading it
-  # as COMPLETE would retire a loop that never reached the backlog.
-  #
   # An infrastructure fault the iteration could not route around: it never got
   # as far as having work. Terminal in BOTH modes, unlike the stop sigils
   # below. Waiting would re-run the same broken environment on a timer, and
   # DONE would look like progress and spin at full speed until the cap.
-  if stop_sigil_seen NEEDS_TRIAGE "$final"; then
+  if [ "$ENDING_SIGIL" = NEEDS_TRIAGE ]; then
     say "${LOOP_DISPLAY}: iteration ${i} could not reach the backlog — halting for repair."
     say "       See ${log} and the journal entry for what failed."
     record --event needs-triage --stop failed --detail "$log" \
@@ -4323,14 +4399,14 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
 
   # Both stop sigils mean "nothing right now", which is terminal for an ungated
   # supervisor and a wait for a gated one. Returns 0 to keep looping.
-  if stop_sigil_seen COMPLETE "$final"; then
+  if [ "$ENDING_SIGIL" = COMPLETE ]; then
     wait_or_stop \
       "backlog drained after ${i} iteration(s)." \
       "backlog drained after ${i} iteration(s) — waiting for new work." \
       completed || exit 0
     continue
   fi
-  if stop_sigil_seen ALL_BLOCKED "$final"; then
+  if [ "$ENDING_SIGIL" = ALL_BLOCKED ]; then
     wait_or_stop \
       "everything remaining is blocked; needs human triage." \
       "everything remaining is blocked — waiting for the frontier to widen." \
@@ -4354,13 +4430,13 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # Still waiting on a PR when the iteration ran out of waits (or could not
   # build the next session's prompt) is a handoff, not a death: the claim is in
   # place and the next iteration resumes the PR under §1 priority 1.
-  if ! stop_sigil_seen DONE "$final" && has_sigil "$AWAIT_SIGIL" "$final"; then
+  if [ "$ENDING_KIND" = await ]; then
     say "${LOOP_DISPLAY}: iteration ${i} ended still waiting on a PR — the next iteration resumes it."
     continue
   fi
   # Likewise a session that kept asking for the host after its refusal: the
   # claim is in place, and the next iteration's request meets the same limits.
-  if ! stop_sigil_seen DONE "$final" && has_sigil "$HOST_SIGIL" "$final"; then
+  if [ "$ENDING_KIND" = host ]; then
     say "${LOOP_DISPLAY}: iteration ${i} ended still asking for the host — the next iteration resumes it."
     continue
   fi
@@ -4368,7 +4444,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # yields, held at the checkpoint, or a budget handoff that yielded anyway.
   # The branch, the notes and the ledger are on disk and the claim is in place.
   # Not so for a ticket closed outside the loop (#809): nothing resumes it.
-  if ! stop_sigil_seen DONE "$final" && has_sigil "$PHASE_SIGIL" "$final"; then
+  if [ "$ENDING_KIND" = phase ]; then
     if [ -n "$PHASE_CLOSED_TICKET" ]; then
       say "${LOOP_DISPLAY}: iteration ${i} ended at a phase boundary after wrapping up closed #${PHASE_CLOSED_TICKET}."
     else
@@ -4376,7 +4452,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     fi
     continue
   fi
-  if ! stop_sigil_seen DONE "$final"; then
+  if [ "$ENDING_KIND" = none ]; then
     # Still fatal in either mode. A missing sigil means the iteration died, for
     # the reason in TURN_ERROR or an unknown one, and a supervisor that shrugged that off and waited
     # would restart the same failure until it hit the cap.

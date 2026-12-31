@@ -701,19 +701,6 @@ describe('the ungated supervisor', () => {
     expect(run.argv.filter((l) => l.startsWith('claude run-id='))).toHaveLength(1);
   });
 
-  it('lets a fault outrank a soft stop when the final message carries both', () => {
-    // The supervisor matches sigils as unanchored substrings, so the order the
-    // greps are written IS the precedence. Reading this message as COMPLETE would
-    // retire a loop that never reached the backlog, and retire it exit 0 — an
-    // orderly finish, to anyone watching.
-    const run = runSupervisor(scratchWorktree(), ['5'], {
-      FAKE_SIGIL: '<ralph>COMPLETE</ralph> then <ralph>NEEDS_TRIAGE</ralph>',
-    });
-
-    expect(run.status).toBe(1);
-    expect(run.stdout).toContain('halting for repair');
-  });
-
   it('runs up to the cap and then stops', () => {
     const run = runSupervisor(scratchWorktree(), ['3']);
     expect(run.status).toBe(0);

@@ -133,8 +133,8 @@ describe("the role descriptors", () => {
 
 
   it("knows every terminal sigil the phase roster does", () => {
-    // `loop/phase.ts` owns the terminal sigils and `ralph.sh` carries the same list
-    // (`loop/phase.test.ts` pins that). A sigil added there and missing here would be
+    // `loop/phase.ts` owns the terminal sigils, and `ralph.sh` gets each role's
+    // share of them from `roles/role-behaviour.ts`. A sigil added there and missing here would be
     // absent from every role's set, and therefore silently unmatched at
     // runtime — the supervisor would take it for no sigil at all.
     for (const sigil of STOP_SIGILS) expect(SIGILS, `${sigil} is not a known sigil`).toContain(sigil);

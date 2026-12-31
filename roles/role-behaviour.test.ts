@@ -34,10 +34,9 @@ describe("the behaviour a role hands the supervisor", () => {
   });
 
   it("keeps the stop sigils in the phase roster's order, filtered and never re-ordered", () => {
-    // The order mirrors `loop/phase.ts` so the two read the same way. It is not what
-    // decides the supervisor's precedence — `ralph.sh` turns this list into one
-    // `grep -E` alternation — which is why re-ordering is safe and drifting
-    // from the roster is not.
+    // The order is the precedence `ralph.sh` falls back to when `phase.ts ending`
+    // cannot answer: it looks for each of these in turn and the first one found
+    // is the ending. Re-ordered, the fallback and the command would disagree.
     expect(roleBehaviour("coder").stopSigils).toEqual(["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE"]);
     expect(roleBehaviour("ci-doctor").stopSigils).toEqual(["NEEDS_TRIAGE", "RETRY_LATER", "ALL_BLOCKED", "DONE"]);
     expect(roleBehaviour("triager").stopSigils).toEqual(["NEEDS_TRIAGE", "RETRY_LATER", "ALL_BLOCKED", "DONE"]);
