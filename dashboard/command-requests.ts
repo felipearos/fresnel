@@ -874,6 +874,7 @@ export const COMMAND_PARSERS: Record<RelayedCommandKind, (body: unknown) => unkn
   "eval-proposal-open-pr": parseEvalProposalOpenPr,
   "settings-propose": parseProjectEdit,
   "push-device": parsePushDevice,
+  "harness-update": parseHarnessUpdate,
 };
 
 /** An improver proposal's id as `evals/evals-improve.ts` makes it (`prop-1a2b3c4d`); it becomes a CLI argument, so nothing else passes. */
@@ -951,6 +952,12 @@ export function isPushEndpoint(endpoint: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The Update button (`POST /api/harness-update`): the body says nothing, since what to update is the server's to know. */
+export function parseHarnessUpdate(raw: unknown): Record<never, never> {
+  if (!isObject(raw)) throw invalid("the request body must be a JSON object");
+  return {};
 }
 
 /**

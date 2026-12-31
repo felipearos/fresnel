@@ -312,7 +312,8 @@ function expected(kind: keyof typeof COMMAND_PARSERS, raw: string): { status: nu
 }
 
 describe("the preview's command bodies match production", () => {
-  const malformed = COMMANDS.flatMap(([path, kind]) => ["{", "[]", "{}"].map((raw) => [path, kind, raw] as const));
+  // The harness update takes nothing, so `{}` is its whole body.
+  const malformed = COMMANDS.flatMap(([path, kind]) => (kind === "harness-update" ? ["{", "[]"] : ["{", "[]", "{}"]).map((raw) => [path, kind, raw] as const));
 
   it.each(malformed)("POST %s (%s) answers %s as the parser does", async (path, kind, raw) => {
     const want = expected(kind, raw);
@@ -340,8 +341,8 @@ describe("the preview's command bodies match production", () => {
     "/api/resume-work": {},
   };
 
-  it("has a body for every canned command but the Settings proposal and the push devices, which name no loop", () => {
-    const naming = COMMANDS.filter(([, kind]) => kind !== "settings-propose" && kind !== "push-device").map(([path]) => path);
+  it("has a body for every canned command but the Settings proposal, the push devices and the harness update, which name no loop", () => {
+    const naming = COMMANDS.filter(([, kind]) => kind !== "settings-propose" && kind !== "push-device" && kind !== "harness-update").map(([path]) => path);
     expect(Object.keys(wellFormed).sort()).toEqual(naming.sort());
   });
 

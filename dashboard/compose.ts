@@ -51,6 +51,7 @@ import { createClaudeAccountsAdapter } from "./claude-accounts-adapter";
 import { createProjectReposAdapter } from "./project-repos-adapter";
 import { createPushAdapter } from "./push-adapter";
 import { createHarnessVersionKeeper, harnessLoopsFrom } from "./harness-version";
+import { createHarnessUpdateAdapter, HARNESS_UPDATE_TIMEOUT_MS } from "./harness-update-adapter";
 import { createHarnessVersionAdapter } from "./harness-version-adapter";
 import { createConnectorsAdapter } from "./connectors-adapter";
 import { createEvalsAdapter } from "./evals-adapter";
@@ -463,6 +464,7 @@ export function composeServer(deps: ServerDeps): ComposedServer {
       .readLocal();
   // Longer than the CLI's own 90 s, so a slow fetch ends in its answer and not in a kill.
   const harnessExecutor = deps.executor(110_000);
+  const harnessUpdateExecutor = deps.executor(HARNESS_UPDATE_TIMEOUT_MS);
   const harnessAdapter = createHarnessVersionAdapter({
     cliDir: config.cliDir,
     ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
@@ -472,6 +474,11 @@ export function composeServer(deps: ServerDeps): ComposedServer {
   // One keeper for the server: the page and the notification use the same reading.
   const harnessVersion = createHarnessVersionKeeper({
     adapter: harnessAdapter,
+    updater: createHarnessUpdateAdapter({
+      cliDir: config.cliDir,
+      ...(config.bunPath === undefined ? {} : { bunPath: config.bunPath }),
+      exec: harnessUpdateExecutor,
+    }),
     loops: async () => harnessLoopsFrom(registry.list().map(({ id, roots }) => ({ project: id, read: localRead(roots) }))),
   });
   const fetch = createHandler({

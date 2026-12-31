@@ -4,6 +4,7 @@
  * its read failed. The frame's pieces are `page-frame.tsx`.
  */
 import type { Read } from "./query-reads";
+import { shortTime, type ShortClock } from "./time-format";
 
 /** What the parts of a page have said, by who said it, in the order they first spoke. */
 export interface Notes<T> {
@@ -69,17 +70,12 @@ export function oldest(list: readonly (OldData | null)[]): OldData | null {
   return found;
 }
 
-/** How the frame writes a moment: `TimeFormat` in the shell, Chile's clock on the intake. */
-export interface FrameClock {
-  date(at: Date): string;
-  time(at: Date): string;
-  dayTime(at: Date): string;
-}
+/** How the frame writes a moment. */
+export type FrameClock = ShortClock;
 
 /** "10:42", or with its day when that is not today: a page left open overnight shows yesterday's data. */
 export function oldDataTime(old: OldData, now: Date, clock: FrameClock): string | null {
-  if (old.at === null) return null;
-  return clock.date(old.at) === clock.date(now) ? clock.time(old.at) : clock.dayTime(old.at);
+  return old.at === null ? null : shortTime(old.at, now, clock);
 }
 
 /** The line's words; a page in another language brings its own. */

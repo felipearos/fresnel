@@ -154,6 +154,14 @@ export function harnessVersionRead(): ReadTarget<RouteResponse<"GET /api/harness
 }
 
 /**
+ * The same reading while an update goes on, so that the count moves as the
+ * agents do. The server answers from memory; the hosted store is asked half as often.
+ */
+export function harnessFollowRead(remote: boolean): ReadTarget<RouteResponse<"GET /api/harness-version">> {
+  return { url: "/api/harness-version", intervalMs: remote ? 2 * POLL_MS : POLL_MS };
+}
+
+/**
  * The host's push devices (#872): one answer per machine, like its settings
  * above. Not slow: the hosted store catches up a moment after a change is
  * answered, too late for the read made right after it.

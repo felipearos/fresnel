@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { awaitsApproval, badgeCount, barPageOf, keyboardOpen, needsOperator } from "./bottom-bar-model";
+import { awaitsApproval, badgeCount, barPlaceOf, keyboardOpen, mainRedWords, needsOperator } from "./bottom-bar-model";
 
 describe("the bar", () => {
-  it("has a place for four pages, and none for the rest", () => {
-    expect(["agents", "backlog", "notifications", "ci"].map(barPageOf)).toEqual(["agents", "backlog", "notifications", "ci"]);
-    expect(["loop", "usage", "settings", "host-settings", "factory"].map(barPageOf)).toEqual([null, null, null, null, null]);
+  it("has a place for four pages", () => {
+    for (const page of ["agents", "backlog", "notifications", "project"]) expect(barPlaceOf(page), page).toEqual({ page, behind: false });
+  });
+
+  it("puts an agent's page behind Agents, and every other page behind Project", () => {
+    expect(barPlaceOf("loop")).toEqual({ page: "agents", behind: true });
+    for (const page of ["ci", "usage", "labels", "settings", "host-settings", "states"]) expect(barPlaceOf(page), page).toEqual({ page: "project", behind: true });
+  });
+
+  it("marks Project only while a main is known to be red, and says where", () => {
+    expect(mainRedWords(undefined)).toBeNull();
+    expect(mainRedWords([{ repo: null, state: "green" }, { repo: "web", state: "unread" }, { repo: "api", state: "unknown" }])).toBeNull();
+    expect(mainRedWords([{ repo: null, state: "red" }, { repo: "web", state: "green" }])).toBe("main is red");
+    expect(mainRedWords([{ repo: null, state: "green" }, { repo: "web", state: "red" }])).toBe("main is red in web");
+    expect(mainRedWords([{ repo: null, state: "red" }, { repo: "web", state: "red" }])).toBe("main is red in 2 repositories");
   });
 
   it("writes a count in at most three characters", () => {

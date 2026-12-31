@@ -131,6 +131,7 @@ import {
   claudeAccountsRead,
   projectsHealthRead,
   projectsRead,
+  harnessFollowRead,
   harnessVersionRead,
   hostSettingsRead,
   pushRead,
@@ -556,6 +557,14 @@ export const useProjects = (): Polled<ProjectsView> => usePolled(projectsRead())
 export const useHostSettings = (): Polled<HostSettingsView> => usePolled(hostSettingsRead());
 /** The harness the loops run (#941); relayed, so the remote page reads it too. */
 export const useHarnessVersion = (): Polled<HarnessVersionView> => usePolled(harnessVersionRead());
+/** Beside `useHarnessVersion`: while `on`, the one entry both share is read as fast as an update moves. */
+export const useHarnessFollow = (on: boolean): void => {
+  const { refresh } = usePolled(on ? harnessFollowRead(isRemote()) : null);
+  // A shorter interval counts from the next read on, and the one already waited for can be a minute away.
+  useEffect(() => {
+    if (on) refresh();
+  }, [on, refresh]);
+};
 /** The host's push devices (#872); published, so the remote page reads them too. */
 export const usePush = (): Polled<PushView> => usePolled(pushRead());
 

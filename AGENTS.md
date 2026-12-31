@@ -96,6 +96,11 @@ folder by what it does; tests sit beside their sources.
   before it sets it on `ralphloops.slice`, #957),
   `harness-update.ts` (what every start of a loop runs first: fast-forward that
   checkout, and name the version the run is on),
+  `reload.sh` (how a running supervisor replaces itself with the newest harness
+  between two iterations: the same process and claim, never stopped; whatever
+  fails leaves it running as it was), `reload-state.ts` (what a loop's control
+  record says of that), `harness-reload.ts` (the CLI that updates the checkout
+  and asks every running agent on older code to do it),
   `run-log.ts` (every run's start and end with its version, and the CLI that lists them),
   `locked-file.ts` (the one way to change a JSON record that processes share:
   its lock, breaking one whose holder died, and the whole write; a new store

@@ -56,17 +56,32 @@ export const ofProject = (page: string): string => `/p/${SHOWCASE_ID}${page}`;
 /** The page that stands alone, for the team that reports: it has no notice about the harness. */
 export const INTAKE = ofProject("/intake");
 
-/** The bottom bar, and its last place, which opens the sidebar's sheet. */
+/** The bottom bar, and its last place, which opens the list of a project's other pages. */
 export const barOf = (page: Page): Locator => page.locator("[data-bottom-bar]");
-export const moreOf = (page: Page): Locator => barOf(page).getByRole("button", { name: "More" });
-export const menuOf = (page: Page): Locator => page.locator('[data-slot="sidebar"][data-mobile="true"]');
+export const projectPlaceOf = (page: Page): Locator => barOf(page).getByRole("link", { name: /^Project\b/ });
+/** From a page of a project to one the bar has no place for, as a finger goes: the Project page, then the row that starts with `name`. */
+export async function toPage(page: Page, name: string): Promise<void> {
+  await projectPlaceOf(page).tap();
+  await page.locator("[data-project-page]").getByRole("link", { name: new RegExp(`^${name}\\b`) }).tap();
+}
+/** The project's name in the header, which opens the sheet of every project. */
+export const chipOf = (page: Page): Locator => page.locator("[data-frame-header]").getByRole("button", { name: /switch project$/ });
+export const projectsOf = (page: Page): Locator => page.locator("[data-detail-sheet]").getByRole("navigation", { name: "Projects" });
+/** The button of the update strip, on every page, which opens its sheet. */
+export const updateOf = (page: Page): Locator => page.locator("[data-harness-notice]").getByRole("button", { name: /^(Update|Details)$/ });
 /** The title of a Settings page, which opens the sheet of sections (#1038). */
 export const settingsTitle = (page: Page): Locator => page.locator("[data-frame-header] h1").getByRole("button");
 
 export const press = (name: string | RegExp): Opener => (page) => page.getByRole("button", { name }).first().click();
-export const fromMenu = (name: string): Opener => async (page) => {
-  await page.locator("[data-frame-header]").getByRole("button", { name: /^Agents:/ }).click();
-  await page.getByRole("menuitem", { name }).click();
+/** On the Project page: the list of the agents' rules, and one of them out of it. */
+export const rulesOf: Opener = async (page) => {
+  await page.locator("[data-project-page]").getByRole("button", { name: /^Agent rules/ }).click();
+  await page.locator("[data-detail-sheet]").getByRole("button", { name: /^Difficulty routing/ }).waitFor();
+};
+export const fromRules = (name: string): Opener => async (page) => {
+  await rulesOf(page);
+  await page.locator("[data-detail-sheet]").getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await page.locator("[data-detail-sheet]").waitFor({ state: "detached" });
 };
 
 /** The row of a gate on the Gates page (#1041). */

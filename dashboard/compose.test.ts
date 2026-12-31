@@ -436,7 +436,7 @@ describe("composeServer", () => {
               update: { command: "git -C /h/ralph pull --ff-only" },
               owed: true,
               own: [worktree],
-              loops: [{ worktree, harness: "old" }],
+              loops: [{ worktree, harness: "old", reload: { state: "asked", why: null, ticket: null } }],
             },
           ],
         }),
@@ -449,7 +449,7 @@ describe("composeServer", () => {
     expect(callsOf("loop/push-notification.ts")).toEqual([]);
     const view = async () => (await (await composed.fetch(get("/api/harness-version"))).json()) as { readAt: string | null; checkouts: { loops: unknown[] }[] };
     await vi.waitFor(async () => expect((await view()).readAt).not.toBeNull());
-    expect((await view()).checkouts.map(({ loops }) => loops)).toEqual([[{ project: "a", loop: "ralph", harness: "old" }]]);
+    expect((await view()).checkouts.map(({ loops }) => loops)).toEqual([[{ project: "a", loop: "ralph", harness: "old", reload: { state: "asked", why: null, ticket: null } }]]);
     expect(callsOf("loop/harness-version.ts").map(({ args }) => args.slice(1))).toEqual([
       ["--json", "--start", `${CLI_DIR}/start.sh`, "--worktree", worktree],
     ]);

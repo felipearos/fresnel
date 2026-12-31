@@ -2,21 +2,39 @@
  * What the bottom bar of a phone decides (#991): which place is current, what
  * a mark says, when an agent needs the operator and when the keyboard is open.
  */
-import type { ControlView, DashboardLoop } from "../contracts";
+import type { ControlView, DashboardLoop, MainCiView } from "../contracts";
 import { keyboardOver, LEAST_KEYBOARD } from "./detail-sheet-model";
 
-/** The pages of a project the bar opens by itself, in its order. Any other is behind More. */
+/** The pages of a project the bar opens by itself, in its order. Project lists the others. */
 export const BAR_PAGES = [
   { page: "agents", label: "Agents" },
   { page: "backlog", label: "Backlog" },
   { page: "notifications", label: "Alerts" },
-  { page: "ci", label: "CI" },
+  { page: "project", label: "Project" },
 ] as const;
 
 export type BarPage = (typeof BAR_PAGES)[number]["page"];
 
-/** The bar's page for the one on screen; null for a page behind More. */
-export const barPageOf = (page: string): BarPage | null => BAR_PAGES.find((entry) => entry.page === page)?.page ?? null;
+/**
+ * The place that is current for the page on screen. `behind`: the page is one
+ * the place leads to and not the place's own, so a tap there goes back to it.
+ * An agent's page is behind Agents, and every page the bar has no place for is
+ * behind Project, which lists them.
+ */
+export function barPlaceOf(page: string): { page: BarPage; behind: boolean } {
+  const own = BAR_PAGES.find((entry) => entry.page === page)?.page;
+  if (own !== undefined) return { page: own, behind: false };
+  return { page: page === "loop" ? "agents" : "project", behind: true };
+}
+
+/** What the mark on Project says while main is red, naming the repository when it is not the home one; null while no main is known to be red. */
+export function mainRedWords(mains: readonly MainCiView[] | undefined): string | null {
+  const red = (mains ?? []).filter(({ state }) => state === "red");
+  if (red.length === 0) return null;
+  if (red.length > 1) return `main is red in ${red.length} repositories`;
+  const { repo } = red[0]!;
+  return repo === null ? "main is red" : `main is red in ${repo}`;
+}
 
 /** A count as a badge has room for it. The sidebar and the bar both write it so, or they would not agree. */
 export const badgeCount = (count: number): string => (count > 99 ? "99+" : String(count));

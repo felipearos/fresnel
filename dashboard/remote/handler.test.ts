@@ -363,6 +363,8 @@ describe("snapshot routes", () => {
       loops: [{ loop: "ralph", presence: { loop: "ralph", recent: recent.slice(-5), recentTotal: 40 } }],
       ownership: { claims: [] },
       frontier: { readAt: PUSHED_AT, view: { ready: [] }, problem: null },
+      mainCi: [],
+      openLearnings: 0,
     });
   });
 
@@ -1212,6 +1214,7 @@ describe("every route-table row is answered as its kind says", () => {
     "eval-proposal-open-pr": { proposal: "prop-1a2b3c4d" },
     "settings-propose": { baseBranch: "release" },
     "push-device": { action: "test" },
+    "harness-update": {},
   };
   const REMOTE_ONLY: Record<RemoteOnlyServes, [status: number, error: string | null]> = {
     bridge: [200, null],

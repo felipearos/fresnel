@@ -202,6 +202,8 @@ export const COMMAND_TTL_SECONDS: Record<RelayedCommandKind, number> = {
   "settings-propose": 300,
   // The operator is holding the device and watching the page.
   "push-device": 60,
+  // The same: it acts on the changes the page shows.
+  "harness-update": 60,
 };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
@@ -218,8 +220,12 @@ const noLoop = (name: string): Response => json({ error: `no loop '${name}'` }, 
 const localOnly = (what: string): Response =>
   failure(403, "LocalOnly", `${what} is only available on the local dashboard`);
 
-const storeOutdated = (): Response =>
-  failure(503, "StoreOutdated", "the hosted store needs an update first, so push devices can only be changed on the local dashboard until then");
+const storeOutdated = (kind: "push-device" | "harness-update"): Response =>
+  failure(
+    503,
+    "StoreOutdated",
+    `the hosted store needs an update first, so ${kind === "push-device" ? "push devices can only be changed" : "the agents can only be updated"} on the local dashboard until then`,
+  );
 
 const bridgeNotLive = (): Response =>
   failure(503, "BridgeNotLive", "the machine's bridge is offline, so nothing could pick the command up; try again when it is back");
@@ -533,6 +539,18 @@ export function createRemoteHandler({
     return row?.ready === true;
   };
 
+  /** Whether the store takes a `harness-update` command: one from before it would refuse the insert as a server fault. */
+  const takesHarnessUpdate = async (): Promise<boolean> => {
+    const [row] = await sql<{ ready: boolean }>(
+      `select exists (
+         select 1 from pg_catalog.pg_constraint
+         where conrelid = to_regclass('ralph.command') and conname = 'command_kind_check'
+           and pg_catalog.pg_get_constraintdef(oid) like '%''harness-update''%'
+       ) as ready`,
+    );
+    return row?.ready === true;
+  };
+
   /* -------------------------------------------------------------- versions */
 
   /** Every asked key's current version, in one statement that reads no body; null when none. */
@@ -635,7 +653,8 @@ export function createRemoteHandler({
     const { id: _stampId, via: _stampVia, ...edit } = fields;
     const sameBody = WHOLE_BODY_KINDS.includes(kind) ? JSON.stringify(edit) : null;
 
-    if (kind === "push-device" && !(await takesPushDevices())) return storeOutdated();
+    if (kind === "push-device" && !(await takesPushDevices())) return storeOutdated(kind);
+    if (kind === "harness-update" && !(await takesHarnessUpdate())) return storeOutdated(kind);
 
     let row: CommandRow | undefined;
     try {

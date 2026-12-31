@@ -10,7 +10,7 @@ import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { SHOWCASE_ID } from "../page-context";
 import { auditPage } from "../phone-audit";
 import SCREEN from "./learnings.screen";
-import { ofProject } from "./screen";
+import { ofProject, toPage } from "./screen";
 import { demo, phone, phoneSuite, SCREENS, settled, still } from "./suite";
 
 phoneSuite(SCREEN, () => {
@@ -296,8 +296,7 @@ phoneSuite(SCREEN, () => {
         await page.goto(`${demo!.origin}${ofProject("/labels")}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
         await answerWith(page, "never");
-        await page.locator("[data-bottom-bar]").getByRole("button", { name: /^More/ }).tap();
-        await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: /^Learnings/ }).tap();
+        await toPage(page, "Learnings");
         const loading = page.getByRole("status").filter({ hasText: "Loading learnings…", visible: true });
         await loading.waitFor();
         expect(await loading.count()).toBe(1);

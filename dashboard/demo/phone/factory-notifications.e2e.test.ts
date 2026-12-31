@@ -10,7 +10,7 @@ import type { PushView } from "../../contracts";
 
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import SCREEN, { BROKEN, DESKTOP } from "./factory-notifications.screen";
-import { barOf, moreOf, ofProject } from "./screen";
+import { barOf, ofProject, toPage } from "./screen";
 import { boxOf, browser, demo, onEachScreen, open, phone, phoneSuite, SCREENS, settled, still, stillPhone, stoodStill, toSettings } from "./suite";
 
 phoneSuite(SCREEN, () => {
@@ -325,7 +325,6 @@ phoneSuite(SCREEN, () => {
     // An installed app has no address bar: a page no tap leads to is a page the phone does not have.
     it.each([
       { from: "the header of All projects", path: "/factory" },
-      { from: "the menu of All projects", path: "/factory" },
       { from: "a project's page", path: ofProject("/backlog") },
     ])("the alerts of this device are reached by taps alone from $from", async ({ from, path }) => {
       const context = await phone();
@@ -334,15 +333,12 @@ phoneSuite(SCREEN, () => {
         page.setDefaultTimeout(RENDER_TIMEOUT_MS);
         await page.goto(`${demo!.origin}${path}`, { timeout: RENDER_TIMEOUT_MS });
         expect(await rendered(page)).toBe(true);
-        const menu = page.locator('[data-sidebar="sidebar"][data-mobile="true"]');
         if (from === "the header of All projects") {
           await page.locator("[data-frame-header]").getByRole("link", { name: "Settings" }).tap();
         } else {
-          await moreOf(page).tap();
-          await menu.getByRole("link", { name: "Settings", exact: true }).tap();
+          await toPage(page, "Settings");
         }
         await page.waitForURL("**/settings/general");
-        await menu.waitFor({ state: "detached" });
         await toSettings(page, "/settings/notifications");
         await page.getByRole("heading", { name: "This device" }).waitFor();
       } finally {

@@ -2227,7 +2227,9 @@ describe("the harness watchdog (#941)", () => {
     expect(flag(call, "--priority")).toBe("normal");
     expect(flag(call, "--occurrence")).toBe(`harness-behind:${EPISODE.commit}:/h/ralph`);
     const body = flag(call, "--body");
-    for (const said of ["/h/ralph", "3 merged changes", EPISODE.oldestAt, EPISODE.update.command, "restart"]) expect(body).toContain(said);
+    for (const said of ["/h/ralph", "3 merged changes", EPISODE.oldestAt, "press Update in the dashboard", "after the work it is on"]) expect(body).toContain(said);
+    // Updating is the button's: a command run by hand leaves every agent on the old code.
+    expect(body).not.toContain("git ");
     expect(r.told).toEqual([["/h/ralph", EPISODE.commit]]);
     // The recorded episode asks for nothing on the second pass.
     expect(r.projectReads()).toBe(1);
@@ -2246,12 +2248,13 @@ describe("the harness watchdog (#941)", () => {
     }
   });
 
-  it("says why a pull cannot update the checkout in place of the command", async () => {
+  it("says why the checkout cannot be updated in place of the button", async () => {
     const r = rig({ owed: [{ ...EPISODE, count: 1, update: { why: "its branch does not track origin/main" } }] });
     await watchHarness(r.deps);
     const body = flag(r.pushes()[0], "--body");
     expect(body).toContain("its branch does not track origin/main");
     expect(body).toContain("1 merged change,");
+    expect(body).not.toContain("press Update");
   });
 
   it("records nothing for a push that was not raised, whatever it exits with, and tries again", async () => {

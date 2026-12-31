@@ -582,8 +582,9 @@ export function budgetFaults(
   return [...missing, ...wrong];
 }
 
-/** How far down a page's first line may start on a phone, under the header and the harness notice (#990). */
-export const FIRST_LINE_MAX = 110;
+/** How far down a page's first line may start on a phone, under the header and the update strip (#990). */
+export const FIRST_LINE_MAX = 123;
+
 
 /** The one gutter between the edge of a phone's screen and the page's text. */
 export const GUTTER = 16;
@@ -593,7 +594,7 @@ export const GUTTER = 16;
  * says or gives (#990): a late first line, a second gutter, a title drawn
  * twice, an intro still on the page. Sent as source text like `auditPage`, so
  * everything it needs is inside it or in `limits`. `notice`: whether the page
- * shows the harness notice, which pushes its first line down.
+ * shows the update strip, which pushes its first line down.
  */
 export function auditPageFrame(limits: { firstLine: number; gutter: number; notice: boolean }): string[] {
   const faults: string[] = [];
@@ -619,9 +620,10 @@ export function auditPageFrame(limits: { firstLine: number; gutter: number; noti
     return seen;
   };
 
+  // A thumb's height, since it holds a button, and its border.
   const notice = document.querySelector("[data-harness-notice]");
-  if (notice === null && limits.notice) faults.push("the harness notice is not shown, so the first line proves nothing");
-  else if (notice !== null && notice.getBoundingClientRect().height > 32) faults.push(`the harness notice is ${notice.getBoundingClientRect().height}px high`);
+  if (notice === null && limits.notice) faults.push("the update strip is not shown, so the first line proves nothing");
+  else if (notice !== null && notice.getBoundingClientRect().height > 45) faults.push(`the update strip is ${notice.getBoundingClientRect().height}px high`);
 
   // A page may open with a field, whose words are no text node: they start where its box does.
   const fields = [...body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].flatMap((field) => {

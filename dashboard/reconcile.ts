@@ -1483,8 +1483,10 @@ export async function watchHarness(deps: HarnessWatchDeps): Promise<void> {
         body: [
           `checkout: ${checkout}`,
           `missing: ${changes}, the oldest since ${oldestAt}`,
-          "command" in update ? `update: ${update.command}` : `update: a pull cannot do it: ${update.why}`,
-          "running loops need a restart to pick the update up",
+          // The button does it: an agent needs no restart, and nobody a command.
+          "command" in update
+            ? "update: press Update in the dashboard; every running agent goes on with the new code after the work it is on"
+            : `update: it cannot be installed: ${update.why}; fix that on the machine first`,
         ].join("\n"),
         priority: "normal",
         worktree: from.root.worktree,

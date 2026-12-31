@@ -38,6 +38,7 @@ import {
   type ReadTarget,
   sentinelRead,
   reviewerRead,
+  evalProposalsRead,
   evalsRead,
   evalSetRead,
   settingsRead,
@@ -81,6 +82,9 @@ function bodyReads(screen: Screen, project: string, remote: boolean): ReadTarget
       return [fullDashboardRead(project)];
     case "notifications":
       return [notificationsRead(project, FIRST_ALERT_PAGE)];
+    case "project":
+      // What its rows say beside what the overview already carries.
+      return [usageRead(project, firstUsageAsk(null)), evalProposalsRead(project), ...(remote ? [] : [labelsRead(project)])];
     case "usage":
       return [usageRead(project, firstUsageAsk(null))];
     case "evals":

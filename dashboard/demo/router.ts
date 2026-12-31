@@ -242,6 +242,9 @@ function commandsOf(value: unknown): DemoCommand[] {
   return value.flatMap((entry) => commandOf(entry) ?? []).slice(0, DEMO_MAX_COMMANDS);
 }
 
+/** One a date can be made of: a store may hold any number. */
+const isRealMs = (value: unknown): value is number => typeof value === "number" && !Number.isNaN(new Date(value).getTime());
+
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 /** The stored choice, judged by the parser that let it in, or null when it is not one. */
@@ -259,12 +262,13 @@ function pushChooseOf(at: number, { device, kinds, projects }: Record<string, un
 /** The stored edit, or null when it is not one: as `commandOf`, a field of the wrong type never reaches the world. */
 function editOf(value: unknown): DemoEdit | null {
   if (typeof value !== "object" || value === null) return null;
-  const { kind, at, project, name, path, repo, loop, through, view, device } = value as Record<string, unknown>;
+  const { kind, at, project, name, path, repo, loop, through, view, device, pressedAt } = value as Record<string, unknown>;
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return null;
   // The push devices are the host's, so their edits are judged before a project is asked for.
   if (kind === "push-rename") return isText(device) && isText(name) ? { kind, at, device, name } : null;
   if (kind === "push-choose") return pushChooseOf(at, value as Record<string, unknown>);
   if (kind === "push-remove") return isText(device) ? { kind, at, device } : null;
+  if (kind === "harness-update") return isRealMs(pressedAt) ? { kind, at, pressedAt } : null;
   if (!isText(project)) return null;
   switch (kind) {
     case "add-agent":

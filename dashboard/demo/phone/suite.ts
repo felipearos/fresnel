@@ -292,7 +292,7 @@ export function roomAboveDock(): { room: number; last: string; dock: number } {
 export async function panelsStill(page: Page): Promise<void> {
   await page.waitForFunction(
     () =>
-      // The menu behind More too: until it is in, a tap falls through it to the overlay.
+      // The intake's sidebar too: until it is in, a tap falls through it to the overlay.
       [...document.querySelectorAll('[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="sidebar"][data-mobile="true"]')].every((panel) =>
         panel.getAnimations().every(({ playState }) => playState === "finished"),
       ),

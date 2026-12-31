@@ -55,7 +55,7 @@ export interface RoutePages {
  * at. A runtime list, not just a type, so `screenOf` can tell an overview
  * route from an unknown one by its id.
  */
-const OVERVIEW_PAGE_IDS = ["notifications", "usage", "backlog", "ci", "learnings", "evals", "ownership", "reconciliation", "labels"] as const;
+const OVERVIEW_PAGE_IDS = ["project", "notifications", "usage", "backlog", "ci", "learnings", "evals", "ownership", "reconciliation", "labels"] as const;
 export type OverviewPageId = (typeof OVERVIEW_PAGE_IDS)[number];
 const isOverviewPageId = (id: string): id is OverviewPageId => (OVERVIEW_PAGE_IDS as readonly string[]).includes(id);
 
@@ -85,6 +85,7 @@ export function buildRouteTree(pages: RoutePages) {
   const loop = createRoute({ getParentRoute: () => project, path: "/loops/$name", component: pages.Loop, loader: (context) => preloadPage(context) });
   // One literal route per page, written out rather than mapped, so each path
   // keeps its literal type and a `<Link to>` to it is checked.
+  const projectPage = createRoute({ getParentRoute: () => project, path: "/project", component: pages.overview.project, loader: (context) => preloadPage(context) });
   const notifications = createRoute({
     getParentRoute: () => project,
     path: "/notifications",
@@ -184,6 +185,7 @@ export function buildRouteTree(pages: RoutePages) {
   const projectPages = project.addChildren([
     agents,
     loop,
+    projectPage,
     notifications,
     usage,
     backlog,
