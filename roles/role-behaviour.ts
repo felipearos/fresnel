@@ -23,22 +23,27 @@
  * projects (`RoleSecret.when`) is decided by that project's config.
  */
 
-import { ROLES, isRole, roleDescriptor, type Role, type RoleSecret, type SecretCondition, type SecretTarget, type Sigil } from "./roles";
+import {
+  ROLES,
+  STOP_SIGILS,
+  isRole,
+  roleDescriptor,
+  type Role,
+  type RoleSecret,
+  type SecretCondition,
+  type SecretTarget,
+  type Sigil,
+  type StopSigil,
+} from "./roles";
 import { projectRoot } from "../loop/paths";
 import { loadProjectConfig, shellQuote, verifierActsOnBuildkite, type ProjectConfig } from "../loop/project-config";
-import { STOP_SIGILS, type StopSigil } from "../loop/phase";
 
 /**
- * A role's stop set is `ralph/phase.ts`'s roster filtered, never re-ordered.
+ * The terminal sigils among the ones a role may end with.
  *
- * Imported rather than re-listed, so adding a terminal sigil there reaches
- * every role's set — a local copy would let the two drift, and the drift's
- * symptom is a sigil silently unmatched at runtime. `roles/roles.test.ts` fences
- * `SIGILS` against the same roster.
- *
- * The ORDER is `loop/phase.ts`'s, and it matters: when `phase.ts ending` cannot
- * answer, `ralph.sh` reads the final message for each of these in turn, and the
- * first one found is the ending.
+ * `ralph.sh` only checks that a stop `phase.ts ending` answers with is in this
+ * set, so the order says nothing to it. Which ending wins when a message names
+ * several is decided by `sessionSignal` in `loop/phase.ts`.
  */
 const stopSigilsOf = (role: Role): readonly StopSigil[] =>
   STOP_SIGILS.filter((sigil) => (roleDescriptor(role).sigils as readonly string[]).includes(sigil));
@@ -61,7 +66,7 @@ export interface RoleBehaviour {
   role: Role;
   /** Every sigil a session of this role may end with. */
   sigils: readonly Sigil[];
-  /** Its terminal sigils alone, in `loop/phase.ts`'s order. */
+  /** Its terminal sigils alone, in `STOP_SIGILS`' order. */
   stopSigils: readonly StopSigil[];
   recoveryPrompt: string;
   phases: boolean;

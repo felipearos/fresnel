@@ -46,22 +46,21 @@ export const DEFAULT_ROLE: Role = "coder";
 export type FrontierBucket = "ready" | "triage";
 
 /**
- * A sigil a session may end with (`prompt.md`'s HARD RAIL, `ralph/phase.ts`).
- *
- * The five terminal ones plus the three hand-backs, which is every ending the
- * supervisor knows how to read. A role declares the subset its sessions may
- * use; see `sigils` below for what happens to the rest.
+ * The terminal sigils, in the order of precedence: a fault
+ * outranks everything, an external block outranks the rest, and DONE is last.
  */
-export const SIGILS = [
-  "DONE",
-  "ALL_BLOCKED",
-  "COMPLETE",
-  "NEEDS_TRIAGE",
-  "RETRY_LATER",
-  "AWAIT_PR",
-  "AWAIT_HOST",
-  "PHASE",
-] as const;
+export const STOP_SIGILS = ["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE"] as const;
+export type StopSigil = (typeof STOP_SIGILS)[number];
+
+/**
+ * Every ending a session may name (`prompt.md`'s HARD RAIL), in precedence
+ * order: the terminal ones, then the three hand-backs.
+ *
+ * The one list of them: `sessionSignal` in `loop/phase.ts` reads a final
+ * message by it. A role declares the subset its sessions may use; see `sigils`
+ * below for what happens to the rest.
+ */
+export const SIGILS = [...STOP_SIGILS, "AWAIT_HOST", "AWAIT_PR", "PHASE"] as const;
 
 export type Sigil = (typeof SIGILS)[number];
 

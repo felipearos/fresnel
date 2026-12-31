@@ -986,9 +986,13 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // spoils only the answer to `ending`, in the ways the supervisor must refuse
     // (#1263): `fail` exits 1 with nothing said, `cut` loses the last line (`end`),
     // `version` answers in a version this supervisor does not know, and `kind`
-    // names a kind of ending it does not know.
+    // names a kind of ending it does not know. FAKE_ENDING_TIMES=<n> spoils only
+    // the first n asks of the run, counted in a file; without it, every one.
     '  *phase.ts)',
     '    if [ "$2" = ending ]; then',
+    `      endings=$(( $(cat ${JSON.stringify(join(root, 'ending.count'))} 2>/dev/null || echo 0) + 1 ))`,
+    `      printf '%s' "$endings" > ${JSON.stringify(join(root, 'ending.count'))}`,
+    '      [ "$endings" -gt "${FAKE_ENDING_TIMES:-$endings}" ] && FAKE_ENDING=""',
     '      case "${FAKE_ENDING:-}" in',
     '        fail) exit 1 ;;',
     `        cut) ${JSON.stringify(REAL_BUN)} "$@" | sed '$d'; exit 0 ;;`,

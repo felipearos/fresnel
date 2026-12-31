@@ -4046,14 +4046,20 @@ When a message carries several endings, a stop sigil wins, then `AWAIT_HOST`,
 A running supervisor is often older than the command on disk, so fields may
 only be added; a change of meaning needs a new version.
 
-`ending: read by the old patterns (<reason>)` in the supervisor log means that
-command gave no usable answer: it failed or took over 60 seconds, its answer
-was cut off, it was of another version, or it named no ending this loop can
-use. The supervisor then read the message
-with its own patterns, by the same precedence, and the loop went on, so there
-is nothing to repair in the iteration. A line that keeps coming back is a fault
-in the harness checkout: run the command by hand on the turn's
-`.ralph/logs/iter-*.final.txt`.
+The supervisor has no other way to read a message (#1264). When the command
+gives no usable answer (it failed or took over 60 seconds, its answer was cut
+off, it was of another version, or it named no ending this loop can use), the
+supervisor log says `ending: loop/phase.ts gave no usable answer (<reason>)`
+and the command is asked again, with growing pauses, until about a minute after
+its first failure (`RALPH_ENDING_RETRY_SECONDS`, 60). An answer in that time and
+the iteration goes on as usual. Without one the run stops as failed. The stop is
+recorded as `no-sigil`, so the reconciler starts the loop again as it does
+after a missing sigil, and its reason names `loop/phase.ts ending`. The claim,
+the branch and the phase ledger are kept, and no recovery turn is spent, because
+the session may have ended properly. The speed ledger names such an iteration's
+ending `unread`. A turn the usage limit rejected waits for the reset as always,
+readable or not. To repair the reader, run the command by hand on the turn's
+`.ralph/logs/iter-*.final.txt`: the fault is in the harness checkout.
 
 At every boundary but `select → finish` (the shepherd path, which runs on a
 closed ticket by design), a coder's supervisor first reads the
