@@ -288,13 +288,30 @@ function DroppedChip({ ticket }: { ticket: number }) {
   );
 }
 
+const youWords = (why?: string): string => (why === undefined ? "waits on you" : `waits on you: ${why}`);
+
 /**
- * The left-hand mark of a ticket that waits on the operator: a person, in the
- * page's strongest neutral like the "for you" chip, so "mine" stands out from
- * the grey open dots without borrowing a colour that already means something.
+ * The left-hand mark of a ticket that waits on the operator: a person, in a
+ * colour of its own, so "mine" stands out from the grey open dots without
+ * borrowing one that already means something. `why` names the reason where no
+ * line under the row does.
  */
-const YouMark = () => (
-  <UserRound className="inline size-3 text-foreground" strokeWidth={2.5} aria-label="waits on you" />
+const YouMark = ({ why }: { why?: string }) => (
+  <UserRound
+    role="img"
+    className="-mx-px inline size-3.5 text-status-you"
+    strokeWidth={2.5}
+    aria-label={youWords(why)}
+  />
+);
+
+/** `YouMark` in a column of its own, beside a row's other mark or where it has none, with the reason in its tip. */
+const YouTip = ({ why }: { why: string }) => (
+  <Tip content={youWords(why)}>
+    <span className="w-3 shrink-0 text-center text-sm leading-none">
+      <YouMark why={why} />
+    </span>
+  </Tip>
 );
 
 const numbersOf = (tickets: readonly { number: number }[]): Set<number> => new Set(tickets.map((ticket) => ticket.number));
@@ -931,7 +948,7 @@ function MarkKey() {
         merged
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <UserRound className="size-3 text-foreground" strokeWidth={2.5} aria-hidden />
+        <UserRound className="size-3 text-status-you" strokeWidth={2.5} aria-hidden />
         for you
       </span>
       {(Object.keys(STATE_MARK) as TreeState[]).map((state) => (
@@ -1121,9 +1138,6 @@ function TreeRow({
   // In the merge queue is the furthest an open ticket gets, so the mark says
   // it too, not only the chip at the row's end.
   const merging = node.state !== "done" && pull?.state === "queued";
-  // Only where the state mark says nothing more urgent: a blocked, claimed or
-  // closed ticket keeps its own mark and the line below says the rest.
-  const yours = ticket?.actor?.who === "you" && (node.state === "open" || node.state === "ready" || node.state === "occupied");
   const notes: string[] = [];
   // Under its holder, the position already says what the note would; and a
   // "PR #n" holder is what the PR chip already says, in colour.
@@ -1132,6 +1146,12 @@ function TreeRow({
   const blocked = node.otherBlockers.length > 0 || foreign.length > 0;
   // Only a note the row draws names the loop: a "PR #n" one was left out above.
   const actor = useActor(node.number, notes);
+  // The operator's own ticket says so in a mark, with the reason in the tip, and
+  // needs no second line. The person stands beside a mark that says more than
+  // "open" (it is blocked, merging, or a loop is at work) and replaces any other.
+  const mine = actor?.who === "you" && node.state !== "done" ? actor : null;
+  const beside = node.state === "blocked" || merging || ticket?.running === true;
+  const alone = mine !== null && !beside;
   if (node.frees > 0) notes.push(`frees ${node.frees}`);
 
   return (
@@ -1153,14 +1173,14 @@ function TreeRow({
               content={
                 merging
                   ? `merging: PR #${pull!.pr} is ${PULL_LOOK.queued.why}`
-                  : node.state === "in-flight"
-                    ? null
-                    : merged
-                      ? `merged in PR #${landed.pr}`
-                      : closedUnmerged
-                        ? "closed without a merged PR"
-                        : yours
-                          ? "waits on you"
+                  : alone
+                    ? youWords(mine.line)
+                    : node.state === "in-flight"
+                      ? null
+                      : merged
+                        ? `merged in PR #${landed.pr}`
+                        : closedUnmerged
+                          ? "closed without a merged PR"
                           : STATE_WORD[node.state]
               }
             >
@@ -1173,17 +1193,18 @@ function TreeRow({
               >
                 {merging ? (
                   <MergingMark ticket={node.number} />
+                ) : alone ? (
+                  <YouMark why={mine.line} />
                 ) : node.state === "in-flight" ? (
                   <InFlightMark ticket={node.number} />
                 ) : merged ? (
                   <GitMerge className="inline size-3 text-status-done" aria-label="merged" />
-                ) : yours ? (
-                  <YouMark />
                 ) : (
                   STATE_MARK[node.state]
                 )}
               </span>
             </Tip>
+            {mine !== null && beside && <YouTip why={mine.line} />}
             <span className="shrink-0 font-mono text-xs text-muted-foreground">
               <IssueLink repoUrl={repoUrl} issue={node.number} />
             </span>
@@ -1211,7 +1232,7 @@ function TreeRow({
               </span>
             )}
           </span>
-          {actor !== null && (
+          {actor !== null && mine === null && (
             <UnderTitle issue={node.number} mark className="gap-1.5 pb-1">
               <ActorLine actor={actor} full />
             </UnderTitle>
@@ -1243,6 +1264,8 @@ function TreeGroupView({
 }) {
   const { nowMs, tickets } = useContext(Clock);
   const reason = group.spec === null ? undefined : tickets.get(group.spec.number)?.reason;
+  const actor = group.spec === null ? null : (tickets.get(group.spec.number)?.actor ?? null);
+  const mine = actor?.who === "you" ? actor : null;
   const open = countNodes(whole.roots);
   const done = group.total - open;
   const heading = group.spec ? (group.spec.title ?? `#${group.spec.number}`) : (group.roots[0]?.title ?? "standalone");
@@ -1259,6 +1282,7 @@ function TreeGroupView({
   return (
     <li className="py-1.5">
       <p data-issue={group.spec?.number} tabIndex={-1} className="flex items-baseline gap-x-2 px-3 text-[13px] leading-5">
+        {mine && <YouTip why={mine.line} />}
         {group.spec && (
           <span className="shrink-0 font-mono text-xs text-muted-foreground">
             <IssueLink repoUrl={repoUrl} issue={group.spec.number} />
@@ -1285,7 +1309,7 @@ function TreeGroupView({
           </span>
         )}
       </p>
-      {group.spec && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3" />}
+      {group.spec && mine === null && <RowActor issue={group.spec.number} named={[group.spec.detail]} className="px-3" />}
       {group.roots.length > 0 && (
         <ul className="mt-0.5">
           {nestHeld(group.roots).map((node, index, drawn) => (
