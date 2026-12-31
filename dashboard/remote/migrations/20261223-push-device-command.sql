@@ -4,8 +4,14 @@
 -- `schema.sql` creates both for a new store. On a store created before them
 -- the remote page answers any change to a push device with "the hosted store
 -- needs an update first", and nothing else changes. One transaction, so the
--- store never takes the kind without the trigger, and safe to run twice. Run
--- by the migration owner (Supabase's `postgres`), as `schema.sql` is:
+-- store never takes the kind without the trigger.
+--
+-- Do not run it on a store that has a later migration, such as
+-- 20261231-harness-update-command.sql: this one writes the whole list of kinds
+-- as it was, so it would take the later kinds out, or fail if a row holds one.
+-- Until then it can be run again.
+--
+-- Run by the migration owner (Supabase's `postgres`), as `schema.sql` is:
 --
 --   psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f dashboard/remote/migrations/20261223-push-device-command.sql
 begin;
