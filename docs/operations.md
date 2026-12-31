@@ -3935,6 +3935,39 @@ loop state, appends the finished one to `.ralph/logs/phases/<n>.jsonl`, and
 resumes the same session. `RALPH_PHASE_YIELDS` (12) bounds the boundaries one
 iteration may take. See `loop/phase.ts`.
 
+How a session ended is read in one place (#1263). After each turn the
+supervisor runs `loop/phase.ts ending --final <file> --sigils "<the role's>"`
+on the session's final message, and everything that depends on the ending uses
+that one answer: the recovery of a missing sigil, the waits on a host and on a
+pull request, the phase boundary, the backoff, the stops and the speed ledger.
+The answer is one `key=value` per line:
+
+```
+version=1
+kind=<stop | host | await | phase | none>
+sigil=<the ending that decided>        empty for none
+ticket=<n>                             host; phase, when it names one
+pr=<n>  mode=<ci | merge>              await
+next=<phase>                           phase
+last=<name>                            the last ending named in the text, whatever the role; only the speed ledger uses it
+end
+```
+
+(one field per line, all of them always there; the table only groups them).
+When a message carries several endings, a stop sigil wins, then `AWAIT_HOST`,
+`AWAIT_PR` and `PHASE`; among the stops `NEEDS_TRIAGE`, `RETRY_LATER`,
+`COMPLETE`, `ALL_BLOCKED`, `DONE`. An ending the role may not use is ignored.
+A running supervisor is often older than the command on disk, so fields may
+only be added; a change of meaning needs a new version.
+
+`ending: read by the old patterns (<reason>)` in the supervisor log means that
+command gave no usable answer: it failed or took over 60 seconds, its answer
+was cut off, or it was of another version. The supervisor then read the message
+with its own patterns, by the same precedence, and the loop went on, so there
+is nothing to repair in the iteration. A line that keeps coming back is a fault
+in the harness checkout: run the command by hand on the turn's
+`.ralph/logs/iter-*.final.txt`.
+
 At every boundary but `select → finish` (the shepherd path, which runs on a
 closed ticket by design), a coder's supervisor first reads the
 ticket's state (`tracker/tracker.ts view --json`, bounded by
