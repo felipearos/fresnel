@@ -24,8 +24,9 @@ export function workOfWorkspace(row: Row, origin: (folder: string) => string | n
   const repo = path === null ? null : origin(path);
   const name = text(row.displayName) ?? "Workspace";
   const linked = rows(row.linkedItems).map((item) => text(item.url)).filter((url) => url !== null);
-  const issues = linked.filter((url) => /\/issues\/\d+/.test(url));
   const pulls = linked.filter((url) => /\/pull\/\d+/.test(url));
+  // Whatever tracker it is on: GitHub's `/issues/12`, Linear's `/issue/AND-12`, Jira's `/browse/OA-12`.
+  const issues = linked.filter((url) => /\/(?:issues?|browse)\/[\w-]*\d/.test(url));
   if (repo !== null && count(row.linkedIssue) > 0) issues.push(`${repo}/issues/${count(row.linkedIssue)}`);
   if (repo !== null && count(row.linkedPR) > 0) pulls.push(`${repo}/pull/${count(row.linkedPR)}`);
   const at = count(row.lastActivityAt);
@@ -33,7 +34,7 @@ export function workOfWorkspace(row: Row, origin: (folder: string) => string | n
     name,
     state: agents.some((agent) => agent.state === "working") ? "working" : "waiting",
     at: at === 0 ? null : new Date(at).toISOString(),
-    issues: issues.length > 0 ? [...new Set(issues)] : namedIssues(repo, name, text(row.branch)?.replace(/^refs\/heads\//, "") ?? null),
+    issues: issues.length + pulls.length > 0 ? [...new Set(issues)] : namedIssues(repo, name, text(row.branch)?.replace(/^refs\/heads\//, "") ?? null),
     pulls: [...new Set(pulls)],
   };
 }

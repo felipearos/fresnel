@@ -1,12 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { TicketWorkRow } from "../contracts";
+import { setTrackerLinks } from "./issue-link";
 import { ticketAppsOn, workOn } from "./ticket-work-model";
 
 const REPO = "https://github.com/acme/shop";
 const row = (id: string, over: Partial<TicketWorkRow>): TicketWorkRow => ({ app: { id, title: id, mark: null }, name: "A thread", state: "waiting", at: null, issues: [], pulls: [], ...over });
 
 describe("the apps a ticket is open in", () => {
+  afterEach(() => setTrackerLinks(null));
+
+  it("matches a ticket on the project's own tracker, never the GitHub issue of its number", () => {
+    const work = [
+      row("linear", { issues: ["https://linear.app/acme/issue/AND-7/fix-the-form"] }),
+      row("longer", { issues: ["https://linear.app/acme/issue/AND-77/another"] }),
+      row("github", { issues: [`${REPO}/issues/7`] }),
+    ];
+    setTrackerLinks({ kind: "linear", prefix: "AND-", link: "https://linear.app/acme/issue/AND-{n}" });
+    expect(workOn(work, { number: 7, pull: null }, REPO).map(({ app }) => app.id)).toEqual(["linear"]);
+    setTrackerLinks({ kind: "linear", prefix: "AND-", link: null });
+    expect(workOn(work, { number: 7, pull: null }, REPO)).toEqual([]);
+  });
+
   it("ties a thread by its ticket's address or by the ticket's pull request, in the same repository", () => {
     const work = [
       row("issue", { issues: ["https://github.com/Acme/Shop/issues/7/"] }),

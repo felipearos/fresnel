@@ -5964,7 +5964,8 @@ and which tickets and pull requests it is about. It only reports: a loop may
 still take the ticket. The Orca plugin lists the workspaces with an agent or a
 terminal in them. The `t3-code` plugin does nothing else; it lists the threads that
 are not settled, snoozed or archived. A ticket is matched by what is linked in the
-app, then by a `#12` in the name or a branch like `12-fix-it`. T3 Code's CLI
+app: the ticket, or a pull request tied to it. Only with neither is a number read,
+from a name like `Fix the form (#12)` or a branch like `12-fix-it`. T3 Code's CLI
 refuses to run beside an app of another version, so the plugin reads its database
 (`T3CODE_HOME`, else `~/.t3`) without writing; if an update moves the tables, the
 icons are gone and `ticket-work.ts list` says why in `problem`. The switch is

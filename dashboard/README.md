@@ -2253,7 +2253,7 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
 - `GET /api/ticket/work`: what is open in those apps now, `{ work, problem }`: each
   thread or workspace with its `app`, `name`, `state` ("working" while an agent
   runs, else "waiting"), `at`, and the `issues` and `pulls` it is about, as web
-  addresses. The Backlog reads it every 15 seconds on this machine's page, unless
+  addresses. A wide Backlog reads it every 15 seconds on this machine's page, unless
   the host setting `ticketApps` is off, and `ui/ticket-work-model.ts` ties it to
   the rows by the ticket or its pull request: the app's icon after the title,
   bright with a dot at work and dim while it waits. It claims nothing, and an app

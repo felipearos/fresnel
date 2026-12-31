@@ -7,6 +7,9 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { workOfWorkspace, ticketWorkInOrca } from "./orca/ticket-work";
+import { T3_MARK as MENU_MARK } from "../dashboard/ui/open-ticket-in-model";
+import { PLUGIN_HOOKS } from "./plugins";
+import { T3_MARK } from "./t3-code/plugin";
 import { workOfThreads, type ThreadRow } from "./t3-code/ticket-work";
 import { listTicketWork, namedIssues, originOf, repoAddress } from "./ticket-work";
 
@@ -54,6 +57,9 @@ describe("the ticket a checkout is about", () => {
   it("reads a number only where one is written as a ticket's", () => {
     expect(namedIssues(REPO, "Fix the form (#12)", "someone/12-fix")).toEqual([`${REPO}/issues/12`]);
     expect(namedIssues(REPO, "Top 10 of 2026, acme/other#5", "release-2026-01")).toEqual([]);
+    expect(namedIssues(REPO, "Fixes #12", "fix/issue-13")).toEqual([`${REPO}/issues/12`, `${REPO}/issues/13`]);
+    expect(namedIssues(REPO, "#12: the form", "773-the-form")).toEqual([`${REPO}/issues/12`, `${REPO}/issues/773`]);
+    for (const branch of ["2026-12-cleanup", "2026-01-release", "2026-12", "feat/2-factor-login"]) expect(namedIssues(REPO, "Use #333 for borders", branch), branch).toEqual([]);
     expect(namedIssues(null, "#12", null)).toEqual([]);
   });
 });
@@ -61,10 +67,21 @@ describe("the ticket a checkout is about", () => {
 describe("T3 Code's threads", () => {
   const thread = (over: Partial<ThreadRow>): ThreadRow => ({ title: "Fix (#12)", issues: null, pulls: null, branch: null, folder: "/ws", working: 0, at: null, ...over });
 
-  it("trusts a linked ticket over the title's number", () => {
-    const [linked, named] = workOfThreads([thread({ issues: JSON.stringify([{ url: `${REPO}/issues/7` }]), working: 1 }), thread({ issues: "not json", pulls: JSON.stringify([{ url: `${REPO}/pull/70` }, null]) })], origin);
+  it("trusts a linked ticket, then a linked pull request, over the title's number", () => {
+    const [linked, pulled, named] = workOfThreads([thread({ issues: JSON.stringify([{ url: `${REPO}/issues/7` }]), working: 1 }), thread({ issues: "not json", pulls: JSON.stringify([{ url: `${REPO}/pull/70` }, null]) }), thread({ issues: "not json" })], origin);
     expect(linked).toMatchObject({ state: "working", issues: [`${REPO}/issues/7`], pulls: [] });
-    expect(named).toMatchObject({ state: "waiting", issues: [`${REPO}/issues/12`], pulls: [`${REPO}/pull/70`] });
+    expect(pulled).toMatchObject({ issues: [], pulls: [`${REPO}/pull/70`] });
+    expect(named).toMatchObject({ state: "waiting", issues: [`${REPO}/issues/12`], pulls: [] });
+  });
+
+  it("answers a loop's hooks with nothing to do, so enabling it degrades nothing", () => {
+    const ask = (hook: string): unknown => JSON.parse(execFileSync("bun", [join(__dirname, "t3-code", "plugin.ts"), hook], { encoding: "utf8", input: "{}" }));
+    expect(PLUGIN_HOOKS.map(ask)).toEqual(PLUGIN_HOOKS.map((hook) => (hook === "notify" ? { ok: true, unsent: "T3 Code takes no alerts" } : { ok: true })));
+    expect(ask("open-ticket")).toMatchObject({ ok: false, why: "unknown hook 'open-ticket'" });
+  });
+
+  it("wears the mark the dashboard's Open in menu draws", () => {
+    expect(T3_MARK).toEqual(MENU_MARK);
   });
 
   it("reads the open threads out of its database, and says so when the tables moved", () => {
@@ -103,6 +120,12 @@ describe("Orca's workspaces", () => {
       pulls: [`${REPO}/pull/70`],
     });
     expect(workOfWorkspace(workspace, origin)).toMatchObject({ state: "waiting", issues: [`${REPO}/issues/12`] });
+  });
+
+  it("reads a ticket on another tracker, and no number beside a linked pull request", () => {
+    const linear = "https://linear.app/acme/issue/AND-184/fix-the-form";
+    expect(workOfWorkspace({ ...workspace, linkedItems: [{ url: linear }] }, origin)).toMatchObject({ issues: [linear], pulls: [] });
+    expect(workOfWorkspace({ ...workspace, linkedPR: 70 }, origin)).toMatchObject({ issues: [], pulls: [`${REPO}/pull/70`] });
   });
 
   it("leaves out a checkout nobody works in, and an archived one", () => {

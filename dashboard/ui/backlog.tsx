@@ -615,6 +615,7 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
                   </span>
                   <RepoChip repo={ticketRepo(ticket.repo)} />
                   <RowTitle title={ticket.title} />
+                  <AppChips ticket={ticket.number} repoUrl={repoUrl} />
                   {ticket.frees > 0 && (
                     <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
                   )}
@@ -673,6 +674,7 @@ function InFlightRow({
         <TableCell className="max-w-0" title={ticket.title}>
           <span className="flex items-baseline gap-2">
             <RowTitle title={ticket.title} />
+            <AppChips ticket={ticket.number} repoUrl={repoUrl} />
             <DroppedChip ticket={ticket.number} />
           </span>
         </TableCell>
@@ -750,6 +752,7 @@ function TicketRows({
             </span>
             <RepoChip repo={ticketRepo(ticket.repo)} />
             <RowTitle title={ticket.title} />
+            <AppChips ticket={ticket.number} repoUrl={repoUrl} />
             <DroppedChip ticket={ticket.number} />
             <span className="ml-auto inline-flex items-baseline gap-2">
               <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
@@ -848,6 +851,7 @@ function Stuck({
             </span>
             <RepoChip repo={ticketRepo(reason.repo)} />
             <RowTitle title={reason.title} />
+            <AppChips ticket={reason.number} repoUrl={repoUrl} />
             {tickets.get(reason.number)?.actor?.who === "you" && (
               <Tip content="A person has to act on this one; it is listed under For you too.">
                 <span className="shrink-0 rounded border border-foreground/40 bg-foreground/10 px-1 font-mono text-[10px] text-foreground">
@@ -1644,7 +1648,9 @@ export function Backlog({
     () => (frontier === null || view === whole ? everyTicket : readTickets({ ...frontier, view }, { tracker, loops, nowMs })),
     [everyTicket, frontier, whole, view, tracker, loops, nowMs],
   );
-  const work = useTicketWork(screenProject());
+  const phone = usePhone();
+  // A phone's rows have no room for the marks, so it does not read them.
+  const work = useTicketWork(phone ? null : screenProject());
   const forYou = forYouRows(tickets.open);
   const groups = forYouGroups(tickets.open);
   const waiting = waitingRows(tickets.open);
@@ -1662,7 +1668,6 @@ export function Backlog({
   const ids = useId();
   const anchor = (target: string) => `${ids}-${target}`;
   const [jump, setJump] = useState<string | null>(null);
-  const phone = usePhone();
   const tf = useTimeFormat();
   clock.jump = jump === null ? null : anchor(jump);
   useEffect(() => {

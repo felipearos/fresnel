@@ -55,7 +55,8 @@ const urls = (raw: string | null): string[] => {
 export function workOfThreads(rows: readonly ThreadRow[], origin: (folder: string) => string | null = originOf): PluginWork[] {
   return rows.map((row) => {
     const linked = urls(row.issues);
-    const issues = linked.length > 0 ? linked : namedIssues(row.folder === null ? null : origin(row.folder), row.title, row.branch);
-    return { name: row.title, state: row.working ? "working" : "waiting", at: row.at, issues, pulls: urls(row.pulls) };
+    const pulls = urls(row.pulls);
+    const issues = linked.length + pulls.length > 0 ? linked : namedIssues(row.folder === null ? null : origin(row.folder), row.title, row.branch);
+    return { name: row.title, state: row.working ? "working" : "waiting", at: row.at, issues, pulls };
   });
 }

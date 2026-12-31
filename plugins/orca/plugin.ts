@@ -20,6 +20,9 @@
  * And `open-ticket` (`open-ticket.ts`): run by `plugins/ticket-openers.ts` when
  * an operator opens a ticket in Orca from the dashboard, enabled or not.
  *
+ * And `ticket-work` (`ticket-work.ts`): run by `plugins/ticket-work.ts` for the
+ * dashboard's Backlog, it lists the open workspaces and their tickets, enabled or not.
+ *
  * Off unless a project lists `orca` in `.ralph/config.json`'s `plugins`, or a
  * run sets `RALPH_PLUGINS=orca`. The verb allowlists in `lifecycle.ts`,
  * `mailbox.ts` and `binding.ts` are what this plugin may ask of Orca, and none

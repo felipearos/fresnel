@@ -97,14 +97,19 @@ export function originOf(folder: string): string | null {
   }
 }
 
+/** `#12` where a name writes a ticket: first, in brackets, or after a word like "fix"; not a colour or a count in the middle. */
+const NUMBER_IN_NAME = /(?:^|[([]|\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|implement|issue|ticket)\s+)#(\d{1,7})\b/gi;
+/** A branch part that starts with the number, `issue-` before it or not. One digit (`2-factor`) and a date (`2026-12-cleanup`) are not a ticket's. */
+const NUMBER_IN_BRANCH = /(?:^|\/)(?:issue-(\d{1,7})(?![\w.])|(\d{2,7})-(?!\d{1,2}(?:-|$)))/g;
+
 /**
- * The tickets a name or a branch spells: `#12` in the name, or a branch part
- * that starts with the number (`12-fix-it`, `someone/12-fix-it`). The weakest
- * evidence there is, so a plugin uses it only where nothing is linked.
+ * The tickets a name or a branch spells: `(#12)`, `12-fix-it`,
+ * `someone/issue-12`. The weakest evidence there is, so a plugin uses it only
+ * where neither a ticket nor a pull request is linked.
  */
 export function namedIssues(repo: string | null, name: string, branch: string | null): string[] {
   if (repo === null) return [];
-  const numbers = [...name.matchAll(/(?<![\w/])#(\d{1,7})\b/g), ...(branch ?? "").matchAll(/(?:^|\/)(\d{1,7})-/g)].map((found) => Number(found[1]));
+  const numbers = [...name.matchAll(NUMBER_IN_NAME), ...(branch ?? "").matchAll(NUMBER_IN_BRANCH)].map((found) => Number(found[1] ?? found[2]));
   return [...new Set(numbers)].filter((number) => number > 0).map((number) => `${repo}/issues/${number}`);
 }
 
