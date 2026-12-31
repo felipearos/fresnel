@@ -1387,6 +1387,7 @@ function main(argv: string[]): number {
     appendObservation(observation);
     // Said out loud, once, on stderr: the record is for the panel, and an
     // operator watching the console is the reader this exists for.
+    // `reviewer/review.ts` (`failureReason`) reads both line shapes back.
     const ticket = observation.issue === null ? "no claim" : `#${observation.issue}`;
     console.error(
       `runner-failure: ${observation.stage} — ${observation.kind} (${observation.visibility}); ` +
