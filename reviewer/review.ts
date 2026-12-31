@@ -36,6 +36,7 @@ import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { boundedRunSync, isStopped, stoppedReason } from "../loop/bounded-run";
 import { projectRoot, RALPH_HOME } from "../loop/paths";
 import { loadProjectConfig, reviewerRules, type ProjectConfig } from "../loop/project-config";
 import { currentProjectId } from "../loop/project-id";
@@ -379,6 +380,72 @@ function signalFiles(stageLogs: string): string[] {
   }
 }
 
+/** How long one row may take to book: the worktree waits on it before it is removed. */
+const BOOK_TIMEOUT_MS = 10_000;
+
+/** A model id as `runners/delegate-render.py` writes it; never a leading dash, which `usage.py` would read as a flag. */
+const USAGE_MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]*$/;
+
+/** The `usage.py` flags for the counts of one `inspect-*.usage` file, and the keys that hold them. */
+const USAGE_COUNTS = [
+  ["--input", "DELEGATE_INPUT"],
+  ["--output", "DELEGATE_OUTPUT"],
+  ["--cache-read", "DELEGATE_CACHE_READ"],
+  ["--cache-write", "DELEGATE_CACHE_WRITE"],
+] as const;
+
+/**
+ * Book what one reviewer spent on one axis into the loop's own ledger, a row
+ * for each run in `stageLogs`, failed ones too. `inspect.sh` books into the
+ * throwaway worktree's ledger, which is removed with it.
+ *
+ * Best effort: a file that cannot be booked costs one stderr line and its own
+ * row. Never throws, and never retries: a call that timed out may have written
+ * its row already.
+ */
+export function bookPanelUsage(options: { stageLogs: string; root: string; reviewer: string; axis: ReviewAxis; number: number }): void {
+  let names: string[];
+  try {
+    names = readdirSync(options.stageLogs).filter((name) => name.endsWith(".usage")).sort();
+  } catch {
+    // No logs directory: nothing ran here.
+    return;
+  }
+  // `pr 41`, never `#41`: the dashboard reads `#n` in a label as the session's issue.
+  const label = `reviewer-panel: ${options.reviewer} ${options.axis}, pr ${options.number}`;
+  for (const name of names) {
+    try {
+      // Read as text, never sourced: the reviewer's process could write here.
+      const values = new Map<string, string>();
+      for (const line of readFileSync(join(options.stageLogs, name), "utf8").split("\n")) {
+        const at = line.indexOf("=");
+        if (at > 0) values.set(line.slice(0, at), line.slice(at + 1).trim());
+      }
+      const model = values.get("DELEGATE_MODEL") ?? "";
+      if (!USAGE_MODEL.test(model)) throw new Error("it names no model");
+      const counts = USAGE_COUNTS.map(([flag, key]) => {
+        const value = values.get(key) ?? "";
+        if (!/^\d+$/.test(value)) throw new Error(`${key} is not a count`);
+        return [flag, value] as const;
+      });
+      if (counts.every(([, value]) => Number(value) === 0)) continue;
+      const booked = boundedRunSync(
+        join(RALPH_HOME, "usage", "usage.py"),
+        ["--record-external", model, ...counts.flat(), "--step", label],
+        { timeoutMs: BOOK_TIMEOUT_MS, cwd: options.root, env: { ...process.env, RALPH_PROJECT: options.root } },
+      );
+      if (booked.end.how === "exited" && booked.end.code === 0) continue;
+      throw new Error(
+        isStopped(booked.end) ? stoppedReason(booked.end)
+        : booked.end.how === "not-started" ? booked.end.message
+        : lastLine(booked.stderr) || `usage.py exited ${booked.end.code ?? booked.end.signal}`,
+      );
+    } catch (error) {
+      console.error(`review: could not book ${name} of ${options.reviewer} ${options.axis}: ${firstLine((error as Error).message)}`);
+    }
+  }
+}
+
 /**
  * Spawn one axis of one reviewer and collect it, falling back through the
  * reviewer's `fallback` models on any failure but a bad call (exit 3) or a
@@ -389,6 +456,7 @@ export async function runAxis(options: {
   reviewer: Reviewer;
   axis: ReviewAxis;
   root: string;
+  number: number;
   head: string;
   base: string;
   brief: string;
@@ -416,6 +484,7 @@ export async function runAxis(options: {
       const stageLogs = join(dir, ".ralph", "logs");
       if (existsSync(stageLogs)) cpSync(stageLogs, join(options.logs, `${reviewer.name}-${axis}`), { recursive: true });
     } catch {}
+    bookPanelUsage({ stageLogs: join(dir, ".ralph", "logs"), root: options.root, reviewer: reviewer.name, axis, number: options.number });
     const removed = git(options.root, ["worktree", "remove", "--force", dir]);
     if (!removed.ok) rmSync(dir, { recursive: true, force: true });
   };
@@ -571,7 +640,7 @@ async function run(args: string[]): Promise<number> {
       }
       for (const axis of reviewer.axes) {
         const brief = briefFor({ axis, number: found.number, title: pull.title, body: pull.body ?? "", base: pull.baseRefName, head: found.head });
-        jobs.push(runAxis({ reviewer, axis, root, head: found.head, base: pull.baseRefName, brief, diff: reviewer.runner === "opencode" && diff?.ok ? diff.out : null, logs }));
+        jobs.push(runAxis({ reviewer, axis, root, number: found.number, head: found.head, base: pull.baseRefName, brief, diff: reviewer.runner === "opencode" && diff?.ok ? diff.out : null, logs }));
       }
     }
     const results = await Promise.all(jobs);

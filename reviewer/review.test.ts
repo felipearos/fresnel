@@ -4,11 +4,14 @@
  * quotes the pull request as data and asks for findings in the shape
  * `parseReport` reads, the split of an axis's time between a reviewer's first
  * model and its fallback, and the reason a failed run is reported with (#1426).
+ * Also what it books of the panel's tokens in the loop's ledger, through the
+ * real `usage/usage.py`.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
 import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
@@ -16,9 +19,9 @@ import { scratchDir } from "../test-support/test-scratch";
 import { subprocessSuite } from "../test-support/test-timeouts";
 import { parseReport } from "./findings";
 import { caseText } from "./gate";
-import { attemptBudget, AXIS_TIMEOUT_SECONDS, BRIEF_DIFF_BYTES, briefFor, failureReason, MIN_ATTEMPT_SECONDS, opencodeNotes, PRIMARY_SHARE_SECONDS, runAxis, summary, theCase } from "./review";
+import { attemptBudget, AXIS_TIMEOUT_SECONDS, bookPanelUsage, BRIEF_DIFF_BYTES, briefFor, failureReason, MIN_ATTEMPT_SECONDS, opencodeNotes, PRIMARY_SHARE_SECONDS, runAxis, summary, theCase } from "./review";
 
-subprocessSuite("runs runner-failure.ts, and inspect.sh over a fake opencode");
+subprocessSuite("runs runner-failure.ts, inspect.sh over a fake opencode, and usage.py under python3");
 afterAll(cleanupFixtures);
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -259,5 +262,81 @@ describe("why a run failed (#1426)", () => {
     }, "draft.json");
     for (const model of models) expect(text).toMatch(new RegExp(`${model}: failed \\(exit 4\\): timeout: killed after \\d+s`));
     expect(text).not.toContain("permission-denied");
+  });
+});
+
+describe("the panel's tokens in the loop's ledger", () => {
+  let scratch: string;
+  let root: string;
+  let stageLogs: string;
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "ralph-review-usage-"));
+    root = join(scratch, "loop");
+    stageLogs = join(scratch, "worktree", ".ralph", "logs");
+    mkdirSync(root);
+    mkdirSync(stageLogs, { recursive: true });
+    // A loop runs this suite with its own ids set.
+    vi.stubEnv("RALPH_RUN_ID", "run-a");
+    vi.stubEnv("RALPH_SESSION_ID", "session-a");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  const usageFile = (name: string, model: string, counts: readonly [string | number, number, number, number]): void => {
+    const [input, output, read, write] = counts;
+    writeFileSync(join(stageLogs, name), [
+      `DELEGATE_MODEL=${model}`, `DELEGATE_INPUT=${input}`, `DELEGATE_OUTPUT=${output}`,
+      `DELEGATE_CACHE_READ=${read}`, `DELEGATE_CACHE_WRITE=${write}`,
+      "DELEGATE_STEPS=3", "DELEGATE_TEXT=1", "DELEGATE_SESSION=abc", "",
+    ].join("\n"));
+  };
+  const book = (logs = stageLogs): void => bookPanelUsage({ stageLogs: logs, root, reviewer: "opus", axis: "correctness", number: 41 });
+  /** Each ledger row without its timestamp: run, session, step, label, model, input, output, 5m, 1h, read. */
+  const rows = (): string[][] => {
+    const ledger = join(root, ".ralph", "logs", "usage-ledger.tsv");
+    if (!existsSync(ledger)) return [];
+    return readFileSync(ledger, "utf8").trimEnd().split("\n").slice(1).map((line) => line.split("\t").filter((_, column) => column !== 3));
+  };
+  const LABEL = "reviewer-panel: opus correctness, pr 41";
+
+  it("get one row for a Claude run, under the loop's run and session", () => {
+    usageFile("inspect-a.usage", "claude-opus-5-5", [10, 20, 30, 40]);
+    book();
+    expect(rows()).toEqual([["run-a", "session-a", "1", LABEL, "claude-opus-5-5", "10", "20", "40", "0", "30"]]);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("get a row each for a failed first model and its fallback", () => {
+    usageFile("inspect-b.usage", "opencode-go/glm-5.3", [5, 6, 0, 0]);
+    usageFile("inspect-a.usage", "opencode-go/deepseek-v4-flash", [100, 0, 0, 0]);
+    book();
+    expect(rows()).toEqual([
+      ["run-a", "session-a", "1", LABEL, "opencode-go/deepseek-v4-flash", "100", "0", "0", "0", "0"],
+      ["run-a", "session-a", "1", LABEL, "opencode-go/glm-5.3", "5", "6", "0", "0", "0"],
+    ]);
+  });
+
+  it("skip a file that holds none or cannot be read, and still book the good one after it", () => {
+    usageFile("inspect-a.usage", "claude-opus-5-5", [0, 0, 0, 0]);
+    usageFile("inspect-b.usage", "claude-opus-5-5", ["many", 1, 1, 1]);
+    usageFile("inspect-c.usage", "", [1, 1, 1, 1]);
+    writeFileSync(join(stageLogs, "inspect-d.usage"), "not a usage file\n");
+    mkdirSync(join(stageLogs, "inspect-e.usage"));
+    usageFile("inspect-f.usage", "claude-opus-5-5", [7, 0, 0, 0]);
+    expect(() => book()).not.toThrow();
+    expect(rows()).toEqual([["run-a", "session-a", "1", LABEL, "claude-opus-5-5", "7", "0", "0", "0", "0"]]);
+    // One line for each of the four that could not be booked; nothing spent is no failure.
+    expect(console.error).toHaveBeenCalledTimes(4);
+  });
+
+  it("are none when the worktree has no logs", () => {
+    expect(() => book(join(scratch, "missing"))).not.toThrow();
+    expect(rows()).toEqual([]);
   });
 });
