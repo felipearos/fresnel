@@ -8,9 +8,10 @@
  *   {"loopMemory": {"high": "50%", "swap": "25%"}}    the memory limit all loops share
  *   {"loopMemory": "off"}                             no limit
  *   {"loopMemory": null}                              the default limit
+ *   {"ticketApps": false}                             no marks on tickets open in other apps
  *
  * Both answer the `HostSettingsView` a read gives afterwards. A body with
- * neither field or of another shape, a zone the runtime does not know, or a
+ * no field or of another shape, a zone the runtime does not know, or a
  * limit out of range is a 400 in the same `{ error, message }` body the other
  * routes answer; a write the disk refused is a 500. The dispatcher owns the
  * path and the 405. Without the server's environment both rows are not served.

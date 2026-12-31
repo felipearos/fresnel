@@ -765,10 +765,15 @@ reads the setting through `loop/loop-memory.ts`. What the limit does, its kill
 of last resort, what does not count towards it and how to read it are in
 `docs/operations.md`, "The memory limit all loops share".
 
-Both values are stored once for the host in
+The page also has **Other apps**, one switch that is saved as it is flipped:
+whether the Backlog marks the tickets open in T3 Code or another app on this
+machine (`ticketApps`, on by default). A phone's Backlog has no such marks, so
+its General page leaves the switch out.
+
+The values are stored once for the host in
 `$XDG_CONFIG_HOME/ralph/host-settings.json` (default
 `~/.config/ralph/host-settings.json`) as
-`{ "version": 1, "timeZone": …, "loopMemory": … }`,
+`{ "version": 1, "timeZone": …, "loopMemory": …, "ticketApps": … }`,
 so every browser and the remote page read the same ones (`/api/host-settings`
 below). Each section saves only its own field and the server keeps the other.
 The page's hook `useTimeZone()` (`ui/use-reads.ts`) gives the
@@ -1069,16 +1074,16 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   never touched. Refused while any of the project's supervisors is alive or
   cannot be seen (`running` lists them), and when `RALPH_DASHBOARD_ROOTS`
   makes the registry read-only. Served at the top level, not per project.
-- `GET /api/host-settings` — `{ version: 1, timeZone, loopMemory }`: the host's own
+- `GET /api/host-settings` — `{ version: 1, timeZone, loopMemory, ticketApps }`: the host's own
   settings, read from `$XDG_CONFIG_HOME/ralph/host-settings.json` (default
   `~/.config/ralph/host-settings.json`). `timeZone` is an IANA zone, or `null`
   for Automatic (each viewer's browser zone). `loopMemory` is `"off"`,
-  `{ high, swap }`, or `null` for the default limit. A missing, unreadable or
-  malformed file, or a bad value, reads as `null`. Served at the top level, and relayed to
+  `{ high, swap }`, or `null` for the default limit. `ticketApps` is a boolean. A missing, unreadable or
+  malformed file, or a bad value, reads as `null`, and `ticketApps` as true. Served at the top level, and relayed to
   the remote page as the global snapshot `_/host-settings`.
-- `POST /api/host-settings` `{ timeZone?, loopMemory? }` — change the fields
+- `POST /api/host-settings` `{ timeZone?, loopMemory?, ticketApps? }` — change the fields
   the body carries and keep the rest (temp file and rename): the new view, or
-  400 for a body with neither field or of another shape, a zone the runtime
+  400 for a body with no field or of another shape, a zone the runtime
   does not know, or a limit out of range. Local only, like the other Settings actions.
 - `GET /api/harness-version` — `HarnessVersionView`: the server's last reading of
   the harness the loops run (#941), taken in the background, so it answers at
@@ -2245,6 +2250,14 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
 - `GET /api/ticket/openers`: the apps the machine's plugins can open a ticket in,
   `{ openers, problem }`, each opener with its `id`, `title` and `mark`. It is
   read when the **Open in** menu opens.
+- `GET /api/ticket/work`: what is open in those apps now, `{ work, problem }`: each
+  thread or workspace with its `app`, `name`, `state` ("working" while an agent
+  runs, else "waiting"), `at`, and the `issues` and `pulls` it is about, as web
+  addresses. A wide Backlog reads it every 15 seconds on this machine's page, unless
+  the host setting `ticketApps` is off, and `ui/ticket-work-model.ts` ties it to
+  the rows by the ticket or its pull request: the app's icon after the title,
+  bright with a dot at work and dim while it waits. It claims nothing, and an app
+  that cannot be read shows no icon.
 - `POST /api/ticket/open` `{ "number": 72, "opener": "<plugin>" }` opens the
   ticket in one and
   answers `{ problem }`, null when it opened. A malformed body is a 400

@@ -1,10 +1,11 @@
 /**
  * The host's dashboard settings: values that belong to the machine rather than
- * to one project: the time zone every page shows times in, and the memory
- * limit all of its loops share.
+ * to one project: the time zone every page shows times in, the memory
+ * limit all of its loops share, and whether the Backlog marks the tickets open
+ * in other apps.
  *
  * They live at `ralph/host-settings.json` under the XDG config home (`~/.config`
- * by default) as `{ "version": 1, "timeZone": …, "loopMemory": … }`. A read
+ * by default) as `{ "version": 1, "timeZone": …, "loopMemory": …, "ticketApps": … }`. A read
  * fails open: a missing, unreadable or malformed file reads as the defaults,
  * because a bad settings file must never take the page down, and each field
  * falls back on its own, so one bad value does not lose the other. A write
@@ -26,7 +27,7 @@ export class HostSettingsError extends Error {
   }
 }
 
-const DEFAULTS: HostSettingsView = { version: 1, timeZone: null, loopMemory: null };
+const DEFAULTS: HostSettingsView = { version: 1, timeZone: null, loopMemory: null, ticketApps: true };
 
 /** `$XDG_CONFIG_HOME/ralph/host-settings.json`, else `~/.config/ralph/host-settings.json`. */
 export function hostSettingsFile(env: Env): string {
@@ -60,7 +61,7 @@ export function readHostSettings(env: Env): HostSettingsView {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ...DEFAULTS };
   const fields = parsed as Record<string, unknown>;
   if (fields.version !== 1) return { ...DEFAULTS };
-  return { version: 1, timeZone: canonicalTimeZone(fields.timeZone), loopMemory: readLoopMemory(fields.loopMemory) };
+  return { version: 1, timeZone: canonicalTimeZone(fields.timeZone), loopMemory: readLoopMemory(fields.loopMemory), ticketApps: fields.ticketApps !== false };
 }
 
 /**
@@ -83,6 +84,7 @@ export function mergeHostSettings(current: HostSettingsView, request: HostSettin
     }
     merged.loopMemory = readLoopMemory(request.loopMemory);
   }
+  if (request.ticketApps !== undefined) merged.ticketApps = request.ticketApps;
   return merged;
 }
 

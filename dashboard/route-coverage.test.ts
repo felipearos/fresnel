@@ -231,12 +231,12 @@ describe("the host settings at the top level", () => {
   it("reads Automatic with no project registered", async () => {
     const response = await ask();
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(await response.json()).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("refuses a zone the runtime does not know with a 400", async () => {
     const response = await ask({ method: "POST", body: JSON.stringify({ timeZone: "Mars/Olympus" }) });
     expect(response.status).toBe(400);
-    expect(await ask().then((read) => read.json())).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(await ask().then((read) => read.json())).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 });

@@ -2081,7 +2081,7 @@ export function createPreviewRouter(
   const composed = composeServer(previewServerDeps());
   // The host settings, held in memory like the sleep: the preview writes no
   // file under the operator's real config home.
-  let hostSettings: HostSettingsView = { version: 1, timeZone: null, loopMemory: null };
+  let hostSettings: HostSettingsView = { version: 1, timeZone: null, loopMemory: null, ticketApps: true };
   // The push devices, held in memory for the same reason.
   let pushDevices = cannedPushDevices(Date.now());
   const pushProjects = WORLDS.map((world) => world.project.id);
@@ -2397,6 +2397,7 @@ export function createPreviewRouter(
     "GET /api/pull/diff": notPreviewed("reads one real PR's patch through gh"),
     "GET /api/ticket": notPreviewed("reads one real ticket through the project's tracker"),
     "GET /api/ticket/openers": notPreviewed(HOST_PROCESS),
+    "GET /api/ticket/work": notPreviewed(HOST_PROCESS),
     "POST /api/ticket/open": notPreviewed(HOST_PROCESS),
 
     /* ---- the hosted function's own routes */

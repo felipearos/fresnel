@@ -216,8 +216,9 @@ folder by what it does; tests sit beside their sources.
   open pull requests with, and the reading of its answer (#1073).
   `pr-medic/put-down.ts` is what `ralph.sh` runs when a medic's backoff budget
   is spent: the pull request becomes `<loop>-blocked` and the loop goes on (#940).
-- `plugins/` — the plugin host, `plugin-doctor.ts` and `ticket-openers.ts`
-  (a ticket opened in another app, for the dashboard's Open in menu); the `slack` and
+- `plugins/` — the plugin host, `plugin-doctor.ts`, `ticket-openers.ts`
+  (a ticket opened in another app, for the dashboard's Open in menu) and `ticket-work.ts`
+  (what is open in those apps, for the Backlog's icons; `t3-code` answers only that); the `slack` and
   `discord` (#165) notify plugins, which can be on together, and `webpush`
   (#870), which sends an alert to the push devices. A project turns
   plugins on in its config; `~/.config/ralph/plugins.json` turns one on for the

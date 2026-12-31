@@ -1,7 +1,8 @@
 /**
- * The ticket tab's **Open in** menu, local only, answered by the registry:
+ * The ticket tab's **Open in** menu and the Backlog's app marks, local only, answered by the registry:
  *
  *   GET  /api/ticket/openers   the apps on this machine that can show a ticket
+ *   GET  /api/ticket/work      what is open in those apps now, and its tickets
  *   POST /api/ticket/open      {"number", "opener"}  show one there
  *
  * The page names a ticket by its number: its address and title are read here,
@@ -14,7 +15,7 @@ import { NOT_SERVED, type RouteWorld } from "./route-table";
 import type { TicketDetailAdapter } from "./ticket-detail-adapter";
 import type { TicketOpenAdapter } from "./ticket-open-adapter";
 
-type TicketOpenRows = Pick<RouteWorld<LocalContext>, "GET /api/ticket/openers" | "POST /api/ticket/open">;
+type TicketOpenRows = Pick<RouteWorld<LocalContext>, "GET /api/ticket/openers" | "GET /api/ticket/work" | "POST /api/ticket/open">;
 
 /** A plugin's folder name; anything else never reaches the CLI. */
 const OPENER = /^[a-z][a-z0-9-]{0,40}$/;
@@ -28,9 +29,10 @@ export function parseTicketOpenRequest(body: unknown): { number: number; opener:
 }
 
 export function ticketOpenGroup(openers: TicketOpenAdapter | undefined, tickets: TicketDetailAdapter | undefined): TicketOpenRows {
-  if (openers === undefined || tickets === undefined) return { "GET /api/ticket/openers": NOT_SERVED, "POST /api/ticket/open": NOT_SERVED };
+  if (openers === undefined || tickets === undefined) return { "GET /api/ticket/openers": NOT_SERVED, "GET /api/ticket/work": NOT_SERVED, "POST /api/ticket/open": NOT_SERVED };
   return {
     "GET /api/ticket/openers": async () => ({ body: await openers.list() }),
+    "GET /api/ticket/work": async () => ({ body: await openers.work() }),
     "POST /api/ticket/open": async ({ context }) => {
       try {
         const { number, opener } = parseTicketOpenRequest(await readBody(context.request));

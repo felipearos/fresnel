@@ -31,6 +31,7 @@ import type {
   PullDiffView,
   TicketDetailView,
   TicketOpenersView,
+  TicketWorkRow,
   GithubReposView,
   ProjectSourcesView,
   GuideView,
@@ -72,6 +73,7 @@ import type {
 } from "../contracts";
 import type { HarnessCatalogView, LineupRead, ModelUpdatesView } from "../../lineup/contracts";
 import { isIntakeSurface, isRemote } from "./api";
+import { ticketAppsOn } from "./ticket-work-model";
 import { browserTimeZone, effectiveTimeZone } from "./host-settings-model";
 import { timeFormat, type TimeFormat } from "./time-format";
 import { bindLiveStream, type LiveReads, type LiveSource, type LiveStatus, type LiveStream } from "./live-stream";
@@ -105,6 +107,7 @@ import {
   pullRead,
   ticketOpenersRead,
   ticketRead,
+  ticketWorkRead,
   fullDashboardRead,
   githubReposRead,
   projectSourcesRead,
@@ -348,6 +351,20 @@ export function usePullDetail(project: string, number: number, repo?: string): P
 /** The apps on the machine a ticket can be opened in; read when the Open in menu opens. */
 export function useTicketOpeners(project: string): Polled<TicketOpenersView> {
   return useReadOn(useQueryStore(), ticketOpenersRead(project));
+}
+
+const NO_WORK: readonly TicketWorkRow[] = [];
+
+/**
+ * What is open in other apps on the machine; nothing, and no read, while the
+ * host's setting is off or not known yet, and on the remote page. An app that
+ * cannot be read shows no mark: the Backlog is whole without it.
+ */
+export function useTicketWork(project: string | null): readonly TicketWorkRow[] {
+  const settings = useHostSettings().read;
+  const on = settings.state !== "loading" && settings.data !== null && ticketAppsOn(settings.data);
+  const { read } = useReadOn(useQueryStore(), on && project !== null && !isRemote() ? ticketWorkRead(project) : null);
+  return !on || read.state === "loading" ? NO_WORK : (read.data?.work ?? NO_WORK);
 }
 
 /** One ticket in full, open or closed, for the side panel's ticket tab; read only while that tab is shown. */
