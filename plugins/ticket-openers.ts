@@ -52,7 +52,7 @@ export interface TicketOpener {
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
-function markOf(value: unknown): OpenerMark | null {
+export function markOf(value: unknown): OpenerMark | null {
   const { viewBox, path } = (value ?? {}) as Record<string, unknown>;
   const box = text(viewBox);
   const drawn = text(path);

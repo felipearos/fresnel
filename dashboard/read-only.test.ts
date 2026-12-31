@@ -881,6 +881,7 @@ describe("the remote bridge's surface", () => {
       "/api/sleep",
       "/api/claude-accounts",
       "/api/ticket/openers",
+      "/api/ticket/work",
       "/api/ticket/open",
       "/api/connectors",
       "/api/connectors/test",
@@ -1199,6 +1200,7 @@ describe("the declared read surfaces are a closed list", () => {
       "ticket.view",
       "ticketOpen.list",
       "ticketOpen.open",
+      "ticketOpen.work",
       "usagebar.cost",
       "usagebar.usage",
     ]);
@@ -1310,6 +1312,8 @@ describe("the declared read surfaces are a closed list", () => {
       // Asks each plugin, then has one open a ticket in the operator's own app; the adapter adds only that plugin's name.
       "ticketOpen.list": { script: "plugins/ticket-openers.ts", args: ["list"] },
       "ticketOpen.open": { script: "plugins/ticket-openers.ts", args: ["open", "--plugin"] },
+      // Asks each plugin what is open in its app; it takes no argument.
+      "ticketOpen.work": { script: "plugins/ticket-work.ts", args: ["list"] },
     });
     expect(AUTOMATIONS_ID_FLAG).toBe("--id");
     expect(CONNECTOR_STORE_PROJECT_FLAG).toBe("--project");

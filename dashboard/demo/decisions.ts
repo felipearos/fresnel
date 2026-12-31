@@ -27,6 +27,8 @@ import type { DemoPageContext } from "./page-context";
 import type { NotificationsView, PendingAgentView } from "../contracts";
 import { DEMO_PAGE_READS } from "./pages";
 import type { DemoCommand } from "./bad-day";
+import { SHOWCASE_ID } from "./page-context";
+import { showcaseTicketWork } from "./showcase";
 import { DEMO_CHAT_ROUTES, type DemoChats } from "./chat";
 import { DEMO_CONTROL_WRITES } from "./controls";
 import { DEMO_EDITS } from "./edits";
@@ -292,6 +294,7 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "GET /api/ticket": DEMO_PAGE_READS["GET /api/ticket"],
   // The demo has no machine, so no app on it.
   "GET /api/ticket/openers": () => ({ body: { openers: [], problem: null } }),
+  "GET /api/ticket/work": ({ context }) => ({ body: { work: context.project().project.id === SHOWCASE_ID ? showcaseTicketWork(context.nowMs) : [], problem: null } }),
   "POST /api/ticket/open": refuse(HOST_PROCESS),
 
   // The chat panel (#105): questions answered, steering refused.

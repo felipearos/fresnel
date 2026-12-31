@@ -63,11 +63,37 @@ describe("the adapter", () => {
   });
 });
 
+describe("what is open in other apps", () => {
+  it("keeps the rows it can read, and an app's failure beside them", async () => {
+    const recorder = createRecordingExecutor({
+      fallback: {
+        status: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          version: 1,
+          work: [
+            { app: { id: "board", title: "Board" }, name: "Fix it", state: "working", at: "2026-01-01T00:00:00Z", issues: ["https://github.com/acme/shop/issues/7", 7], pulls: null },
+            { app: { title: "no id" }, name: "Lost" },
+            7,
+          ],
+          problem: "pager: down",
+        }),
+      },
+    });
+    const harness = createHarness({ cliDir: "/harness", bunPath: "/bin/bun", exec: recorder.exec, env: {} });
+    expect(await createTicketOpenAdapter({ harness, root: "/repo" }).work()).toEqual({
+      work: [{ app: { id: "board", title: "Board", mark: null }, name: "Fix it", state: "working", at: "2026-01-01T00:00:00Z", issues: ["https://github.com/acme/shop/issues/7"], pulls: [] }],
+      problem: "pager: down",
+    });
+    expect(recorder.calls[0]!.invocation.args).toEqual(["/harness/plugins/ticket-work.ts", "list"]);
+  });
+});
+
 describe("the routes", () => {
   const post = (body: unknown) => ({ context: { request: new Request("http://x/", { method: "POST", body: JSON.stringify(body) }) } as unknown as LocalContext });
   const open = vi.fn(async () => ({ problem: null }));
   const world = (view: unknown) =>
-    ticketOpenGroup({ list: async () => ({ openers: [], problem: null }), open }, { view: async () => view } as unknown as TicketDetailAdapter)["POST /api/ticket/open"] as unknown as (
+    ticketOpenGroup({ list: async () => ({ openers: [], problem: null }), work: async () => ({ work: [], problem: null }), open }, { view: async () => view } as unknown as TicketDetailAdapter)["POST /api/ticket/open"] as unknown as (
       input: ReturnType<typeof post>,
     ) => Promise<Record<string, unknown>>;
 

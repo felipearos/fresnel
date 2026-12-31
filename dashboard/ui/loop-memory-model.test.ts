@@ -15,7 +15,7 @@ import {
   type LoopMemoryForm,
 } from "./loop-memory-model";
 
-const view = (loopMemory: LoopMemory | null): HostSettingsView => ({ version: 1, timeZone: "America/Santiago", loopMemory });
+const view = (loopMemory: LoopMemory | null): HostSettingsView => ({ version: 1, timeZone: "America/Santiago", loopMemory, ticketApps: true });
 /** What a host from before the setting answers. */
 const olderView = { version: 1, timeZone: null } as unknown as HostSettingsView;
 

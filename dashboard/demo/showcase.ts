@@ -57,10 +57,12 @@ import {
   type TreeState,
   type UsageView,
   type TicketFactsView,
+  type TicketWorkRow,
 } from "../contracts";
 import type { ControlStatusRead, ControlStatusView } from "../control-adapter";
 import { HOME_ONLY_ROLES } from "../crew-view";
 import type { RawCommandFile, RawHistory } from "../records";
+import { T3_MARK } from "../ui/open-ticket-in-model";
 import { SHOWCASE_PLUGINS } from "./doctor";
 import { SHOWCASE_ID } from "./page-context";
 import { inRepositories, repositoriesCi } from "./repositories";
@@ -1536,4 +1538,17 @@ function ciStoreOf(nowMs: number, ago: (ms: number) => string, ahead: (ms: numbe
     metrics: Object.fromEntries(trend.map((reds, index) => [day(trend.length - 1 - index), { knownFlakeReds: reds, parkedOnFlake: Math.min(4, Math.round(reds / 2)) }])),
     backfill: null,
   };
+}
+
+/** What is open in other apps: every state a row's app mark has, tied by the ticket and by its pull request. */
+export function showcaseTicketWork(nowMs: number): TicketWorkRow[] {
+  const ago = (minutes: number): string => new Date(nowMs - minutes * 60_000).toISOString();
+  const t3 = { id: "t3-code", title: "T3 Code", mark: T3_MARK };
+  const board = { id: "workbench", title: "Workbench", mark: null };
+  return [
+    { app: t3, name: "Trial length", state: "working", at: ago(1), issues: [`${REPO_URL}/issues/4169`], pulls: [] },
+    { app: t3, name: "Renewal date", state: "waiting", at: ago(130), issues: [], pulls: [`${REPO_URL}/pull/7167`] },
+    { app: board, name: "4167-renewal-date", state: "working", at: ago(2), issues: [`${REPO_URL}/issues/4167`], pulls: [] },
+    { app: board, name: "4128", state: "waiting", at: null, issues: [`${REPO_URL}/issues/4128`], pulls: [] },
+  ];
 }
