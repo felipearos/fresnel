@@ -1776,9 +1776,9 @@ await_loop_memory() {
 }
 
 # One `claude -p` turn, appended to this iteration's log and events. Every
-# session of an iteration goes through here — the first, a sigil recovery, one
-# resumed after a PR wait, a budget handoff — so the shape the long comment in
-# the loop below explains exists exactly once.
+# session of an iteration goes through here, by way of `run_turn` below — the
+# first, a sigil recovery, one resumed after a PR wait, a budget handoff — so
+# the shape the long comment in the loop below explains exists exactly once.
 #   orchestrator_turn <prompt> <final> <signals> <errlog> <cap> <cap-scope> --session-id|--resume <session>
 # Sets ITER_STATUS to the selected runner's exit status.
 orchestrator_turn() {
@@ -1820,9 +1820,10 @@ orchestrator_turn() {
       # checkpoint does, so a hold on a SECOND or later turn ends a run whose
       # `iteration-start` has no `iteration-end` and whose usage step is left
       # open. Deliberate and scoped out of #303: handing the stop back out of
-      # this function instead would touch all seven call sites. The durable
-      # state a later run resumes from — the claim, the branch, the handoff
-      # note, the phase ledger — is written before the turn and is unaffected.
+      # this function instead would touch `run_turn` and every caller of it.
+      # The durable state a later run resumes from — the claim, the branch, the
+      # handoff note, the phase ledger — is written before the turn and is
+      # unaffected.
       if ! CONTROL_IN_ITERATION=1 control_checkpoint; then
         say "${LOOP_DISPLAY}: stopped by an operator while held for the host — ${CONTROL_STOP_WHY}"
         record --event control-stop --stop "$CONTROL_STOP_KIND" --why "$CONTROL_STOP_WHY"
@@ -1904,6 +1905,67 @@ orchestrator_turn() {
   rm -f "$turn_errdone"
 }
 
+# Every model turn of an iteration, start to finish: the names of its files,
+# the turn, the line about its stderr, the observation, `final`, and one
+# recovery of a missing sigil. The caller says what is about to start and keeps
+# its own record; nothing else calls `orchestrator_turn`.
+#   run_turn <tag> <prompt> <resume|fresh> [options]
+# <tag> ends the names of the turn's files, which the operator finds it by (the
+# dashboard reads how they begin); the iteration's first turn has none and is
+# named by the iteration's own timestamp. `resume` goes on in RALPH_SESSION_ID,
+# `fresh` starts it.
+#   --label <text>   what the stderr line calls the turn ("iteration <i>")
+#   --after <command> runs as soon as the turn ends, before everything else here
+#   --no-recovery    a missing sigil is left as it is: the recovery turn itself
+#   --cap-handoff    the token cap's handoff, see below
+# Sets ITER_STATUS, TURN_ERROR and `final`. Always returns 0.
+run_turn() {
+  local run_tag="$1" run_prompt="$2" run_session="$3"
+  shift 3
+  local run_label="iteration ${i}" run_after="" run_recover=1 run_say_stderr=1
+  local run_cap="$RALPH_ITERATION_TOKEN_CAP" run_scope=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --label) run_label="$2"; shift ;;
+      --after) run_after="$2"; shift ;;
+      --no-recovery) run_recover="" ;;
+      # Its own cap, counted over its own session only, because the iteration's
+      # is already spent. That it prints no stderr line and recovers no sigil
+      # is kept as it was when the turns were brought together (#1262), not
+      # decided anew.
+      --cap-handoff)
+        run_cap="$RALPH_HANDOFF_TOKEN_CAP"
+        run_scope=--only-session
+        run_say_stderr=""
+        run_recover=""
+        ;;
+      # Said and passed over: a mistyped option must not cost the turn.
+      *) say "${LOOP_DISPLAY}: run_turn does not know the option $1; going on without it" ;;
+    esac
+    shift
+  done
+  local run_name="${ts}-$$" run_flag=--resume
+  [ -z "$run_tag" ] || run_name="$(date +%Y%m%dT%H%M%S)-$$-${run_tag}"
+  [ "$run_session" != fresh ] || run_flag=--session-id
+  local run_final=".ralph/logs/iter-${run_name}.final.txt"
+  local run_signals=".ralph/logs/signals-orchestrator-${run_name}.jsonl"
+  local run_errlog=".ralph/logs/iter-${run_name}.err"
+
+  orchestrator_turn "$run_prompt" "$run_final" "$run_signals" "$run_errlog" \
+    "$run_cap" "$run_scope" "$run_flag" "$RALPH_SESSION_ID"
+  [ -z "$run_after" ] || "$run_after" || true
+  if [ -n "$run_say_stderr" ] && [ -s "$run_errlog" ]; then
+    say "${LOOP_DISPLAY}: ${run_label} stderr: ${run_errlog}"
+  fi
+  # The renderer timestamps denials and rate-limit events as they pass, so the
+  # observation can distinguish a live refusal from a final flush. `--log`
+  # remains a pointer; prose in it is never classified.
+  observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$run_errlog" --signals "$run_signals"
+  final="$run_final"
+  [ -z "$run_recover" ] || recover_missing_sigil
+  return 0
+}
+
 # A clean Claude exit with no control sigil is usually a model handoff bug,
 # not proof that the work itself failed. Give that exact case one small,
 # resumed turn whose only job is to settle the iteration. This is bounded:
@@ -1926,26 +1988,17 @@ recover_missing_sigil() {
   record --event sigil-recovery --stage iteration --iteration "$i" --max "$MAX" \
     --detail "$log"
 
-  local recovery_ts recovery_final recovery_signals recovery_errlog recovery_prompt
+  local recovery_prompt
   # An error the first turn ended on still explains a recovery that said nothing.
   local first_error="$TURN_ERROR"
-  recovery_ts="$(date +%Y%m%dT%H%M%S)"
-  recovery_final=".ralph/logs/iter-${recovery_ts}-$$-recovery.final.txt"
-  recovery_signals=".ralph/logs/signals-orchestrator-${recovery_ts}-$$-recovery.jsonl"
-  recovery_errlog=".ralph/logs/iter-${recovery_ts}-$$-recovery.err"
   # The role's own text (`roles/roles.ts`): the recovery turn is a menu of endings,
   # and offering one this role may not use invites the ending that got the
   # session here. A code-context iteration has its own (set where it starts):
   # the role's speaks of a plan that session never had to write.
   recovery_prompt="${ITERATION_RECOVERY_PROMPT:-$RALPH_ROLE_RECOVERY_PROMPT}"
 
-  orchestrator_turn "$recovery_prompt" "$recovery_final" "$recovery_signals" "$recovery_errlog" \
-    "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-  [ -s "$recovery_errlog" ] && say "${LOOP_DISPLAY}: sigil recovery stderr: ${recovery_errlog}"
-  observe_orchestrator --exit "$ITER_STATUS" --log "$log" \
-    --errors "$recovery_errlog" --signals "$recovery_signals"
+  run_turn recovery "$recovery_prompt" resume --label "sigil recovery" --no-recovery
   TURN_ERROR="${TURN_ERROR:-$first_error}"
-  final="$recovery_final"
 }
 
 # Closes the usage step of a session that is about to be replaced, so its tail
@@ -2089,7 +2142,7 @@ phase_checkpoint() { # <finished> <next> [ticket]
 # built: the caller then resumes the old session into <next>, as a release
 # would have, rather than halting.
 phase_retry() { # <phase> <next> [ticket]
-  local phase="$1" next="$2" ticket="${3:-}" retry_prompt phase_ts phase_final phase_signals phase_errlog
+  local phase="$1" next="$2" ticket="${3:-}" retry_prompt
   if ! retry_prompt="$(printf '%s' "$RALPH_PROMPT" | bun "${RALPH_HOME}/prompts/phase-prompt.ts" retry \
          --phase "$phase" --next "$next" ${ticket:+--ticket "$ticket"} --iteration "$i" 2>> "$SUPERVISOR_LOG")" ||
      [ -z "$retry_prompt" ]; then
@@ -2104,16 +2157,7 @@ phase_retry() { # <phase> <next> [ticket]
   say "=== ${LOOP_DISPLAY} iteration ${i}: fresh session ${RALPH_SESSION_ID} retrying ${phase}${ticket:+ on #${ticket}} ==="
   record --event phase-retry --stage iteration --iteration "$i" --max "$MAX" --phase "$phase" \
     --detail "retrying ${phase}${ticket:+ on #${ticket}} before ${next}; session ${RALPH_SESSION_ID}"
-  phase_ts="$(date +%Y%m%dT%H%M%S)"
-  phase_final=".ralph/logs/iter-${phase_ts}-$$-retry${PHASE_YIELDS}.final.txt"
-  phase_signals=".ralph/logs/signals-orchestrator-${phase_ts}-$$-retry${PHASE_YIELDS}.jsonl"
-  phase_errlog=".ralph/logs/iter-${phase_ts}-$$-retry${PHASE_YIELDS}.err"
-  orchestrator_turn "$retry_prompt" "$phase_final" "$phase_signals" "$phase_errlog" \
-    "$RALPH_ITERATION_TOKEN_CAP" "" --session-id "$RALPH_SESSION_ID"
-  [ -s "$phase_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} ${phase} retry stderr: ${phase_errlog}"
-  observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$phase_errlog" --signals "$phase_signals"
-  final="$phase_final"
-  recover_missing_sigil
+  run_turn "retry${PHASE_YIELDS}" "$retry_prompt" fresh --label "iteration ${i} ${phase} retry"
   return 0
 }
 
@@ -2144,7 +2188,7 @@ release_closed_ticket() {
 # `final`. Returns 1 when the iteration should settle on what it has instead —
 # out of yields, or held at the checkpoint.
 phase_boundary() {
-  local sigil next ticket resume_prompt wrapup_prompt phase_ts phase_final phase_signals phase_errlog from checkpoint retried head branch
+  local sigil next ticket resume_prompt wrapup_prompt from checkpoint retried head branch
   sigil="$(grep -Eo "$PHASE_SIGIL" "$final" | tail -n 1)"
   next="$(printf '%s' "$sigil" | sed -E 's/<ralph>PHASE ([a-z]+).*/\1/')"
   ticket="$(printf '%s' "$sigil" | sed -nE 's/.* #?([0-9]+)<\/ralph>$/\1/p')"
@@ -2191,16 +2235,7 @@ phase_boundary() {
     # Literal `$RALPH_HOME`, `$RALPH_LOOP_NAME` and `$RALPH_BASE_BRANCH`: the
     # session's shell has them, and the prompt reads the same in every loop.
     wrapup_prompt="#${ticket} was closed outside this loop while you worked on it. Do not open or push a PR. Commit any uncommitted work on your branch without pushing it. In its own step, write a comment to a file under \`.ralph/logs/\`; the comment names your unpushed branch and says briefly how it compares with whatever closed the ticket. Then post it with \`bun \"\$RALPH_HOME/tracker/tracker.ts\" comment ${ticket} --body-file <file>\`. Remove your claim with \`bun \"\$RALPH_HOME/tracker/tracker.ts\" label remove ${ticket} \$RALPH_LOOP_NAME-wip\`. Run \`git switch --detach \"origin/\$RALPH_BASE_BRANCH\"\`. Write your journal entry. End with <ralph>DONE</ralph>."
-    phase_ts="$(date +%Y%m%dT%H%M%S)"
-    phase_final=".ralph/logs/iter-${phase_ts}-$$-closed${PHASE_YIELDS}.final.txt"
-    phase_signals=".ralph/logs/signals-orchestrator-${phase_ts}-$$-closed${PHASE_YIELDS}.jsonl"
-    phase_errlog=".ralph/logs/iter-${phase_ts}-$$-closed${PHASE_YIELDS}.err"
-    orchestrator_turn "$wrapup_prompt" "$phase_final" "$phase_signals" "$phase_errlog" \
-      "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-    [ -s "$phase_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} closed-ticket wrap-up stderr: ${phase_errlog}"
-    observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$phase_errlog" --signals "$phase_signals"
-    final="$phase_final"
-    recover_missing_sigil
+    run_turn "closed${PHASE_YIELDS}" "$wrapup_prompt" resume --label "iteration ${i} closed-ticket wrap-up"
     return 0
   fi
 
@@ -2241,16 +2276,7 @@ phase_boundary() {
     return 1
   fi
 
-  phase_ts="$(date +%Y%m%dT%H%M%S)"
-  phase_final=".ralph/logs/iter-${phase_ts}-$$-phase${PHASE_YIELDS}.final.txt"
-  phase_signals=".ralph/logs/signals-orchestrator-${phase_ts}-$$-phase${PHASE_YIELDS}.jsonl"
-  phase_errlog=".ralph/logs/iter-${phase_ts}-$$-phase${PHASE_YIELDS}.err"
-  orchestrator_turn "$resume_prompt" "$phase_final" "$phase_signals" "$phase_errlog" \
-    "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-  [ -s "$phase_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} ${next} phase stderr: ${phase_errlog}"
-  observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$phase_errlog" --signals "$phase_signals"
-  final="$phase_final"
-  recover_missing_sigil
+  run_turn "phase${PHASE_YIELDS}" "$resume_prompt" resume --label "iteration ${i} ${next} phase"
   return 0
 }
 
@@ -2263,7 +2289,7 @@ phase_boundary() {
 # about pushing commits and drafting a PR, which it can neither do nor be
 # allowed to. Harmless — it ends DONE, the one sigil every role has.
 budget_handoff() {
-  local used limit issue strike strikes_file handoff_prompt phase_ts
+  local used limit issue strike strikes_file handoff_prompt
   used="$(grep -o '"used":[0-9]*' "$budget_marker" | head -n 1 | cut -d: -f2)"
   limit="$(grep -o '"limit":[0-9]*' "$budget_marker" | head -n 1 | cut -d: -f2)"
   say "${LOOP_DISPLAY}: iteration ${i} passed its token cap (${used:-?} of ${limit:-?} tokens) and was stopped."
@@ -2292,15 +2318,12 @@ budget_handoff() {
   fi
 
   next_session
-  phase_ts="$(date +%Y%m%dT%H%M%S)"
-  final=".ralph/logs/iter-${phase_ts}-$$-handoff.final.txt"
   say "=== ${LOOP_DISPLAY} iteration ${i}: handoff session ${RALPH_SESSION_ID} (strike ${strike} of ${RALPH_BUDGET_STRIKES}${issue:+ on #${issue}}) ==="
-  orchestrator_turn "$handoff_prompt" "$final" ".ralph/logs/signals-orchestrator-${phase_ts}-$$-handoff.jsonl" \
-    ".ralph/logs/iter-${phase_ts}-$$-handoff.err" "$RALPH_HANDOFF_TOKEN_CAP" --only-session \
-    --session-id "$RALPH_SESSION_ID"
-  observe_orchestrator --exit "$ITER_STATUS" --log "$log" \
-    --errors ".ralph/logs/iter-${phase_ts}-$$-handoff.err" \
-    --signals ".ralph/logs/signals-orchestrator-${phase_ts}-$$-handoff.jsonl"
+  run_turn handoff "$handoff_prompt" fresh --cap-handoff
+}
+
+release_host_lease() {
+  (export_host_lease_secrets; bun "${RALPH_HOME}/claims/host-lease.ts" release) 2>> "$SUPERVISOR_LOG" || true
 }
 
 # The session ended `<ralph>AWAIT_HOST <n></ralph>`: wait, with no model, for
@@ -2309,7 +2332,7 @@ budget_handoff() {
 # Once per iteration: a second request is refused without asking the store.
 # Returns 1 only when it could not resume the session at all.
 await_host() {
-  local sigil ticket claimed result outcome host_prompt host_ts host_final host_signals host_errlog waited_from
+  local sigil ticket claimed result outcome host_prompt waited_from
   sigil="$(grep -Eo "$HOST_SIGIL" "$final" | tail -n 1)"
   ticket="$(printf '%s' "$sigil" | sed -E 's/.*AWAIT_HOST #?([0-9]+).*/\1/')"
   HOST_REQUESTS=$((HOST_REQUESTS + 1))
@@ -2341,17 +2364,9 @@ await_host() {
   host_prompt="$(bun "${RALPH_HOME}/claims/host-lease.ts" prompt --result "$result" 2>> "$SUPERVISOR_LOG")" ||
     host_prompt="Host lease for #${ticket}: ${outcome}. Do not run the fenced command unless it was granted; do not end with AWAIT_HOST again this iteration. End with one of the endings in §6, per the HARD RAIL."
 
-  host_ts="$(date +%Y%m%dT%H%M%S)"
-  host_final=".ralph/logs/iter-${host_ts}-$$-host${HOST_REQUESTS}.final.txt"
-  host_signals=".ralph/logs/signals-orchestrator-${host_ts}-$$-host${HOST_REQUESTS}.jsonl"
-  host_errlog=".ralph/logs/iter-${host_ts}-$$-host${HOST_REQUESTS}.err"
-  orchestrator_turn "$host_prompt" "$host_final" "$host_signals" "$host_errlog" \
-    "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-  (export_host_lease_secrets; bun "${RALPH_HOME}/claims/host-lease.ts" release) 2>> "$SUPERVISOR_LOG" || true
-  [ -s "$host_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} host-lease session stderr: ${host_errlog}"
-  observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$host_errlog" --signals "$host_signals"
-  final="$host_final"
-  recover_missing_sigil
+  # Released before a recovery turn may start, which would otherwise hold the host.
+  run_turn "host${HOST_REQUESTS}" "$host_prompt" resume --label "iteration ${i} host-lease session" \
+    --after release_host_lease
   return 0
 }
 
@@ -2359,7 +2374,7 @@ await_host() {
 # fresh session that picks the outcome up. Sets `final`. Returns 1 when there
 # is nothing more to run and the iteration should settle on what it has.
 await_pr() {
-  local sigil pr mode result outcome head_sha extensions ship_prompt phase_ts phase_final phase_signals phase_errlog handoff waited_from
+  local sigil pr mode result outcome head_sha extensions ship_prompt handoff waited_from
   local refusal refusal_rc
   sigil="$(grep -Eo "$AWAIT_SIGIL" "$final" | tail -n 1)"
   pr="$(printf '%s' "$sigil" | sed -E 's/.*AWAIT_PR ([0-9]+).*/\1/')"
@@ -2381,16 +2396,7 @@ await_pr() {
     say "${LOOP_DISPLAY}: iteration ${i} asked to wait on PR #${pr}, which is no pull request — refused (${AWAIT_PR_REFUSED}/${RALPH_AWAIT_PR_REFUSALS}); resuming session ${RALPH_SESSION_ID}: ${refusal}"
     record --event pr-sigil-refused --stage iteration --iteration "$i" --max "$MAX" ${ITERATION_PHASE:+--phase "$ITERATION_PHASE"} \
       --detail "PR #${pr} ${mode}, refusal ${AWAIT_PR_REFUSED}; session ${RALPH_SESSION_ID}"
-    phase_ts="$(date +%Y%m%dT%H%M%S)"
-    phase_final=".ralph/logs/iter-${phase_ts}-$$-prsigil${AWAIT_PR_REFUSED}.final.txt"
-    phase_signals=".ralph/logs/signals-orchestrator-${phase_ts}-$$-prsigil${AWAIT_PR_REFUSED}.jsonl"
-    phase_errlog=".ralph/logs/iter-${phase_ts}-$$-prsigil${AWAIT_PR_REFUSED}.err"
-    orchestrator_turn "$refusal" "$phase_final" "$phase_signals" "$phase_errlog" \
-      "$RALPH_ITERATION_TOKEN_CAP" "" --resume "$RALPH_SESSION_ID"
-    [ -s "$phase_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} refused-sigil session stderr: ${phase_errlog}"
-    observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$phase_errlog" --signals "$phase_signals"
-    final="$phase_final"
-    recover_missing_sigil
+    run_turn "prsigil${AWAIT_PR_REFUSED}" "$refusal" resume --label "iteration ${i} refused-sigil session"
     return 0
   fi
 
@@ -2455,19 +2461,10 @@ await_pr() {
   cat "$result" >> "$wait_history"
 
   next_session
-  phase_ts="$(date +%Y%m%dT%H%M%S)"
-  phase_final=".ralph/logs/iter-${phase_ts}-$$-pr${PR_WAIT_ROUND}.final.txt"
-  phase_signals=".ralph/logs/signals-orchestrator-${phase_ts}-$$-pr${PR_WAIT_ROUND}.jsonl"
-  phase_errlog=".ralph/logs/iter-${phase_ts}-$$-pr${PR_WAIT_ROUND}.err"
   say "=== ${LOOP_DISPLAY} iteration ${i}: fresh session ${RALPH_SESSION_ID} for PR #${pr} (${outcome}) ==="
   record --event pr-session --stage iteration --iteration "$i" --max "$MAX" \
     --detail "PR #${pr} ${outcome}; session ${RALPH_SESSION_ID}"
-  orchestrator_turn "$ship_prompt" "$phase_final" "$phase_signals" "$phase_errlog" \
-    "$RALPH_ITERATION_TOKEN_CAP" "" --session-id "$RALPH_SESSION_ID"
-  [ -s "$phase_errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} PR session stderr: ${phase_errlog}"
-  observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$phase_errlog" --signals "$phase_signals"
-  final="$phase_final"
-  recover_missing_sigil
+  run_turn "pr${PR_WAIT_ROUND}" "$ship_prompt" fresh --label "iteration ${i} PR session"
   return 0
 }
 
@@ -4028,7 +4025,6 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   log=".ralph/logs/iter-${ts}.log"
   events=".ralph/logs/iter-${ts}-$$-${i}.events.jsonl"
   final=".ralph/logs/iter-${ts}-$$.final.txt"
-  signals=".ralph/logs/signals-orchestrator-${ts}-$$.jsonl"
   export RALPH_SESSION_ID="$(uuidgen)"
   # Every session this iteration runs, for `usage/usage.py`'s iteration scope: a
   # wait on a PR or a budget stop continues the iteration in a new session.
@@ -4156,10 +4152,9 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # worktree — which `ralph-identity.test.ts` drives deliberately — would otherwise
   # share this file and truncate each other's.
   #
-  # The pipeline itself is `orchestrator_turn`, above, so every session of the
-  # iteration — this one, a sigil recovery, one resumed after a PR wait, a
-  # budget handoff — runs through this one shape.
-  errlog=".ralph/logs/iter-${ts}-$$.err"
+  # The pipeline itself is `orchestrator_turn`, above, and `run_turn` is its
+  # only caller, so every session of the iteration — this one, a sigil recovery,
+  # one resumed after a PR wait, a budget handoff — runs through this one shape.
   budget_marker=".ralph/logs/budget-${ts}-$$-${i}.json"
   wait_history=".ralph/logs/pr-wait-${ts}-$$-${i}.jsonl"
   rm -f "$budget_marker"
@@ -4189,14 +4184,7 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     # An iteration secret read now reaches this iteration rather than the next
     # one's (#759); rate-limited inside, like the gate's.
     reread_role_secrets iteration
-    orchestrator_turn "$ITERATION_PROMPT" "$final" "$signals" "$errlog" \
-      "$RALPH_ITERATION_TOKEN_CAP" "" --session-id "$RALPH_SESSION_ID"
-    [ -s "$errlog" ] && say "${LOOP_DISPLAY}: iteration ${i} stderr: ${errlog}"
-    # The renderer timestamps denials and rate-limit events as they pass, so the
-    # existing observation can distinguish a live refusal from a final flush.
-    # `--log` remains a pointer; prose in it is never classified.
-    observe_orchestrator --exit "$ITER_STATUS" --log "$log" --errors "$errlog" --signals "$signals"
-    recover_missing_sigil
+    run_turn "" "$ITERATION_PROMPT" fresh
   fi
 
   # What the iteration's sessions asked for next: the cap's handoff first,
