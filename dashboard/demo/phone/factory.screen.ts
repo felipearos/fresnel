@@ -2,12 +2,18 @@
 import type { Locator, Page } from "playwright-core";
 
 import { SHOWCASE_ID } from "../page-context";
-import { barOf, menuOf, moreOf, press, type Screen } from "./screen";
+import { barOf, chipOf, press, projectsOf, type Opener, type Screen } from "./screen";
 
 /** The views of All projects, by their names in a phone's bottom bar and on a desktop's tabs. */
 export const FACTORY_PHONE_VIEWS = ["Overview", "Agents", "Pipeline"] as const;
 /** A view of All projects in the bar, by the start of its name: Overview's goes on while something needs you. */
 export const viewOf = (page: Page, name: string): Locator => barOf(page).getByRole("button", { name: new RegExp(`^${name}\\b`) });
+
+const addProject: Opener = async (page) => {
+  await chipOf(page).click();
+  await projectsOf(page).getByRole("button", { name: "Add project" }).click();
+  await projectsOf(page).waitFor({ state: "detached" });
+};
 
 const screen: Screen = {
   pages: ["/factory"],
@@ -19,15 +25,8 @@ const screen: Screen = {
     "factory:/factory tab Pipeline": 2.5,
   },
   sheets: [
-    { sheet: "add project", path: "/factory", open: [press("Add project")], save: /^Add project$/ },
-    {
-      // From a menu that is gone once the dialog is open (#1028).
-      sheet: "add project, from All projects' More",
-      path: "/factory",
-      open: [(page) => moreOf(page).click(), (page) => menuOf(page).getByRole("button", { name: "Add project" }).click(), (page) => menuOf(page).waitFor({ state: "detached" })],
-      save: /^Add project$/,
-    },
-    { sheet: "add project, cloned", path: "/factory", open: [press("Add project"), press(/^Clone from GitHub/)], save: /^Clone and add$/ },
+    { sheet: "add project", path: "/factory", open: [addProject], save: /^Add project$/ },
+    { sheet: "add project, cloned", path: "/factory", open: [addProject, press(/^Clone from GitHub/)], save: /^Clone and add$/ },
     // The longest project, and a reason's tickets behind "Show all" (#1024).
     { sheet: "floor project", path: "/factory", open: [(page) => page.locator(`[data-record="floor-project:${SHOWCASE_ID}"]`).click()], save: null },
     { sheet: "floor tickets", path: "/factory", open: [press(/^Show all \d+$/), press(/^5 tickets stuck on a blocked label/)], save: null },

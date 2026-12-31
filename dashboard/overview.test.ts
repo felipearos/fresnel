@@ -150,6 +150,28 @@ describe("overviewOf", () => {
     expect(overview.following).toBeNull();
   });
 
+  it("keeps main's colour in each repository somebody measures", () => {
+    const read = (state: string | null): CiHealthRead => ({ readAt: AT, problem: null, view: state === null ? null : { main: { state } } }) as unknown as CiHealthRead;
+    const doctor = { ...loopOf("rafa", null), role: "ci-doctor" } as DashboardLoop;
+    const mainCi = (loops: DashboardLoop[], over: Partial<Dashboard>) => overviewOf(dashboardOf(loops, null, over)).mainCi;
+    expect(mainCi([doctor], { ciHealth: read("red") })).toEqual([{ repo: null, state: "red" }]);
+    expect(mainCi([doctor], { ciHealth: read("unknown") })).toEqual([{ repo: null, state: "unknown" }]);
+    // Not green, nor silent: nobody knows.
+    expect(mainCi([doctor], { ciHealth: read(null) })).toEqual([{ repo: null, state: "unread" }]);
+    // An old store outlives the doctor that wrote it.
+    expect(mainCi([loopOf("ralph", null)], { ciHealth: read("red") })).toEqual([]);
+    // Another repository is measured only when its store says so.
+    expect(
+      mainCi([], { ciHealthOf: [{ repo: "web", read: read("green") }, { repo: "api", read: read("unknown") }, { repo: "docs", read: read(null) }] }),
+    ).toEqual([{ repo: "web", state: "green" }, { repo: "docs", state: "unread" }]);
+  });
+
+  it("counts the open learnings of every file, and says when they were not read", () => {
+    const learnings = { base: null, sources: [{ entries: [{}, {}] }, { entries: [{}] }] } as unknown as LearningsRead;
+    expect(overviewOf(dashboardOf([], null, { learnings })).openLearnings).toBe(3);
+    expect(overviewOf(dashboardOf([], null, { learnings: null })).openLearnings).toBeNull();
+  });
+
   it("keeps a missing frontier, or a frontier with no view, null", () => {
     expect(overviewOf(dashboardOf([], null)).frontier).toBeNull();
     const unread: FrontierRead = { readAt: AT, view: null, problem: "the tracker timed out", prs: null };

@@ -61,6 +61,7 @@ import {
   unattendedAnswer,
   unattendedLoops,
   UNATTENDED_UNKNOWN_STATUS,
+  reloadedRun,
   writeJsonAtomically,
 } from "./loop-state";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -591,6 +592,29 @@ describe("folding an event into the record", () => {
   it("leaves it unset for a loop with no record, which has never finished one", () => {
     const fresh = applyRecord(null, { event: "supervisor-start", stage: "starting" }, base, minutesAgo(0));
     expect(fresh).not.toHaveProperty("lastIterationEndAt");
+  });
+});
+
+describe("the run a supervisor had before it reloaded", () => {
+  const at = minutesAgo(0);
+
+  it("is ended as completed, by the process that went on", () => {
+    const before = state();
+    expect(reloadedRun(before, before.run, "v2-bbb", at)).toMatchObject({
+      run: before.run,
+      owner: before.owner,
+      stopReason: { kind: "completed", why: "went on as a new run, on harness v2-bbb" },
+    });
+  });
+
+  it("is left alone when it is another run, has ended, or there is none", () => {
+    const before = state();
+    const ended = reloadedRun(before, before.run, null, at);
+    expect(ended?.stopReason).not.toBeNull();
+    expect(reloadedRun(ended, before.run, null, at)).toBeNull();
+    expect(reloadedRun(before, "another-run", null, at)).toBeNull();
+    expect(reloadedRun(before, undefined, null, at)).toBeNull();
+    expect(reloadedRun(null, before.run, null, at)).toBeNull();
   });
 });
 

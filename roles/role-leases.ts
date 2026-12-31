@@ -97,6 +97,10 @@ export function holderAlive(holder: { pid: number; host: string }): boolean {
  * answers. An expired lease whose holder still runs is NOT pruned — that
  * holder is mid-turn and about to renew it.
  *
+ * With `pid`, a lease of the same loop, process and host under an earlier run
+ * becomes this run's: that is a supervisor that reloaded (`loop/reload.sh`),
+ * whose live pid would keep the lease from ever being pruned.
+ *
  * Narrower than `host-lease.ts#prune` in one way, and it matters to whoever
  * reads these leases next: a holder on ANOTHER host is taken as alive however
  * long ago it died, so its lease is cleared by nobody here. The reader must
@@ -105,7 +109,7 @@ export function holderAlive(holder: { pid: number; host: string }): boolean {
  */
 export function renewRoleLeases(
   store: RoleLeaseStore,
-  identity: { run: string; loop: string },
+  identity: { run: string; loop: string; pid?: number },
   nowMs: number,
   options: { leaseMs?: number; alive?: (holder: { pid: number; host: string }) => boolean } = {},
 ): { renewed: string[]; pruned: string[] } {
@@ -116,7 +120,10 @@ export function renewRoleLeases(
   const leaseMs = options.leaseMs ?? DEFAULT_ROLE_LEASE_SECONDS * 1000;
   const alive = options.alive ?? holderAlive;
   for (const [key, lease] of Object.entries(leases)) {
-    if (lease.run === identity.run && lease.loop === identity.loop) {
+    const reloaded =
+      identity.pid !== undefined && lease.pid === identity.pid && (lease.host === thisHost() || lease.host === hostname());
+    if (lease.loop === identity.loop && (lease.run === identity.run || reloaded)) {
+      lease.run = identity.run;
       lease.expiresAt = new Date(nowMs + leaseMs).toISOString();
       renewed.push(key);
       continue;
@@ -221,7 +228,7 @@ export interface RoleLeaseRenewal {
  */
 export async function renewRoleLeaseStore(
   role: string | null | undefined,
-  identity: { run: string; loop: string },
+  identity: { run: string; loop: string; pid?: number },
   options: { nowMs?: number; cwd?: string } = {},
 ): Promise<RoleLeaseRenewal | null> {
   if (!role) return null;

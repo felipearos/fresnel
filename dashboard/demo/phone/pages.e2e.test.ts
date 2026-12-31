@@ -71,6 +71,7 @@ function routes(): string[] {
     Agents: stub,
     Loop: stub,
     overview: {
+      project: stub,
       notifications: stub,
       usage: stub,
       backlog: stub,
@@ -569,7 +570,7 @@ phoneSuite(null, () => {
       expect(await faultsOf(framed(100, 'placeholder="Search"'))).toEqual(['the first line, "Search", starts at 148px']);
       // An empty field says nothing: the first line is the text far under it.
       expect(await faultsOf(framed(10, ""))).toEqual([expect.stringContaining('the first line, "Rows"')]);
-      expect(await faultsOf(framed(10, 'placeholder="Search"'), true)).toEqual([expect.stringContaining("the harness notice is not shown")]);
+      expect(await faultsOf(framed(10, 'placeholder="Search"'), true)).toEqual([expect.stringContaining("the update strip is not shown")]);
     });
 
     it("in the page's header fails even when the page's line is listed", async () => {

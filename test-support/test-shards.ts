@@ -19,6 +19,8 @@ import { relative } from "node:path";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 export const SECONDS: Readonly<Record<string, number>> = {
+  "ralph-reload.test.ts": 60,
+  "loop/harness-reload.test.ts": 9,
   // The two halves of the click-through took 245 s, and are counted twice: each
   // draws two pages at once in Chromium and so takes two of the runner's cores
   // while the other files take one.

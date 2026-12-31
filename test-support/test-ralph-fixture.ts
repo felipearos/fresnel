@@ -126,7 +126,7 @@ export const DEFAULT_GATE_ANSWER = workAnswer('frontier ticket #1', { ticket: 1 
  * That is the failure mode worth naming: a redaction test that asserts a
  * secret is ABSENT passes perfectly when nothing was written at all.
  */
-const REAL_BUN = spawnSync('command', ['-v', 'bun'], { shell: true, encoding: 'utf8' }).stdout.trim();
+export const REAL_BUN = spawnSync('command', ['-v', 'bun'], { shell: true, encoding: 'utf8' }).stdout.trim();
 
 const scratchRoots: string[] = [];
 afterAll(() => scratchRoots.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -233,6 +233,7 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     'runners/runner-failure.ts',
     'tools/development-env.sh',
     // Sourced by ralph.sh for its signal traps.
+    'loop/reload.sh',
     'loop/signal-stop.sh',
     'loop/project.sh',
     'loop/paths.ts',

@@ -52,6 +52,16 @@ const lease = (over: Partial<RoleLease> = {}): RoleLease => ({
 });
 
 describe('renewRoleLeases', () => {
+  it('takes over the leases of the run this same process had before it reloaded', () => {
+    const store: RoleLeaseStore = {
+      leases: { mine: lease(), 'other-loop': lease({ loop: 'rafa' }), 'other-host': lease({ host: 'elsewhere' }) },
+    };
+    const done = renewRoleLeases(store, { run: 'run-b', loop: 'ralph', pid: process.pid }, T0);
+    expect(done).toEqual({ renewed: ['mine'], pruned: [] });
+    expect(store.leases!.mine!.run).toBe('run-b');
+    expect(store.leases!['other-loop']!.run).toBe('run-a');
+  });
+
   it('renews only the leases whose run and loop both match', () => {
     const store: RoleLeaseStore = {
       leases: {

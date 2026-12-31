@@ -44,6 +44,7 @@ import {
   gatePassFor,
   lineFor,
   parseControlState,
+  reloadDue,
   remember,
   sleepingVerdict,
   stopConfirmationFor,
@@ -53,6 +54,7 @@ import {
   type ControlState,
 } from "./controls";
 import { STATE_RELATIVE_PATH } from "./loop-state";
+import { CANNOT_RELOAD, reloadStanding } from "./reload-state";
 import { claimLease, type ClaimLease, type LeaseStore } from "../claims/claim-lease";
 import {
   CONTROL_INBOX_RELATIVE_PATH,
@@ -2150,5 +2152,151 @@ describe("a project put to sleep", () => {
     asleep(f);
     expect(f.run(["status"]).stdout).toContain("Project: asleep");
     expect(f.run(["status", "--line"]).stdout.trim().split("\n")).toHaveLength(1);
+  });
+});
+
+describe("a reload onto the newest harness", () => {
+  const noOrca = (f: Fixture): Record<string, string> => ({ RALPH_ORCA_CLI: join(f.root, "no-such-orca") });
+  /** A poll as today's `ralph.sh` makes it; `where` is its boundary, none being between iterations. */
+  const poll = (f: Fixture, where: string[] = [], env: Record<string, string> = {}): SpawnSyncReturns<string> =>
+    f.run(["poll", "--supervised", ...where, "--can-reload"], { ...noOrca(f), ...env });
+  const ask = (f: Fixture, id = "u-1", over: Record<string, unknown> = {}): void =>
+    f.drop(id, { command: "reload", why: "a new version", ...over });
+  const outcome = (f: Fixture, key: string): string | undefined =>
+    f.state()?.applied.find((entry) => entry.key === key)?.outcome;
+
+  it("is answered with its own status, once", () => {
+    const f = fixture("reload-once");
+    ask(f);
+    const answered = poll(f);
+    expect(answered.status).toBe(40);
+    expect(verdict(answered)).toEqual(["reload", "-", "a new version"]);
+    // The same file delivered again is the same request.
+    ask(f);
+    expect(poll(f, [], { RALPH_RUN_ID: "ralph-run-2" }).status).toBe(0);
+    expect(f.state()?.reload).toEqual({ able: true, asked: null, handed: null, failed: null });
+  });
+
+  it("is refused in plain words for a supervisor that did not say it can, which carries on", () => {
+    const f = fixture("reload-old");
+    ask(f);
+    const refused = f.run(["poll", "--supervised"], noOrca(f));
+    expect(refused.status).toBe(0);
+    expect(refused.stdout).toContain(CANNOT_RELOAD);
+    expect(outcome(f, "u-1")).toBe("refused");
+    expect(reloadStanding(f.root, "ralph-run-1")).toMatchObject({ able: false, asked: false });
+  });
+
+  it("is taken inside an iteration and answered only at its end", () => {
+    const f = fixture("reload-boundary");
+    ask(f);
+    expect(poll(f, ["--in-iteration"]).status).toBe(0);
+    expect(outcome(f, "u-1")).toBe("applied");
+    expect(reloadStanding(f.root, "ralph-run-1")).toMatchObject({ able: true, asked: true });
+    expect(poll(f, ["--phase", "review", "--after", "implement"]).status).toBe(0);
+    expect(f.run(["status", "--line"], noOrca(f)).stdout).toContain("reloading at the next iteration boundary");
+    // Asked twice is still one reload.
+    ask(f, "u-2");
+    expect(poll(f).status).toBe(40);
+    expect(poll(f, [], { RALPH_RUN_ID: "ralph-run-2" }).status).toBe(0);
+  });
+
+  it("waits under a pause and is answered when the loop is resumed", () => {
+    const f = fixture("reload-paused");
+    f.drop("p-1", { command: "pause", why: "mine" });
+    ask(f);
+    expect(verdict(poll(f)).slice(0, 2)).toEqual(["hold", "pause"]);
+    expect(poll(f).status).toBe(10);
+    expect(reloadStanding(f.root, "ralph-run-1")).toMatchObject({ asked: true, held: true });
+    f.drop("r-1", { command: "resume" });
+    expect(poll(f).status).toBe(40);
+  });
+
+  it("gives way to a stop and goes before a sleep", () => {
+    const stopped = fixture("reload-stop");
+    ask(stopped, "a-1");
+    stopped.drop("b-1", { command: "stop", why: "enough" });
+    expect(poll(stopped).status).toBe(20);
+
+    const asleep = fixture("reload-sleep");
+    writeFileSync(
+      join(asleep.root, "gitcommon", SLEEP_FILE_NAME),
+      JSON.stringify({ version: 1, since: "2026-11-05T23:00:00.000Z", why: "bedtime", by: "dashboard" }),
+    );
+    ask(asleep);
+    expect(poll(asleep).status).toBe(40);
+    expect(verdict(poll(asleep, [], { RALPH_RUN_ID: "ralph-run-2" })).slice(0, 2)).toEqual(["hold", "sleep"]);
+  });
+
+  it("is left for the supervisor by any other poll", () => {
+    const f = fixture("reload-operator");
+    ask(f);
+    expect(f.run(["poll"], noOrca(f)).status).toBe(0);
+    expect(existsSync(join(f.root, CONTROL_INBOX_RELATIVE_PATH, "u-1.json"))).toBe(true);
+    expect(poll(f).status).toBe(40);
+  });
+
+  it("that did not happen is not tried again by itself, and says so", () => {
+    const f = fixture("reload-failed");
+    ask(f);
+    expect(poll(f).status).toBe(40);
+    expect(f.run(["reload-failed", "--why", "a broken config"], noOrca(f)).status).toBe(0);
+    expect(poll(f).status).toBe(0);
+    expect(f.state()?.reload).toMatchObject({ asked: null, handed: null, failed: { key: "u-1", why: "a broken config" } });
+    expect(f.run(["status", "--line"], noOrca(f)).stdout).toContain("did not reload (a broken config)");
+    // Nothing to report on now.
+    expect(f.run(["reload-failed", "--why", "again"], noOrca(f)).status).toBe(1);
+
+    // One that could not even say so is found by the poll that follows.
+    ask(f, "u-2");
+    expect(poll(f).status).toBe(40);
+    expect(poll(f).status).toBe(0);
+    expect(f.state()?.reload?.failed).toMatchObject({ key: "u-2", why: "it could not replace itself" });
+  });
+
+  it("is not carried into another run", () => {
+    const f = fixture("reload-new-run");
+    ask(f);
+    expect(poll(f, ["--in-iteration"]).status).toBe(0);
+    expect(poll(f, [], { RALPH_RUN_ID: "ralph-run-2" }).status).toBe(0);
+    expect(f.state()?.reload?.asked).toBeNull();
+  });
+
+  it("leaves the process answering to its earlier run, but not for the reload itself", () => {
+    const f = fixture("reload-names");
+    ask(f, "u-1", { run: "ralph-run-1" });
+    f.drop("s-1", { command: "stop", run: "ralph-run-1", why: "sent while it was reloading" });
+    const next = { RALPH_RUN_ID: "ralph-run-2" };
+    expect(poll(f, ["--reloaded-from", "ralph-run-1"], next).status).toBe(20);
+    expect(outcome(f, "u-1")).toBe("needs-reconfirmation");
+
+    const stranger = fixture("reload-stranger");
+    stranger.drop("s-1", { command: "stop", run: "ralph-run-1" });
+    expect(poll(stranger, [], next).status).toBe(0);
+  });
+
+  it("does not ask a question again that was answered at the same boundary", () => {
+    const f = fixture("reload-gate");
+    f.drop("g-1", { command: "arm-gate", phase: "select" });
+    expect(poll(f).status).toBe(10);
+    ask(f);
+    expect(poll(f).status).toBe(10);
+    f.drop("y-1", { command: "approve" });
+    expect(poll(f).status).toBe(40);
+    expect(poll(f, ["--reloaded-from", "ralph-run-1"], { RALPH_RUN_ID: "ralph-run-2" }).status).toBe(0);
+    expect(f.state()?.gates).toHaveLength(1);
+  });
+
+  it("is not due while the loop is stopped or held", () => {
+    const asked = { key: "u", why: "w", at: "T" };
+    const reload = { able: true, asked, handed: null, failed: null };
+    expect(reloadDue(state({ reload }))).toBe(asked);
+    expect(reloadDue(state({ reload: { ...reload, able: false } }))).toBeNull();
+    expect(reloadDue(state({ reload, hold: { kind: "pause", why: "p", since: "T", key: "p", gate: null } }))).toBeNull();
+    expect(
+      reloadDue(state({ reload, stop: { kind: "blocked", why: "x", at: "T", key: "s", confirmation: "pending" } })),
+    ).toBeNull();
+    // A record from before there was a reload, or a malformed one.
+    expect(parseControlState(JSON.stringify({ ...state(), reload: "soon" }))?.reload).toBeNull();
   });
 });

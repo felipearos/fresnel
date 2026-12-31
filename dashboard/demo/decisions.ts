@@ -12,7 +12,7 @@
  * `DEMO_CONTROL_WRITES`, the roster and onboarding edits `edits.ts`'s
  * `DEMO_EDITS`, the lineup editor `lineup-routes.ts`'s `DEMO_LINEUP_ROUTES`,
  * the chat `chat.ts`'s `DEMO_CHAT_ROUTES`, the push devices `push.ts`'s
- * `DEMO_PUSH`), and the router dispatches it.
+ * `DEMO_PUSH`, the harness and its update `harness.ts`'s `DEMO_HARNESS`), and the router dispatches it.
  * There is no third decision: a row the router itself answered until #311
  * has no "still answered by the router" to fall back on, so a row the table
  * gains does not compile here until it has a handler or a refusal. The demo keeps its own decision type rather than
@@ -32,6 +32,7 @@ import { showcaseTicketWork } from "./showcase";
 import { DEMO_CHAT_ROUTES, type DemoChats } from "./chat";
 import { DEMO_CONTROL_WRITES } from "./controls";
 import { DEMO_EDITS } from "./edits";
+import { DEMO_HARNESS } from "./harness";
 import { DEMO_LINEUP_ROUTES } from "./lineup-routes";
 import { DEMO_PUSH } from "./push";
 import type { DemoEdit, DemoProjectFacts, DemoWorld } from "./world";
@@ -230,7 +231,8 @@ export const DEMO_DECISIONS: DemoDecisions = {
   "POST /api/settings/worktrees/cleanup": refuse("It would remove git worktrees on the machine, and the demo's projects have no worktrees."),
   "GET /api/host-settings": DEMO_WORLD_READS["GET /api/host-settings"],
   "POST /api/host-settings": refuse("It would change the machine's own settings, its time zone or its loops' memory limit; the demo's times follow your browser and its loops use no memory."),
-  "GET /api/harness-version": DEMO_WORLD_READS["GET /api/harness-version"],
+  "GET /api/harness-version": DEMO_HARNESS["GET /api/harness-version"],
+  "POST /api/harness-update": DEMO_HARNESS["POST /api/harness-update"],
   "GET /api/push": DEMO_PUSH["GET /api/push"],
   "POST /api/push/devices": DEMO_PUSH["POST /api/push/devices"],
 

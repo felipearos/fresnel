@@ -80,7 +80,7 @@ export interface LocalWorldDeps {
   settings?: SettingsGroupDeps;
   hostSettings?: Env;
   push?: PushAdapter;
-  harnessVersion?: Pick<HarnessVersionKeeper, "latest">;
+  harnessVersion?: Pick<HarnessVersionKeeper, "latest" | "update">;
   intake?: IntakeAdapter;
   lineup?: (request: Request) => Promise<Response>;
   onboarding?: OnboardingGroupDeps;

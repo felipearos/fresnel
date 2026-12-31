@@ -180,6 +180,25 @@ describe("claim leases", () => {
     expect(reconnectLease(lapsed(), 701, { ...identity, loop: "rafa" }, 60_000, { resume: true })).toBeNull();
     expect(reconnectLease(lapsed(), 701, { ...identity, worktree: "/tmp/other" }, 60_000, { resume: true })).toBeNull();
   });
+
+  it("follows a supervisor that reloaded: the same live process under a new run id", () => {
+    const held = (): LeaseStore => {
+      const store: LeaseStore = { version: 1, leases: {} };
+      claimLease(store, { ...input(), leaseMs: 10_000 });
+      return store;
+    };
+    const { pid, host } = held().leases["701"]!;
+    const identity = { run: "ralph-run-2", loop: "ralph", pid, host, worktree: "/tmp/loggd", branch: null };
+    const alive = { pidAlive: () => true };
+    expect(reconnectLease(held(), 701, identity, 1_500, alive)).toMatchObject({ run: "ralph-run-2", pid, attempt: 1, history: [] });
+    // Past its expiry and still the same process: slow, and still its own.
+    expect(reconnectLease(held(), 701, identity, 60_000, alive)).toMatchObject({ run: "ralph-run-2" });
+    // Another live process of the same loop is not it, nor is this pid elsewhere.
+    expect(reconnectLease(held(), 701, { ...identity, pid: 99 }, 1_500, alive)).toBeNull();
+    expect(reconnectLease(held(), 701, { ...identity, host: "other" }, 1_500, alive)).toBeNull();
+    // Under its own run id there is nothing to reconnect: `renewLease` renews it.
+    expect(reconnectLease(held(), 701, { ...identity, run: "ralph-run-1" }, 1_500, alive)).toBeNull();
+  });
 });
 
 /** One lease, held by another run, expiring two minutes after it was claimed. */

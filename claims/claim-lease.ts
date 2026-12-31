@@ -550,6 +550,11 @@ export function renewLease(
  * the same loop resuming in the same worktree may pick it back up. An
  * ordinary restart past the expiry may not, and neither may a resume for any
  * ticket but the one it resumes: the caller passes `resume` for that one.
+ *
+ * A supervisor that reloaded (`loop/reload.sh`) is the same process under a new
+ * run id: its pid is alive, so none of the statuses above ever comes up, and
+ * without `sameProcess` its own claim would read as another run's, held by
+ * nobody who renews it.
  */
 export function reconnectLease(
   store: LeaseStore,
@@ -561,7 +566,11 @@ export function reconnectLease(
   const lease = store.leases[String(issue)];
   if (lease?.loop !== identity.loop || resolve(lease.worktree) !== resolve(identity.worktree)) return null;
   const status = leaseStatus(lease, { ...clock, nowMs });
-  const reconnectable = status === "reconnecting" || status === "dead" || (status === "expired" && clock.resume === true);
+  const sameProcess =
+    identity.pid !== null && lease.pid === identity.pid && lease.host === identity.host && lease.run !== identity.run;
+  const reconnectable =
+    status === "reconnecting" || status === "dead" ||
+    (status === "expired" ? clock.resume === true : sameProcess);
   if (!reconnectable) return null;
   lease.reconnects = [...(lease.reconnects ?? []), {
     run: lease.run, owner: lease.owner, pid: lease.pid, host: lease.host,
@@ -886,7 +895,7 @@ async function main(): Promise<void> {
       if (role === null || renewingRole) return;
       renewingRole = true;
       try {
-        const done = await renewRoleLeaseStore(role, { run, loop });
+        const done = await renewRoleLeaseStore(role, { run, loop, pid: Number(process.env.RALPH_SUPERVISOR_PID) });
         if (done && watch && (done.renewed.length > 0 || done.pruned.length > 0)) {
           log(`${role}: renewed ${done.renewed.length} and pruned ${done.pruned.length} lease(s) in ${done.what} (${done.path})`);
         }

@@ -261,6 +261,8 @@ const EXPECTED: Record<RelayedCommandKind, Verdict[]> = {
   ],
   // No body above names one of its actions.
   "push-device": [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, ...Array.from({ length: 35 }, () => bad("'action' must be one of register, rename, choose, remove, test"))],
+  // It takes nothing, so what a body holds is dropped, never handed on: no checkout is named from outside.
+  "harness-update": [NOT_OBJECT, NOT_OBJECT, NOT_OBJECT, ...Array.from({ length: 35 }, () => ok({}))],
 };
 
 describe("COMMAND_PARSERS", () => {

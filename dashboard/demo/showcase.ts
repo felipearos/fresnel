@@ -31,6 +31,7 @@ import {
   type FrontierForeignBlocker,
   type FrontierTreeNode,
   type FrontierView,
+  type HarnessLoopView,
   type HarnessVersionView,
   type IssueHistoryView,
   type JournalEntryView,
@@ -1362,38 +1363,69 @@ function reviewerOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
 
 /* --------------------------------------------------------------- harness */
 
+/** How long the pressed update takes to get the new code, and then each agent to end its iteration, in simulated ms. */
+const HARNESS_GETS_MS = 30_000;
+const HARNESS_AGENT_MS = 40_000;
+
+/** The agents the update asks, first done first: the ones that only wait, then the ones with work in hand. `fay` is paused, so it is never done. */
+const HARNESS_ASKED = ["clara", "senti", "revi", "tria", "doc", "medi", "veri", "ori", "eli", "wes", "dex", "cleo", "bo", "fay"] as const;
+
 /**
- * The harness this project's loops run, a checkout at `path`: three merged
- * changes behind, with `ada` started before its last update and `bo` after it.
+ * The harness this project's agents run, a checkout at `path`: three merged
+ * changes behind, until the visitor presses Update. Then it has the newest code
+ * and its agents reload one by one. `ada` started on a version that cannot, and
+ * a second checkout has a change it cannot install, so each state has its
+ * example. `press` is the visitor's, with the simulated ms since.
  */
-export function showcaseHarnessVersion(nowMs: number, path: string): HarnessVersionView {
+export function showcaseHarnessVersion(nowMs: number, path: string, press: { startedAt: string; passed: number } | null = null): HarnessVersionView {
   const ago = (ms: number): string => new Date(nowMs - ms).toISOString();
+  const installed = press !== null && press.passed >= HARNESS_GETS_MS;
+  const done = installed ? Math.floor((press.passed - HARNESS_GETS_MS) / HARNESS_AGENT_MS) : 0;
+  const askedLoop = (loop: (typeof HARNESS_ASKED)[number], place: number): HarnessLoopView => {
+    if (!installed) return { project: SHOWCASE_ID, loop, harness: "current" };
+    const { stage, issue } = LOOPS.find(({ name }) => name === loop)!;
+    const paused = stage === "paused";
+    if (!paused && place < done) return { project: SHOWCASE_ID, loop, harness: "current", asked: true };
+    return { project: SHOWCASE_ID, loop, harness: "old", reload: { state: paused ? "paused" : "asked", why: null, ticket: issue ?? null }, asked: true };
+  };
+  const newest = "dashboard: say how long a claim is held (#861)";
   return {
-    readAt: ago(3 * MINUTE),
+    readAt: press === null ? ago(3 * MINUTE) : ago(0),
     problem: null,
     loops: "found",
     checkouts: [
       {
         path,
-        state: "behind",
+        state: installed ? "current" : "behind",
         reason: null,
-        missing: {
-          count: 3,
-          oldestAt: ago(2 * DAY),
-          subjects: [
-            "claims: one lane for the migrations of a project (#853)",
-            "gates: read a cancelled build as cancelled, not as red (#846)",
-            "dashboard: keep a draft when its sheet is closed (#839)",
-          ],
-          more: 0,
-        },
-        update: { command: `git -C ${path} pull --ff-only` },
+        missing: installed
+          ? null
+          : {
+              count: 3,
+              oldestAt: ago(2 * DAY),
+              subjects: [
+                "claims: one lane for the migrations of a project (#853)",
+                "gates: read a cancelled build as cancelled, not as red (#846)",
+                "dashboard: keep a draft when its sheet is closed (#839)",
+              ],
+              more: 0,
+            },
+        update: installed ? null : { command: `git -C ${path} pull --ff-only` },
         loops: [
-          { project: SHOWCASE_ID, loop: "ada", harness: "old" },
-          { project: SHOWCASE_ID, loop: "bo", harness: "current" },
+          { project: SHOWCASE_ID, loop: "ada", harness: "old", reload: { state: "cannot", why: "it started on a version that cannot update itself while it runs", ticket: null } },
+          ...HARNESS_ASKED.map(askedLoop),
         ],
       },
+      {
+        path: `${path}-trial`,
+        state: "behind",
+        reason: null,
+        missing: { count: 1, oldestAt: ago(DAY), subjects: [newest], more: 0 },
+        update: { why: "it has commits of its own that are not on origin/main" },
+        loops: [],
+      },
     ],
+    update: press === null ? null : { startedAt: press.startedAt, endedAt: installed ? ago(0) : null, problem: null, failed: [] },
   };
 }
 

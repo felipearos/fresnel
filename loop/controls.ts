@@ -16,6 +16,8 @@
  *   retry-phase        run the phase just finished again, while held after it.
  *   abandon            take an EXPIRED claim back from an owner that is gone.
  *   release            give up what this run holds, gracefully.
+ *   reload             replace this supervisor with the newest harness at the
+ *                      next iteration boundary. See "Reload" below.
  *
  * The inbox is the only route in. The dashboard writes it, an operator can
  * write it by hand, and an enabled plugin can write it through the `inbox`
@@ -83,9 +85,22 @@
  * for `select` — finds it armed and takes an approval hold there, which the
  * ordinary `approve` and `deny` answer. See `gateAt`.
  *
+ * Reload: `reload` is accepted at any poll of the supervisor and answered at the
+ * next one between iterations, with exit 40, on which `ralph.sh` execs itself
+ * (`loop/reload.sh`): the same process, claim and worktree under a new run id.
+ * A stop and a hold outrank it, so a paused loop reloads once it is resumed; a
+ * sleep does not, so a sleeping one reloads and sleeps on. The answer is written
+ * down with the request taken back in the same write, and the new run starts
+ * with none, so one command is one reload. Only a supervisor that says
+ * `--can-reload` is answered 40. One started from an older `ralph.sh` calls this
+ * file too and would not know the status, so there the command is refused.
+ * `reload-failed` is that supervisor saying it could not be replaced and goes on.
+ *
  * Usage:
- *   ralph/controls.ts poll [--supervised] [--only <command,…>] [--json]
+ *   ralph/controls.ts poll [--supervised [--can-reload] [--reloaded-from <run>]]
+ *                          [--only <command,…>] [--json]
  *                          [--phase <next> [--after <finished>] | --in-iteration]
+ *   ralph/controls.ts reload-failed --why <reason>
  *   ralph/controls.ts status [--json | --line]
  *   ralph/controls.ts interrupted --key <id> --why <reason>
  *                                 [--self <pid> [--signal <name>] [--host-stopping <yes|no>]]
@@ -169,12 +184,13 @@
  *
  * `poll` prints one machine line — `<verdict>\t<detail>\t<why>` — followed by
  * any notices worth showing an operator, and exits 0 for *continue*, 10 for
- * *hold*, 20 for *stop* and 30 for *retry* the phase named in `<detail>`.
+ * *hold*, 20 for *stop*, 30 for *retry* the phase named in `<detail>` and 40
+ * for *reload*.
  * A poll that throws prints `error\t-\t<why>` and exits 1.
  * Any other status, or a 0 without a *continue* line, is a poll that did not
  * answer, and it changes nothing: `ralph.sh` lets a loop that is not held go
  * on, and keeps one that is held where it is, polling again until a poll
- * answers 0, 20 or 30. After `RALPH_CONTROL_BLIND_ALERT_SECONDS` (600) of
+ * answers 0, 20, 30 or 40. After `RALPH_CONTROL_BLIND_ALERT_SECONDS` (600) of
  * failed polls in a row it pushes one `control-blind` alert. See property 5.
  *
  * A command is one file in the inbox:
@@ -221,6 +237,7 @@ import { projectTrackerConfig, runTrackerCli } from "../tracker/project";
 import { clearLedger, isPhase, PHASES, type Phase } from "./phase";
 import { baseEvent, offer, offerEvents, type PluginEvent } from "../plugins/plugins";
 import { projectSleep, sleepReason, type ProjectSleep } from "./project-sleep";
+import { CANNOT_RELOAD, blankReload, parseReload, type ReloadNote, type ReloadRecord } from "./reload-state";
 
 /** Where the control record lives. Beside the other records, and gitignored. */
 export const CONTROL_STATE_RELATIVE_PATH = ".ralph/logs/controls.json";
@@ -260,6 +277,7 @@ export const COMMANDS = [
   "abandon",
   "release",
   "retry-phase",
+  "reload",
 ] as const;
 export type Command = (typeof COMMANDS)[number];
 
@@ -581,6 +599,8 @@ export interface ControlState {
   phaseRetries: PhaseRetry[];
   /** The armed gates, one per phase. Adopted by a new run like a hold. */
   gates: ArmedGate[];
+  /** Null until a supervisor has polled. Never adopted by a new run. */
+  reload: ReloadRecord | null;
   lastPolledAt: string | null;
 }
 
@@ -617,6 +637,7 @@ export function blankControlState(run: string, loop: string): ControlState {
     deferrals: [],
     phaseRetries: [],
     gates: [],
+    reload: null,
     lastPolledAt: null,
   };
 }
@@ -778,6 +799,7 @@ export function parseControlState(raw: string): ControlState | null {
           }
         : null,
     ).filter((gate, at, all) => all.findIndex((other) => other.phase === gate.phase) === at),
+    reload: parseReload(value.reload),
     lastPolledAt: text(value.lastPolledAt),
   };
 }
@@ -807,11 +829,15 @@ export type CommandVerdict =
  * - `needs-reconfirmation` — issued against a run that has since been
  *   replaced. Re-issue it against the run that holds the loop now, or set
  *   `"reconfirm": true` to mean it regardless.
+ *
+ * A run that this same process had before it reloaded was not replaced by a
+ * stranger: a stop sent while it was reloading still means this supervisor. The
+ * reload itself is the exception, since that one has been carried out.
  */
 export function commandVerdict(
   state: ControlState,
   command: ControlCommand,
-  identity: { run: string; loop: string },
+  identity: { run: string; loop: string; reloadedFrom?: string | null },
 ): CommandVerdict {
   if (state.applied.some((entry) => entry.key === command.key)) {
     return { accept: false, outcome: "replayed", why: "already applied" };
@@ -823,7 +849,9 @@ export function commandVerdict(
       why: `addressed to ${command.loop}; this is ${identity.loop}`,
     };
   }
-  if (command.run !== null && command.run !== identity.run && !command.reconfirm) {
+  const itsOwn =
+    command.run === identity.run || (command.run === identity.reloadedFrom && command.command !== "reload");
+  if (command.run !== null && !itsOwn && !command.reconfirm) {
     return {
       accept: false,
       outcome: "needs-reconfirmation",
@@ -841,7 +869,7 @@ export function commandVerdict(
  * into a stop kind: a value outside this set would be recorded as one.
  */
 export interface ControlVerdict {
-  action: "continue" | "hold" | "stop" | "retry";
+  action: "continue" | "hold" | "stop" | "retry" | "reload";
   /** For `retry`, the phase to run again. */
   detail: StopKind | Hold["kind"] | Phase | "sleep" | "-";
   why: string;
@@ -890,6 +918,14 @@ export function sleepingVerdict(
   return { action: "hold", detail: "sleep", why: sleepReason(asleep) };
 }
 
+/**
+ * The reload that is due at a boundary: asked for, and neither stopped nor held.
+ * What outranks it is the operator's own word about this loop; the request
+ * stays on the record until that is lifted.
+ */
+export const reloadDue = (state: ControlState): ReloadNote | null =>
+  state.stop === null && state.hold === null && state.reload?.able === true ? state.reload.asked : null;
+
 /** An operator's `--only` poll found the loop's own supervisor alive. */
 export const BUSY_EXIT = 75;
 
@@ -899,6 +935,7 @@ export const EXIT_FOR: Record<ControlVerdict["action"], number> = {
   hold: 10,
   stop: 20,
   retry: 30,
+  reload: 40,
 };
 
 /** The identity one attempt is known by, in the record and on the board. */
@@ -955,6 +992,8 @@ export interface Identity {
   /** Whether this poll is the supervisor's own, or an operator's recovery. */
   applier: "supervisor" | "operator";
   host: string;
+  /** The run this process had before it reloaded, when it did. */
+  reloadedFrom: string | null;
 }
 
 /**
@@ -978,7 +1017,7 @@ function applierFor(argv: string[]): "supervisor" | "operator" {
   return argv.includes("--supervised") ? "supervisor" : "operator";
 }
 
-function identityFor(root: string, applier: Identity["applier"]): Identity {
+function identityFor(root: string, applier: Identity["applier"], reloadedFrom: string | null = null): Identity {
   return {
     loop: currentLoop(process.env, join(root, ".ralph/loop-name")),
     run: process.env.RALPH_RUN_ID ?? "adhoc",
@@ -986,6 +1025,7 @@ function identityFor(root: string, applier: Identity["applier"]): Identity {
     branch: branchOf(root),
     applier,
     host: hostname(),
+    reloadedFrom,
   };
 }
 
@@ -1027,6 +1067,8 @@ interface Context {
   loop: LoopState | null;
   /** The phase boundary the supervisor's poll is at; null anywhere else. */
   boundary: PhaseBoundary | null;
+  /** Whether this is a supervisor's poll, and it said it can reload. */
+  canReload: boolean;
   /** Notices worth putting in front of whoever is reading the terminal. */
   notices: string[];
 }
@@ -1161,6 +1203,16 @@ function apply(state: ControlState, command: ControlCommand, context: Context): 
       return ok(
         { ...state, gates: state.gates.filter((gate) => gate.phase !== phase) },
         `disarmed the gate before ${phase}${waiting ? "; the approval it is waiting on still needs an answer" : ""} — ${why}`,
+      );
+    }
+
+    case "reload": {
+      const reload = state.reload ?? blankReload(context.canReload);
+      if (!context.canReload) return no(CANNOT_RELOAD);
+      if (reload.asked !== null) return ok(state, "it is already going to reload");
+      return ok(
+        { ...state, reload: { ...reload, asked: { key: command.key, why, at: nowIso }, failed: null } },
+        `starting again on the newest harness at the next iteration boundary — ${why}`,
       );
     }
 
@@ -1462,6 +1514,8 @@ export interface ControlSettled {
 }
 
 export interface Polled {
+  /** The reload this poll answers with, already taken off the record; else null. */
+  reload: ReloadNote | null;
   /** The phase retry this poll applied, which its verdict answers with; else null. */
   retry: PhaseRetry | null;
   state: ControlState;
@@ -1485,15 +1539,18 @@ export interface PhaseBoundary {
   after: Phase | null;
 }
 
-export function pollOnce(
-  root: string,
+/**
+ * The record as this run holds it: its own, a blank one, or an earlier run's,
+ * adopted.
+ */
+function heldBy(
+  previous: ControlState | null,
   identity: Identity,
-  only: readonly Command[] | null = null,
-  boundary: PhaseBoundary | null = null,
-): Polled {
-  const nowIso = new Date().toISOString();
-  const previous = readControlState(root);
-
+  loop: LoopState | null,
+  nowIso: string,
+): ControlState {
+  if (previous === null) return blankControlState(identity.run, identity.loop);
+  if (previous.ralphRun === identity.run) return previous;
   // The record OUTLIVES the run. A pause an operator took is an instruction
   // about the work, and a supervisor restart — which the operator did not ask
   // for and may not know about — must not be a way to defeat it. So a new run
@@ -1507,25 +1564,56 @@ export function pollOnce(
   // operator who deliberately ran `ralph/start.sh` again watched it exit at
   // its first checkpoint on last night's command, with only `retry` as an
   // undocumented way back.
-  let state: ControlState =
-    previous === null
-      ? blankControlState(identity.run, identity.loop)
-      : previous.ralphRun === identity.run
-        ? previous
-        : {
-            ...previous,
-            ralphRun: identity.run,
-            loop: identity.loop,
-            ownerChangedAt: nowIso,
-            stop: previous.stop?.confirmation === "confirmed" ? null : previous.stop,
-          };
-  state = { ...state, lastPolledAt: nowIso };
+  //
+  // A reload is not adopted at all: a run that has just started is on the
+  // newest harness. And one that reloaded is at the boundary it was at, so a
+  // gate answered there must not ask again only because the run id changed.
+  const pass = identity.reloadedFrom === previous.ralphRun ? previous.reload?.handed?.pass : undefined;
+  return {
+    ...previous,
+    ralphRun: identity.run,
+    loop: identity.loop,
+    ownerChangedAt: nowIso,
+    stop: previous.stop?.confirmation === "confirmed" ? null : previous.stop,
+    gates: previous.gates.map((gate) =>
+      pass !== undefined && gate.asked === pass
+        ? { ...gate, asked: gatePassFor(identity, loop, previous.phaseRetries.length) }
+        : gate,
+    ),
+    reload: null,
+  };
+}
+
+/** What the caller of a poll says about reloading: whether it can, and whether this poll is where it would. */
+export interface ReloadAbility {
+  can: boolean;
+  here: boolean;
+}
+
+export function pollOnce(
+  root: string,
+  identity: Identity,
+  only: readonly Command[] | null = null,
+  boundary: PhaseBoundary | null = null,
+  ability: ReloadAbility = { can: false, here: false },
+): Polled {
+  const nowIso = new Date().toISOString();
+  const loop = readJson(join(root, STATE_RELATIVE_PATH), parseLoopState);
+  let state: ControlState = { ...heldBy(readControlState(root), identity, loop, nowIso), lastPolledAt: nowIso };
+  if (identity.applier === "supervisor") {
+    const reload = state.reload ?? blankReload(ability.can);
+    // Answered 40 and polling again: it was not replaced, and did not say why.
+    const failed: ReloadNote | null =
+      reload.handed === null ? reload.failed : { key: reload.handed.key, why: "it could not replace itself", at: nowIso };
+    state = { ...state, reload: { ...reload, able: ability.can, handed: null, failed } };
+  }
 
   const context: Context = {
     root,
     identity,
     nowIso,
-    loop: readJson(join(root, STATE_RELATIVE_PATH), parseLoopState),
+    loop,
+    canReload: identity.applier === "supervisor" && ability.can,
     boundary,
     notices: [],
   };
@@ -1538,8 +1626,13 @@ export function pollOnce(
   // operator's poll, or a recovery poll with `--only`, is at none.
   // A retry applied this poll leaves the boundary to run the finished phase
   // again, so the gate asks when that phase is done rather than now.
-  if (identity.applier === "supervisor" && only === null && state.phaseRetries.length === retriesBefore) {
-    state = gateAt(state, boundary, gatePassFor(identity, context.loop, state.phaseRetries.length), nowIso);
+  // And a loop about to reload is asked by the run that follows, once.
+  const pass = gatePassFor(identity, context.loop, state.phaseRetries.length);
+  const reloading = ability.here ? reloadDue(state) : null;
+  if (reloading !== null) {
+    state = { ...state, reload: { ...state.reload!, asked: null, handed: { ...reloading, at: nowIso, pass } } };
+  } else if (identity.applier === "supervisor" && only === null && state.phaseRetries.length === retriesBefore) {
+    state = gateAt(state, boundary, pass, nowIso);
   }
   if (boundary !== null && identity.applier === "supervisor") state = atBoundary(state, boundary);
 
@@ -1572,7 +1665,7 @@ export function pollOnce(
     });
   }
   const retry = state.phaseRetries.length > retriesBefore ? (state.phaseRetries.at(-1) ?? null) : null;
-  return { state, retry, notices: context.notices, settle: inbox.settle, settled };
+  return { state, reload: reloading, retry, notices: context.notices, settle: inbox.settle, settled };
 }
 
 /**
@@ -1599,6 +1692,8 @@ function readLocalInbox(
     // Not this poll's to settle, malformed files included: the supervisor's
     // own poll reads everything and says so.
     if (only !== null && (command === null || !only.includes(command.command))) continue;
+    // Only a supervisor can reload, so nobody else may settle the request.
+    if (command?.command === "reload" && context.identity.applier !== "supervisor") continue;
     // Left for the iteration boundary, unread: see `waitsForIteration`.
     if (command !== null && waitsForIteration(command, state, boundary)) continue;
     if (command === null) {
@@ -1923,7 +2018,8 @@ export function lineFor(state: ControlState | null): string {
       state.hold.question === undefined
         ? ""
         : `; the question ${state.hold.question.gate ?? "asked"} still waits for an answer`;
-    return `Controls: ${state.hold.kind}${before} since ${state.hold.since} — ${state.hold.why}${waits}`;
+    const reloads = state.reload?.asked == null ? "" : "; it reloads once released";
+    return `Controls: ${state.hold.kind}${before} since ${state.hold.since} — ${state.hold.why}${waits}${reloads}`;
   }
   const parts: string[] = ["running"];
   if (state.retries.length > 0) {
@@ -1932,6 +2028,8 @@ export function lineFor(state: ControlState | null): string {
   }
   if (state.abandoned.length > 0) parts.push(`${state.abandoned.length} claim(s) abandoned`);
   if (state.gates.length > 0) parts.push(`gated before ${state.gates.map((gate) => gate.phase).join(", ")}`);
+  if (state.reload?.asked != null) parts.push("reloading at the next iteration boundary");
+  if (state.reload?.failed != null) parts.push(`did not reload (${state.reload.failed.why})`);
   for (const waiting of state.deferrals) {
     parts.push(
       `${waiting.command} waiting since ${waiting.since} (${waiting.attempts}/${DEFERRAL_LIMIT})`,
@@ -1955,7 +2053,7 @@ function phaseBoundaryIn(argv: string[]): PhaseBoundary | null {
 }
 
 function runPoll(root: string, argv: string[]): number {
-  const identity = identityFor(root, applierFor(argv));
+  const identity = identityFor(root, applierFor(argv), flagValue(argv, "reloaded-from"));
   const at = argv.indexOf("--only");
   const only = at === -1 ? null : (argv[at + 1] ?? "").split(",").filter(isCommand);
   // A typo must not read as "nothing to do": say so, and apply nothing.
@@ -1974,7 +2072,19 @@ function runPoll(root: string, argv: string[]): number {
   // Bounded and never fatal: the host records a plugin that hangs or crashes
   // against the plugin, and this poll reads the inbox either way.
   offer(root, "inbox", { run: identity.run, loop: identity.loop, worktree: identity.worktree });
-  const { state, retry, notices, settle, settled } = pollOnce(root, identity, only, boundary);
+  // `--in-iteration` is the supervisor's checkpoint between two turns of one
+  // iteration (held for the host): not a phase boundary, but not between
+  // iterations either, so the sleep lets it go on like a phase poll does.
+  // And only the supervisor's own poll: an operator's (the dashboard's
+  // recovery poll of a loop whose supervisor is gone) is about the inbox, and
+  // a hold there would misreport the abandon or release it was run for.
+  const betweenIterations =
+    identity.applier === "supervisor" && boundary === null && !argv.includes("--in-iteration");
+  const can = argv.includes("--can-reload");
+  const { state, reload, retry, notices, settle, settled } = pollOnce(root, identity, only, boundary, {
+    can,
+    here: can && betweenIterations,
+  });
   writeJsonAtomically(join(root, CONTROL_STATE_RELATIVE_PATH), state);
   for (const { entry, outcome } of settle) {
     const failed = settleInboxEntry(root, entry, outcome);
@@ -1987,19 +2097,14 @@ function runPoll(root: string, argv: string[]): number {
   // Read after the inbox, so a resume and a wake that cross each other both
   // count: the loop goes on only once neither its own hold nor the project's
   // sleep stands.
-  // `--in-iteration` is the supervisor's checkpoint between two turns of one
-  // iteration (held for the host): not a phase boundary, but not between
-  // iterations either, so the sleep lets it go on like a phase poll does.
-  // And only the supervisor's own poll: an operator's (the dashboard's
-  // recovery poll of a loop whose supervisor is gone) is about the inbox, and
-  // a hold there would misreport the abandon or release it was run for.
-  const betweenIterations =
-    identity.applier === "supervisor" && boundary === null && !argv.includes("--in-iteration");
-  const verdict = sleepingVerdict(
-    verdictFor(state, retry),
-    betweenIterations,
-    betweenIterations ? projectSleep(root) : null,
-  );
+  const verdict: ControlVerdict =
+    reload !== null
+      ? { action: "reload", detail: "-", why: reload.why }
+      : sleepingVerdict(
+          verdictFor(state, retry),
+          betweenIterations,
+          betweenIterations ? projectSleep(root) : null,
+        );
   if (argv.includes("--json")) {
     console.log(JSON.stringify({ verdict, notices, state }, null, 2));
   } else {
@@ -2111,18 +2216,7 @@ function runInterrupted(root: string, argv: string[]): number {
   // earlier run's that this one had not polled yet. It is adopted as a poll
   // adopts it: the hold and the fence kept, a finished stop dropped.
   const previous = readControlState(root);
-  const current =
-    previous === null
-      ? blankControlState(identity.run, identity.loop)
-      : previous.ralphRun === identity.run
-        ? previous
-        : {
-            ...previous,
-            ralphRun: identity.run,
-            loop: identity.loop,
-            ownerChangedAt: nowIso,
-            stop: previous.stop?.confirmation === "confirmed" ? null : previous.stop,
-          };
+  const current = heldBy(previous, identity, loop, nowIso);
   const replay = current.applied.some((entry) => entry.key === key);
   // A stop an operator queued and the supervisor had not carried out yet. The
   // trap's confirmed ending replaces it below, so the trap's record must not
@@ -2180,6 +2274,23 @@ function runInterrupted(root: string, argv: string[]): number {
   return 0;
 }
 
+/** The supervisor answered 40 was not replaced and goes on; `loop/reload.sh` says why. */
+function runReloadFailed(root: string, argv: string[]): number {
+  const why = flagValue(argv, "why");
+  if (why === null) throw new Error("reload-failed needs --why <reason>");
+  const state = readControlState(root);
+  const handed = state?.reload?.handed ?? null;
+  if (state === null || handed === null || state.ralphRun !== process.env.RALPH_RUN_ID) {
+    throw new Error("this run was not reloading; nothing was recorded");
+  }
+  const failed: ReloadNote = { key: handed.key, why, at: new Date().toISOString() };
+  writeJsonAtomically(join(root, CONTROL_STATE_RELATIVE_PATH), {
+    ...state,
+    reload: { ...state.reload!, handed: null, failed },
+  });
+  return 0;
+}
+
 function runStatus(root: string, argv: string[]): void {
   const state = readControlState(root);
   if (argv.includes("--json")) {
@@ -2203,6 +2314,7 @@ function main(): number {
   const argv = process.argv.slice(2);
   const command = argv[0];
   if (command === "poll") return runPoll(root, argv.slice(1));
+  if (command === "reload-failed") return runReloadFailed(root, argv.slice(1));
   if (command === "interrupted") return runInterrupted(root, argv.slice(1));
   runStatus(root, argv.slice(command === "status" ? 1 : 0));
   return 0;

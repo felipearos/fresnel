@@ -29,6 +29,7 @@ import {
 interface Frame {
   help: Notes<ReactNode>;
   old: Notes<OldData>;
+  view: Notes<string>;
 }
 
 /** Null outside a frame: what a page says there is heard by nobody. */
@@ -36,7 +37,7 @@ const FrameContext = createContext<Frame | null>(null);
 
 /** Holds what the page inside says to the frame. One per header. */
 export function PageFrame({ children }: { children: ReactNode }) {
-  const [frame] = useState<Frame>(() => ({ help: createNotes<ReactNode>(), old: createNotes(sameOldData) }));
+  const [frame] = useState<Frame>(() => ({ help: createNotes<ReactNode>(), old: createNotes(sameOldData), view: createNotes<string>() }));
   return <FrameContext.Provider value={frame}>{children}</FrameContext.Provider>;
 }
 
@@ -57,6 +58,16 @@ function useHeard<T>(notes: Notes<T> | undefined): readonly T[] {
 /** Tells the frame that this page still draws the data of a read that failed; null when it does not. */
 export function useOldData(old: OldData | null): void {
   useSay(useContext(FrameContext)?.old, old);
+}
+
+/** Names the view of the page on screen, for a header that says it: All projects has several under one address. Null names none. */
+export function useNamedView(name: string | null): void {
+  useSay(useContext(FrameContext)?.view, name);
+}
+
+/** What the page said its view is called; null when it named none. */
+export function useViewName(): string | null {
+  return useHeard(useContext(FrameContext)?.view).at(-1) ?? null;
 }
 
 /**
@@ -147,15 +158,15 @@ export function OldDataLine({
   );
 }
 
-/** What makes a notice's button one 32px line on a phone, the notice's own border included. Alone, for a notice that folds more than its words (`harness-notice.tsx`). */
-export const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
+/** What makes a notice's button one 32px line on a phone, the notice's own border included. */
+const ONE_LINE = "max-md:-mb-px max-md:min-h-8 max-md:py-0";
 
 /**
  * The words of a notice. On a phone they are one line that ends in dots, and
  * a tap shows them all; wider, they are drawn as they come. Its children lay
  * themselves out in line there (`max-md:inline`), since dots cut only a line.
  */
-export function NoticeWords({ children }: { children: ReactNode }) {
+export function NoticeWords({ children, short }: { children: ReactNode; /** What the closed line says on a phone, where the whole would be cut in the middle of a time. */ short?: ReactNode }) {
   const phone = useIsMobile();
   const [open, setOpen] = useState(false);
   if (!phone) return <>{children}</>;
@@ -166,7 +177,7 @@ export function NoticeWords({ children }: { children: ReactNode }) {
       onClick={() => setOpen(!open)}
       className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", ONE_LINE, open && "max-md:py-1.5")}
     >
-      <span className={cn("block min-w-0 [overflow-wrap:anywhere]", !open && "truncate")}>{children}</span>
+      <span className={cn("block min-w-0 [overflow-wrap:anywhere]", !open && "truncate")}>{open ? children : (short ?? children)}</span>
       <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
     </button>
   );

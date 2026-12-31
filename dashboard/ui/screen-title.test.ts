@@ -21,6 +21,7 @@ const UI_DIR = fileURLToPath(new URL(".", import.meta.url));
 /** One row per kind of screen, typed so a new kind fails to compile until it has one. */
 const TITLES: { [Page in Screen["page"]]: { screen: Extract<Screen, { page: Page }> | { page: Page }; header: string; tab: string } } = {
   agents: { screen: { page: "agents" }, header: "Agents", tab: "Agents · acme · Ralph dashboard" },
+  project: { screen: { page: "project" }, header: "Project", tab: "Project · acme · Ralph dashboard" },
   notifications: { screen: { page: "notifications" }, header: "Notifications", tab: "Notifications · acme · Ralph dashboard" },
   usage: { screen: { page: "usage" }, header: "Usage", tab: "Usage · acme · Ralph dashboard" },
   backlog: { screen: { page: "backlog" }, header: "Backlog", tab: "Backlog · acme · Ralph dashboard" },

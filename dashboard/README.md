@@ -190,9 +190,9 @@ below). Then:
 systemctl --user restart ralph-dashboard ralph-bridge
 ```
 
-Running loops keep the `ralph.sh` they were started with, so restart them too
-(Restart on each loop's page, which waits for the iteration to end). The page
-names the ones still to do: see "The harness notice" below.
+Running agents keep the code they were started with until they are asked to go on
+with the new one: press **Update** in the strip under the header, or run
+`loop/harness-reload.ts`. See "The harness notice" below.
 
 ## Remote dashboard
 
@@ -575,7 +575,7 @@ Both this redirect and `/`'s keep the query, so `/?ticket=5` opens that ticket.
 `/` opens the project last used in this browser; with none
 registered it asks where the first one is (on this machine or on GitHub) and
 opens the dialog on that tab. **Add project** — the dashed tile right after
-the projects in the rail, the floor's header button, More on All projects on a phone, or the `a` key —
+the projects in the rail, the floor's header button, the header's sheet of projects on a phone, or the `a` key —
 opens a dialog with two tabs:
 
 - **Local** lists the git checkouts found on this host (a bounded scan of
@@ -729,8 +729,8 @@ opening to its own pages at `/p/:project/settings/<section>`: General, Gates,
 Worktrees, Agents (which account each agent runs on, tagged Factory default,
 Project default or Override), Connectors, Prompts and the Danger zone. The
 sidebar footer's **Settings** opens the project's General page, and the gear in
-the header of All projects opens the Factory's, as More does there on a phone; with no
-project registered yet the Factory pages draw in a bare shell. On a phone both
+the header of All projects opens the Factory's; on a phone the project's is a
+row of its Project page. With no project registered yet the Factory pages draw in a bare shell. On a phone both
 open the page itself, and its title opens the sections. `/settings`,
 `/p/:project/settings`, and the old `/p/:project/automations` and
 `/p/:project/connectors` redirect to their new pages.
@@ -1089,7 +1089,22 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   the harness the loops run (#941), taken in the background, so it answers at
   once; `readAt` is null before the first one. About the host, so it is served
   at the top level and published once, as the global snapshot
-  `_/harness-version`.
+  `_/harness-version`. `update` is the last press of the Update button this
+  server took: when it started, when it ended (null while it runs), why nobody
+  was asked, and the agents that could not be.
+- `POST /api/harness-update` `{}` — `HarnessUpdateResult` `{ startedAt }`: get the
+  merged changes and ask every running agent on older code to go on with them.
+  The server answers at once and does it in the background, since the new code
+  alone can take minutes; how it goes is in `GET /api/harness-version`. A press
+  while one is running is that one. A 409 when the last reading shows nothing to
+  update, or a harness that cannot be. About the host, so it is at the top level, and
+  relayed as `harness-update` under the global project `_`, expiring after a
+  minute. It is never run twice: one that a restarted bridge finds unsettled ends
+  as failed, and the page shows from the reading whether it had begun. A store
+  created before it needs
+  `remote/migrations/20261231-harness-update-command.sql`, after the one of
+  20261223 and safe to run twice; until then the remote function answers a 503
+  `StoreOutdated` ("the hosted store needs an update first…").
 - `GET /api/push` — `PushView`: the operator's phones and desktops, as
   `push/push.ts view` lists them (#871): the public key a browser subscribes
   with, whether alerts are on, every kind of alert with its default, the ids of
@@ -1645,12 +1660,16 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
 - `GET /loops/:name` — the shell again; the page routes client-side to that
   loop's detail view, so deep links and reloads work.
 - `GET /api/loops` — the overview: `{ generatedAt, loops, reconciliation,
-  unattributed, ownership, frontier, following, tracker, plugins }`, sent as
+  unattributed, ownership, frontier, following, tracker, plugins, mainCi,
+  openLearnings }`, sent as
   compact JSON. `loops` carries exactly the project's roster (`loops` in its
   `.ralph/config.json`) in roster order, each with its `claims`; each
   `presence.recent` keeps only its newest 5 rows, with `recentTotal` the full
   count. The frontier carries no `tree`, no `prs` and no `trails`, and there is no
-  `learnings` or `ciHealth` (#67).
+  `learnings` or `ciHealth` (#67). Of those two it keeps what a phone shows on
+  every page: `mainCi`, the colour of main in each repository a ci-doctor
+  measures (`{ repo, state }`, `state` one of `green`, `red`, `unknown` or
+  `unread`), and `openLearnings`, a count, null when they were not read.
 - `GET /api/dashboard` — the full dashboard `/api/loops` is cut from, every
   field and every recent row; the remote bridge collects it as `dashboard`.
 - `GET /api/loops/:name` — one loop's panel, or 404. The panel's `presence`
@@ -2812,7 +2831,7 @@ A module says what it does, why and its limits in its own header comment. This i
 | `iteration-output.ts` | Follows a loop's newest iteration log, redacted, for the **Raw log** row |
 | `snapshot-stream.ts` | One project's change stream: which reads moved, never their bodies |
 | `projects.ts`, `repositories.ts` | The project list, and a project of several repositories |
-| `jav-adapter.ts`, `intake-adapter.ts`, `connectors-adapter.ts`, `evals-adapter.ts`, `harness-version*.ts` | One page or notice each, over its own script |
+| `jav-adapter.ts`, `intake-adapter.ts`, `connectors-adapter.ts`, `evals-adapter.ts`, `harness-version*.ts`, `harness-update-adapter.ts` | One page or notice each, over its own script |
 
 **The server's write side**
 
@@ -2847,6 +2866,7 @@ managed by `components.json` at the repository root in the `radix-vega` style)
 | --- | --- |
 | `route-tree.ts`, `router.tsx`, `screen-title.ts`, `screen-project.ts` | The typed routes, each screen's title, and the project on screen |
 | `app.tsx`, `project-header.tsx`, `project-rail.tsx`, `shell-parts.tsx` | The shell around a page, and the small helpers everything draws with |
+| `project-sheet.tsx`, `sheet-leave.tsx`, `bottom-bar.tsx`, `bottom-bar-model.ts` | The way around on a phone: the header's sheet of projects, the way out of a sheet of links, and the bar |
 | `reads.ts`, `query-reads.ts`, `use-reads.ts`, `live-stream.ts`, `version-wait.ts` | How the page reads and stays fresh |
 | `loop-control.ts`, `unread-alerts.ts` | One loop's controls and a phone's unread number, each from one small read |
 | `overview-view-model.ts`, `read-note.tsx`, `evals-screen-model.ts`, `floor-reads-model.ts` | What a page says with no data, old data or a failed read |
@@ -2860,7 +2880,7 @@ managed by `components.json` at the repository root in the `radix-vega` style)
 | `loop-bar.tsx`, `loop-sections-phone.tsx`, `loop-records-phone.tsx`, `loop-cost-phone.tsx`, `doctor-phone.tsx` | A loop's page on a phone: its action bar and its opened sections |
 | `output.tsx`, `output-stream.ts` | The Raw log row and its connection |
 | `chat.tsx`, `chat-sheet.tsx`, `chat-model.ts`, `use-keyboard.ts` | The chat's button and state, its sheet, its rules, and the phone's keyboard under it |
-| `agents-menu.tsx`, `rules-ui.tsx`, `rules-save-model.ts`, `agent-switch.tsx` | The header's Agents menu, and what its sheets share |
+| `agents-menu.tsx`, `rules-ui.tsx`, `rules-save-model.ts`, `agent-switch.tsx` | The header's Agents menu, the rules a phone's Project page lists too, and what their sheets share |
 | `sentinel*.ts(x)`, `reviewer*.ts(x)`, `verifier*.ts(x)`, `connect-panel.tsx` | Each role's panel and rules sheet, and the form that connects one |
 | `settings.tsx`, `settings-*.ts(x)`, `gate-run-model.ts`, `worktree-cleanup-model.ts`, `prompts-model.ts`, `cap-model.ts` | A project's Settings pages: one draft, proposed as one PR, and what runs on the host |
 | `tip.tsx`, `help-tip.tsx`, `chip-input.tsx`, `form-section.tsx` | The hints, chips and cards the forms are made of |
@@ -2870,6 +2890,7 @@ managed by `components.json` at the repository root in the `radix-vega` style)
 | Part | What it is for |
 | --- | --- |
 | `agents.tsx`, `agent-setup.tsx`, `triage.tsx`, `following.tsx` | Agents, a project's first page, with its role panels and Add agent |
+| `project-page.tsx`, `project-page-model.ts` | Project, a phone's list of the project's other pages, and what each row says |
 | `backlog.tsx`, `ticket-read.ts`, `blocked-model.ts` | Backlog, and who acts next on a ticket |
 | `factory.tsx`, `factory-views.tsx`, `floor-*.tsx` | All projects: the floor, its pipeline, matrix and history |
 | `pull-detail.tsx`, `ticket-phone.tsx`, `open-ticket-in.tsx` | A pull request and a ticket in full |
@@ -3327,19 +3348,34 @@ proves the restart dedupe and the plugin delivery with the real
 #### The harness notice: when the loops run a harness that is out of date
 
 Fixes merged to this repository reach a loop when it next starts, which updates
-the checkout it runs from (`docs/operations.md`, "The harness updates itself");
-until then, or when that update is held, the notice says so (#941). The server runs `loop/harness-version.ts --json`
+the checkout it runs from (`docs/operations.md`, "The harness updates itself"),
+or when somebody presses **Update**; until then the notice says so (#941). The server runs `loop/harness-version.ts --json`
 with every registered project's loop worktrees (`harness-version-adapter.ts`)
 and keeps the last answer (`harness-version.ts`). A page read or a reconcile
 pass takes that answer at once, and starts the next reading when the last one
 began ten minutes ago or more. So a slow network delays neither, and the notice
 can stay up to ten minutes after an update or a restart.
 
-The strip under the top bar (`ui/harness-notice.tsx`) shows when a checkout is
-missing merged changes, when a running loop runs older code than its checkout
-holds, or when the check could not be made. It opens to the changes, the update
-command and the loops that need a restart. The page never updates anything. On a
-phone it is one line, and a tap shows all of it ("Phone width", below).
+The strip under the top bar (`ui/harness-notice.tsx`, its words in
+`ui/harness-notice-model.ts`) is one line on every page, at every width, and its
+button opens a sheet. When every agent runs the newest code there is none.
+
+| The strip says | When | The sheet |
+| --- | --- | --- |
+| Update ready · 3 changes | a checkout is missing merged changes, or an agent runs older code than its checkout | the changes, how many agents restart in how many projects, **Update all agents** and **Not now** |
+| Updating · 17 of 26 agents | an update is under way | each project's count, and who still finishes what |
+| amber, with **Details** | the code cannot be installed, the last update or an agent's reload failed, an agent needs a restart by hand, or the check failed | what is wrong, whose it is, and what to do |
+
+Update posts `harness-update`. The server (`harness-version.ts`) runs
+`loop/harness-reload.ts` (`harness-update-adapter.ts`) for each checkout that
+needs it. That stops no agent: each finishes its iteration, then replaces itself.
+From then on the server reads again every 15 seconds without a fetch, or every
+two minutes when only paused agents are left, and a page that shows the strip
+polls faster too. Who was asked is the harness's own record, so the count is
+the same after a reload of the page, on another device and after a restart of the
+server. An agent whose `ralph.sh` is from before there was a reload is named with
+what to do: restart it once, on its own page. A folder's path shows only when the
+agents run from more than one checkout, or when the reason names it.
 
 After each reconcile pass `watchHarness` raises one `harness-behind` alert for the
 host when a checkout with a running loop has been missing a change for more than
@@ -3531,7 +3567,7 @@ rule (`"/backlog tap-target"`; a page outside a project is
 `"factory:/factory covered"`), under the ticket that fixes it. The list only
 shrinks: a line whose fault is gone fails the suite until it is deleted. Never
 add one for a page that passed. The frame around the pages (header, sleep and
-bridge banners, bottom bar, sidebar sheet, dialogs, toasts) cannot be listed. The suite
+bridge banners, bottom bar, sheet of projects, dialogs, toasts) cannot be listed. The suite
 opens each of these at both widths, except the bridge banner, which only the
 remote page draws, and also simulates a notch and a home bar. Of the
 frame's dialogs it opens Sleep project, and it checks the automation editor's
@@ -3582,7 +3618,7 @@ of Evals and Usage and every view of All projects (`"/evals tab Proposals"`,
 other spend scopes and the tabs of other pages are not measured here (the Runs
 tab of Automations is, in its own test). The simulated
 factory stands still meanwhile, so a slow host measures the same page. A sheet may have
-one, by its name in `sheets` (`"/ sheet verifier"`,
+one, by its name in `sheets` (`"/project sheet verifier"`,
 `"/backlog?pull=7102 sheet pull request, Code"`), measured on its own scroll. A missing line fails the
 suite, and so does one for something that is gone. A line only goes down: the ticket that shortens a page lowers it, to a tenth of a
 screen at the finest (`"/notifications"` is 1.3), and none is raised to let a
@@ -3638,7 +3674,8 @@ nothing at 768 px or wider. A page tells the frame what it needs to:
 | other help, such as the key to its marks | `<PageHelp>` around a node that is a constant of its module | it is behind the `?` too, and nowhere on the page |
 | a title the header already shows | `max-md:sr-only` on its heading | only a screen reader finds it |
 | a read that can fail and keep its data | `useOldData(oldDataOf(read))` | one amber line under the header, "Data from 10:42, the last read failed", until a read succeeds; `ReadNote` says it already |
-| a notice across the page | `<NoticeWords>` around its words | one 32 px line, which a tap opens; a notice that folds more than its words takes `ONE_LINE` alone |
+| a notice across the page | `<NoticeWords>` around its words, with `short` for what the closed line says when the whole would be cut | one 32 px line, which a tap opens. The sleep notice and the update strip are 44 px, since they hold a button; the sleep notice's closed line has a short time, with the day only when it is not today |
+| several views under one address | `useNamedView(name)` | the header says the view's name after `All projects /` |
 
 The footer's "Refreshes every 5 seconds" is in the help text there too.
 The page body (`data-page-body`) holds the one gutter, 16 px a side and 12 px
@@ -3653,23 +3690,61 @@ loses its box and side padding. The exceptions say so with a mark:
   reaches both edges, and that padding is the gutter.
 
 `auditPageFrame` (`demo/phone-audit.ts`) runs on every page of the walk. It fails
-when the first line of content is more than 110 px from the top, when a notice
-is over 32 px high, when a title is cut or drawn twice, when an intro is left
+when the first line of content is more than 123 px from the top, when the
+update strip is over 45 px high, when a title is cut or drawn twice, when an intro is left
 on the page, or when page-level text starts more than 16 px from the edge.
-The walk runs with the harness notice shown, but on the intake page, which has none.
+The walk runs with the update strip shown, but on the intake page, which has none.
+
+#### The header and the ways around
+
+On a phone there is no sidebar. The header's left half is the project's mark and
+name, a button, then the page's title; at the right only the help stays, with
+the gear beside it on All projects. The button opens the sheet of projects
+(`ui/project-sheet.tsx`): All projects, then every project by its full name with
+what is wrong in words (stopped, asleep, not read, not set up), then Add
+project. Another project keeps the page; from All projects it opens Agents. A
+page with unsent changes asks first. In Settings the title opens the sections instead (#1038).
+
+On the hosted page the mark has a dot: green while the machine is there, amber
+for a caveat, red when it is offline, grey until the first answer. The button's
+accessible name says it too, and the foot of the sheet says it in words, with the
+time of what the page shows (`connectionOf`, `ui/remote-model.ts`). So on a phone
+the strip about the machine is drawn only when something is wrong, and for a session that
+has ended. A wide screen keeps its strip and has no dot, and the local page has
+neither.
+
+**Project** (`/p/:project/project`, `ui/project-page.tsx`) lists every page of
+the project the bar has no place for, and what the header of a wide screen
+holds: **Agent rules** (Verifier, Sentinel, Reviewer where one is rostered,
+Difficulty routing; `useAgentRules` in `ui/agents-menu.tsx`) and **Sleep
+project**. Each row has a short status, and one that needs the operator moves to
+**Needs a look** at the top: main is red, a limit that is near or reached, a
+conflict, something left over, a rule with a problem or without its setup, a
+missing label. A read on its way holds the status's place, and one that failed
+says "Not read" where the row stands: a page that says all is well has read it.
+The words and the groups are in `ui/project-page-model.ts`. The usage, the
+labels, the eval proposals and the rules are read only while the page is on
+screen; the rest comes with the overview every page polls. While the project
+sleeps the row is gone, and the strip under the header, on every page of the
+project, has a **Wake** button. On the hosted page Labels, Sleep project and the
+rules that are read on the machine say "Local dashboard only".
+
+The address draws on a wide screen too, but nothing leads to it there.
 
 #### The bottom bar
 
 On a phone the pages of a project, its settings and the Factory's have a bar at the
-foot of the screen (#991, `ui/bottom-bar.tsx`): **Agents, Backlog, Alerts, CI,
-More**. Alerts is the Notifications page. More opens the sidebar's sheet and
-stands for every page that is not in the bar; the header has no menu button
-there. A tap on the current page goes to its top. In Settings More opens the
-project's pages, and the header's title the sections. Alerts carries the unread
-count, which the sheet shows too (a read of its own, `/api/notifications/unread`), and Agents a dot while a loop awaits an
-approval, stopped on an error or is blocked (`needsOperator`,
-`ui/bottom-bar-model.ts`). Neither is read on a wider screen. All projects has
-the same bar with places of its own (#1028).
+foot of the screen (#991, `ui/bottom-bar.tsx`): **Agents, Backlog, Alerts,
+Project**. Alerts is the Notifications page. An agent's page is behind Agents,
+and every page the bar has no place for is behind Project (`barPlaceOf`,
+`ui/bottom-bar-model.ts`): the place is current there too, and a tap on it goes
+back to its own page. A tap on the current page itself goes to its top. Alerts
+carries the unread count (a read of its own, `/api/notifications/unread`),
+Agents a dot while a loop awaits an approval, stopped on an error or is blocked
+(`needsOperator`), and Project a red dot while main is red in any of the
+project's repositories. That one costs no read: the overview carries each main's
+colour (`mainCi`). None is drawn on a wider screen. All projects has
+the same bar with places of its own (#1028): Overview, Agents and Pipeline.
 Intake has no bar, and none is drawn while a field has the keyboard open. While
 a form holds unsent changes (`draftHeld`, `ui/unsaved-text.ts`) a tap that would
 lose them asks first.
@@ -3679,7 +3754,7 @@ A page adds to it from anywhere in its tree:
 - `<ActionBar label="…">`: the page's own buttons, 44 px high, above the bar and
   always in sight; it stays while the bar gives way to the keyboard. On a phone
   only, so a page draws its wider form itself. The gallery at `/states` has an example.
-- `<BarPlaces places={…} />`: other places than the five, for as long as it is
+- `<BarPlaces places={…} />`: other places than the four, for as long as it is
   mounted, also on a page that has no bar.
   A place can carry a count or a dot; the dot is amber, or red with `tone: "bad"`.
 

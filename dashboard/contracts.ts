@@ -175,7 +175,8 @@ export const triagers = <T extends { role: LoopRole }>(loops: readonly T[]): T[]
 
 /** The loops that diagnose CI, in the order given. */
 export const doctors = <T extends { role: LoopRole }>(loops: readonly T[]): T[] =>
-  loops.filter((entry) => ROLE_PANELS[entry.role].ciHealth);
+  // A role this page does not know, from a bridge newer than the hosted dashboard, measures nothing.
+  loops.filter((entry) => ROLE_PANELS[entry.role]?.ciHealth === true);
 
 /** The loops that follow merged work into production, in the order given. */
 export const verifiers = <T extends { role: LoopRole }>(loops: readonly T[]): T[] =>
@@ -1675,14 +1676,28 @@ export interface FrontierOverviewRead extends Omit<FrontierRead, "prs" | "pulls"
   view: FrontierOverviewView | null;
 }
 
+/** The base branch of one of the project's repositories, in one word. */
+export interface MainCiView {
+  /** The repository's key; null for the home one. */
+  repo: string | null;
+  /** `unread`: its CI store could not be read, so nothing is known of it. */
+  state: CiMainState | "unread";
+}
+
 /**
  * The overview's body: the dashboard without the learnings and the CI health
  * (each read by its own view from `GET /api/dashboard`), with capped loops and
- * a tree-less frontier.
+ * a tree-less frontier. Of those two it keeps a word and a number, for a
+ * phone's bar and its Project page, which would otherwise read the whole
+ * dashboard on every page to draw a dot.
  */
 export interface DashboardOverview extends Omit<Dashboard, "learnings" | "ciHealth" | "ciHealthOf" | "loops" | "frontier"> {
   loops: OverviewLoop[];
   frontier: FrontierOverviewRead | null;
+  /** Main in each repository somebody measures; empty when no ci-doctor does. */
+  mainCi: MainCiView[];
+  /** How many learnings are open; null when they were not read. */
+  openLearnings: number | null;
 }
 
 /* -------------------------------------------------------------- learnings */
@@ -5257,13 +5272,62 @@ export interface HarnessCheckoutView {
   missing: { count: number; oldestAt: string; subjects: string[]; more: number } | null;
   /** The pull that updates it, or why one cannot; only when behind. */
   update: { command: string } | { why: string } | null;
-  /** The loops running from it; `old` is one that started before the checkout's code last changed. */
-  loops: { project: string; loop: string; harness: "current" | "old" | "unknown" }[];
+  /** The loops running from it. */
+  loops: HarnessLoopView[];
+}
+
+/** One running loop, against the harness its checkout holds. */
+export interface HarnessLoopView {
+  project: string;
+  loop: string;
+  /** `old` is one that started before the checkout's code last changed. */
+  harness: "current" | "old" | "unknown";
+  /**
+   * Only on an `old` one: whether it was asked to go on with the new code.
+   * `paused` was asked and waits for the operator; `cannot` started on code
+   * that has no way to, and needs one restart; `failed` was asked and it did
+   * not work. Absent from a snapshot an older bridge pushed.
+   */
+  reload?: {
+    state: "not-asked" | "asked" | "paused" | "cannot" | "failed";
+    why: string | null;
+    /** The ticket an asked one finishes first, when it is known. */
+    ticket: number | null;
+  };
+  /** The last update asked it, whether or not it has reloaded since: "17 of 26" counts these. */
+  asked?: true;
+}
+
+/** One press of Update, as the server that took it remembers it. */
+export interface HarnessUpdateRun {
+  startedAt: string;
+  /** Null while it gets the new code and asks the agents. */
+  endedAt: string | null;
+  /** Why no agent was asked, as a sentence; null while it runs and when it worked. */
+  problem: string | null;
+  /** The agents that could not be asked. */
+  failed: { project: string; loop: string; why: string }[];
+}
+
+/** `POST /api/harness-update`: accepted, and going on by itself; the version reading says how it goes. */
+export interface HarnessUpdateResult {
+  startedAt: string;
+}
+
+/**
+ * Whether Update has something to do for a checkout: changes it can take, or a
+ * loop on older code that has not been asked. The page's button and the server
+ * both ask this.
+ */
+export function harnessUpdatable({ state, update, loops }: HarnessCheckoutView): boolean {
+  if (state === "behind") return update !== null && "command" in update;
+  return state === "current" && loops.some(({ harness, reload }) => harness === "old" && (reload === undefined || reload.state === "not-asked" || reload.state === "failed"));
 }
 
 /**
  * `GET /api/harness-version`: the server's last reading of the harness the
- * loops run, taken in the background at most every ten minutes.
+ * loops run, taken in the background at most every ten minutes, and more often
+ * while an update's agents still have to reload.
  */
 export interface HarnessVersionView {
   /** ISO; null before the first reading. */
@@ -5273,6 +5337,8 @@ export interface HarnessVersionView {
   /** Whether a running loop was found; `unreadable` when that could not be told. */
   loops: "found" | "none" | "unreadable";
   checkouts: HarnessCheckoutView[];
+  /** The last press of Update since the server started; null for none, absent from a snapshot an older bridge pushed. */
+  update?: HarnessUpdateRun | null;
 }
 
 /**
@@ -5373,7 +5439,7 @@ export const RELAYED_COMMAND_STATES = ["queued", "claimed", "done", "refused", "
 export type RelayedCommandState = (typeof RELAYED_COMMAND_STATES)[number];
 
 /** The closed list of commands the remote dashboard relays to the machine. */
-export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose", "push-device"] as const;
+export const RELAYED_COMMAND_KINDS = ["control", "start", "restart", "stop-now", "resume-work", "agent-start", "mark-read", "eval-start", "eval-stop", "eval-set-add", "eval-set-edit", "eval-set-retire", "eval-set-check", "eval-set-keep", "eval-inbox-add", "eval-inbox-start", "eval-inbox-dismiss", "eval-improve-propose", "eval-set-calibrate", "eval-proposal-open-pr", "settings-propose", "push-device", "harness-update"] as const;
 export type RelayedCommandKind = (typeof RELAYED_COMMAND_KINDS)[number];
 /**
  * The most a relayed command's stored body may be, the relay's `id` and `via`

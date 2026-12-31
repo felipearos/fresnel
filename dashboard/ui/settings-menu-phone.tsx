@@ -3,25 +3,19 @@
  * button, and the sheet it opens has every section of the two scopes. What is
  * listed, and in which order, is decided in `settings-menu-model.ts`.
  */
-import { useRef, useState, type MouseEvent } from "react";
-import { useRouter } from "@tanstack/react-router";
 import { Check, ChevronRight, ChevronsUpDown, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { ProjectView } from "../contracts";
-import { LeaveDialog } from "./bottom-bar";
 import { DetailSheet } from "./detail-sheet";
 import { InAppLink, isPlainClick } from "./in-app-link";
 import { useSectionChanges } from "./settings-changes";
 import { settingsMenu, settingsPlaceTitle, type SettingsMenuScope, type SettingsPlace } from "./settings-menu-model";
 import { FACTORY_ICONS, PROJECT_ICONS } from "./settings-nav";
-import { draftHeld } from "./unsaved-text";
+import { type SheetPick, useSheetLeave } from "./sheet-leave";
 import { useDetailSheet } from "./use-detail-sheet";
 
 const ROW = "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset active:bg-muted";
-
-/** A tap on a row that this page handles; `keeps` when the unsent changes survive the move. */
-type Pick = (event: MouseEvent<HTMLAnchorElement>, href: string, keeps: boolean) => void;
 
 interface SettingsMenuPhoneProps {
   place: SettingsPlace;
@@ -35,38 +29,9 @@ interface SettingsMenuPhoneProps {
 export function SettingsMenuPhone({ place, phone, project, projects }: SettingsMenuPhoneProps) {
   const sheet = useDetailSheet("settings-sections");
   const changes = useSectionChanges();
-  const router = useRouter();
-  /** The open sheet is an entry or two of the history: a page opened over them would have Back return to an open sheet. */
-  const leaveFor = (href: string): void => {
-    const go = (): void => {
-      router.history.push(href);
-      window.scrollTo(0, 0);
-    };
-    // Still in it: a Back pressed just before landed first, and the tap is let go.
-    if (!sheet.leave(go) && sheet.isOn(null)) go();
-  };
+  const { pick, question } = useSheetLeave(sheet);
   const menu = settingsMenu({ place, project, projects, changes });
   const title = settingsPlaceTitle(place, projects);
-
-  /** Where a tap that would lose the unsent changes leads, and the view of the sheet it was on. */
-  const [asking, setAsking] = useState<{ href: string; view: string | null } | null>(null);
-  /** The row of that tap, which gets the focus back on Stay. */
-  const asked = useRef<HTMLElement | null>(null);
-
-  const pick: Pick = (event, href, keeps) => {
-    // A new tab or window is the browser's, and leaves this page as it is.
-    if (!isPlainClick(event)) return;
-    event.preventDefault();
-    if (keeps || !draftHeld()) {
-      leaveFor(href);
-      return;
-    }
-    asked.current = event.currentTarget;
-    setAsking({ href, view: sheet.view });
-  };
-
-  // The phone's Back takes a step in the sheet under the question, which is a Stay: left up, it would ask over another page.
-  if (asking !== null && (!sheet.isOpen || sheet.view !== asking.view)) setAsking(null);
 
   const { onOpen, record } = sheet.row("all");
   return (
@@ -126,7 +91,7 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
                 <ul aria-label="Projects">
                   {others.map((other) => (
                     <li key={other.id}>
-                      <InAppLink href={other.href} className={ROW} onClick={(event) => pick(event, other.href, false)}>
+                      <InAppLink href={other.href} className={ROW} onClick={(event) => pick(event, other.href)}>
                         <span className="min-w-0 [overflow-wrap:anywhere]">{other.name}</span>
                       </InAppLink>
                     </li>
@@ -137,24 +102,12 @@ export function SettingsMenuPhone({ place, phone, project, projects }: SettingsM
           },
         })}
       </DetailSheet>
-      <LeaveDialog
-        href={asking?.href ?? null}
-        onStay={() => setAsking(null)}
-        onLeave={(event) => {
-          if (asking === null || !isPlainClick(event)) return;
-          event.preventDefault();
-          // The sheet closes too, and gives the focus to the title.
-          asked.current = null;
-          setAsking(null);
-          leaveFor(asking.href);
-        }}
-        onClosed={() => asked.current?.focus({ preventScroll: true })}
-      />
+      {question}
     </>
   );
 }
 
-function Scope({ scope, keeps, onPick, onCurrent }: { scope: SettingsMenuScope; keeps: boolean; onPick: Pick; onCurrent: () => void }) {
+function Scope({ scope, keeps, onPick, onCurrent }: { scope: SettingsMenuScope; keeps: boolean; onPick: SheetPick; onCurrent: () => void }) {
   const heading = `settings-menu-${scope.kind}`;
   const icons: Partial<Record<string, LucideIcon>> = scope.kind === "factory" ? FACTORY_ICONS : PROJECT_ICONS;
   return (

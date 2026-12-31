@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { auditPage } from "../phone-audit";
 import SCREEN from "./labels.screen";
-import { barOf, ofProject } from "./screen";
+import { barOf, ofProject, toPage } from "./screen";
 import { boxOf, browser, demo, phone, phoneSuite, SCREENS, settled, still } from "./suite";
 
 phoneSuite(SCREEN, () => {
@@ -178,8 +178,7 @@ phoneSuite(SCREEN, () => {
             return new URL(url, location.href).pathname.endsWith("/labels") ? held.then((response) => response.clone()) : answered(...asked);
           }) as typeof window.fetch;
         });
-        await page.locator("[data-phone-dock]").getByRole("button", { name: /^More/ }).tap();
-        await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: "Labels", exact: true }).tap();
+        await toPage(page, "Labels");
         const refresh = page.getByRole("button", { name: "Refresh" });
         await refresh.waitFor();
         expect(await refresh.isDisabled()).toBe(true);

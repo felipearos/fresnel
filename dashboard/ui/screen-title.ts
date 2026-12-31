@@ -9,9 +9,10 @@
 import type { OverviewPageId, Screen } from "./route-tree";
 import { factorySection, projectSection } from "./settings-sections";
 
-/** The sidebar pages' titles. A page the route tree gains without a title here fails the typecheck. */
+/** The titles of the sidebar's pages, and of Project, which is a phone's list of them. A page the route tree gains without a title here fails the typecheck. */
 export const PAGE_TITLES: Record<"agents" | OverviewPageId, string> = {
   agents: "Agents",
+  project: "Project",
   notifications: "Notifications",
   usage: "Usage",
   backlog: "Backlog",
@@ -49,6 +50,7 @@ export function screenTitle(screen: Screen): string {
     case "intake":
       return INTAKE_TITLE;
     case "agents":
+    case "project":
     case "notifications":
     case "usage":
     case "backlog":

@@ -48,6 +48,7 @@
  * Usage:
  *   ralph/loop-state.ts record --event <name> [--stage <stage>]
  *                              [--iteration N] [--max N] [--phase <phase>] [--resumed-at <phase>]
+ *                              [--reloaded-from <run>]
  *                              [--stop <completed|blocked|failed|interrupted>] [--why …]
  *   ralph/loop-state.ts status [--json]
  *
@@ -1362,6 +1363,29 @@ export function applyRecord(
 }
 
 /**
+ * The ending of the run a supervisor had before it reloaded (`loop/reload.sh`),
+ * or null when `run` is not the one on record or has ended. Pure.
+ *
+ * Written by the new run rather than by the old one before its exec: a
+ * supervisor that dies in between then has no ending and is restarted, where a
+ * run on record as completed would stay down.
+ */
+export function reloadedRun(
+  previous: LoopState | null,
+  run: string | undefined,
+  version: string | null,
+  nowIso: string,
+): LoopState | null {
+  if (previous === null || run === undefined || previous.run !== run || previous.stopReason !== null) return null;
+  return applyRecord(
+    previous,
+    { event: "reload", stop: { kind: "completed", why: `went on as a new run, on harness ${version ?? "of an unknown version"}` } },
+    { run, loop: previous.owner.loop, pid: previous.owner.pid, host: previous.owner.host, worktree: previous.worktree },
+    nowIso,
+  );
+}
+
+/**
  * Write the record so a reader never sees half of it.
  *
  * Temp file plus `rename`, because the writer is a supervisor that can be
@@ -1468,8 +1492,11 @@ function runRecord(root: string, argv: string[]): void {
   const maxRaw = flag(argv, "max");
   const branch = branchOf(root);
   const harness = harnessFromEnv(process.env);
+  const nowIso = new Date().toISOString();
+  const reloaded = reloadedRun(previous, flag(argv, "reloaded-from"), harness?.version ?? null, nowIso);
+  if (reloaded !== null) logChange(root, previous, reloaded);
   const state = applyRecord(
-    previous,
+    reloaded ?? previous,
     {
       event,
       detail: flag(argv, "detail"),
@@ -1509,10 +1536,10 @@ function runRecord(root: string, argv: string[]): void {
       worktree: resolved(root),
       severalRepos: process.env.RALPH_SEVERAL_REPOS === "1",
     },
-    new Date().toISOString(),
+    nowIso,
   );
   writeState(statePath, state);
-  logChange(root, previous, state);
+  logChange(root, reloaded ?? previous, state);
 }
 
 function runStatus(root: string, argv: string[]): void {

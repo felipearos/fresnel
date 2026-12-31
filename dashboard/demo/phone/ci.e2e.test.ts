@@ -10,7 +10,7 @@ import { RENDER_TIMEOUT_MS, rendered } from "../built-demo";
 import { SHOWCASE_ID } from "../page-context";
 import { auditPage } from "../phone-audit";
 import SCREEN from "./ci.screen";
-import { moreOf, ofProject } from "./screen";
+import { ofProject, toPage } from "./screen";
 import { boxOf, browser, demo, onEachScreen, phoneSuite, SCREENS, still } from "./suite";
 
 phoneSuite(SCREEN, () => {
@@ -270,8 +270,7 @@ phoneSuite(SCREEN, () => {
     it("draws placeholders for the block and the counters while it loads, and promises no list", async () => {
       await onEachScreen(ofProject("/labels"), async (page) => {
         await answerWith(page, "never");
-        await moreOf(page).tap();
-        await page.locator('[data-slot="sidebar"][data-mobile="true"]').getByRole("link", { name: /^CI health/ }).tap();
+        await toPage(page, "CI");
         const loading = page.getByRole("status").filter({ hasText: "Loading CI health…", visible: true });
         await loading.waitFor();
         expect(await loading.locator('[data-slot="skeleton"]').count()).toBeGreaterThanOrEqual(4);

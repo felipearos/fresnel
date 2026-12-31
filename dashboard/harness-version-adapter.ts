@@ -11,19 +11,21 @@
 import { join, resolve } from "node:path";
 
 import { defaultBunPath, isRecord } from "./adapter";
-import type { Env, HarnessCheckoutView } from "./contracts";
+import type { Env, HarnessCheckoutView, HarnessLoopView } from "./contracts";
 import { guarded, type ExecResult, type Executor } from "./executor";
 import { LIFECYCLE_SURFACE } from "./lifecycle-adapter";
 
 export const HARNESS_VERSION_SCRIPT = "loop/harness-version.ts";
 
 /**
- * Both verbs the server runs. `read` adds `--start <start.sh>` and one
- * `--worktree <dir>` per loop; `told` adds `--checkout <path> --commit <sha>`
+ * The verbs the server runs. `read` adds `--start <start.sh>` and one
+ * `--worktree <dir>` per loop, as does `follow`, the same reading with no
+ * fetch, for while an update goes on; `told` adds `--checkout <path> --commit <sha>`
  * and is the one write. The read-only suite pins this list.
  */
 export const HARNESS_VERSION_SURFACE = {
   read: { script: HARNESS_VERSION_SCRIPT, args: ["--json"] },
+  follow: { script: HARNESS_VERSION_SCRIPT, args: ["--json", "--no-fetch"] },
   told: { script: HARNESS_VERSION_SCRIPT, args: ["told"] },
 } as const;
 
@@ -33,7 +35,7 @@ export interface HarnessCheckoutReading extends Omit<HarnessCheckoutView, "missi
   owed: boolean;
   /** The worktrees of the harness's own repository, when `owed`. */
   own: string[];
-  loops: { worktree: string; harness: "current" | "old" | "unknown" }[];
+  loops: ({ worktree: string } & Omit<HarnessLoopView, "project" | "loop">)[];
 }
 
 export interface HarnessReading {
@@ -44,8 +46,8 @@ export interface HarnessReading {
 export type HarnessAnswer = { ok: true; reading: HarnessReading } | { ok: false; why: string };
 
 export interface HarnessVersionAdapter {
-  /** The checkouts the loops running in `worktrees` were started from. Never rejects. */
-  read(worktrees: readonly string[]): Promise<HarnessAnswer>;
+  /** The checkouts the loops running in `worktrees` were started from, against a new fetch or the last one. Never rejects. */
+  read(worktrees: readonly string[], how?: "read" | "follow"): Promise<HarnessAnswer>;
   /** Record that the operator was told of an episode; false when it was not recorded. */
   told(checkout: string, commit: string): Promise<boolean>;
 }
@@ -109,6 +111,22 @@ const updateOf = (value: unknown): HarnessCheckoutReading["update"] => {
   return command === undefined ? { why: text(why) } : { command: text(command) };
 };
 
+const reloadOf = (value: unknown): NonNullable<HarnessLoopView["reload"]> => {
+  const { state, why, ticket } = record(value);
+  return {
+    state: oneOf(state, ["not-asked", "asked", "paused", "cannot", "failed"]),
+    why: why === null ? null : text(why),
+    ticket: ticket === null ? null : count(ticket),
+  };
+};
+
+const loopOf = (value: unknown): Omit<HarnessLoopView, "project" | "loop"> => {
+  const { harness, reload, asked } = record(value);
+  const read = oneOf(harness, ["current", "old", "unknown"]);
+  expect((read === "old") === (reload !== undefined) && (asked === undefined || asked === true));
+  return { harness: read, ...(reload === undefined ? {} : { reload: reloadOf(reload) }), ...(asked === true ? { asked } : {}) };
+};
+
 const readingOf = (value: unknown, asked: ReadonlySet<string>): HarnessReading => {
   // Only what was asked about can be put back on a project.
   const worktree = (item: unknown): string => {
@@ -130,10 +148,7 @@ const readingOf = (value: unknown, asked: ReadonlySet<string>): HarnessReading =
         update: updateOf(fields.update),
         owed: fields.owed === true,
         own: list(fields.own, worktree),
-        loops: list(fields.loops, (entry) => {
-          const loop = record(entry);
-          return { worktree: worktree(loop.worktree), harness: oneOf(loop.harness, ["current", "old", "unknown"]) };
-        }),
+        loops: list(fields.loops, (entry) => ({ worktree: worktree(record(entry).worktree), ...loopOf(entry) })),
       };
       const behind = checkout.state === "behind";
       expect(typeof fields.owed === "boolean" && (behind || !checkout.owed));
@@ -152,9 +167,9 @@ export function createHarnessVersionAdapter(config: HarnessVersionAdapterConfig)
   const run = (args: readonly string[]): Promise<ExecResult> =>
     exec({ command: bunPath, args: [join(cliDir, HARNESS_VERSION_SCRIPT), ...args], cwd: cliDir, env: { ...process.env, ...config.env } });
   return {
-    read: async (worktrees) => {
+    read: async (worktrees, how = "read") => {
       const result = await run([
-        ...HARNESS_VERSION_SURFACE.read.args,
+        ...HARNESS_VERSION_SURFACE[how].args,
         "--start",
         startScript,
         ...worktrees.flatMap((worktree) => ["--worktree", worktree]),

@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { calendarDay, timeFormat } from "./time-format";
+import { calendarDay, shortTime, timeFormat } from "./time-format";
 
 // ICU writes a narrow or thin no-break space before AM/PM; normalise it so the
 // assertions pin the figures, not the engine's choice of space.
 const plain = (text: string): string => text.replace(/[   ]/g, " ");
+
+describe("shortTime", () => {
+  it("names the day only when it is not today, by the page's own clock", () => {
+    const scl = timeFormat("America/Santiago", "en-GB");
+    const at = new Date("2026-12-31T19:17:40Z");
+    expect(plain(shortTime(at, new Date("2027-01-01T02:00:00Z"), scl))).toBe("16:17");
+    expect(plain(shortTime(at, new Date("2027-01-01T03:00:00Z"), scl))).toMatch(/31 Dec.* 16:17/);
+  });
+});
 
 describe("timeFormat", () => {
   it("shows one instant on each zone's own wall clock", () => {

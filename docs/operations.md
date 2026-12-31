@@ -34,7 +34,8 @@ which fast-forwards the checkout to `origin/main`, and then runs the `ralph.sh`
 that brought in. So restarting a loop is all it takes for a merged fix to reach
 it. A running supervisor keeps the `ralph.sh` it was started with, but shares
 the checkout: the scripts it calls are the new ones from that moment, as after a
-pull by hand.
+pull by hand. It takes the new `ralph.sh` without being stopped when it is
+[asked to reload](#moving-running-agents-to-the-newest-harness).
 
 - Only a branch that tracks `origin/main` and has no commits of its own is
   moved. A detached checkout or another branch is left alone.
@@ -87,12 +88,74 @@ and counts the changes that touch anything outside `journal/` and `learnings/`.
 The answer is `current`, `behind` or `unknown`; a failed fetch is `unknown`. The
 second form reads the checkout each running loop was started from, and says
 which loops run older code than that checkout now holds: by the commit the
-supervisor carries in its environment, else by its start time. A reading takes at
-most 90 seconds.
+supervisor carries in its environment, else by its start time. An old loop also
+has `reload`: `{"state": "not-asked" | "asked" | "paused" | "cannot" | "failed", "why": …, "ticket": …}`.
+`asked` is one still finishing what it is on (`ticket`, when it is known),
+`paused` one that was asked and waits for its hold to be lifted, `cannot` one whose
+`ralph.sh` has no reload, `failed` one that was asked and did not reload, and `why`
+says what is in the way and what to do. A loop with `"asked": true` was asked in
+the last update of its checkout, also once it has reloaded: that is how a page
+counts them. `--no-fetch`, on the second form, compares with the `origin/main` of
+the last fetch. A reading takes at most 90 seconds.
+
+### Moving running agents to the newest harness
+
+Press **Update** in the strip under the dashboard's header, on the local page or
+the hosted one, or run what it runs. A hosted store made before the button needs
+`dashboard/remote/migrations/20261231-harness-update-command.sql` run once; until
+then only the local page can update.
+
+```bash
+bun ~/ralph/loop/harness-reload.ts --home ~/ralph --dry-run
+bun ~/ralph/loop/harness-reload.ts --home ~/ralph
+```
+
+It updates the checkout the way a start does, under the same lock, and leaves a
+`reload` command for every running agent that was started from it and is on older
+code. Each agent finishes the iteration it is in, then replaces itself: the same
+process, ticket and claim, with every setting read afresh and a new run id. An
+idle agent does it at once. Nothing is stopped, so there is no moment at which an
+agent is down.
+
+The answer is one JSON object, with exit 0 whatever it says; 2 is a command line
+it does not know:
+
+```json
+{
+  "version": 1,
+  "dryRun": false,
+  "checkout": "/home/me/ralph",
+  "update": { "state": "updated", "version": "v412-abc1234", "detail": null },
+  "reason": null,
+  "current": 3,
+  "agents": [{ "loop": "ralph", "worktree": "/home/me/acme-app", "pid": 4242, "result": "asked", "paused": false, "why": null }]
+}
+```
+
+- `update.state` is `current`, `updated`, `held`, `unknown`, `off`, `none`, or
+  `would-update` under `--dry-run`. When the checkout could not be brought up to
+  date, `reason` says why and no agent is asked.
+- `result` is `asked`, `would-ask`, `already-asked` (running it twice asks nobody
+  twice), `cannot` (that agent was started before there was a reload: stop it and
+  start it again, once), `failed`, or `unknown`. One agent that cannot be asked
+  does not stop the others.
+- It ends in about five and a half minutes at worst: the update has 240
+  seconds, as at a start, and the rest is local git. How far the agents have got is
+  `loop/harness-version.ts`'s to say, from the
+  record of who was asked, `harness-update.json` in `$XDG_STATE_HOME/ralph/`.
+
+Before it replaces itself, an agent updates the checkout once more, since the
+request can be hours old, and has that `ralph.sh` go through its startup checks and
+its preflight in a child. The version it tried is the one it goes to. When that refuses, for a config the new
+version does not accept say, or when the replacement itself fails, the agent goes
+on as it was, and its log, `controls.ts status` and `harness-version.ts` say why.
+It does not try again until it is asked again. A run with a fixed number of
+iterations goes on with the ones it has left. See `loop/reload.sh`.
 
 When a checkout that running loops use has been missing a change for more than
 24 hours, the dashboard raises one `harness-behind` alert for the whole host,
-through the harness's own project when it is registered. The ones already told
+through the harness's own project when it is registered. It says to press Update,
+or why the update cannot be installed. The ones already told
 are in `$XDG_STATE_HOME/ralph/harness-behind.json` (default `~/.local/state/…`),
 by checkout and oldest missing commit, so more merges do not raise it again. An
 update that leaves another change missing for a day does.
@@ -5768,12 +5831,21 @@ naming no run is addressed to whoever does. Once its record is written
 file is moved aside as `malformed` and never holds or stops the loop.
 
 The commands are `pause`, `resume`, `stop`, `request-approval`, `approve`,
-`deny`, `arm-gate`, `disarm-gate`, `retry`, `abandon` and `release`. Pause, resume, and stop take effect
-between iterations. They do not interrupt an in-flight model turn. Approval
+`deny`, `arm-gate`, `disarm-gate`, `retry`, `abandon`, `release` and `reload`. Pause, resume, stop
+and reload take effect between iterations. They do not interrupt an in-flight model turn. Approval
 controls answer a pending `request-approval` hold; they do not grant unrelated
 task permissions. A command for an old owner must not silently control a new
 run. Inspect the recorded outcome: an unreachable owner is not a confirmed stop.
 Repeated delivery must not repeat an already applied command.
+
+A poll answers with its first line and its exit status: 0 go on, 10 hold, 20
+stop, 30 run a phase again, 40 reload. `reload` has the loop
+[replace itself with the newest harness](#moving-running-agents-to-the-newest-harness).
+A stop and a hold go before it, so a paused loop reloads when it is resumed; a
+loop of a sleeping project reloads and stays asleep. Only a `ralph.sh` that
+polls with `--can-reload` is answered 40. One started before there was a reload
+shares this script and does not know that status, so its poll refuses the
+command and says to stop the loop and start it again, once.
 
 A poll of the controls can fail: a full disk, no memory for `bun`, a harness
 checkout in the middle of an update. A loop that is not held goes on. A loop

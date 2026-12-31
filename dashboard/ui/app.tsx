@@ -21,7 +21,7 @@ import {
   Lightbulb,
   ListTodo,
   PanelRight,
-  Menu,
+  PanelsTopLeft,
   Tag,
   UserRound,
   Wrench,
@@ -76,7 +76,6 @@ import {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
-  useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -87,7 +86,6 @@ import { ActivityFeed } from "./activity";
 import { LabelsPage } from "./labels";
 import { Backlog, BacklogLoading } from "./backlog";
 import { Factory } from "./factory";
-import { FloorMenu } from "./floor-menu";
 import { TriagePanel } from "./triage";
 import { stuckGroups } from "./blocked-model";
 import { cardLead } from "./ci-health-model";
@@ -126,11 +124,12 @@ import { PHONE_BODIES_LOADING, PhoneActivity, PhoneIssues, PhoneRepositories, Ph
 import { CardStopReason, CopyRaw, Fact, issueWord, Iteration, Label, RetryState, StageText, StateProblem, StopReason, Toned } from "./loop-parts";
 import { BridgeBanner, BridgeContext, SessionEndedStrip } from "./remote";
 import { useSessionEnded } from "./session";
-import { SESSION_ENDED, sessionEndedText, snapshotStamp } from "./remote-model";
+import { connectionOf, SESSION_ENDED, sessionEndedText, snapshotStamp, type BridgeRead } from "./remote-model";
+import { shortTime } from "./time-format";
 import { ReviewerPanel } from "./reviewer-panel";
 import type { LiveStatus } from "./live-stream";
 import type { Read } from "./query-reads";
-import { OldDataLine, PageFrame, PageHelpButton, PageProse, useOldData } from "./page-frame";
+import { OldDataLine, PageFrame, PageHelpButton, PageProse, useOldData, useViewName } from "./page-frame";
 import { oldDataOf, oldest } from "./page-frame-model";
 import { ReadNote } from "./read-note";
 import { dashboardRead, POLL_MS } from "./reads";
@@ -154,11 +153,13 @@ import {
   useUnreadAlerts,
 } from "./use-reads";
 import { useUsageTasks, type TaskList } from "./use-task-list";
-import { awaitsApproval, BAR_PAGES, badgeCount, barPageOf, needsOperator } from "./bottom-bar-model";
+import { awaitsApproval, BAR_PAGES, barPlaceOf, mainRedWords, needsOperator } from "./bottom-bar-model";
 import { type BarPlace, PhoneDock } from "./bottom-bar";
 import { landingProject, pagePath, parseLocation, projectName } from "./project-model";
 import { AddProjectButton, ProjectRail } from "./project-rail";
 import { HealthPills, ProjectCrumb } from "./project-header";
+import { ProjectPage } from "./project-page";
+import { ProjectSheet } from "./project-sheet";
 import { loopHealth } from "./project-header-model";
 import { settingsPlaceTitle, type SettingsPlace } from "./settings-menu-model";
 import { SettingsMenuPhone } from "./settings-menu-phone";
@@ -324,6 +325,9 @@ const PAGES = [
 ] as const;
 
 type Page = (typeof PAGES)[number]["id"];
+
+/** A phone's list of the pages its bar has no place for. Not one of PAGES: a wide screen has them all in the sidebar. */
+const PROJECT_PAGE = { id: "project", title: PAGE_TITLES.project, path: "/project", icon: PanelsTopLeft } as const;
 
 /**
  * Settings: what changes the factory or a project rather than reads it. Not
@@ -2103,61 +2107,41 @@ function LoopDetail({
 
 /* ------------------------------------------------------------------- app */
 
-/** What the bottom bar and the phone's sidebar say of the project, from one read each. */
+/** What the bottom bar says of the project. */
 interface PhoneMarks {
   /** Null while unknown. */
   unread: number | null;
   needsYou: boolean;
+  /** That main is red, in words; null while it is not known to be. */
+  mainRed: string | null;
 }
 
-/** Read on a phone only: a wider sidebar shows neither, so there it costs no request. */
-function usePhoneMarks(loops: readonly DashboardLoop[], wanted: boolean): PhoneMarks {
+/** Read on a phone only: a wider sidebar shows neither, so there it costs no request. Main comes with the overview, which every page polls. */
+function usePhoneMarks(data: DashboardOverview | null, wanted: boolean): PhoneMarks {
+  const loops = data?.loops ?? [];
   const unread = useUnreadAlerts(wanted);
   const holds = useLoopHolds(wanted ? loops.map((entry) => entry.loop) : []);
-  return { unread, needsYou: wanted && loops.some((entry) => needsOperator(entry, holds.get(entry.loop))) };
+  return { unread, needsYou: wanted && loops.some((entry) => needsOperator(entry, holds.get(entry.loop))), mainRed: mainRedWords(data?.mainCi) };
 }
 
 /** The bottom bar of a project's pages. None on All projects, which gives its own places (`factory.tsx`). */
 function ProjectDock({ project, screen, marks, children }: { project: string; screen: Screen; marks: PhoneMarks; children: React.ReactNode }) {
-  const { openMobile, setOpenMobile } = useSidebar();
-  const here = barPageOf(screen.page);
+  const here = barPlaceOf(screen.page);
   const places: BarPlace[] = BAR_PAGES.map(({ page: id, label }) => {
-    const { path, icon } = PAGES.find((entry) => entry.id === id)!;
-    const place = { id, label, icon, current: here === id, href: pagePath(project, path) };
+    const { path, icon } = id === "project" ? PROJECT_PAGE : PAGES.find((entry) => entry.id === id)!;
+    const current = here.page === id;
+    const place = { id, label, icon, current, behind: current && here.behind, href: pagePath(project, path) };
     if (id === "agents") return { ...place, mark: { dot: marks.needsYou, says: "an agent needs you" } };
     if (id === "notifications") return { ...place, mark: { count: marks.unread ?? 0, says: `${marks.unread ?? 0} unread` } };
+    if (id === "project") return { ...place, mark: { dot: marks.mainRed !== null, tone: "bad", says: marks.mainRed ?? "" } };
     return place;
   });
-  places.push({ id: "more", label: "More", icon: Menu, current: here === null, onTap: () => setOpenMobile(true), expanded: openMobile });
   return <PhoneDock places={screen.page === "factory" ? null : places}>{children}</PhoneDock>;
 }
 
-/** A sidebar link: navigates in place and closes the mobile sheet. */
-function NavLink({
-  to,
-  navigate,
-  children,
-  ...props
-}: React.ComponentProps<"a"> & { to: string; navigate: (path: string) => void }) {
-  const { isMobile, setOpenMobile } = useSidebar();
-  return (
-    <Link
-      {...props}
-      to={to}
-      navigate={(path) => {
-        navigate(path);
-        if (isMobile) setOpenMobile(false);
-      }}
-    >
-      {children}
-    </Link>
-  );
-}
-
 /**
- * A sidebar page link, typed against the route tree: a router link that
- * closes the mobile sheet like NavLink. Agents' `/p/$project/` keeps the
- * address the hand-written link wrote, trailing slash included.
+ * A sidebar page link, typed against the route tree. Agents' `/p/$project/`
+ * keeps the address the hand-written link wrote, trailing slash included.
  */
 function PageNavLink({
   to,
@@ -2168,7 +2152,6 @@ function PageNavLink({
   to: (typeof PAGES)[number]["to"];
   project: string;
 }) {
-  const { isMobile, setOpenMobile } = useSidebar();
   return (
     <RouterLink
       {...props}
@@ -2178,10 +2161,7 @@ function PageNavLink({
       // project sits under `/p/$project`, so the Agents link would claim to be
       // the current page everywhere (aria-current) beside the real one.
       activeOptions={{ exact: true }}
-      onClick={(event) => {
-        scrollTopOnPlainClick(event);
-        if (isMobile) setOpenMobile(false);
-      }}
+      onClick={scrollTopOnPlainClick}
     >
       {children}
     </RouterLink>
@@ -2190,20 +2170,15 @@ function PageNavLink({
 
 /**
  * The sidebar's link into Settings: the project's own General page, where the
- * Factory's pages are one click away. On a phone it closes the mobile sheet like
- * NavLink, and the header's title there opens the other sections.
+ * Factory's pages are one click away.
  */
 function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps<"a">, "href" | "onClick"> & { project: string }) {
-  const { isMobile, setOpenMobile } = useSidebar();
   return (
     <RouterLink
       {...props}
       to="/p/$project/settings/$section"
       params={{ project, section: "general" }}
-      onClick={(event) => {
-        scrollTopOnPlainClick(event);
-        if (isMobile) setOpenMobile(false);
-      }}
+      onClick={scrollTopOnPlainClick}
     >
       {children}
     </RouterLink>
@@ -2212,7 +2187,7 @@ function SettingsLink({ project, children, ...props }: Omit<React.ComponentProps
 
 /**
  * The way into Settings from the header of All projects, whose sidebar is the
- * rail alone. On a phone its menu has one too (`floor-menu.tsx`).
+ * rail alone.
  */
 function FloorSettingsLink() {
   return (
@@ -2266,7 +2241,7 @@ function SidebarLoop({
           isActive={active}
           tooltip={[entry.loop, loopWorkTooltip(entry), entry.loopStatus].filter(Boolean).join(" · ")}
         >
-          <NavLink
+          <Link
             to={`/loops/${encodeURIComponent(entry.loop)}`}
             href={pagePath(project, `/loops/${encodeURIComponent(entry.loop)}`)}
             navigate={navigate}
@@ -2279,7 +2254,7 @@ function SidebarLoop({
                 {loopWorkLabel(entry)}
               </span>
             )}
-          </NavLink>
+          </Link>
         </SidebarMenuButton>
         {/* Status as a dot, not a word, so the row keeps room for its PR or issue; the word stays in the tooltip and for screen readers. The sidebar's only motion is the dot of a loop that wants you. */}
         <SidebarMenuBadge>
@@ -2291,6 +2266,7 @@ function SidebarLoop({
   );
 }
 
+/** The sidebar of a wide screen. A phone has none: its bar, the Project page and the header's sheet of projects lead everywhere. */
 function AppSidebar({
   screen,
   feed,
@@ -2301,7 +2277,6 @@ function AppSidebar({
   setup,
   go,
   onSent,
-  unread,
 }: {
   screen: Screen;
   feed: Feed<DashboardOverview>;
@@ -2315,10 +2290,7 @@ function AppSidebar({
   /** Where the project's setup stands; null when it is ready or not known. */
   setup: SetupStamp | null;
   go: (path: string) => void;
-  /** The unread alerts, on a phone; null elsewhere, and while unknown. */
-  unread: number | null;
 }) {
-  const { isMobile, setOpenMobile } = useSidebar();
   const view = overviewView(feed, setup);
   const data = view.kind === "data" ? view.data : null;
   const badges: Partial<Record<Page, number | string>> = data
@@ -2331,42 +2303,21 @@ function AppSidebar({
             unattributedRows(data.unattributed).length || undefined,
       }
     : {};
-  if (unread !== null && unread > 0) badges.notifications = badgeCount(unread);
   const onFloor = screen.page === "factory";
-  // Held here, not in the menu: the sheet's content is not mounted while it is closed.
-  const [adding, setAdding] = useState(false);
-  // Left open by the browser's Back, it would open again on the next visit.
-  if (adding && !onFloor) setAdding(false);
   const inSettings = isSettingsScreen(screen);
   const sectionChanges = useSectionChanges();
   const path = projects?.find((entry) => entry.id === project)?.path ?? null;
-  // On a phone All projects has a menu of its own, with the projects by name (#1028).
-  const floorMenu = isMobile && onFloor;
   // shadcn's nested-sidebar layout: the project rail is a fixed column, the
   // project's own pages sit beside it, and collapsing the sidebar leaves the rail.
   return (
-    <>
     <Sidebar collapsible="icon" className="overflow-hidden">
-      {floorMenu ? (
-        <FloorMenu
-          rail={rail}
-          floorPath={FACTORY_PATH}
-          onClose={() => setOpenMobile(false)}
-          onAdd={() => {
-            setOpenMobile(false);
-            setAdding(true);
-          }}
-        />
-      ) : (
-      <>
       <div className="flex size-full">
         <div className="w-(--sidebar-width-icon) shrink-0 border-r border-sidebar-border group-data-[collapsible=icon]:border-r-0">
           <ProjectRail view={rail} onFloor={onFloor} floorPath={FACTORY_PATH} go={go} pages={RAIL_PAGES} />
         </div>
         {/* On the floor no project is open, so the project's pages and loops step aside and the rail stands alone. */}
         <div className={cn("flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden", onFloor && "hidden")}>
-          {/* On a phone this is More, the project's pages: the header's title has the sections. */}
-          {isSettingsScreen(screen) && !isMobile ? (
+          {isSettingsScreen(screen) ? (
             <SettingsNav
               place={settingsPlace(screen, project)}
               project={project}
@@ -2379,12 +2330,12 @@ function AppSidebar({
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton asChild size="lg">
-                  <NavLink to="/" href={pagePath(project, "/")} navigate={navigate}>
+                  <Link to="/" href={pagePath(project, "/")} navigate={navigate}>
                     <div className="grid min-w-0 flex-1 text-left leading-tight">
                       <span className="truncate font-semibold">{projectName(projects, project)}</span>
                       <span className="truncate font-mono text-xs text-muted-foreground">{path ?? "Ralph · project"}</span>
                     </div>
-                  </NavLink>
+                  </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -2458,21 +2409,7 @@ function AppSidebar({
         </div>
       </div>
       <SidebarRail />
-      </>
-      )}
     </Sidebar>
-    {/* Beside the sheet, which takes what is in it along when it closes. Once open it stays if the screen turns wide. */}
-    {onFloor && (isMobile || adding) && (
-      <AddProjectDialog
-        open={adding}
-        onOpenChange={setAdding}
-        onAdded={(result) => {
-          setAdding(false);
-          go(pagePath(result.project.id, "/"));
-        }}
-      />
-    )}
-    </>
   );
 }
 
@@ -2827,8 +2764,7 @@ function ProjectApp({
   const stamp = setupStamp(dataOf(setup));
   const phone = useIsMobile();
   const overview = overviewView(feed, stamp);
-  // The loops the sidebar draws: none while the project is not set up.
-  const marks = usePhoneMarks(overview.kind === "data" ? overview.data.loops : [], phone && screen.page !== "factory");
+  const marks = usePhoneMarks(overview.kind === "data" ? overview.data : null, phone && screen.page !== "factory");
   // Every other project, read locally for the switcher. The server reads each
   // at most every 30 seconds however often this asks; while the stream is
   // live it is refreshed when another project's hub reports a change (`_/health`).
@@ -2862,6 +2798,11 @@ function ProjectApp({
   const bridge = useBridgeStatus(project).read;
   const bridgeStatus = bridge.state === "loading" ? null : bridge.data;
   const sessionEnded = useSessionEnded();
+  const bridgeRead: BridgeRead = {
+    status: bridgeStatus,
+    error: bridge.state === "error" ? bridge.message : null,
+    snapshotAt: feed.state === "ready" ? (feed.snapshotAt ?? null) : feed.state === "error" && feed.pushed === true ? (feed.at ?? null) : null,
+  };
   const page: ProjectPage = { project, feed, setup, refresh, refreshSetup, navigate, projects };
   // One rail for the sidebar and the header's switcher. In Settings a tile
   // stays in Settings: on a Factory page it opens that project's General
@@ -2887,6 +2828,9 @@ function ProjectApp({
   const hasPanel = pageHasPanel(screen.page);
   const panelShown = fits === true && hasPanel;
   const settingsMode = isSettingsScreen(screen);
+  const onFloor = screen.page === "factory";
+  const viewName = useViewName();
+  const [rulesOpen, setRulesOpen] = useState(false);
   const panelOpen = panel.open && panelShown;
   // A ticket or PR number on the page opens its tab here (`PanelOpenerContext`).
   const address = usePanelAddress();
@@ -2938,7 +2882,7 @@ function ProjectApp({
             } as React.CSSProperties
           }
         >
-          <AppSidebar
+          {!phone && <AppSidebar
             screen={screen}
             feed={feed}
             navigate={navigate}
@@ -2948,29 +2892,43 @@ function ProjectApp({
             setup={stamp}
             go={go}
             onSent={refresh}
-            unread={marks.unread}
-          />
+          />}
           <ProjectDock project={project} screen={screen} marks={marks}>
           <SidebarInset ref={setInset}>
             <header data-frame-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur">
               {/* The floor's sidebar is the rail alone, which collapsing would not change. */}
-              {/* On a phone the bottom bar's More opens it. */}
-              {screen.page !== "factory" && <SidebarTrigger className="-ml-1 max-md:hidden" />}
-              {screen.page === "factory" ? (
-                <h1 className="truncate text-sm font-medium">{screenTitle(screen)}</h1>
-              ) : settingsMode ? (
+              {!onFloor && <SidebarTrigger className="-ml-1 max-md:hidden" />}
+              {/* First, and drawn at any width: only its chip is a phone's, and a sheet that is open stays when the screen turns. */}
+              {!settingsMode && (
+                <ProjectSheet
+                  phone={phone}
+                  project={onFloor ? null : project}
+                  title={onFloor ? (viewName ?? "") : screenTitle(screen)}
+                  rail={rail}
+                  floorPath={FACTORY_PATH}
+                  go={go}
+                  // An ended session reads nothing more, so nobody knows; its strip says how old the page is.
+                  connection={isRemote() && !sessionEnded ? connectionOf(bridgeRead, { nowMs: Date.now(), time: (at) => shortTime(at, new Date(), tf) }) : null}
+                />
+              )}
+              {settingsMode ? (
                 <SettingsCrumb screen={screen} project={project} projects={projects} />
+              ) : phone ? null : onFloor ? (
+                <h1 className="truncate text-sm font-medium">{screenTitle(screen)}</h1>
               ) : (
                 <>
                   <ProjectCrumb project={project} title={screenTitle(screen)} rail={rail} go={go} />
                   <HealthPills loops={roster?.loops ?? null} onOpen={() => navigate("/")} />
                 </>
               )}
-              {screen.page === "factory" && (
+              {onFloor && (
                 <div className="ml-auto flex items-center gap-1">
-                  <PageHelpButton after={REFRESH_NOTE} />
                   <FloorSettingsLink />
-                  <AddProjectButton go={go} />
+                  {/* Hidden, not left out: its dialog stays when the screen turns. A phone's sheet of projects has the button. */}
+                  <div className="contents max-md:hidden">
+                    <AddProjectButton go={go} />
+                  </div>
+                  <PageHelpButton after={REFRESH_NOTE} />
                 </div>
               )}
               {settingsMode && (
@@ -2979,16 +2937,18 @@ function ProjectApp({
                 </div>
               )}
               {/* The stamp and routing are one project's; the floor reads every project and says so itself. */}
-              {screen.page !== "factory" && !settingsMode && (
+              {!onFloor && !settingsMode && (
                 <div className="ml-auto flex items-center gap-1">
                   <div className="mr-2 hidden items-center gap-2 sm:flex">
                     <FeedStamp project={project} feed={feed} setup={stamp} live={liveStatus} />
                   </div>
                   <PageHelpButton after={REFRESH_NOTE} />
-                  {/* Project-wide, like the sheets beside it: it pauses every agent of the project. */}
-                  <ProjectSleepToggle project={project} compact />
-                  {/* Verifier, Sentinel, Reviewer and Difficulty routing, each with its state, behind one button. */}
-                  <AgentsMenu data={feed.state === "loading" ? null : feed.data} />
+                  {/* Project-wide, like the sheets beside it: it pauses every agent of the project. On a phone this and the menu are rows of the Project page; hidden, not left out, so an open dialog stays when the screen turns. */}
+                  <div className="contents max-md:hidden">
+                    <ProjectSleepToggle project={project} compact />
+                  </div>
+                  {/* Verifier, Sentinel, Reviewer and Difficulty routing, each with its state, behind one button. It reads each state, so a phone has it only while a sheet of it is open. */}
+                  {(!phone || rulesOpen) && <AgentsMenu data={feed.state === "loading" ? null : feed.data} onSheet={setRulesOpen} />}
                   <Tip content={<>Tickets and pull requests <Kbd>]</Kbd></>}>
                     <Button
                       variant="ghost"
@@ -3006,10 +2966,10 @@ function ProjectApp({
             </header>
             {/* The strip of an ended session says how old the page is itself. */}
             {!sessionEnded && <OldDataLine clock={tf} />}
-            {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. */}
-            <ProjectSleepBanner project={project} />
+            {/* Shown on every page of the project, the floor included: a sleeping project explains its idle agents. On a phone it is a button too, so there it is only on the project's own pages. */}
+            {!(phone && (onFloor || screen.page === "host-settings")) && <ProjectSleepBanner project={project} />}
             {/* About the host, so the same on every project's pages and on the floor. */}
-            <HarnessNotice />
+            <HarnessNotice projects={projects} />
             {sessionEnded ? (
               <SessionEndedStrip
                 text={sessionEndedText({
@@ -3020,11 +2980,7 @@ function ProjectApp({
                 })}
               />
             ) : isRemote() && (
-              <BridgeBanner
-                status={bridgeStatus}
-                error={bridge.state === "error" ? bridge.message : null}
-                snapshotAt={feed.state === "ready" ? (feed.snapshotAt ?? null) : null}
-              />
+              <BridgeBanner {...bridgeRead} />
             )}
             {/*
               The page keeps scrolling the window, as every page's scroll-to-top,
@@ -3137,6 +3093,12 @@ function ProjectOverview({ page }: { page: Page }): React.ReactNode {
   );
 }
 
+/** `/p/$project/project`: a phone's list of the project's other pages. It draws at any width, for a link that is opened on a wide screen. */
+export function ProjectOverviewPage(): React.ReactNode {
+  const { project, feed, setup } = useProjectPage();
+  return <ProjectPage project={project} feed={feed} notSetUp={setupStamp(dataOf(setup)) !== null} />;
+}
+
 /** `/p/$project/notifications` */
 export function NotificationsOverviewPage(): React.ReactNode {
   return <ProjectOverview page="notifications" />;
@@ -3220,8 +3182,7 @@ export function HostSettingsPage(): React.ReactNode {
 /** `/factory`: every project, drawn in the chrome of the project used last. */
 export function FloorPage(): React.ReactNode {
   const { projects } = useProjectPage();
-  const { openMobile, setOpenMobile } = useSidebar();
-  return <Factory projects={projects} more={{ open: openMobile, onOpen: () => setOpenMobile(true) }} />;
+  return <Factory projects={projects} />;
 }
 
 /** `/p/$project/intake`: the intake surface, outside the project chrome (App draws none around it). */

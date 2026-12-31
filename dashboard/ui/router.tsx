@@ -20,6 +20,7 @@ import {
   LoopPage,
   NotificationsOverviewPage,
   OwnershipOverviewPage,
+  ProjectOverviewPage,
   ReconciliationOverviewPage,
   SettingsPage,
   StatesPage,
@@ -36,6 +37,7 @@ export function createAppRouter(history?: Parameters<typeof createRouterFor>[1])
       Agents: AgentsPage,
       Loop: LoopPage,
       overview: {
+        project: ProjectOverviewPage,
         notifications: NotificationsOverviewPage,
         usage: UsageOverviewPage,
         backlog: BacklogOverviewPage,

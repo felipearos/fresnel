@@ -66,6 +66,7 @@ import { JAV_SURFACE } from "./jav-adapter";
 import { PROJECT_SLEEP_FLAGS, PROJECT_SLEEP_SURFACE } from "./project-sleep-adapter";
 import { CLAUDE_ACCOUNTS_SURFACE } from "./claude-accounts-adapter";
 import { PUSH_SURFACE } from "./push-adapter";
+import { HARNESS_UPDATE_SURFACE } from "./harness-update-adapter";
 import { HARNESS_VERSION_SURFACE } from "./harness-version-adapter";
 import { PROJECT_REPOS_SURFACE } from "./project-repos-adapter";
 import { AUTOMATIONS_ID_FLAG, AUTOMATIONS_SURFACE } from "./automations-adapter";
@@ -1016,6 +1017,7 @@ describe("the remote bridge's surface", () => {
       "eval-proposal-open-pr": "/api/evals/proposals/open-pr",
       "settings-propose": "/api/settings/project",
       "push-device": "/api/push/devices",
+      "harness-update": "/api/harness-update",
     });
     const relay = code("remote/relay.ts");
     // One request with a method of its own, and it is the map's POST; the History read is a GET.
@@ -1066,6 +1068,7 @@ describe("the declared read surfaces are a closed list", () => {
     ...Object.entries(CLAUDE_ACCOUNTS_SURFACE).map(([key, value]) => [`accounts.${key}`, value] as const),
     ...Object.entries(PUSH_SURFACE).map(([key, value]) => [`push.${key}`, value] as const),
     ...Object.entries(HARNESS_VERSION_SURFACE).map(([key, value]) => [`harness.${key}`, value] as const),
+    ...Object.entries(HARNESS_UPDATE_SURFACE).map(([key, value]) => [`harness.${key}`, value] as const),
     ...Object.entries(PROJECT_REPOS_SURFACE).map(([key, value]) => [`repos.${key}`, value] as const),
     ...Object.entries(AUTOMATIONS_SURFACE).map(([key, value]) => [`automations.${key}`, value] as const),
     ...Object.entries(CONNECTORS_SURFACE).map(([key, value]) => [`connectors.${key}`, value] as const),
@@ -1093,7 +1096,9 @@ describe("the declared read surfaces are a closed list", () => {
   // four edit the host's device files through `push/push.ts` (#871); its `test`
   // sends one push to each and records how it went. The harness reading's
   // `told` adds one episode to the host's file of what the operator was told
-  // (#941), through `loop/harness-version.ts`. The repositories' six
+  // (#941), through `loop/harness-version.ts`; the Update button's `update`
+  // brings one checkout to its newest merged code and asks the agents on older
+  // code to reload, through the command inbox, by `loop/harness-reload.ts`. The repositories' six
   // (#926, #927) change the project file, a repository's marker or a ticket's
   // repository label through `projects/projects.ts`, which refuses what is not
   // safe; with `--dry-run` each only says what it would do.
@@ -1114,6 +1119,7 @@ describe("the declared read surfaces are a closed list", () => {
     "push.remove",
     "push.test",
     "harness.told",
+    "harness.update",
     "repos.rename",
     "repos.cap",
     "repos.tracker",
@@ -1151,8 +1157,10 @@ describe("the declared read surfaces are a closed list", () => {
       "connectors.test",
       "connectors.view",
       "findings.file",
+      "harness.follow",
       "harness.read",
       "harness.told",
+      "harness.update",
       "intake.metrics",
       "intake.tickets",
       "jav.read",
@@ -1253,7 +1261,11 @@ describe("the declared read surfaces are a closed list", () => {
       "push.test": { script: "push/push.ts", args: ["test"] },
       // The read adds only `--start <start.sh>` and one `--worktree <dir>` per loop.
       "harness.read": { script: "loop/harness-version.ts", args: ["--json"] },
-      // The one write: it adds only `--checkout <path> --commit <sha>`.
+      // The same reading with no fetch, while an update goes on.
+      "harness.follow": { script: "loop/harness-version.ts", args: ["--json", "--no-fetch"] },
+      // It adds only the path of a checkout the last reading named, never one a request does.
+      "harness.update": { script: "loop/harness-reload.ts", args: ["--home"] },
+      // It adds only `--checkout <path> --commit <sha>`.
       "harness.told": { script: "loop/harness-version.ts", args: ["told"] },
       // Each verb's values go after `--`, so none can be read as an option (`project-repos-adapter.test.ts`).
       "repos.rename": { script: "projects/projects.ts", args: ["rename"] },
@@ -1328,8 +1340,8 @@ describe("the declared read surfaces are a closed list", () => {
         ["sleep", "wake", "file", "add", "remove", "clear", "login", "assign", "unassign", "save", "enable", "disable", "run", "register", "rename", "choose", "told", "route", "cap", "tracker", "add-loop", "remove-loop"].includes(
           declared[name]!.args[0]!,
         ) ||
-        // By name: a Connector's `test` only reads.
-        name === "push.test",
+        // By name: a Connector's `test` only reads, and the update's verb is its script.
+        name === "push.test" || name === "harness.update",
     );
     expect(writes).toEqual(WRITES);
   });
@@ -1411,7 +1423,7 @@ describe("the adapter's command surface is read-only", () => {
     // still matched by name. The executor is the one module of the read path
     // that may reach `node:child_process`; the CLI reader only drives the port
     // it is handed.
-    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "project-repos-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts", "ticket-open-adapter.ts"]) {
+    for (const file of ["adapter.ts", "jav-adapter.ts", "intake-adapter.ts", "project-sleep-adapter.ts", "claude-accounts-adapter.ts", "push-adapter.ts", "project-repos-adapter.ts", "harness-version-adapter.ts", "harness-version.ts", "harness-update-adapter.ts", "connectors-adapter.ts", "pull-detail-adapter.ts", "ticket-detail-adapter.ts", "ticket-open-adapter.ts"]) {
       expect(importsOf(source(file)), file).not.toContain("node:child_process");
       expect(source(file), file).not.toMatch(/Bun\.(spawn|spawnSync|\$)/);
     }
@@ -2661,6 +2673,7 @@ describe("a harness command is asked through the harness (#1244)", () => {
     "cli-read.ts": "the module that does these steps for the others",
     "connector-chat-adapter.ts": "makes a git worktree, then reads the lineup",
     "control-adapter.ts": "controls a running loop, under the supervisor's lock",
+    "harness-update-adapter.ts": "a failure shows a fixed sentence or the command's own reason, never its raw output",
     "harness-version-adapter.ts": "a failure shows the command's own refusal or a fixed sentence, never its raw output",
     "intake-adapter.ts": "two cached reads through the CLI reader, which takes the bun path",
     "jav-adapter.ts": "reads through the CLI reader, whose errors its save shares",

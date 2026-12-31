@@ -36,7 +36,8 @@
  *   are never re-run: the row takes the outcome the loop's History recorded
  *   under its id, or `failed`. `push-device` is never re-run either, since a
  *   late register would bring back a device removed since, and no History
- *   knows of it: the row is `failed`.
+ *   knows of it: the row is `failed`. Nor is `harness-update`: its answer comes at
+ *   once, and how the update goes is on the page all the same.
  * - **Stranded push commands.** Every sweep ends a `push-device` row that has
  *   been claimed for 2 minutes, whoever claimed it: when its end could not be
  *   written, the store would otherwise keep the device's keys until a restart.
@@ -67,6 +68,7 @@ const REISSUED: readonly RelayedCommandKind[] = ["control", "restart", "mark-rea
 export const KILL_SWITCH_WHY = "remote control is disabled on the machine";
 export const RESTARTED_WHY = "the bridge restarted mid-command; check the loop's History";
 export const PUSH_UNSETTLED_WHY = "the machine did not say how it ended; check the list of devices";
+export const UPDATE_UNSETTLED_WHY = "the machine did not say whether the update started; press Update again if nothing changes here";
 
 /** How long restart's re-issued wait may run in all, and the pause between re-issues. */
 export const RESTART_WAIT_MS = 10 * 60_000;
@@ -369,7 +371,7 @@ export function createRelay(options: RelayOptions): Relay {
         adopted.set(key, [...(adopted.get(key) ?? []), row]);
         kick(row.project, loopOf(row));
       } else if (GLOBAL_COMMANDS.has(row.kind)) {
-        await finish(row, { state: "failed", status: null, result: null, why: PUSH_UNSETTLED_WHY });
+        await finish(row, { state: "failed", status: null, result: null, why: row.kind === "harness-update" ? UPDATE_UNSETTLED_WHY : PUSH_UNSETTLED_WHY });
       } else {
         await settleFromHistory(row);
       }
