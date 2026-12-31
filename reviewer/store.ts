@@ -1,21 +1,21 @@
 /**
  * The reviewer's pull request store (loggd#3618): one record per open pull
- * request the gate has seen, with the head commit it is at, whether that head
- * was reviewed, the review drafted for it and what was posted. A record
+ * request the gate has seen, with the head commit it is at or was reviewed
+ * at, the review drafted for that head and what was posted. A record
  * outlives its pull request while a review of it is unpublished, or while the
  * open list is too long to show that it closed (#642).
  *
  * It lives in git's common directory, beside the sentinel's issue store, so
- * every worktree of the project shares one. It is NOT a cache: a head
- * forgotten is a head reviewed twice — two runs of every reviewer out of the
+ * every worktree of the project shares one. It is NOT a cache: a record
+ * forgotten is a pull request reviewed twice — two runs of every reviewer out of the
  * shared usage windows — so an unreadable file is refused on write rather
  * than replaced by an empty store.
  *
- * A record follows its pull request's HEAD: a new push resets it to `seen`,
- * with no draft and no attempts, because a review of the old head is a review
- * of code that is no longer there. What was already POSTED survives the
- * reset (`postedKeys`), so a finding the next head still has is not posted a
- * second time.
+ * A pull request gets one published review. Until it has it, a record follows
+ * its pull request's HEAD: a new push resets it to `seen`, with no draft and
+ * no attempts, because a draft for the old head is a review of code that is no
+ * longer there. Once a review is published (`posted`, or `observed` in observe
+ * mode) the record stays at the head that was reviewed, whatever is pushed.
  *
  * Leases follow the sentinel's rules (`sentinel/store.ts`): two gates on one
  * host never hand one pull request to two sessions, a lease names the
@@ -39,7 +39,8 @@ export const PULL_LEASE_SECONDS = 120;
 
 /**
  * Sessions one head may be handed before the gate gives up on it. A panel
- * that failed twice is most likely out of usage; the next push tries again,
+ * that failed twice is most likely out of usage; the next push tries again
+ * (a failed head published nothing, so the pull request is still owed one),
  * and the review is advisory, so nothing waits on it.
  */
 export const MAX_ATTEMPTS = 2;
@@ -52,6 +53,7 @@ export const MAX_POST_FAILURES = 3;
  * - `reviewing`: a session holds it.
  * - `drafted`: a review is recorded and waits for the gate.
  * - `posted`: comment mode posted it. `observed`: observe mode recorded it.
+ *   Both are final for the pull request: no later head is reviewed.
  * - `skipped`: a draft, a bump, or a docs-only or tests-only diff; `skipped` says which.
  * - `failed`: every session or every post attempt failed for this head.
  */
@@ -112,6 +114,7 @@ export interface PullRecord {
   title: string;
   author: string;
   base: string;
+  /** The latest head seen, until a review is published; then the head that was reviewed. */
   head: string;
   /** When the gate first saw this head: the settle window counts from here. ISO. */
   headSeenAt: string;
@@ -125,8 +128,9 @@ export interface PullRecord {
   draft: Draft | null;
   /** The mode the draft was recorded under. */
   mode: ReviewerMode | null;
+  /** Null on a `posted` record only when an older store did not keep it. */
   posted: PostedReview | null;
-  /** Finding keys already posted on this pull request, across heads. */
+  /** Finding keys already posted on this pull request: any at all means it had its review. */
   postedKeys: string[];
   /** ISO. */
   updatedAt: string;
@@ -176,16 +180,34 @@ export interface PullSighting {
   skip: string | null;
 }
 
+/** Has this pull request had its one review? */
+const published = (record: PullRecord): boolean => record.state === "posted" || record.state === "observed";
+
 /**
- * Record a sighting. A new head resets the record; the same head refreshes
- * its title and skip reason only. A skip lifted (a draft marked ready) puts
- * the head back to `seen`, and the settle window starts then.
+ * Record a sighting. A new head resets the record unless its review is
+ * published; otherwise only its title and skip reason are refreshed. A skip
+ * lifted (a draft marked ready) puts the head back to `seen`, and the settle
+ * window starts then.
  */
 export function recordSighting(store: ReviewerStore, sighting: PullSighting, now: Date): PullRecord {
   const key = pullKey(sighting.number);
   const at = now.toISOString();
   const existing = store.pulls[key];
-  if (existing === undefined || existing.head !== sighting.head) {
+  if (existing !== undefined) {
+    existing.postedKeys ??= [];
+    // Older stores reset a published record on a push and left only its keys,
+    // so keys on an unpublished record mean the pull request had its review.
+    // At the same head a session or a draft still in flight is left to end.
+    const idle = existing.state === "seen" || existing.state === "skipped";
+    if (!published(existing) && existing.postedKeys.length > 0 && (idle || existing.head !== sighting.head)) {
+      existing.state = "posted";
+      existing.skipped = null;
+      // Never published, so it must not read as the review that was.
+      existing.draft = null;
+      existing.updatedAt = at;
+    }
+  }
+  if (existing === undefined || (existing.head !== sighting.head && !published(existing))) {
     const record: PullRecord = {
       number: sighting.number,
       title: sighting.title,
@@ -200,7 +222,7 @@ export function recordSighting(store: ReviewerStore, sighting: PullSighting, now
       draft: null,
       mode: null,
       posted: null,
-      postedKeys: existing?.postedKeys ?? [],
+      postedKeys: [],
       updatedAt: at,
     };
     store.pulls[key] = record;
@@ -270,7 +292,7 @@ export function recordHandover(store: ReviewerStore, key: string, now: Date): Pu
 
 /**
  * A review of `head`. Refused for any other head: the pull request moved
- * while the panel ran, and the gate resets the record for the new head.
+ * while the panel ran, and the gate reset the record for the new head.
  *
  * Not `final` is `review.ts run`'s automatic draft: recorded, but the head
  * stays `reviewing`, so the gate does not post it while the session is still

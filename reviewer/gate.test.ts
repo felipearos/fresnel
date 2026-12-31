@@ -29,12 +29,13 @@ import {
   LIST_LIMIT,
   parseCase,
   poll,
+  sightingOf,
   skipReason,
   type Gh,
   type ListedPull,
   type PollDeps,
 } from "./gate";
-import { readStore, recordDraft, withStore, type Draft, type Finding } from "./store";
+import { readStore, recordDraft, recordHandover, recordSighting, withStore, type Draft, type Finding } from "./store";
 
 subprocessSuite("runs reviewer/gate.ts through bun, git and a fake gh");
 
@@ -70,6 +71,8 @@ interface GhState {
   failPost?: boolean;
   /** What `gh pr view` answers; unset, the gate must not ask. */
   view?: object | Error;
+  /** Runs while a POST is in flight, for what another gate does meanwhile. */
+  onPost?: () => Promise<void>;
 }
 
 /** A `gh` that answers from a table and records every call. It knows no `/files`: the gate must not need them. */
@@ -84,6 +87,7 @@ function fakeGh(state: GhState) {
     }
     if (args[0] === "api" && args.includes("-X")) {
       if (state.failPost) throw new Error("gh api failed: HTTP 422");
+      await state.onPost?.();
       state.reviews.push((JSON.parse(input ?? "{}") as { body?: string }).body ?? "");
       return JSON.stringify({ id: 991 });
     }
@@ -418,7 +422,7 @@ describe("publishing", () => {
     expect(h.lines.at(-1)).toMatch(/nothing new to post \(3 findings, 3 already posted\)/);
   });
 
-  it("files no second ticket and posts nothing when the next head rewords a posted P1 near its old line", async () => {
+  it("files no second ticket and posts nothing when a second draft of the head rewords a posted P1 near its old line", async () => {
     const h = harness({ rules: { mode: "comment" } });
     await reviewed(h, [finding({ severity: "P1", path: "src/q.ts", line: 42, title: "Retry drops the idempotency key" })], "comment");
     await h.poll();
@@ -591,6 +595,85 @@ describe("publishing", () => {
     expect((await h.poll()).work).toBe(false);
     expect(h.record()).toMatchObject({ state: "drafted", postFailures: 1 });
     expect(h.lines.at(-1)).toMatch(/could not publish the review of #7: gh api failed: HTTP 422/);
+  });
+});
+
+describe("one review per pull request (#1423)", () => {
+  const NONE_DUE = { work: false, why: "no pull request head is waiting for a review (1 open)" };
+  const push = (h: ReturnType<typeof harness>): void => { h.state.pulls = [pull({ headRefOid: SHA2 })]; };
+
+  it.each([["observe", "observed"], ["comment", "posted"]] as const)("never hands over a new head once a review is published, in %s mode", async (mode, state) => {
+    const h = harness({ rules: { mode } });
+    await reviewed(h, [finding()], mode);
+    await h.poll();
+    push(h);
+    h.setNow(at(10));
+    expect(await h.poll()).toEqual(NONE_DUE);
+    h.setNow(at(600));
+    expect(await h.poll()).toEqual(NONE_DUE);
+    expect(h.record()).toMatchObject({ state, head: SHA, posted: { head: SHA } });
+  });
+
+  it("hands over the new head after a draft that was dropped unpublished", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    push(h);
+    expect((await h.poll()).why).toMatch(/#7 is settling/);
+    expect(posts(h)).toEqual([]);
+    h.setNow(at(14));
+    expect(await h.poll()).toMatchObject({ work: true, fields: { pr: 7, head: SHA2 } });
+  });
+
+  it("hands over the new head after one that failed", async () => {
+    const h = harness();
+    await h.poll();
+    h.setNow(at(6));
+    for (let session = 0; session < 3; session++) await h.poll();
+    expect(h.record()!.state).toBe("failed");
+    push(h);
+    await h.poll();
+    h.setNow(at(12));
+    expect(await h.poll()).toMatchObject({ work: true, fields: { pr: 7, head: SHA2 } });
+  });
+
+  it("reads an older store's reset record as reviewed, and hands nothing over", async () => {
+    const h = harness({ pulls: [pull({ headRefOid: SHA2 })] });
+    const record = {
+      number: 7, title: "Sync", author: "alice", base: "main", head: SHA2, headSeenAt: T0.toISOString(), state: "seen", skipped: null,
+      attempts: 0, postFailures: 0, draft: null, mode: null, posted: null, postedKeys: ["k1"], updatedAt: T0.toISOString(),
+    };
+    await withStore(h.storePath, () => undefined);
+    writeFileSync(h.storePath, JSON.stringify({ version: 1, pulls: { "7": record }, leases: {}, days: {} }));
+    h.setNow(at(60));
+    expect(await h.poll()).toEqual(NONE_DUE);
+    expect(h.record()).toMatchObject({ state: "posted", postedKeys: ["k1"] });
+  });
+
+  it.each([["seen", false], ["skipped", true]] as const)("counts a review posted while another gate reset the record to a new head: %s", async (_, isDraft) => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    h.state.onPost = async () => {
+      await withStore(h.storePath, (store) => { recordSighting(store, sightingOf(pull({ headRefOid: SHA2, title: "Renamed", isDraft }), rules()), at(8)); });
+    };
+    await h.poll();
+    expect(h.record()).toMatchObject({ state: "posted", skipped: null, head: SHA, title: "Renamed", draft: { head: SHA }, posted: { head: SHA, reviewId: 991 } });
+    push(h);
+    h.setNow(at(60));
+    expect(await h.poll()).toEqual(NONE_DUE);
+    expect(posts(h)).toHaveLength(1);
+  });
+
+  it("leaves a new head another session already has when the post of the old one lands", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    h.state.onPost = async () => {
+      await withStore(h.storePath, (store) => {
+        recordSighting(store, sightingOf(pull({ headRefOid: SHA2 }), rules()), at(8));
+        recordHandover(store, "7", at(8));
+      });
+    };
+    await h.poll();
+    expect(h.record()).toMatchObject({ state: "reviewing", head: SHA2, posted: null });
   });
 });
 

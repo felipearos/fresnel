@@ -107,6 +107,10 @@ describe("the reviewer's rules", () => {
     expect(reviewerRuleProblems({ mode })).toEqual([]);
   });
 
+  it("reviews at most eighty pull requests a day by default", () => {
+    expect(REVIEWER_RULE_DEFAULTS.maxPerDay).toBe(80);
+  });
+
   it("has a default for exactly the rule keys", () => {
     expect(Object.keys(REVIEWER_RULE_DEFAULTS).sort()).toEqual([...REVIEWER_RULE_KEYS].sort());
   });

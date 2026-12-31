@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * The reviewer's pull request store (loggd#3618): a new head starts over but
- * keeps what was already posted, a session that ends without a final draft
+ * The reviewer's pull request store (loggd#3618): a new head starts over until
+ * a review is published and changes nothing after that, a session that ends without a final draft
  * leaves the automatic one for the gate, one head is leased to one session,
  * and a store that cannot be read is refused rather than overwritten.
  */
@@ -29,7 +29,9 @@ import {
   takeLease,
   withStore,
   type Draft,
+  type PullRecord,
   type PullSighting,
+  type PullState,
   type ReviewerStore,
 } from "./store";
 
@@ -57,14 +59,49 @@ describe("sightings", () => {
     expect(recordSighting(store, sighting({ number: 8, skip: "draft" }), NOW)).toMatchObject({ state: "skipped", skipped: "draft" });
   });
 
-  it("starts a new head over but keeps the keys already posted, so a push never re-posts a finding", () => {
+  it.each([["comment", "posted"], ["observe", "observed"]] as const)("keeps the reviewed head when a push follows a review published in %s mode", (mode, state) => {
     const store = seeded();
     recordHandover(store, "7", NOW);
-    recordDraft(store, "7", draft(), "comment", NOW);
-    recordPosted(store, "7", { at: NOW.toISOString(), head: SHA, reviewId: 1, inline: 1, outside: 0 }, ["k1"], "comment");
+    recordDraft(store, "7", draft(), mode, NOW);
+    const posted = { at: NOW.toISOString(), head: SHA, reviewId: null, inline: 0, outside: 0 };
+    // No key kept, as when the review had nothing to say or observe mode wrote nothing.
+    recordPosted(store, "7", posted, [], mode);
+    const after = recordSighting(store, sighting({ head: SHA2, title: "Renamed", skip: "a draft" }), later(10));
+    expect(after).toMatchObject({ head: SHA, title: "Renamed", state, skipped: null, draft: draft(), mode, posted, headSeenAt: NOW.toISOString() });
+  });
+
+  it.each(["seen", "reviewing", "drafted", "failed", "skipped"] as const)("starts a new head over when nothing was published for the last one: %s", (state) => {
+    const store = seeded();
+    Object.assign(store.pulls["7"]!, { state, attempts: 2, postFailures: 1, draft: draft(), mode: "comment" });
     const moved = recordSighting(store, sighting({ head: SHA2 }), later(10));
-    expect(moved).toMatchObject({ head: SHA2, state: "seen", attempts: 0, draft: null, posted: null, postedKeys: ["k1"] });
+    expect(moved).toMatchObject({ head: SHA2, state: "seen", attempts: 0, postFailures: 0, draft: null, mode: null, postedKeys: [] });
     expect(moved.headSeenAt).toBe(later(10).toISOString());
+  });
+
+  describe("a store that reset published records on a push, and kept only their keys", () => {
+    const legacy = (state: PullState): ReviewerStore => {
+      const store = seeded();
+      Object.assign(store.pulls["7"]!, { state, skipped: state === "skipped" ? "a draft" : null, postedKeys: ["k1"] });
+      return store;
+    };
+
+    it.each([
+      ["seen", SHA], ["skipped", SHA],
+      ["seen", SHA2], ["skipped", SHA2], ["reviewing", SHA2], ["drafted", SHA2], ["failed", SHA2],
+    ] as const)("counts a %s record as reviewed when sighted at %s", (state, head) => {
+      const record = recordSighting(legacy(state), sighting({ head }), later(10));
+      expect(record).toMatchObject({ head: SHA, state: "posted", skipped: null, draft: null, posted: null, postedKeys: ["k1"] });
+    });
+
+    it.each(["reviewing", "drafted", "failed"] as const)("leaves a %s record alone at the same head", (state) => {
+      expect(recordSighting(legacy(state), sighting(), later(10)).state).toBe(state);
+    });
+
+    it("reads a record with no keys at all as one with none", () => {
+      const store = seeded();
+      delete (store.pulls["7"] as Partial<PullRecord>).postedKeys;
+      expect(recordSighting(store, sighting(), NOW)).toMatchObject({ state: "seen", postedKeys: [] });
+    });
   });
 
   it("a draft marked ready goes back to seen and its settle window starts then", () => {

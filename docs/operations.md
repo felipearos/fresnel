@@ -3037,7 +3037,8 @@ Rolling one out on loggd is in
 
 ### The reviewer
 
-A `reviewer` loop (loggd#3618) reviews every open pull request's head with a
+A `reviewer` loop (loggd#3618) reviews each open pull request once, at the
+first head that settles, with a
 **panel**: several reviewers, each a runner and a model, every one reading the
 same diff. Their findings are merged — two reviewers that agree make one
 comment signed by both — and posted as one `COMMENT` review whose body lists
@@ -3097,8 +3098,10 @@ recorded as `a tests-only diff`. CI, scripts and configuration are not tests,
 so by default `.github/`, `.sh`, YAML and TOML files, `*.config.*`,
 `package.json`, `tsconfig*.json` and `.env*` do not count, in a test folder
 either. A diff of 100 files or more is never skipped for its paths, since
-GitHub's list may be cut short there. A head is reviewed once it has not moved for
-`settleMinutes` (5), at most `maxPerDay` heads a UTC day (40), so the panel's
+GitHub's list may be cut short there. It also skips every later head of a pull
+request that has had its review: one published review each, in either mode. A
+head is reviewed once it has not moved for
+`settleMinutes` (5), at most `maxPerDay` heads a UTC day (80), so the panel's
 usage windows — OpenCode Go's five-hour and weekly limits are shared with
 other tools on the host — go to code that settled.
 
@@ -3123,7 +3126,9 @@ it reports its tokens only at its end, so it leaves none to book. The session ma
 missed, drop a false positive — and hands it over with `review.ts draft
 <file>`, or `review.ts draft --keep`. A session that ends without either
 leaves the automatic draft, which is posted as it is. A head whose panel
-failed entirely is retried once, then left.
+failed entirely is retried once, then left. A failed head, or a draft dropped
+because the head moved before it was published, does not count as the pull
+request's review: the next head to settle gets it.
 
 **Posting.** The gate is the only GitHub writer. On its next poll it reads the
 pull request's reviews and review comments, drops every finding already posted
@@ -3133,8 +3138,9 @@ near the same line on the same subject), and posts the rest as one body-only
 review: each finding with its `P1`–`P3` badge, `path:line`, scenario and the
 reviewers that made it. A body-only review opens no review thread, so a merge
 rule that waits on resolved threads (Mergify's, on loggd) is not held by it,
-while human and other bots' threads still gate. A new push starts a new head;
-findings already posted on the pull request are never posted again.
+while human and other bots' threads still gate. A push after that is not
+reviewed: the record stays at the head that was. A record from an older store
+that kept only the posted findings of an earlier head counts as reviewed too.
 
 **A pull request that merged first.** Nothing waits for the review, so a pull
 request often merges while its panel runs. Its review is still published, on
@@ -3157,17 +3163,19 @@ findings, each as one ticket (#1424):
 
 Every other finding, each `P3` included, stays in the review's comment only. A
 `P1` whose only reviewer has no run on record is filed: a gap in the record
-must not hide a serious bug. When a later head's panel makes a finding that was
-only commented on earn a ticket (Claude confirms a `P1` that OpenCode alone had
-reported), it is filed then, and posted once more with its ticket's name.
+must not hide a serious bug. When a second review, as of a pull request closed
+and reopened, makes a finding that was only commented on earn a ticket (Claude
+confirms a `P1` that OpenCode alone had reported), it is filed then, and posted
+once more with its ticket's name.
 
 The ticket goes to the project's tracker (through the `Tracker` interface, so
 GitHub, Linear or Jira), labelled `needs-triage` so the triager routes it. It
 gives the finding's severity and the reviewers that reported it, and links the
 pull request and the head sha. The review names the ticket beside the finding.
 Its body carries a one-word token
-(`ralphreviewer<repo>pr<pr>k<finding key>end`) the gate searches for first, so a retry, a re-review of the same head or a later
-head with the same finding files nothing twice. A tracker error fails that
+(`ralphreviewer<repo>pr<pr>k<finding key>end`) the gate searches for first, so a
+retry after a failed post, or a second review with the same finding, files
+nothing twice. A tracker error fails that
 publish and the next poll retries it; a tracker that cannot be built at all (an
 unconnected Linear or Jira) still lets the review post, and the review and the
 gate's log line say how many findings were not filed and why.
@@ -3187,7 +3195,7 @@ reads the rules from the base branch on each poll, so no restart is needed:
 | `enabled` | `true` | `false` stops listing, posting and handing over |
 | `mode` | `observe` | `observe` or `comment` |
 | `settleMinutes` | `5` | how long a head must sit still before it is reviewed |
-| `maxPerDay` | `40` | heads handed to a session per UTC day |
+| `maxPerDay` | `80` | heads handed to a session per UTC day |
 | `skipAuthors` | Renovate and Dependabot logins | authors never reviewed |
 | `skipBranchPrefixes` | `renovate/`, `dependabot/` | head branches never reviewed |
 | `docsPattern` | docs, journals, learnings and prose files | a diff whose every path matches is skipped |
@@ -3210,7 +3218,8 @@ and a pattern that does not compile is refused with the harness's message.
 | What it has done | read-only: the Reviewer panel on the agents page |
 
 **The Reviewer panel.** The agents page shows one row per pull request in the
-store: its number and title, the head's short sha, the state (`seen`,
+store: its number and title, the short sha of its latest head (of the reviewed
+one once its review is published), the state (`seen`,
 `reviewing`, `drafted`, `posted`, `observed`, `skipped`, `failed`), the skip
 reason, attempts, the inline and outside-the-diff counts (with the review id
 once one was posted), and each reviewer of the draft with its runner and model

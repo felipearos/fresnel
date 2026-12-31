@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * The reviewer's intake gate: block until an open pull request has a head
- * worth reviewing, then hand it over (loggd#3618).
+ * The reviewer's intake gate: block until an open pull request that has had
+ * no review yet has a head worth reviewing, then hand it over (loggd#3618).
  *
  * Same contract as `sentinel/gate.ts` and `frontier/frontier-gate.ts`, for
  * their reason: a model turn spent learning that nothing changed is a turn
@@ -15,13 +15,13 @@
  * Each poll:
  *
  *   1. lists the open pull requests and records each one's head in the store
- *      (`reviewer/store.ts`), skipping drafts, Renovate and Dependabot bumps,
- *      and docs-only and tests-only diffs — none is worth the shared usage
- *      windows;
+ *      (`reviewer/store.ts`) until a review of it is published, skipping
+ *      drafts, Renovate and Dependabot bumps, and docs-only and tests-only
+ *      diffs — none is worth the shared usage windows;
  *   2. publishes the reviews sessions drafted: in `comment` mode it posts
  *      each as one body-only GitHub review listing every finding, tagged
- *      P1–P3 and signed by the reviewers that made it, skipping what an
- *      earlier head's review already posted, and first files each fresh
+ *      P1–P3 and signed by the reviewers that made it, skipping what is
+ *      already on the pull request, and first files each fresh
  *      finding `filesTicket` picks (`reviewer/findings.ts`, #1424) as one
  *      follow-up ticket through the tracker (#347); in `observe` mode
  *      it posts and files nothing and records what it would have. A pull
@@ -30,6 +30,10 @@
  *      review dropped with a log line (#642);
  *   3. hands over the head that has waited longest, once it has stopped
  *      moving for `settleMinutes`, under the day's cap of reviews.
+ *
+ * A pull request gets one published review, posted or observed, and no later
+ * head of it is handed over. A draft dropped because the head moved, or a head
+ * that failed, published nothing, so the next head to settle is due.
  *
  * The gate is the only writer to GitHub, as the sentinel's is the only writer
  * of the tracker: the session runs the panel and drafts, and never posts. The
@@ -372,9 +376,15 @@ async function publishDrafts(deps: PollDeps, listed: ReadonlySet<number>): Promi
       const outcome = await publishOne(deps, record);
       await withStore(deps.storePath, (store) => {
         const current = store.pulls[key];
-        // The head moved while this ran: the record was reset, and this
-        // review is of code that is gone. Leave the new head alone.
-        if (current === undefined || current.head !== record.head || current.state !== "drafted") return;
+        if (current === undefined) return;
+        if (current.head !== record.head) {
+          // Another gate saw a push while this ran and reset the record. The
+          // review is out all the same, and it is the only one this pull
+          // request gets, so the reviewed head goes back, unless another
+          // session has the new one already.
+          if (current.state !== "seen" && current.state !== "skipped") return;
+          store.pulls[key] = { ...record, title: current.title, author: current.author, base: current.base };
+        } else if (current.state !== "drafted") return;
         recordPosted(store, key, outcome.posted, outcome.keys, deps.rules.mode);
       });
       published += 1;
