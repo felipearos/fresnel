@@ -4364,9 +4364,9 @@ export type ProposeSentinelResult = RulesSaveResult;
 
 /**
  * A reviewer's rules as the settings form edits them (loggd#3618), every key
- * spelled: every key of the block, the skip lists and docs pattern included.
- * The modes, keys, defaults and checks are the harness's own, in
- * `loop/reviewer-rules.ts`. The panel of reviewers lives in `models.json`.
+ * spelled: every key of the block, the skip lists and the docs and tests
+ * patterns included. The modes, keys, defaults and checks are the harness's
+ * own, in `loop/reviewer-rules.ts`. The panel of reviewers lives in `models.json`.
  */
 export interface ReviewerRules {
   /** False stops its gate listing, posting and handing over. */
@@ -4380,6 +4380,8 @@ export interface ReviewerRules {
   skipBranchPrefixes: string[];
   /** A regular expression over a changed path: a diff of nothing but matching paths is skipped. */
   docsPattern: string;
+  /** The same for test files: a diff of nothing but tests and docs is skipped. */
+  testsPattern: string;
 }
 
 /** The rules as the base branch's `reviewer` block spells them: a key it leaves out is absent. */
@@ -4391,6 +4393,7 @@ export interface ReviewerRulesView {
   skipAuthors?: string[];
   skipBranchPrefixes?: string[];
   docsPattern?: string;
+  testsPattern?: string;
 }
 
 /** `GET /api/agents/reviewer`'s answer. */

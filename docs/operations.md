@@ -3090,8 +3090,12 @@ bun ~/ralph/models/models.ts --reviewers   # the resolved panel and where it cam
 
 **What it skips.** Drafts; pull requests opened by `skipAuthors` (Renovate
 and Dependabot by default) or from a `skipBranchPrefixes` branch; empty diffs;
-and diffs whose every file matches `docsPattern` (docs, journals, learnings,
-`.md`/`.mdx`/`.txt`/`.rst`). A head is reviewed once it has not moved for
+diffs whose every file matches `docsPattern` (docs, journals, learnings,
+`.md`/`.mdx`/`.txt`/`.rst`); and diffs of nothing but tests, or tests and docs
+(`testsPattern`: `*.test.*` and `*.spec.*` files, `__tests__/` and `e2e/`),
+recorded as `a tests-only diff`. CI, scripts and configuration are not tests,
+and a diff of 100 files or more is always reviewed, since GitHub's list may be
+cut short there. A head is reviewed once it has not moved for
 `settleMinutes` (5), at most `maxPerDay` heads a UTC day (40), so the panel's
 usage windows — OpenCode Go's five-hour and weekly limits are shared with
 other tools on the host — go to code that settled.
@@ -3166,14 +3170,15 @@ the rules from the base branch on each poll, so no restart is needed:
 | `skipAuthors` | Renovate and Dependabot logins | authors never reviewed |
 | `skipBranchPrefixes` | `renovate/`, `dependabot/` | head branches never reviewed |
 | `docsPattern` | docs, journals, learnings and prose files | a diff whose every path matches is skipped |
+| `testsPattern` | `*.test.*`, `*.spec.*`, `__tests__/` and `e2e/` | a diff whose every path matches this or `docsPattern` is skipped |
 
 Every key above is a rule the dashboard edits (`project-config
 --set-reviewer`), from the header's Agents menu → Reviewer (local dashboard
 only), committed to the base branch or opened as a PR as the sentinel's rules
-are. The sheet edits the two skip lists one entry per line and the docs
-pattern as a regular expression, starting from the project's own values; a save
-writes the whole block, so a key it leaves out falls back to its default, and a
-`docsPattern` that does not compile is refused with the harness's message.
+are. The sheet edits the two skip lists one entry per line and the docs and
+tests patterns as regular expressions, starting from the project's own values; a
+save writes the whole block, so a key it leaves out falls back to its default,
+and a pattern that does not compile is refused with the harness's message.
 
 **Where each part is edited.**
 

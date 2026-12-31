@@ -84,6 +84,7 @@ const ROLES: Role[] = [
       skipAuthors: ["acme-bot", "acme-release[bot]"],
       skipBranchPrefixes: ["acme-bump/"],
       docsPattern: "^acme-docs/",
+      testsPattern: "^acme-tests/",
     },
     saved: (config) => reviewerForm.formValues(reviewerForm.formFromView(config.reviewer)),
   },

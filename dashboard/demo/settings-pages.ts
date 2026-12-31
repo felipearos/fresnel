@@ -1123,8 +1123,8 @@ export function demoSentinel(context: DemoPageContext): SentinelView {
 /** `GET /api/agents/reviewer`: the reviewer's rules as the base branch's config spells them (loggd#3618). */
 /**
  * What the showcase's Reviewer sheet and its Reviewer panel (`showcase.ts`)
- * both read: every rule spelled, none at its default, the skip lists and docs
- * pattern included, so the sheet and the panel never disagree.
+ * both read: every rule spelled, none at its default, the skip lists and the
+ * docs and tests patterns included, so the sheet and the panel never disagree.
  */
 export const SHOWCASE_REVIEWER_RULES = {
   enabled: true,
@@ -1134,6 +1134,7 @@ export const SHOWCASE_REVIEWER_RULES = {
   skipAuthors: ["renovate[bot]", "acme-release-bot"],
   skipBranchPrefixes: ["renovate/", "release/"],
   docsPattern: "^(docs/|site/)|\\.(md|mdx)$",
+  testsPattern: "^acceptance/|\\.(test|spec)\\.tsx?$",
 } as const satisfies ReviewerRules;
 
 export function demoReviewer(context: DemoPageContext): ReviewerView {
