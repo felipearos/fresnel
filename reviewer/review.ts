@@ -173,6 +173,9 @@ export function opencodeNotes(diff: string, base: string): string {
     `${fence}diff`,
     shown.trimEnd(),
     fence,
+    "",
+    // The brief says this too, but above up to 100 KB of diff: Flash once ended "No correctness findings." and lost its review.
+    "End your reply with the fenced `json` block described above, also when you found nothing: `{\"findings\": []}`.",
   ].join("\n");
 }
 
