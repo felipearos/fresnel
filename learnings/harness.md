@@ -51,11 +51,7 @@ how learnings are split.
 - **Seen again:** 2026-12-21
 - **Seen again:** 2026-12-23
 
-### The db-write-guard hook refuses Bash commands that only write migration SQL to a file (2026-12-15)
-<!-- learning: db-write-guard-refuses-migration-text -->
-- **Seen:** remo #4985 (PR #4990), 2026-12-15: three Bash calls were refused as "runs a migration / restore tool that writes schema or data". One was a heredoc writing `drizzle/*.sql`, one a `git commit -m` whose message mentioned the migration, one a python heredoc whose text named `drizzle-kit push`. None touched a database. The guard matches on the command text.
-- **Workaround:** write migration SQL, commit messages and any script that quotes migration commands with the Write tool, then run `git commit -F <file>` or `python3 -I <file>` in a separate Bash call. `bun run db:generate` and `bun run scripts/classify-migrations.ts` themselves went through.
-- **Fix:** https://github.com/felipearos/fresnel/issues/558
+
 
 ### A shared blocker on a queue-only step is marked cleared while nothing is fixed (2026-12-13)
 <!-- learning: shared-blocker-cleared-by-green-pr-head -->
@@ -99,6 +95,8 @@ how learnings are split.
 - **Fix:** #168 includes an opt-in live test. Run it before go-live (#176).
 
 ## Fixed: kept for context
+
+
 
 
 
@@ -242,6 +240,7 @@ how learnings are split.
 | The automation editor's phone test sometimes misses the empty cron line | #1215 |
 | Three park-blocked-pr tests fail in a worktree whose loop is outside the default roster | #1354 |
 | A ticket that waits for a loop restart stops one loop after another | #1414 |
+| The db-write-guard hook refuses Bash commands that only write migration SQL to a file | #558 |
 
 ## Operator notes
 
