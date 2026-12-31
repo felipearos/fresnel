@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WAIT_RESULT } from './dashboard/ci-health';
-import { FIXTURE_CONFIG, writeExecutable, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
+import { FIXTURE_CONFIG, HARNESS, writeExecutable, scratchWorktree, type Run, supervisorEnvironment, runSupervisor, gateCalls } from './test-support/test-ralph-fixture';
 import { subprocessSuite } from './test-support/test-timeouts';
 
 subprocessSuite('runs ralph.sh through bash against fixture repos');
@@ -455,6 +455,118 @@ describe('waiting on a PR without a model', () => {
     expect(run.status).toBe(0);
     expect(turns(run)[1]).toContain('strike 2 of 2');
     expect(turns(run)[1]).toContain('stuck path');
+  });
+});
+
+/** Every model turn of an iteration starts through `run_turn` (#1262): its files, its order, its recovery. */
+describe('one function for every model turn', () => {
+  const records = (run: Run): string[] => run.argv.filter((line) => line.includes('loop-state.ts record'));
+  const turns = (run: Run): string[] => run.argv.filter((line) => line.startsWith('claude argv='));
+
+  it('releases the host before the recovery turn of a host session that ended with no sigil', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL_SEQUENCE: '<ralph>AWAIT_HOST 1604</ralph>|no sigil here|<ralph>DONE</ralph>',
+      FAKE_HOST_LEASE_RESULT: '{"outcome":"granted","ticket":1604,"command":"bun run build twice","expiresAt":"2026-09-29T12:00:00Z","detail":"idle"}',
+    });
+
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    // A recovery turn that began before the release would hold the host from every other loop.
+    const order = run.argv.flatMap((line) =>
+      line.startsWith('claude argv=') ? ['claude'] : (/host-lease\.ts (turn-begin|turn-end|acquire|release)\b/.exec(line)?.slice(1) ?? []));
+    expect(order).toEqual([
+      'turn-begin', 'claude', 'turn-end',
+      'acquire',
+      'turn-begin', 'claude', 'turn-end',
+      'release',
+      'turn-begin', 'claude', 'turn-end',
+    ]);
+    expect(turns(run)[1]).toContain('Host lease GRANTED for #1604');
+    expect(turns(run)[2]).toContain('--resume');
+    expect(records(run).filter((line) => line.includes('--event sigil-recovery'))).toHaveLength(1);
+  });
+
+  it('starts no recovery turn for a token cap\'s handoff that ended with no sigil', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_BUDGET_TRIP: '130000000',
+      FAKE_TURN_DELAY: '1',
+      FAKE_OWN_CLAIM: '1',
+      FAKE_SIGIL_SEQUENCE: '<ralph>DONE</ralph>|no sigil here',
+    });
+
+    // The iteration settles on the handoff's ending, and none at all is the stop for safety.
+    expect(run.status, run.stdout + run.stderr).toBe(1);
+    expect(run.stdout).toContain('ended without a sigil');
+    expect(turns(run)).toHaveLength(2);
+    expect(turns(run)[1]).toContain('stopped at its token cap');
+    const events = records(run).map((line) => /--event ([^ ]+)/.exec(line)?.[1]);
+    expect(events).toEqual(expect.arrayContaining(['budget-stop', 'no-sigil']));
+    expect(events).not.toContain('sigil-recovery');
+  });
+
+  // The operator finds a turn by these names, and the dashboard reads how they begin.
+  it.each<{ kinds: string; env: Record<string, string>; tags: string[] }>([
+    {
+      kinds: 'the first turn and its recovery',
+      env: { FAKE_SIGIL_SEQUENCE: 'no sigil here|<ralph>DONE</ralph>' },
+      tags: ['', '-recovery'],
+    },
+    {
+      kinds: 'phase, host, refused sigil, PR turns',
+      env: {
+        FAKE_SIGIL_SEQUENCE: [
+          '<ralph>PHASE implement 612</ralph>',
+          '<ralph>AWAIT_HOST 612</ralph>',
+          '<ralph>AWAIT_PR 612 ci</ralph>',
+          '<ralph>AWAIT_PR 7 ci</ralph>',
+          '<ralph>DONE</ralph>',
+        ].join('|'),
+        FAKE_AWAIT_PR_CHECK: 'The supervisor refused your AWAIT_PR sigil.',
+        // The fake check refuses every number, so the second request is let through unasked.
+        RALPH_AWAIT_PR_REFUSALS: '1',
+      },
+      tags: ['', '-phase1', '-host1', '-prsigil1', '-pr1'],
+    },
+    {
+      kinds: 'a retried phase',
+      env: { FAKE_SIGIL_SEQUENCE: '<ralph>PHASE finish 612</ralph>|<ralph>DONE</ralph>', FAKE_PHASE_RETRY: 'select' },
+      tags: ['', '-retry1'],
+    },
+    {
+      kinds: 'the wrap-up of a closed ticket',
+      env: { FAKE_SIGIL_SEQUENCE: '<ralph>PHASE implement 612</ralph>|<ralph>DONE</ralph>', FAKE_VIEW_STATE: 'closed' },
+      tags: ['', '-closed1'],
+    },
+    {
+      kinds: 'the token cap\'s handoff',
+      env: { FAKE_BUDGET_TRIP: '130000000', FAKE_TURN_DELAY: '1', FAKE_OWN_CLAIM: '1' },
+      tags: ['', '-handoff'],
+    },
+  ])('names the files of $kinds', ({ env, tags }) => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], env);
+
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+    const observed = run.argv.filter((line) => line.includes('runner-failure.ts observe --stage orchestrator'));
+    const names = observed.map((line) => {
+      const name = / --errors \.ralph\/logs\/iter-(\S+)\.err(?: |$)/.exec(line)?.[1];
+      expect(line).toContain(` --signals .ralph/logs/signals-orchestrator-${name}.jsonl`);
+      return name ?? line;
+    });
+    const parts = names.map((name) => /^(\d{8}T\d{6})-(\d+)(-[a-z]+\d*)?$/.exec(name));
+    expect(parts.map((part) => part && (part[3] ?? '')), names.join('\n')).toEqual(tags);
+    // One supervisor, so one pid; and the first turn is named by the iteration's own timestamp, its log's.
+    expect(new Set(parts.map((part) => part![2])).size).toBe(1);
+    expect(observed[0]).toContain(` --log .ralph/logs/iter-${parts[0]![1]}.log `);
+    const finals = readdirSync(join(work.root, '.ralph', 'logs')).filter((name) => name.endsWith('.final.txt'));
+    expect(finals.sort()).toEqual(names.map((name) => `iter-${name}.final.txt`).sort());
+  });
+
+  it('is the only caller of orchestrator_turn', () => {
+    const calls = readFileSync(join(HARNESS, 'ralph.sh'), 'utf8')
+      .split('\n')
+      .map((line) => line.replace(/(^|\s)#.*$/, ''))
+      .filter((line) => /\borchestrator_turn\b(?!\(\))/.test(line));
+    expect(calls).toHaveLength(1);
   });
 });
 
