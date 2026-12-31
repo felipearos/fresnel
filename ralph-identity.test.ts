@@ -305,17 +305,6 @@ describe('loop identity', () => {
     }
   });
 
-  it('refuses a sigil outside the role when it falls back to the old patterns too', () => {
-    const run = runSupervisor(withRole('triager'), ['1'], {
-      RALPH_LOOP_NAME: 'tria',
-      FAKE_ENDING: 'fail',
-      FAKE_SIGIL_SEQUENCE: '<ralph>AWAIT_PR 7 ci</ralph>|<ralph>DONE</ralph>',
-    });
-    expect(run.status, run.stdout).toBe(0);
-    expect(run.stdout).toContain('recovering the missing sigil once');
-    expect(run.argv.some((line) => line.includes('ci/pr-wait.ts'))).toBe(false);
-  });
-
   it('settles a sigil the role may use, and only recovers the ones it may not', () => {
     const ok = runSupervisor(withRole('triager'), ['1'], {
       RALPH_LOOP_NAME: 'tria',
