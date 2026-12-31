@@ -373,7 +373,8 @@ echo '{"type":"text","sessionID":"s","part":{"text":"\`\`\`json\\n{\\"findings\\
     });
 
     expect(result).toMatchObject({ ok: true, model: "opencode-go/second-model" });
-    expect(rows().map((row) => [row[0], row[3], row[4], row[5]])).toEqual([
+    // Sorted: two runs in one second are booked in the order of their pids.
+    expect(rows().map((row) => [row[0], row[3], row[4], row[5]]).sort()).toEqual([
       ["run-a", "reviewer-panel: opencode correctness, pr 41", "opencode-go/first-model", "11"],
       ["run-a", "reviewer-panel: opencode correctness, pr 41", "opencode-go/second-model", "22"],
     ]);
