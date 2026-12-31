@@ -2,15 +2,27 @@
 /**
  * What `reviewer/review.ts` hands each reviewer (loggd#3618): a brief that
  * quotes the pull request as data and asks for findings in the shape
- * `parseReport` reads, and the split of an axis's time between a reviewer's
- * first model and its fallback.
+ * `parseReport` reads, the split of an axis's time between a reviewer's first
+ * model and its fallback, and the reason a failed run is reported with (#1426).
  */
-import { describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
+import { cleanupFixtures, scratchProject } from "../dashboard/fixtures";
+import { FIXTURE_GIT_IDENTITY, fixtureGitEnv } from "../test-support/test-git-env";
+import { scratchDir } from "../test-support/test-scratch";
+import { subprocessSuite } from "../test-support/test-timeouts";
 import { parseReport } from "./findings";
 import { caseText } from "./gate";
-import { attemptBudget, AXIS_TIMEOUT_SECONDS, BRIEF_DIFF_BYTES, briefFor, MIN_ATTEMPT_SECONDS, opencodeNotes, PRIMARY_SHARE_SECONDS, theCase } from "./review";
+import { attemptBudget, AXIS_TIMEOUT_SECONDS, BRIEF_DIFF_BYTES, briefFor, failureReason, MIN_ATTEMPT_SECONDS, opencodeNotes, PRIMARY_SHARE_SECONDS, runAxis, summary, theCase } from "./review";
 
+subprocessSuite("runs runner-failure.ts, and inspect.sh over a fake opencode");
+afterAll(cleanupFixtures);
+afterEach(() => { vi.unstubAllEnvs(); });
+
+const ROOT = dirname(import.meta.dirname);
 const SHA = "c".repeat(40);
 
 describe("the brief", () => {
@@ -140,5 +152,100 @@ describe("the case (#317)", () => {
   it("comes from --pr and --head on the command line before anything else", () => {
     const env = { RALPH_INTAKE_PR: "41", RALPH_INTAKE_HEAD: SHA, RALPH_INTAKE_CASE: caseLine };
     expect(theCase(["--pr", "5", "--head", "f".repeat(40)], env)).toEqual({ number: 5, head: "f".repeat(40) });
+  });
+});
+
+describe("why a run failed (#1426)", () => {
+  const header = (kind: string): string => `inspect: runner-failure: review.correctness — ${kind} (post-hoc); #12, revi, run-x`;
+  const denial = "inspect:   permission-denied: bash: permission denied";
+
+  it("is the timeout, not a denial the run met on the way, as runner-failure.ts prints them", () => {
+    const project = scratchProject("review-reason");
+    const signals = join(project, ".ralph", "logs", "signals-review.jsonl");
+    mkdirSync(dirname(signals), { recursive: true });
+    // What inspect.sh leaves on stderr for a run killed at its timeout.
+    const timedOut = (...raised: { kind: string; evidence: string }[]): string => {
+      writeFileSync(signals, raised.map((signal) => `${JSON.stringify({ at: "2026-12-30T00:00:00Z", source: "runner", ...signal })}\n`).join(""));
+      const observed = spawnSync("bun", [
+        join(ROOT, "runners", "runner-failure.ts"), "observe", "--stage", "review.correctness",
+        "--runner", "opencode", "--model", "opencode-go/first", "--exit", "124", "--signals", signals,
+        "--note", "the stage was killed at its 600s timeout; partial events survived but the review is incomplete",
+      ], {
+        cwd: project,
+        encoding: "utf8",
+        env: { ...process.env, RALPH_PROJECT: project, RALPH_RUNNER_FAILURE_LOG: join(project, "runner-failures.jsonl") },
+      });
+      // The denial is there to be mistaken for the reason.
+      expect(observed.stderr).toContain("permission-denied: bash");
+      return observed.stderr.replace(/^(?=.)/gm, "inspect: ");
+    };
+    const denied = { kind: "permission-denied", evidence: "bash: permission denied" };
+
+    // inspect.sh's note matches no pattern, so a plain timeout has no signal of its own.
+    expect(failureReason(4, timedOut(denied))).toBe("failed (exit 4): timeout");
+    expect(failureReason(4, timedOut({ kind: "timeout", evidence: "request timed out" }, denied))).toBe("failed (exit 4): timeout: request timed out");
+  });
+
+  it("finds the kind's own evidence wherever it stands among the signals", () => {
+    const own = "inspect:   timeout: killed at 600s";
+    for (const signals of [[own, denial], [denial, own]]) {
+      expect(failureReason(4, [header("timeout"), ...signals, ""].join("\n"))).toBe("failed (exit 4): timeout: killed at 600s");
+    }
+  });
+
+  it("is the kind alone when no signal is of that kind", () => {
+    expect(failureReason(4, `${header("timeout")}\n${denial}\n`)).toBe("failed (exit 4): timeout");
+  });
+
+  it("is the last failure recorded, and never one that evidence quotes", () => {
+    const quoted = `inspect:   timeout: ${header("authentication").replace("inspect: ", "")}`;
+    expect(failureReason(4, [header("api-error"), header("timeout"), quoted].join("\n"))).toMatch(/^failed \(exit 4\): timeout: runner-failure: /);
+  });
+
+  it("is the last line of stderr when no kind was recorded", () => {
+    const stderr = "inspect: first\ninspect: not recorded as a runner failure.\n\n";
+    expect(failureReason(2, stderr)).toBe("unavailable: not recorded as a runner failure.");
+    expect(failureReason(4, stderr)).toBe("failed (exit 4): not recorded as a runner failure.");
+    expect(failureReason(5, stderr)).toBe("another run of this axis is in progress");
+  });
+
+  it("reaches the review's summary for every model tried", async () => {
+    const root = scratchProject("review-axis");
+    const git = (...args: string[]): string =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8", env: fixtureGitEnv(FIXTURE_GIT_IDENTITY) }).trim();
+    git("init", "--quiet", "--initial-branch=main");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "fixture");
+    const head = git("rev-parse", "HEAD");
+
+    // Exits as `timeout` does when it kills a run, so nothing has to wait for one.
+    const bin = scratchDir("review-bin-");
+    const event = { type: "tool_use", part: { callID: "1", tool: "bash", state: { status: "error", input: { command: "gh pr view" }, error: "permission denied" } } };
+    writeFileSync(join(bin, "opencode"), [
+      "#!/usr/bin/env bash",
+      '[ "$1" = "auth" ] && { echo "OpenCode Go"; exit 0; }',
+      `printf '%s\\n' '${JSON.stringify(event)}'`,
+      "exit 124",
+    ].join("\n"));
+    chmodSync(join(bin, "opencode"), 0o755);
+    const record = join(scratchDir("review-record-"), "runner-failures.jsonl");
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    vi.stubEnv("RALPH_RUNNER_FAILURE_LOG", record);
+    vi.stubEnv("RALPH_PUSH_NOTIFICATIONS", "0");
+
+    const models = ["opencode-go/first", "opencode-go/second"] as const;
+    const result = await runAxis({
+      reviewer: { name: "go", runner: "opencode", model: models[0], fallback: [models[1]], axes: ["correctness"] },
+      axis: "correctness", root, head, base: "main", brief: "Review it.\n", diff: null, logs: scratchDir("review-logs-"),
+    });
+
+    // Both runs did meet the denial that used to be reported.
+    expect(readFileSync(record, "utf8").match(/"kind":"permission-denied"/g)).toHaveLength(2);
+    const text = summary({
+      head, at: "2026-12-31T00:00:00Z", source: "auto", findings: [],
+      runs: [{ name: "go", runner: "opencode", model: models[0], axes: ["correctness"], ok: result.ok, why: `correctness: ${result.why}`, findings: 0 }],
+    }, "draft.json");
+    for (const model of models) expect(text).toContain(`${model}: failed (exit 4): timeout`);
+    expect(text).not.toContain("permission-denied");
   });
 });

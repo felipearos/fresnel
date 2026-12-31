@@ -270,6 +270,30 @@ export function attemptBudget(models: number, slot: number, usedSeconds: number,
   return left;
 }
 
+/**
+ * The line `runner-failure.ts observe` names the failure with, as `inspect.sh`
+ * prefixes it. Its signal lines are indented, so one quoting this is no match.
+ */
+const RECORDED_KIND = /^inspect: runner-failure: \S+ — ([\w-]+) \((?:live|post-hoc)\);/gm;
+
+/**
+ * Why an `inspect.sh` run failed, from its exit and stderr. The recorded kind
+ * decides, with its own evidence only: the signals printed after it may be of
+ * other kinds, such as a denial the run met before its timeout (#1426).
+ */
+export function failureReason(exit: number, stderr: string): string {
+  if (exit === 5) return "another run of this axis is in progress";
+  const recorded = [...stderr.matchAll(RECORDED_KIND)].at(-1);
+  let reason = lastLine(stderr.replace(/^inspect: /gm, ""));
+  if (recorded !== undefined) {
+    const kind = recorded[1] ?? "";
+    const signal = `inspect:   ${kind}: `;
+    const evidence = stderr.slice(recorded.index).split("\n").find((line) => line.startsWith(signal))?.slice(signal.length).trim();
+    reason = evidence ? `${kind}: ${evidence}` : kind;
+  }
+  return exit === 2 ? `unavailable: ${reason}` : `failed (exit ${exit}): ${reason}`;
+}
+
 /** One model's attempt at an axis, in the axis's worktree. Never rejects. */
 function attempt(options: {
   reviewer: Reviewer;
@@ -322,10 +346,7 @@ function attempt(options: {
       }
       const exit = code ?? 4;
       if (exit !== 0) {
-        const why = exit === 2 ? `unavailable: ${lastLine(stderr.replace(/^inspect: /gm, ""))}`
-          : exit === 5 ? "another run of this axis is in progress"
-          : `failed (exit ${exit}): ${lastLine(stderr.replace(/^inspect: /gm, ""))}`;
-        resolve({ exit, why, stdout, findings: [], dropped: 0 });
+        resolve({ exit, why: failureReason(exit, stderr), stdout, findings: [], dropped: 0 });
         return;
       }
       const parsed = parseReport(stdout);
@@ -351,7 +372,7 @@ function signalFiles(stageLogs: string): string[] {
  * run already in progress (exit 5) — those would fail the same way again.
  * Never rejects.
  */
-async function runAxis(options: {
+export async function runAxis(options: {
   reviewer: Reviewer;
   axis: ReviewAxis;
   root: string;
@@ -447,7 +468,7 @@ function reviewerFindings(results: readonly AxisResult[]): RawFinding[] {
   return out;
 }
 
-function summary(draft: Draft, editable: string): string {
+export function summary(draft: Draft, editable: string): string {
   const lines = [`Head ${draft.head.slice(0, 7)} — ${draft.findings.length} finding${draft.findings.length === 1 ? "" : "s"} after merging.`, "", "Reviewers:"];
   for (const run of draft.runs) {
     lines.push(`  - ${run.name} (${run.runner}, ${run.model}, ${run.axes.join("+")}): ${run.ok ? `${run.findings} finding${run.findings === 1 ? "" : "s"}` : `did not finish — ${run.why}`}`);
