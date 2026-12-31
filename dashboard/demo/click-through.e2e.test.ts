@@ -409,6 +409,23 @@ builtDemoInBrowser(() => {
     await expect.poll(() => fewer.count(), { timeout: RENDER_TIMEOUT_MS }).toBe(0);
   });
 
+  it("marks a ticket of yours in the Backlog's tree with the person, its reason in the tip", async () => {
+    const target = shared!.page;
+    await target.goto(`${origin}/p/${SHOWCASE_ID}/backlog`);
+    const row = target.locator('li[data-issue="4169"]').filter({ hasText: "Choose how long the trial lasts" });
+    const mark = row.getByRole("img", { name: "waits on you: assigned to you", exact: true });
+    await mark.waitFor({ timeout: RENDER_TIMEOUT_MS });
+    expect(await row.innerText()).not.toContain("assigned to you");
+    await mark.hover();
+    await target.getByRole("tooltip").filter({ hasText: "waits on you: assigned to you" }).waitFor({ timeout: RENDER_TIMEOUT_MS });
+    // Anyone else's ticket still says who acts in a line of its own.
+    expect(await target.locator('li[data-issue="4108"]').innerText()).toContain("works on it");
+    // A blocked one of yours wears both marks: it is yours, and it cannot start yet.
+    await target.getByRole("searchbox", { name: "Search the backlog" }).fill("4095");
+    const blocked = target.locator('li[data-issue="4095"]').filter({ has: target.getByRole("img", { name: /^waits on you: / }) }).filter({ hasText: "○" });
+    await blocked.waitFor({ timeout: RENDER_TIMEOUT_MS });
+  });
+
   it("gives each page its own browser title, through links, back and forward (#618)", async () => {
     const target = shared!.page;
     const [project, other] = DEMO_PROJECT_IDS;

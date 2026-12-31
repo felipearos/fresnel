@@ -98,7 +98,7 @@ export function PhoneWaits({ groups, waiting, jump, sheet, named, project }: Pho
                 all={jump.all}
                 onAll={jump.setAll}
                 itemKey={(ticket) => String(ticket.number)}
-                render={(ticket) => row(ticket, <UserRound role="img" className="size-3.5 text-foreground" strokeWidth={2.5} aria-label="waits on you" />)}
+                render={(ticket) => row(ticket, <UserRound role="img" className="size-3.5 text-status-you" strokeWidth={2.5} aria-label="waits on you" />)}
               />
             </Fold>
           )}

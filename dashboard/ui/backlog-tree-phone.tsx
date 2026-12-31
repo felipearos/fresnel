@@ -22,7 +22,7 @@ import type { DetailSheetControl } from "./use-detail-sheet";
 /* ------------------------------------------------------------------ marks */
 
 const MARKS: Record<TicketMark, { icon: LucideIcon; word: string; look: string }> = {
-  yours: { icon: UserRound, word: "waits on you", look: "text-foreground stroke-[2.5]" },
+  yours: { icon: UserRound, word: "waits on you", look: "text-status-you stroke-[2.5]" },
   running: { icon: Loader2, word: "running", look: "text-status-info motion-safe:animate-spin" },
   claimed: { icon: CircleDot, word: "claimed, its loop is not running", look: "text-muted-foreground" },
   ready: { icon: Star, word: "ready", look: "text-status-good" },

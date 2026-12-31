@@ -60,6 +60,8 @@
   --status-info: oklch(0.75 0.14 250);
   /* GitHub's "merged" purple. */
   --status-done: oklch(0.68 0.17 300);
+  /* The operator's own: the person mark on a ticket that waits on you, and nothing else. */
+  --status-you: oklch(0.75 0.19 350);
   /* The factory floor: one vivid blue for agent work, a grey for work not yet taken. */
   --factory: oklch(0.58 0.26 268);
   --factory-idle: oklch(0.5 0 0);
@@ -96,6 +98,7 @@
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.556 0 0);
   --rail-mark-l: 0.45;
+  --status-you: oklch(0.58 0.22 350);
 }
 
 @theme inline {
@@ -134,6 +137,7 @@
   --color-status-bad: var(--status-bad);
   --color-status-info: var(--status-info);
   --color-status-done: var(--status-done);
+  --color-status-you: var(--status-you);
   --color-factory: var(--factory);
   --color-factory-idle: var(--factory-idle);
   --color-factory-wait: var(--factory-wait);
