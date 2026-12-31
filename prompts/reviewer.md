@@ -122,7 +122,9 @@ what it got wrong:
 - `line` must be a line of the file **at the head** that the diff adds or
   changes when the finding has one. Every finding is listed in one summary
   review as `path:line`, never inline, so it opens no thread and holds no
-  merge; a P1 is also filed as a follow-up ticket.
+  merge. In `comment` mode the gate also files a follow-up ticket for a P1,
+  unless its only reviewer runs on OpenCode, and for a P2 that two or more
+  reviewers reported, so `severity` and `reviewers` decide what is filed.
 
 Edit the editable copy (it is `{ "findings": [ … ] }`, each entry
 `severity`, `path`, `line`, `title`, `body`, `reviewers`) and record it:

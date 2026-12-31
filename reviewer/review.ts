@@ -670,7 +670,7 @@ function show(args: string[]): number {
     `Pull request: ${config.repo}#${found.number} — ${record?.title ?? "(not in the store)"}`,
     `Head: ${found.head}${record !== undefined && record.head !== found.head ? ` (the store has moved on to ${record.head.slice(0, 7)})` : ""}`,
     `Author: ${record?.author ?? "?"} · base: ${record?.base ?? "?"} · attempt ${record?.attempts ?? 0}`,
-    `Mode: ${rules.mode}${rules.mode === "observe" ? " — the gate records the review and posts nothing" : " — the gate posts the review as one summary comment, and files each P1 as a ticket"}`,
+    `Mode: ${rules.mode}${rules.mode === "observe" ? " — the gate records the review and posts nothing" : " — the gate posts the review as one summary comment, and files a ticket for a P1 (unless only OpenCode reported it) and for a P2 two reviewers reported"}`,
   ];
   try {
     const panel = panelFor(root);
