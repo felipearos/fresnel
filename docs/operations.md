@@ -144,8 +144,9 @@ it does not know:
   `loop/harness-version.ts`'s to say, from the
   record of who was asked, `harness-update.json` in `$XDG_STATE_HOME/ralph/`.
 
-Before it replaces itself, an agent has the new `ralph.sh` go through its startup
-checks and its preflight in a child. When that refuses, for a config the new
+Before it replaces itself, an agent updates the checkout once more, since the
+request can be hours old, and has that `ralph.sh` go through its startup checks and
+its preflight in a child. The version it tried is the one it goes to. When that refuses, for a config the new
 version does not accept say, or when the replacement itself fails, the agent goes
 on as it was, and its log, `controls.ts status` and `harness-version.ts` say why.
 It does not try again until it is asked again. A run with a fixed number of
