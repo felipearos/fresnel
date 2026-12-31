@@ -37,9 +37,10 @@
  * (`resumePoint` in `ralph/phase-prompt.ts`). The ticket's iteration finishing
  * — DONE, a release, an abandon — clears it (`clearLedger`).
  *
- * Kept free of other ralph imports so `loop/loop-state.ts`, the supervisor tests'
- * scratch harness and the per-phase prompt builder (`prompts/phase-prompt.ts`) can all
- * load it alone.
+ * Of the harness it imports only `roles/roles.ts`, which owns the names of the
+ * endings and imports nothing itself. So `loop/loop-state.ts`, the supervisor
+ * tests' scratch harness and the per-phase prompt builder
+ * (`prompts/phase-prompt.ts`) can load it with no more than that one file.
  *
  * Usage:
  *   ralph/phase.ts boundary --from <phase> --next <phase> [--ticket N] [--iteration I] [--retry]
@@ -55,10 +56,13 @@
  *     acts on, one `field=value` a line from `version=1` to `end` (`endingLines`).
  *     Only the endings named in `--sigils` count. A file that is missing or
  *     empty is `kind=none`; a call it cannot answer exits non-zero and prints
- *     no answer, and the supervisor falls back to its own patterns.
+ *     no answer. The supervisor asks again for about a minute, and then stops
+ *     the run as failed, naming this reader: it has no patterns of its own.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+
+import { SIGILS, STOP_SIGILS, type Sigil, type StopSigil } from "../roles/roles";
 
 /**
  * The five phases, in the order `prompt.md` walks them. A phase may be skipped
@@ -81,25 +85,13 @@ export const PHASE_SECTIONS: Record<Phase, string> = {
 };
 
 /**
- * The phase sigil, as a regular expression source both readers share.
- * `ralph.sh` carries the same text as `PHASE_SIGIL`; `loop/phase.test.ts` fails if
- * the two drift. The ticket is optional in the grammar so a sigil that omits it
+ * The phase sigil, as a regular expression source built from the roster.
+ * The ticket is optional in the grammar so a sigil that omits it
  * still yields — the supervisor then asks the tracker for this loop's claim.
  */
-export const PHASE_SIGIL_SOURCE = `<ralph>PHASE (${PHASES.join("|")})( #?[0-9]+)?</ralph>`;
+const PHASE_SIGIL_SOURCE = `<ralph>PHASE (${PHASES.join("|")})( #?[0-9]+)?</ralph>`;
 
-/**
- * The terminal sigils, in the order of precedence: a fault
- * outranks everything, an external block outranks the rest, and DONE is last.
- */
-export const STOP_SIGILS = ["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE"] as const;
-export type StopSigil = (typeof STOP_SIGILS)[number];
-
-/** Every ending a session may name, in precedence order: the terminal ones, then the three hand-backs. */
-export const ENDING_SIGILS = [...STOP_SIGILS, "AWAIT_HOST", "AWAIT_PR", "PHASE"] as const;
-export type EndingSigil = (typeof ENDING_SIGILS)[number];
-
-const isEndingSigil = (value: string): value is EndingSigil => (ENDING_SIGILS as readonly string[]).includes(value);
+const isSigil = (value: string): value is Sigil => (SIGILS as readonly string[]).includes(value);
 
 export type SessionSignal =
   | { kind: "stop"; sigil: StopSigil }
@@ -123,13 +115,14 @@ const HOST = /<ralph>AWAIT_HOST #?([0-9]+)<\/ralph>/g;
  *      is the missing-sigil recovery's to handle — never a hang.
  *
  * Within one kind the last occurrence wins, and a sigil counts wherever it
- * stands in the text. The patterns `ralph.sh` falls back to read it the same way.
+ * stands in the text. This is the only reading of a final message there is:
+ * `ralph.sh` has no patterns of its own and acts on what `ending` prints.
  *
  * `allowed` is the set the session's role may end with, every ending by
  * default. One outside it is not read at all, so it never hides an allowed one
  * beside it, and alone it is no sigil.
  */
-export function sessionSignal(final: string, allowed: readonly EndingSigil[] = ENDING_SIGILS): SessionSignal {
+export function sessionSignal(final: string, allowed: readonly Sigil[] = SIGILS): SessionSignal {
   for (const sigil of STOP_SIGILS) {
     if (allowed.includes(sigil) && final.includes(`<ralph>${sigil}</ralph>`)) return { kind: "stop", sigil };
   }
@@ -155,7 +148,7 @@ export function sessionSignal(final: string, allowed: readonly EndingSigil[] = E
  * `PHASE daydream` still says which ending the session was reaching for.
  */
 function lastNamed(final: string): string {
-  return [...final.matchAll(new RegExp(`<ralph>(${ENDING_SIGILS.join("|")})[ <]`, "g"))].at(-1)?.[1] ?? "";
+  return [...final.matchAll(new RegExp(`<ralph>(${SIGILS.join("|")})[ <]`, "g"))].at(-1)?.[1] ?? "";
 }
 
 /**
@@ -165,9 +158,11 @@ function lastNamed(final: string): string {
  * checkout is updated under it, so the one reading this is often older than the
  * command it calls. A change in what a field means needs a new `version`. An
  * answer the supervisor cannot use (another version, no `end`, an ending
- * it does not know, a non-zero exit) makes it fall back to its old patterns, never stop.
+ * it does not know, a non-zero exit) is asked for again for about a minute.
+ * After that the run stops as failed and names this reader, so a change that
+ * breaks an older supervisor's reading stops its loop.
  */
-function endingLines(final: string, allowed: readonly EndingSigil[]): string {
+function endingLines(final: string, allowed: readonly Sigil[]): string {
   const signal = sessionSignal(final, allowed);
   const fields = { sigil: "", ticket: "", pr: "", mode: "", next: "" };
   switch (signal.kind) {
@@ -427,8 +422,8 @@ export function main(argv: string[], root: string, env: Record<string, string | 
     const names = (flag(rest, "sigils") ?? "").split(/\s+/).filter(Boolean);
     // A flag in a value's place is a value left out. An unknown name is refused
     // too: dropping it would silently ignore an ending the caller asked for,
-    // while a refusal only sends the supervisor back to its own patterns.
-    if (!path?.trim() || path.startsWith("--") || names.length === 0 || !names.every(isEndingSigil)) {
+    // while a refusal is asked again and then stops the run, naming this reader.
+    if (!path?.trim() || path.startsWith("--") || names.length === 0 || !names.every(isSigil)) {
       return { code: 64, out: USAGE };
     }
     let final = "";

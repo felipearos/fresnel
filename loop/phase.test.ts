@@ -12,18 +12,16 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   appendLedger,
   clearLedger,
-  ENDING_SIGILS,
   LEDGER_DIR,
   ledgerPath,
   main,
   notePath,
-  PHASE_SIGIL_SOURCE,
   PHASES,
   readLedger,
   readLedgerHistory,
   resumePrompt,
 } from "./phase";
-import { roleDescriptor, SIGILS } from "../roles/roles";
+import { roleDescriptor } from "../roles/roles";
 
 const RALPH_SH = readFileSync(join(dirname(import.meta.dirname), "ralph.sh"), "utf8");
 const PROMPT = readFileSync(join(dirname(import.meta.dirname), "prompts/prompt.md"), "utf8");
@@ -38,16 +36,9 @@ const worktree = (): string => {
 };
 
 describe("the vocabulary the supervisor and the prompt share", () => {
-  it("gives ralph.sh the same sigil pattern as the roster", () => {
-    const line = /^PHASE_SIGIL='(.*)'$/m.exec(RALPH_SH)?.[1];
-    expect(line).toBe(PHASE_SIGIL_SOURCE);
-  });
-
-  it("gives ralph.sh the same names where it checks an answer and where it falls back", () => {
+  it("gives ralph.sh the roster's phases where it checks an answer", () => {
     const next = /"\$ENDING_NEXT" =~ \^\((.*)\)\$ \]\]/.exec(RALPH_SH)?.[1];
     expect(next?.split("|")).toEqual([...PHASES]);
-    const last = /grep -Eo '<ralph>\((.*)\)\[ <\]'/.exec(RALPH_SH)?.[1];
-    expect(last?.split("|").sort()).toEqual([...ENDING_SIGILS].sort());
   });
 
   it("puts every boundary in the prompt, in the roster's order", () => {
@@ -60,6 +51,10 @@ describe("the vocabulary the supervisor and the prompt share", () => {
     expect(at[1]).toBeLessThan(PROMPT.indexOf("## 4. Verify"));
     expect(at[2]).toBeLessThan(PROMPT.indexOf("## 5. Review gate"));
     expect(at[3]).toBeLessThan(PROMPT.indexOf("3. Push and `gh pr create`"));
+  });
+
+  it("documents AWAIT_HOST among the endings", () => {
+    expect(PROMPT).toContain("`<ralph>AWAIT_HOST <n></ralph>` — only as §4's host lease describes");
   });
 
   it("lists PHASE among the endings, as a hand-back rather than an ending", () => {
@@ -110,10 +105,6 @@ describe("reading a session's final message", () => {
     });
   });
 
-  it("knows the same endings as the roles", () => {
-    expect([...ENDING_SIGILS].sort()).toEqual([...SIGILS].sort());
-  });
-
   it.each<[string, Fields]>([
     ...PRECEDENCE.map((name): [string, Fields] => [ENDINGS[name].text, { ...ENDINGS[name].fields, last: name }]),
     ["<ralph>AWAIT_PR 9 ci</ralph>", { kind: "await", sigil: "AWAIT_PR", pr: "9", mode: "ci", last: "AWAIT_PR" }],
@@ -136,7 +127,7 @@ describe("reading a session's final message", () => {
     ["<ralph>PHASE implement 1</ralph>\n<ralph>PHASE verify 2</ralph>", { kind: "phase", sigil: "PHASE", ticket: "2", next: "verify", last: "PHASE" }],
     ["<ralph>AWAIT_PR 9 merge</ralph>\n<ralph>AWAIT_PR 10 ci</ralph>", { kind: "await", sigil: "AWAIT_PR", pr: "10", mode: "ci", last: "AWAIT_PR" }],
     ["<ralph>AWAIT_HOST 1</ralph>\n<ralph>AWAIT_HOST 2</ralph>", { kind: "host", sigil: "AWAIT_HOST", ticket: "2", last: "AWAIT_HOST" }],
-  ])("lets the last of two of one kind win, as the supervisor's tail does (%j)", (final, fields) => {
+  ])("lets the last of two of one kind win, wherever it stands (%j)", (final, fields) => {
     expect(answer(final)).toEqual(lines(fields));
   });
 
@@ -147,8 +138,14 @@ describe("reading a session's final message", () => {
     ["<ralph>PHASE implement three</ralph>", "PHASE"],
     ["<ralph>PHASE implement 3", "PHASE"],
     ["PHASE implement 3", ""],
+    ["<ralph>AWAIT_PR #9</ralph>", "AWAIT_PR"],
+    ["<ralph>AWAIT_PR 9 later</ralph>", "AWAIT_PR"],
+    ["<ralph>AWAIT_PR nine</ralph>", "AWAIT_PR"],
+    ["<ralph>AWAIT_PR </ralph>", "AWAIT_PR"],
+    ["<ralph>AWAIT_HOST</ralph>", "AWAIT_HOST"],
+    ["<ralph>AWAIT_HOST soon</ralph>", "AWAIT_HOST"],
     ["", ""],
-  ])("reads a malformed phase sigil (%j) as no sigil at all, and still names it", (final, last) => {
+  ])("reads a malformed sigil (%j) as no sigil at all, and still names it", (final, last) => {
     expect(answer(final)).toEqual(lines({ kind: "none", last }));
   });
 
@@ -201,28 +198,6 @@ describe("reading a session's final message", () => {
     const { code, out } = run("--final", root, "--sigils", "DONE");
     expect(code).toBe(1);
     expect(out).not.toContain("version=1");
-  });
-
-  it("gives ralph.sh a host sigil the reader agrees with", () => {
-    const line = /^HOST_SIGIL='(.*)'$/m.exec(RALPH_SH)?.[1];
-    expect(line).toBe("<ralph>AWAIT_HOST #?[0-9]+</ralph>");
-    expect(PROMPT).toContain("`<ralph>AWAIT_HOST <n></ralph>` — only as §4's host lease describes");
-  });
-
-  it("gives ralph.sh a pull request sigil the reader agrees with", () => {
-    const grep = new RegExp(/^AWAIT_SIGIL='(.*)'$/m.exec(RALPH_SH)?.[1] ?? "no pattern in ralph.sh");
-    for (const text of ["9", "9 ci", "9 merge", "#9", "9 later", "nine", ""]) {
-      const final = `<ralph>AWAIT_PR ${text}</ralph>`;
-      expect(grep.test(final), final).toBe(answer(final).out.includes("\nkind=await\n"));
-    }
-    expect(grep.test("<ralph>AWAIT_PR 9 ci</ralph>")).toBe(true);
-  });
-
-  it("agrees with the supervisor's grep on what is a phase sigil", () => {
-    const grep = new RegExp(PHASE_SIGIL_SOURCE);
-    for (const final of ["<ralph>PHASE review 3</ralph>", "<ralph>PHASE daydream 3</ralph>", "<ralph>PHASE implement three</ralph>"]) {
-      expect(answer(final).out.includes("\nkind=phase\n")).toBe(grep.test(final));
-    }
   });
 });
 

@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 
-import { STOP_SIGILS } from "../loop/phase";
 import { STAGES as RESOLVER_STAGES } from "../models/models";
 import { APPLIED_LABEL } from "../loop/migration-applied";
 import {
@@ -17,6 +16,7 @@ import {
   SIGILS,
   CODER_STAGES,
   STAGES,
+  STOP_SIGILS,
   TRIAGE_LABELS,
   isRole,
   readOnlyCheckout,
@@ -132,14 +132,8 @@ describe("the role descriptors", () => {
   });
 
 
-  it("knows every terminal sigil the phase roster does", () => {
-    // `loop/phase.ts` owns the terminal sigils, and `ralph.sh` gets each role's
-    // share of them from `roles/role-behaviour.ts`. A sigil added there and missing here would be
-    // absent from every role's set, and therefore silently unmatched at
-    // runtime — the supervisor would take it for no sigil at all.
-    for (const sigil of STOP_SIGILS) expect(SIGILS, `${sigil} is not a known sigil`).toContain(sigil);
-    // And the coder's stop set is exactly that roster: the role the vocabulary
-    // was written for must not have lost an ending.
+  it("lets the coder end with every terminal sigil", () => {
+    // The role the vocabulary was written for must not have lost an ending.
     expect([...roleDescriptor("coder").sigils].filter((sigil) => (STOP_SIGILS as readonly string[]).includes(sigil)).sort())
       .toEqual([...STOP_SIGILS].sort());
   });

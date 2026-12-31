@@ -5,8 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 
-import { STOP_SIGILS } from "../loop/phase";
-import { ROLES, SIGILS, roleDescriptor } from "./roles";
+import { ROLES, SIGILS, STOP_SIGILS, roleDescriptor } from "./roles";
 import { parseProjectConfig, shellQuote } from "../loop/project-config";
 import { secretValuesFrom } from "../runners/runner-failure";
 import { subprocessSuite } from "../test-support/test-timeouts";
@@ -33,14 +32,11 @@ describe("the behaviour a role hands the supervisor", () => {
     for (const role of ROLES) expect(roleBehaviour(role).role).toBe(role);
   });
 
-  it("keeps the stop sigils in the phase roster's order, filtered and never re-ordered", () => {
-    // The order is the precedence `ralph.sh` falls back to when `phase.ts ending`
-    // cannot answer: it looks for each of these in turn and the first one found
-    // is the ending. Re-ordered, the fallback and the command would disagree.
+  it("keeps the stop sigils in the roster's order, filtered and never re-ordered", () => {
     expect(roleBehaviour("coder").stopSigils).toEqual(["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE"]);
     expect(roleBehaviour("ci-doctor").stopSigils).toEqual(["NEEDS_TRIAGE", "RETRY_LATER", "ALL_BLOCKED", "DONE"]);
     expect(roleBehaviour("triager").stopSigils).toEqual(["NEEDS_TRIAGE", "RETRY_LATER", "ALL_BLOCKED", "DONE"]);
-    // Filtered from `loop/phase.ts`'s roster, so a sigil added there flows through
+    // Filtered from `roles/roles.ts`'s roster, so a sigil added there flows through
     // rather than being dropped by a copy of the list kept here.
     expect(roleBehaviour("coder").stopSigils).toEqual([...STOP_SIGILS]);
     for (const role of ROLES) {
