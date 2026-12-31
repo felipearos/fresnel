@@ -50,6 +50,8 @@ const setup = (over: Partial<BlockSpentDeps> = {}) => {
     lease: () => ({ ticket: 7 }),
     live: async (ticket) => { reads.push(`live ${ticket}`); return issue(); },
     openPrs: async (ticket) => { reads.push(`prs ${ticket}`); return []; },
+    // The stop's alert, as it is mirrored on the ticket.
+    comments: async () => [{ body: "### Ticket #7 blocked\n\nbacked off for 21600s", createdAt: "2026-12-30T06:00:00Z" }],
     comment: async (ticket, body) => { writes.push(`comment ${ticket}`); comments.push(body); },
     block: async (ticket) => void writes.push(`block ${ticket}`),
     ...over,
@@ -93,14 +95,14 @@ describe("the label is left", () => {
   it("when the comment fails", async () => {
     const { deps, writes } = setup({ comment: fails("timed out") });
     expect(await blockSpentTicket("backoff-exhausted-shared", deps)).toEqual({
-      blocked: false, why: "the reason could not be written on ticket #7: timed out",
+      blocked: false, why: "label left: the reason could not be written on ticket #7: timed out",
     });
     expect(writes).toEqual([]);
   });
 
   it("when the label write fails", async () => {
     const { deps } = setup({ block: fails("HTTP 500") });
-    expect(await blockSpentTicket("backoff-exhausted", deps)).toEqual({ blocked: false, why: "ticket #7 could not be blocked: HTTP 500" });
+    expect(await blockSpentTicket("backoff-exhausted", deps)).toEqual({ blocked: false, why: "ticket #7 may still be ralph-wip, blocking it failed: HTTP 500" });
   });
 });
 
@@ -109,12 +111,23 @@ describe("the ticket is blocked", () => {
     ["no blocker", null],
     ["a ref: blocker", blockedOn("ref:acme/app#9")],
     ["another key", blockedOn("db:unreachable")],
-  ])("for %s, without a comment, since the event's own alert says why", async (_name, blocker) => {
+  ])("for %s, without a comment when the event's own alert says why", async (_name, blocker) => {
     const { deps, writes } = setup({ state: () => state({ blocker }) });
     const result = await blockSpentTicket("backoff-exhausted", deps);
     expect(result.blocked).toBe(true);
     for (const said of ["#7", "remove `ralph-blocked`", "Rescue", "restarting the loop is not enough"]) expect(result.why).toContain(said);
     expect(writes).toEqual(["block 7"]);
+  });
+
+  it.each<[string, Partial<BlockSpentDeps>]>([
+    ["has no comment", { comments: async () => [] }],
+    ["has only a block from before this wait", { comments: async () => [{ body: "blocked: an older reason", createdAt: "2026-12-01T00:00:00Z" }] }],
+    ["cannot be read for comments", { comments: fails("HTTP 502") }],
+  ])("says why itself when the alert did not land and the ticket %s", async (_name, over) => {
+    const { deps, writes, comments } = setup(over);
+    expect((await blockSpentTicket("backoff-exhausted", deps)).blocked).toBe(true);
+    expect(writes).toEqual(["comment 7", "block 7"]);
+    expect(rescuableBlock(latestBlockReason([{ body: comments[0]! }]))).toBe(true);
   });
 
   it("says why on the ticket first when the event raises no alert, in words the Rescue accepts", async () => {
@@ -123,7 +136,7 @@ describe("the ticket is blocked", () => {
     expect((await blockSpentTicket("backoff-exhausted-shared", deps)).blocked).toBe(true);
     expect(writes).toEqual(["comment 7", "block 7"]);
     const [first, ...later] = comments[0]!.split("\n");
-    expect(first).toMatch(/^blocked: loop ralph .*no pull request/);
+    expect(first).toMatch(/^blocked: loop ralph stopped .*no pull request/);
     expect(later.join("\n")).toContain(summary);
     expect(rescuableBlock(latestBlockReason([{ body: comments[0]! }]))).toBe(true);
   });
@@ -137,7 +150,7 @@ it("comes back with a reason from a tracker that never answers", async () => {
   const { deps } = setup({ block: real.block });
   const started = performance.now();
   const result = await blockSpentTicket("backoff-exhausted", deps);
-  expect(result).toEqual({ blocked: false, why: "ticket #7 could not be blocked: tracker.ts blocked timed out after 300ms; it may have landed" });
+  expect(result).toEqual({ blocked: false, why: "ticket #7 may still be ralph-wip, blocking it failed: tracker.ts blocked timed out after 300ms; it may have landed" });
   // A timer may fire a hair early against another clock.
   expect(performance.now() - started).toBeGreaterThanOrEqual(290);
 });
@@ -192,7 +205,8 @@ describe("the CLI", () => {
     expect(out.stdout).toMatch(/^block-spent-ticket: ticket #7 is now ralph-blocked\..*\n$/);
     expect(c.gh()).toContain("ralph-blocked");
     expect(c.gh()).toContain("--limit 1000");
-    expect(c.gh()).not.toContain("issue comment");
+    // No alert was mirrored here, so the script says why itself.
+    expect(c.gh()).toContain("issue comment 7");
   });
 
   it.each([

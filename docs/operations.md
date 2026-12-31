@@ -3477,14 +3477,18 @@ loop's lease lapses the next coder claims it and waits just as long.
 let the triager's Rescue change the ticket.** The supervisor's log says the same.
 
 - The ticket is the one the run held a lease on at every settle of the streak. A
-  streak that saw two tickets, or a settle with no lease, names none.
+  streak that saw two tickets, or a settle with no lease, names none; a settle
+  that could not read the leases changes nothing.
 - The label is left as it was when the wait was on a pull request or on a CI step
   (a `ci:` blocker), when the ticket is closed, no longer this loop's or has an
   open pull request, and when any of that cannot be read. The log says which.
 - The stop itself does not change. The script runs after the stop is recorded,
-  and ends after `RALPH_SPENT_TICKET_TIMEOUT` seconds (180) at the latest.
-- When another loop already escalated the shared blocker, no alert says why the
-  ticket is blocked, so the script first comments `blocked:` and what it waited on.
+  and is ended after `RALPH_SPENT_TICKET_TIMEOUT` seconds (180).
+- When no alert has said on the ticket why it is blocked (another loop escalated
+  the shared blocker, or the alert's comment did not land), the script first
+  comments `blocked:` and what the loop waited on. Rescue needs a reason there.
+- The ticket's phase notes are dropped with the claim, so whoever gets it back
+  starts from the top.
 
 A coder does not wait out that backoff when the end of the wait is something a
 probe can see. Once the backoff is armed the supervisor runs

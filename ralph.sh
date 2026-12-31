@@ -3317,7 +3317,14 @@ block_spent_ticket() { # <the event that was recorded>
   rm -f "$answer"
   # 0 and 1 are its own answers, with a line that says which.
   case "$spent_status" in
-    0 | 1) ;;
+    # Given up, so its phases are over: Rescue may rewrite the ticket, and a loop
+    # that gets it back starts from the top and not from notes on the old text.
+    0)
+      if [ -n "${ITERATION_TICKET:-}" ] && [ "$RALPH_ROLE_PHASES" = 1 ]; then
+        bun "${RALPH_HOME}/loop/phase.ts" clear --ticket "$ITERATION_TICKET" >/dev/null 2>> "$SUPERVISOR_LOG" || true
+      fi
+      ;;
+    1) ;;
     124 | 137) say "${LOOP_DISPLAY}: the ticket's label may be unchanged: blocking it did not finish in ${SPENT_TICKET_TIMEOUT}s." ;;
     *) say "${LOOP_DISPLAY}: the ticket's label may be unchanged: blocking it failed (status ${spent_status})." ;;
   esac

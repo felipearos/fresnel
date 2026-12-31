@@ -17,7 +17,8 @@
  *
  *   block-spent-ticket.ts --event backoff-exhausted|backoff-exhausted-shared
  *
- * Exit 0: labelled. 1: the label was left, with the reason printed. 64: usage.
+ * Exit 0: labelled. 1: the label was left, or its write failed, with the reason
+ * printed. 64: usage.
  */
 import { join } from "node:path";
 
@@ -34,13 +35,14 @@ import { boundedRun, isStopped, stoppedReason } from "../loop/bounded-run";
 import { projectRoot, RALPH_HOME } from "../loop/paths";
 import { loadProjectConfig } from "../loop/project-config";
 import { ghText } from "../tracker/command";
+import { type IssueComment, latestBlockReason, rescuableBlock } from "./block-reason";
 import { currentLoop, loopRoster, stuckLabelFor, wipLabelFor } from "./loop-name";
 
 export const EVENTS = ["backoff-exhausted", "backoff-exhausted-shared"] as const;
 export type ExhaustedEvent = (typeof EVENTS)[number];
 
-/** For each of the two reads and two writes: `ralph.sh` ends the whole run after 180 s. */
-const STEP_TIMEOUT_MS = 35_000;
+/** For each of the three reads and two writes: `ralph.sh` ends the whole run after 180 s. */
+const STEP_TIMEOUT_MS = 30_000;
 const GRACE_MS = 2_000;
 
 export interface BlockSpentDeps {
@@ -51,6 +53,8 @@ export interface BlockSpentDeps {
   live: (ticket: number) => Promise<LiveIssue>;
   /** This repository's open pull requests that carry the ticket, drafts too. Throws when unread, like `live`. */
   openPrs: (ticket: number) => Promise<number[]>;
+  /** The ticket's comments. Throws when unread. */
+  comments: (ticket: number) => Promise<IssueComment[]>;
   /** Both writes throw on failure. */
   comment: (ticket: number, body: string) => Promise<void>;
   block: (ticket: number) => Promise<void>;
@@ -68,14 +72,24 @@ const giveBack = (loop: string): string =>
  */
 const blockComment = (loop: string, summary: string | undefined): string =>
   [
-    `blocked: loop ${loop} spent its whole waiting budget on this ticket and has no pull request for it.`,
+    `blocked: loop ${loop} stopped on this ticket, whose waiting budget is spent and which has no pull request.`,
     ...(summary ? [`It waited on: ${summary}`] : []),
     giveBack(loop),
   ].join("\n\n");
 
-/** Block the ticket the budget was spent on. Never throws: every failure leaves the label. */
+/** Whether the ticket already says, since the wait began, why it is blocked. A read that fails is a no: saying it twice costs less than never. */
+async function saysWhy(ticket: number, since: string, deps: BlockSpentDeps): Promise<boolean> {
+  try {
+    const recent = (await deps.comments(ticket)).filter((each) => Date.parse(each.createdAt ?? "") >= Date.parse(since));
+    return rescuableBlock(latestBlockReason(recent));
+  } catch {
+    return false;
+  }
+}
+
+/** Block the ticket the budget was spent on. Never throws: every failure is an answer. */
 export async function blockSpentTicket(event: ExhaustedEvent, deps: BlockSpentDeps): Promise<{ blocked: boolean; why: string }> {
-  const left = (why: string) => ({ blocked: false, why });
+  const left = (why: string) => ({ blocked: false, why: `label left: ${why}` });
   const { loop } = deps;
   let doing = "the local state could not be read";
   try {
@@ -102,14 +116,19 @@ export async function blockSpentTicket(event: ExhaustedEvent, deps: BlockSpentDe
     const [pr] = await deps.openPrs(ticket);
     if (pr !== undefined) return left(`ticket #${ticket} has open PR #${pr}`);
 
-    // Only this event raises no alert, and an alert is mirrored on the ticket as
-    // its block record. Written first: Rescue never offers a block without one.
-    if (event === "backoff-exhausted-shared") {
+    // Rescue never offers a block without a reason on the ticket, so it is there
+    // before the label. The shared event raises no alert; the other's alert is
+    // mirrored on the ticket, but not always: pushes off, its cap, a refusal.
+    if (event === "backoff-exhausted-shared" || !(await saysWhy(ticket, state.since, deps))) {
       doing = `the reason could not be written on ticket #${ticket}`;
       await deps.comment(ticket, blockComment(loop, blocker?.summary));
     }
-    doing = `ticket #${ticket} could not be blocked`;
-    await deps.block(ticket);
+    try {
+      await deps.block(ticket);
+    } catch (error) {
+      // Two label writes: the first may have landed, so this is no "label left".
+      return { blocked: false, why: `ticket #${ticket} may still be ${wip}, blocking it failed: ${message(error)}` };
+    }
     return { blocked: true, why: `ticket #${ticket} is now ${stuckLabelFor(loop)}. ${giveBack(loop)}` };
   } catch (error) {
     return left(`${doing}: ${message(error)}`);
@@ -170,6 +189,7 @@ export function defaultDeps(
         : linkKeyedPullRequests(prs, tickets.ref(ticket).replace(/-\d+$/, ""), loopRoster());
       return linked.filter((pr) => pr.closingIssuesReferences.some((ref) => ref.number === ticket)).map((pr) => pr.number);
     },
+    comments: (ticket) => within(frontierTracker().comments(ticket), timeoutMs),
     comment: (ticket, body) => tracker("comment", String(ticket), "--body", body),
     block: (ticket) => tracker("blocked", String(ticket)),
   };
@@ -186,10 +206,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
     result = await blockSpentTicket(event, defaultDeps(env, cwd));
   } catch (error) {
     // A checkout that cannot say which loop it is.
-    result = { blocked: false, why: message(error) };
+    result = { blocked: false, why: `label left: ${message(error)}` };
   }
   // One line, whatever a failed command printed: `ralph.sh` logs it as one.
-  console.log(`block-spent-ticket: ${result.blocked ? "" : "label left: "}${result.why.replace(/\s+/g, " ").trim()}`);
+  console.log(`block-spent-ticket: ${result.why.replace(/\s+/g, " ").trim()}`);
   return result.blocked ? 0 : 1;
 }
 
