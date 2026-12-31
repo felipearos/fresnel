@@ -3069,7 +3069,9 @@ That is the shipped panel: Opus 5.6, and DeepSeek V4.1 Flash on the Go plan
 fails on an axis: a timeout, a spent usage window, or a report with no
 findings block. Each axis has 14 minutes; with a fallback the first model gets
 10 of them, so a model that loops without reporting still leaves the fallback
-time to answer. A usage limit is remembered per runner account, as for the
+time to answer. An OpenCode reviewer's brief also carries the diff (its first
+100 KB) and a budget of minutes and tool calls for that attempt, because without them it often read on
+until the timeout. A usage limit is remembered per runner account, as for the
 executor, so a spent Go window skips the whole `opencode` reviewer until the
 reset time the runner names, or for an hour when it names none.
 
