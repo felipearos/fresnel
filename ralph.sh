@@ -1910,10 +1910,10 @@ orchestrator_turn() {
 # recovery of a missing sigil. The caller says what is about to start and keeps
 # its own record; nothing else calls `orchestrator_turn`.
 #   run_turn <tag> <prompt> <resume|fresh> [options]
-# <tag> ends the names of the turn's files, which the dashboard and the operator
-# find it by; the iteration's first turn has none and is named by the
-# iteration's own timestamp. `resume` goes on in RALPH_SESSION_ID, `fresh`
-# starts it.
+# <tag> ends the names of the turn's files, which the operator finds it by (the
+# dashboard reads how they begin); the iteration's first turn has none and is
+# named by the iteration's own timestamp. `resume` goes on in RALPH_SESSION_ID,
+# `fresh` starts it.
 #   --label <text>   what the stderr line calls the turn ("iteration <i>")
 #   --after <command> runs as soon as the turn ends, before everything else here
 #   --no-recovery    a missing sigil is left as it is: the recovery turn itself
@@ -1939,6 +1939,8 @@ run_turn() {
         run_say_stderr=""
         run_recover=""
         ;;
+      # Said and passed over: a mistyped option must not cost the turn.
+      *) say "${LOOP_DISPLAY}: run_turn does not know the option $1; going on without it" ;;
     esac
     shift
   done
