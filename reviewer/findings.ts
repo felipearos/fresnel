@@ -1,8 +1,8 @@
 /**
  * The reviewer's findings, as text in and text out (loggd#3618): reading one
  * reviewer's report, merging the findings two reviewers agree on, telling
- * which were already posted, and writing the summary review and a P1's
- * follow-up ticket (#347).
+ * which were already posted, deciding which are filed as a follow-up ticket
+ * (#1424), and writing the summary review and that ticket (#347).
  *
  * Pure on purpose. Every reviewer is a different model on a different harness,
  * so the one thing that can be relied on is the text it returns; everything
@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { SEVERITIES, type Finding, type Severity } from "./store";
+import { SEVERITIES, type Finding, type ReviewerRun, type Severity } from "./store";
 
 /** Most findings taken from one reviewer's report: a flood is noise, and the worst come first. */
 export const MAX_FINDINGS_PER_REVIEWER = 12;
@@ -231,7 +231,7 @@ const PLACE_LINE = /^`(.+?)(?::(\d+))?`(?: · .*)?$/;
  * comment: its place, and a body whose first line is the badge and bold title
  * and which carries the entry's marker. So the near-line, same-subject rule
  * that catches a reworded finding on a legacy inline comment catches it in a
- * summary too, and a reworded P1 is neither posted nor filed twice. A body
+ * summary too, and a reworded finding is neither posted nor filed twice. A body
  * that is not ours reads as no entries.
  */
 export function summaryEntries(body: string): ExistingComment[] {
@@ -327,8 +327,8 @@ export interface RunLine {
  * pull request. Each finding carries its badge, bold title, place, scenario,
  * signers and its hidden marker on a line of its own, so the next head's poll
  * reads it back and never posts it twice. `tickets` names the follow-up
- * ticket a P1 was filed as, by finding key; `ticketsNote` says why the P1s
- * were not filed, when they were not.
+ * ticket a finding was filed as, by finding key; `ticketsNote` says why the
+ * findings {@link filesTicket} picks were not filed, when they were not.
  */
 export function summaryBody(options: {
   head: string;
@@ -385,8 +385,26 @@ export function summaryBody(options: {
   return render((finding) => (finding.body.length <= each ? finding.body : each < 2 ? "" : cut(finding.body, each)));
 }
 
+/** The runner whose P1 needs a second reviewer before it is worth a ticket. */
+const UNTRUSTED_ALONE_RUNNER = "opencode";
+
 /**
- * The search token a P1's follow-up ticket carries: one word of letters and
+ * Is this finding filed as a follow-up ticket, or left in the review's comment
+ * only (#1424)? A ticket costs a triager's turn and maybe a coder's, so it
+ * takes a finding likely to be real: a P2 two different reviewers reported, or
+ * a P1, unless OpenCode alone reported it. A P1 whose only reviewer has no run
+ * in the draft is filed: a gap in the record must not hide a serious bug.
+ */
+export function filesTicket(finding: Pick<Finding, "severity" | "reviewers">, runs: readonly Pick<ReviewerRun, "name" | "runner">[]): boolean {
+  const names = [...new Set(finding.reviewers)];
+  if (finding.severity === "P3") return false;
+  if (names.length > 1) return true;
+  if (finding.severity === "P2") return false;
+  return runs.find((run) => run.name === names[0])?.runner !== UNTRUSTED_ALONE_RUNNER;
+}
+
+/**
+ * The search token a finding's follow-up ticket carries: one word of letters and
  * digits, as `Tracker.findByBodyMarker` asks, so a retry after a failed post
  * adopts the ticket it already filed instead of filing a second. The repo is
  * in it, as in `verifier/report.ts`'s `fixMarker`: two repositories filing
@@ -398,15 +416,15 @@ export const ticketToken = (repo: string, pr: number, key: string): string =>
 /** Longest follow-up ticket title. */
 const TICKET_TITLE_CHARS = 120;
 
-/** The follow-up ticket a P1 finding is filed as: the finding, where it was found, and the token at the end. */
+/** The follow-up ticket a finding is filed as: its severity, the finding, where it was found, and the token at the end. */
 export function followUpTicket(
   finding: Finding,
   options: { repo: string; pr: number; head: string; panel: readonly Signer[] },
 ): { title: string; body: string; token: string } {
   const token = ticketToken(options.repo, options.pr, findingKey(finding));
-  const title = cut(oneLine(`reviewer P1 on PR #${options.pr}: ${finding.title}`), TICKET_TITLE_CHARS);
+  const title = cut(oneLine(`reviewer ${finding.severity} on PR #${options.pr}: ${finding.title}`), TICKET_TITLE_CHARS);
   const body = [
-    `The ralph reviewer found a P1 on https://github.com/${options.repo}/pull/${options.pr} at head \`${options.head}\`.`,
+    `The ralph reviewer found a ${finding.severity} on https://github.com/${options.repo}/pull/${options.pr} at head \`${options.head}\`.`,
     "",
     `**${finding.title.replace(/\*/g, "")}**`,
     "",

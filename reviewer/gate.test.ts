@@ -4,8 +4,9 @@
  * requests it skips, the settle window and the day's cap, one head to one
  * session, a session that ended without a draft, and the post itself —
  * observe mode writes nothing to GitHub or the tracker, comment mode posts
- * one body-only COMMENT review (no thread for a merge to wait on), files each
- * fresh P1 as one ticket, and never a finding twice (#347). The gate CLI
+ * one body-only COMMENT review (no thread for a merge to wait on), files a
+ * fresh P1, or a P2 two reviewers agree on, as one ticket (#1424), and never a
+ * finding twice (#347). The gate CLI
  * suite runs the real gate once against a fake `gh` and reads its outcome
  * file (#317).
  */
@@ -311,7 +312,7 @@ describe("publishing", () => {
     expect(h.tracker!.writes).toEqual([]);
     expect(h.calls.some((call) => call.args.some((arg) => arg.endsWith("/files")))).toBe(false);
     expect(h.record()).toMatchObject({ state: "observed", postedKeys: [] });
-    expect(h.lines).toContain(`#7 @ ${SHA.slice(0, 7)}: observe mode — would post one review of 3 findings and file 1 P1 ticket`);
+    expect(h.lines).toContain(`#7 @ ${SHA.slice(0, 7)}: observe mode — would post one review of 3 findings and file 2 tickets`);
   });
 
   it("observe mode never even searches the tracker", async () => {
@@ -324,7 +325,7 @@ describe("publishing", () => {
     expect(h.record()!.state).toBe("observed");
   });
 
-  it("comment mode posts one body-only COMMENT review listing every finding, and files the P1 as one needs-triage ticket", async () => {
+  it("comment mode posts one body-only COMMENT review listing every finding, and files the P1 and the agreed P2 as one needs-triage ticket each", async () => {
     const h = harness({ rules: { mode: "comment" } });
     await reviewed(h, three(), "comment");
     await h.poll();
@@ -344,18 +345,21 @@ describe("publishing", () => {
     for (const entry of three()) expect(review.body).toContain(markerFor(findingKey(entry)));
 
     const tickets = [...h.tracker!.issues.values()];
-    expect(tickets).toHaveLength(1);
-    const [ticket] = tickets;
+    expect(tickets).toHaveLength(2);
+    const [ticket, agreed] = tickets;
     expect(ticket!.labels).toEqual(["needs-triage"]);
     expect(ticket!.title).toBe("reviewer P1 on PR #7: Charges the card twice");
     expect(ticket!.body).toContain("https://github.com/example-org/acme-app/pull/7");
     expect(ticket!.body).toContain(SHA);
     expect(ticket!.body).toContain(`ralphreviewerexampleorgacmeapppr7k${findingKey(three()[0]!)}end`);
-    expect(review.body).toContain(`follow-up ticket ${h.tracker!.ref(ticket!.number)}`);
+    expect(agreed!.labels).toEqual(["needs-triage"]);
+    expect(agreed!.title).toBe("reviewer P2 on PR #7: Retry builds a new idempotency key");
+    expect(review.body).toContain(`\`src/sync/queue.ts:12\` · follow-up ticket ${h.tracker!.ref(ticket!.number)}`);
+    expect(review.body).toContain(`\`src/sync/queue.ts:41\` · follow-up ticket ${h.tracker!.ref(agreed!.number)}`);
 
     expect(h.record()).toMatchObject({ state: "posted", posted: { reviewId: 991, inline: 0, outside: 3 } });
     expect(h.record()!.postedKeys).toHaveLength(3);
-    expect(h.lines.at(-1)).toMatch(/posted review 991 — 3 findings; P1 tickets #\d+ \(1 filed, 0 adopted\)/);
+    expect(h.lines.at(-1)).toMatch(/posted review 991 — 3 findings; tickets #\d+, #\d+ \(2 filed, 0 adopted\)$/);
   });
 
   it("files no second ticket and posts nothing new when the same head is drafted again", async () => {
@@ -367,7 +371,7 @@ describe("publishing", () => {
     await redrafted(h, three());
     await h.poll();
     expect(posts(h)).toHaveLength(1);
-    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.issues.size).toBe(2);
     expect(h.lines.at(-1)).toMatch(/nothing new to post \(3 findings, 3 already posted\)/);
   });
 
@@ -386,7 +390,7 @@ describe("publishing", () => {
     expect(h.lines.at(-1)).toMatch(/nothing new to post \(1 finding, 1 already posted\)/);
   });
 
-  it("files one ticket for two P1s of one key in one draft", async () => {
+  it("files one ticket for two P1s of one key in one draft, and counts one", async () => {
     const h = harness({ rules: { mode: "comment" } });
     await reviewed(h, [
       finding({ severity: "P1", line: 12, title: "Charges the card twice" }),
@@ -396,44 +400,94 @@ describe("publishing", () => {
     expect(h.tracker!.issues.size).toBe(1);
     expect(h.tracker!.writes.filter((write) => write.startsWith("create"))).toHaveLength(1);
     expect(h.record()!.state).toBe("posted");
+    expect(h.lines.at(-1)).toMatch(/2 findings; tickets #\d+ \(1 filed, 0 adopted\)$/);
+  });
+
+  it.each([
+    ["observe", "would post one review of 2 findings and file 1 ticket"],
+    ["comment", "2 findings; 1 ticket not filed: the tracker is not connected"],
+  ] as const)("counts tickets, not findings, when %s mode files none", async (mode, said) => {
+    const h = harness({ rules: { mode }, tracker: null });
+    await reviewed(h, [finding(), finding({ line: 300 })], mode);
+    await h.poll();
+    expect(h.lines.at(-1)!.endsWith(said)).toBe(true);
+    if (mode === "comment") {
+      expect(JSON.parse(posts(h)[0]!.input!).body).toContain("\n1 finding was not filed as a ticket: the tracker is not connected.\n");
+    }
   });
 
   it("labels the ticket with the reviewed repository, in a project with several (#922)", async () => {
     const h = harness({ rules: { mode: "comment" }, repoLabels: ["repo:web"] });
     await reviewed(h, three(), "comment");
     await h.poll();
-    expect([...h.tracker!.issues.values()].map((issue) => issue.labels)).toEqual([["needs-triage", "repo:web"]]);
+    expect([...h.tracker!.issues.values()].map((issue) => issue.labels)).toEqual([["needs-triage", "repo:web"], ["needs-triage", "repo:web"]]);
   });
 
-  it("adopts the ticket a failed post already filed, rather than filing it twice", async () => {
+  it("adopts the tickets a failed post already filed, rather than filing them twice", async () => {
     const h = harness({ rules: { mode: "comment" }, failPost: true });
     await reviewed(h, three(), "comment");
     await h.poll();
-    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.issues.size).toBe(2);
     expect(h.record()!.state).toBe("drafted");
     h.state.failPost = false;
     await h.poll();
-    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.issues.size).toBe(2);
     expect(h.record()!.state).toBe("posted");
-    expect(h.lines.at(-1)).toMatch(/\(0 filed, 1 adopted\)/);
+    expect(h.lines.at(-1)).toMatch(/\(0 filed, 2 adopted\)/);
   });
 
-  it("files nothing for P2 and P3 findings", async () => {
+  it.each<[string, Partial<Finding>]>([
+    ["a P2 from one reviewer", { reviewers: ["claude"] }],
+    ["a P3 from two reviewers", { severity: "P3" }],
+    ["a P1 from opencode alone", { severity: "P1", reviewers: ["opencode"] }],
+  ])("lists %s in the review, and files nothing", async (_, over) => {
     const h = harness({ rules: { mode: "comment" } });
-    await reviewed(h, three().slice(1), "comment");
+    await reviewed(h, [finding(over)], "comment");
     await h.poll();
     expect(posts(h)).toHaveLength(1);
+    const { body } = JSON.parse(posts(h)[0]!.input!);
+    expect(body).toContain(markerFor(findingKey(finding())));
+    expect(body).not.toContain("ticket");
     expect(h.tracker!.writes).toEqual([]);
+    expect(h.lines.at(-1)).toMatch(/posted review 991 — 1 finding$/);
   });
 
-  it("still posts the review with no tracker, and says the P1 was not filed and why", async () => {
+  it.each<[string, Partial<Finding>, string, string]>([
+    ["a P2 from two reviewers", {}, "P2", "Found by claude (`claude-opus-5-5`) · opencode (`opencode-go/deepseek-v4.1-flash`)."],
+    ["a P1 from claude alone", { severity: "P1", reviewers: ["claude"] }, "P1", "Found by claude (`claude-opus-5-5`)."],
+    ["a P1 whose reviewer has no run in the draft", { severity: "P1", reviewers: ["gone"] }, "P1", "Found by gone."],
+  ])("files %s as one needs-triage ticket that names its severity and reviewers", async (_, over, severity, foundBy) => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding(over)], "comment");
+    await h.poll();
+    const tickets = [...h.tracker!.issues.values()];
+    expect(tickets).toHaveLength(1);
+    expect(tickets[0]!.labels).toEqual(["needs-triage"]);
+    expect(tickets[0]!.title).toBe(`reviewer ${severity} on PR #7: Retry builds a new idempotency key`);
+    expect(tickets[0]!.body).toContain(`found a ${severity} on https://github.com/example-org/acme-app/pull/7`);
+    expect(tickets[0]!.body).toContain(foundBy);
+    expect(JSON.parse(posts(h)[0]!.input!).body).toContain(`follow-up ticket ${h.tracker!.ref(tickets[0]!.number)}`);
+  });
+
+  it("files no second ticket for an agreed P2 drafted again", async () => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding()], "comment");
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    await redrafted(h, [finding()]);
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(posts(h)).toHaveLength(1);
+  });
+
+  it("still posts the review with no tracker, and says how many findings were not filed and why", async () => {
     const h = harness({ rules: { mode: "comment" }, tracker: null });
     await reviewed(h, three(), "comment");
     await h.poll();
     expect(posts(h)).toHaveLength(1);
-    expect(JSON.parse(posts(h)[0]!.input!).body).toContain("not filed as a ticket: the tracker is not connected");
+    expect(JSON.parse(posts(h)[0]!.input!).body).toContain("\n2 findings were not filed as tickets: the tracker is not connected.\n");
     expect(h.record()!.state).toBe("posted");
-    expect(h.lines.at(-1)).toMatch(/1 P1 ticket not filed: the tracker is not connected/);
+    expect(h.lines.at(-1)).toMatch(/; 2 tickets not filed: the tracker is not connected$/);
   });
 
   it("posts no review when the ticket cannot be filed, and keeps the draft for the next poll", async () => {
@@ -479,14 +533,14 @@ describe("a pull request that left the open list (#642)", () => {
   /** A list at the limit that does not carry #7. */
   const fullList = (): ListedPull[] => Array.from({ length: LIST_LIMIT }, (_, index) => pull({ number: 100 + index, isDraft: true }));
 
-  it("publishes the review of the head that merged on the next poll, files its P1 once, then forgets it unread", async () => {
+  it("publishes the review of the head that merged on the next poll, files its tickets once, then forgets it unread", async () => {
     const h = harness({ rules: { mode: "comment" } });
     await reviewed(h, [p1(), finding()], "comment");
     leaves(h, "MERGED");
     await h.poll();
     expect(posts(h)).toHaveLength(1);
     expect(JSON.parse(posts(h)[0]!.input!)).toMatchObject({ commit_id: SHA, event: "COMMENT" });
-    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.issues.size).toBe(2);
     expect(h.record()!.state).toBe("posted");
     const before = h.calls.length;
     await h.poll();
@@ -494,7 +548,7 @@ describe("a pull request that left the open list (#642)", () => {
     // The list and nothing else.
     expect(h.calls.length).toBe(before + 1);
     expect(posts(h)).toHaveLength(1);
-    expect(h.tracker!.issues.size).toBe(1);
+    expect(h.tracker!.issues.size).toBe(2);
   });
 
   it("publishes the automatic draft of a session that ended, on the first poll after it", async () => {
@@ -532,7 +586,7 @@ describe("a pull request that left the open list (#642)", () => {
     expect(posts(h)).toEqual([]);
     expect(h.tracker!.writes).toEqual([]);
     expect(h.record()!.state).toBe("observed");
-    expect(h.lines).toEqual([`#7 @ ${SHA.slice(0, 7)}: observe mode — would post one review of 1 finding and file 1 P1 ticket`]);
+    expect(h.lines).toEqual([`#7 @ ${SHA.slice(0, 7)}: observe mode — would post one review of 1 finding and file 1 ticket`]);
   });
 
   it.each([

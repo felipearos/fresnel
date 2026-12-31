@@ -4,6 +4,7 @@ import {
   alreadyPosted,
   badgeOf,
   draftProblems,
+  filesTicket,
   findingKey,
   followUpTicket,
   markerFor,
@@ -153,9 +154,9 @@ describe("the summary review", () => {
     expect(summaryEntries(body).map((entry) => markerOf(entry.body))).toEqual([findingKey(finding), findingKey(p3)]);
   });
 
-  it("says why the P1s were not filed, when they were not", () => {
-    const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding], panel, ticketsNote: "The P1 finding was not filed as a ticket: no tracker." });
-    expect(body).toContain("The P1 finding was not filed as a ticket: no tracker.");
+  it("says why findings were not filed, when they were not", () => {
+    const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding], panel, ticketsNote: "1 finding was not filed as a ticket: no tracker." });
+    expect(body).toContain("1 finding was not filed as a ticket: no tracker.");
     expect(body).not.toContain("follow-up ticket");
   });
 
@@ -212,7 +213,30 @@ describe("the summary review", () => {
   });
 });
 
-describe("a P1's follow-up ticket", () => {
+describe("which findings are filed as a ticket (#1424)", () => {
+  const runs = [
+    { name: "claude", runner: "claude" },
+    { name: "deepseek", runner: "opencode" },
+    { name: "glm", runner: "opencode" },
+  ];
+  it.each<[string, Finding["severity"], string[], boolean]>([
+    ["a P1 from claude alone", "P1", ["claude"], true],
+    // Named apart from its runner: the rule reads the run, not the name.
+    ["a P1 from an opencode reviewer alone", "P1", ["deepseek"], false],
+    ["a P1 naming one opencode reviewer twice", "P1", ["deepseek", "deepseek"], false],
+    ["a P1 from two opencode reviewers", "P1", ["deepseek", "glm"], true],
+    ["a P1 whose reviewer has no run", "P1", ["gone"], true],
+    ["a P2 from two reviewers", "P2", ["claude", "deepseek"], true],
+    ["a P2 from one reviewer", "P2", ["claude"], false],
+    ["a P2 naming one reviewer twice", "P2", ["claude", "claude"], false],
+    ["a P3 from one reviewer", "P3", ["claude"], false],
+    ["a P3 from two reviewers", "P3", ["claude", "deepseek"], false],
+  ])("%s", (_, severity, reviewers, filed) => {
+    expect(filesTicket({ severity, reviewers }, runs)).toBe(filed);
+  });
+});
+
+describe("a finding's follow-up ticket", () => {
   it("names the pull request, the head, the finding and who found it, and ends with its one-word token", () => {
     const finding: Finding = { ...raw(), severity: "P1", reviewers: ["claude"] };
     const ticket = followUpTicket(finding, { repo: "example-org/acme-app", pr: 7, head: "a".repeat(40), panel: [{ name: "claude", model: "claude-opus-5-5" }] });
@@ -225,6 +249,11 @@ describe("a P1's follow-up ticket", () => {
     expect(ticket.body).toContain("`src/sync/queue.ts:42`");
     expect(ticket.body).toContain("Found by claude (`claude-opus-5-5`).");
     expect(ticket.body.endsWith(`<!-- ${ticket.token} -->`)).toBe(true);
+    // The severity is said, and is no part of the token: a changed one adopts the ticket already filed.
+    const p2 = followUpTicket({ ...finding, severity: "P2" }, { repo: "example-org/acme-app", pr: 7, head: "a".repeat(40), panel: [] });
+    expect(p2.title).toBe(`reviewer P2 on PR #7: ${finding.title}`);
+    expect(p2.body).toContain("found a P2 on https://github.com/example-org/acme-app/pull/7");
+    expect(p2.token).toBe(ticket.token);
     expect(followUpTicket({ ...finding, title: "x".repeat(300) }, { repo: "r/r", pr: 7, head: "a", panel: [] }).title.length).toBeLessThanOrEqual(120);
   });
 });
