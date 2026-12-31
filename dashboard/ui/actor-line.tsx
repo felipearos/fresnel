@@ -1,7 +1,7 @@
 /**
  * Who acts next on a ticket, drawn (#942): the name as a chip and the reason
- * beside it. The flow cards, the Backlog and the side panel share it, so the
- * operator learns one look for "this is yours".
+ * beside it. The flow cards, the Backlog's lists and the side panel share it;
+ * the Backlog's spec tree marks a ticket of yours with a pink person instead.
  */
 import { UserRound } from "lucide-react";
 

@@ -2299,7 +2299,11 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
   in there.
 - **Who acts next** (#942). One pure function, `whoActs` in
   `ui/blocked-model.ts`, says who has to move a ticket on and why in a line,
-  and `ui/actor-line.tsx` draws it wherever a page shows one ticket's answer. The
+  and `ui/actor-line.tsx` draws it wherever a page shows one ticket's answer. In
+  the desktop Backlog's spec tree an answer of "you" is a mark instead, the person in
+  `--status-you`, with the reason in its tip and no line under the row; it stands
+  beside the row's own mark when that says blocked, merging or running, and
+  replaces it otherwise. The
   lists of what waits for the operator (the Backlog's **For you**, the factory's
   **Needs you**, for every project, and the side panel's **Needs you**), and the By
   spec tree's **For you** filter, are the
