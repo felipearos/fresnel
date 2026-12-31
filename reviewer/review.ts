@@ -108,8 +108,8 @@ function panelFor(root: string): ResolvedReviewers {
 const logsFor = (root: string, number: number, head: string): string =>
   join(root, ".ralph", "logs", "reviewer", `pr-${number}-${head.slice(0, 12)}`);
 
-function git(cwd: string, args: string[], timeoutMs = 120_000): { ok: boolean; out: string; err: string } {
-  const run = spawnSync("git", args, { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+function git(cwd: string, args: string[], timeoutMs = 120_000, env: NodeJS.ProcessEnv = {}): { ok: boolean; out: string; err: string } {
+  const run = spawnSync("git", args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   return { ok: run.status === 0, out: (run.stdout ?? "").trim(), err: (run.stderr ?? "").trim() };
 }
 
@@ -407,10 +407,16 @@ async function runAxis(options: {
         break;
       }
       // Per attempt: a fallback has less time than the first model had.
+      let attemptBrief = briefPath;
       if (options.diff !== null) {
-        try { writeFileSync(briefPath, options.brief + opencodeNotes(options.diff, options.base, seconds)); } catch {}
+        // Beside the plain brief, which a failed write must leave whole.
+        const noted = briefPath.replace(/\.md$/, `-${slot + 1}.md`);
+        try {
+          writeFileSync(noted, options.brief + opencodeNotes(options.diff, options.base, seconds));
+          attemptBrief = noted;
+        } catch {}
       }
-      const result = await attempt({ reviewer, model, axis, dir, base: options.base, briefPath, seconds });
+      const result = await attempt({ reviewer, model, axis, dir, base: options.base, briefPath: attemptBrief, seconds });
       if (result.why === null) {
         return done(model, 0, null, result.stdout, result.findings, result.dropped);
       }
@@ -519,7 +525,7 @@ async function run(args: string[]): Promise<number> {
     console.log(`review: #${found.number} @ ${found.head.slice(0, 7)} — running ${panel.reviewers.length} reviewer${panel.reviewers.length === 1 ? "" : "s"} (${panel.source} panel), each axis up to ${AXIS_TIMEOUT_SECONDS}s; logs in ${logs}`);
     // Read once, for the OpenCode reviewers. Unreadable, they fetch it themselves as before.
     const diff = panel.reviewers.some((reviewer) => reviewer.runner === "opencode")
-      ? git(root, [`--attr-source=${EMPTY_TREE}`, "diff", "--no-ext-diff", "--no-textconv", `origin/${pull.baseRefName}...${found.head}`])
+      ? git(root, ["diff", "--no-ext-diff", "--no-textconv", `origin/${pull.baseRefName}...${found.head}`], undefined, { GIT_ATTR_SOURCE: EMPTY_TREE })
       : null;
     const jobs: Promise<AxisResult>[] = [];
     const skipped: ReviewerRun[] = [];
