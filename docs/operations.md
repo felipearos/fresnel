@@ -4056,7 +4056,9 @@ the iteration goes on as usual. Without one the run stops as failed. The stop is
 recorded as `no-sigil`, so the reconciler starts the loop again as it does
 after a missing sigil, and its reason names `loop/phase.ts ending`. The claim,
 the branch and the phase ledger are kept, and no recovery turn is spent, because
-the session may have ended properly. To repair it, run the command by hand on the turn's
+the session may have ended properly. The speed ledger names such an iteration's
+ending `unread`. A turn the usage limit rejected waits for the reset as always,
+readable or not. To repair the reader, run the command by hand on the turn's
 `.ralph/logs/iter-*.final.txt`: the fault is in the harness checkout.
 
 At every boundary but `select → finish` (the shepherd path, which runs on a

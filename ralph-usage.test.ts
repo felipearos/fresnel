@@ -207,6 +207,20 @@ describe('a turn the usage limit rejected', () => {
     expect(existsSync(join(work.root, '.ralph/logs/usage-wait.json'))).toBe(false);
   }, 30_000);
 
+  it('waits when the rejected turn\'s ending could not be read either (#1264)', () => {
+    const work = scratchWorktree();
+    const run = runSupervisor(work, ['1'], {
+      ...FAST,
+      FAKE_STREAM_SEQUENCE: rejected(work, 'rejected.jsonl', { resetsAt: resetIn(1) }),
+      // One ask a turn, so only the rejected turn's answer is spoiled.
+      FAKE_ENDING: 'fail',
+      FAKE_ENDING_TIMES: '1',
+      RALPH_ENDING_RETRY_SECONDS: '0',
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expectWaitedAndResumed(run);
+  });
+
   it('waits the default when the rejection names no reset', () => {
     const work = scratchWorktree();
     const stream = rejected(work, 'rejected.jsonl', {}, "You've hit your session limit");

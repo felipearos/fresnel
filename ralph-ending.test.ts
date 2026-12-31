@@ -115,6 +115,20 @@ describe('how a turn ended', () => {
     expect(run.argv.filter((line) => acted.test(line))).toEqual([]);
   });
 
+  // `08` is a broken octal to bash arithmetic, and `soon` is no number: neither
+  // may cost the second ask, let alone the run.
+  it.each(['08', 'soon'])('asks again with a retry time of %j', (seconds) => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_SIGIL: '<ralph>DONE</ralph>',
+      FAKE_ENDING: 'fail',
+      FAKE_ENDING_TIMES: '1',
+      RALPH_ENDING_RETRY_SECONDS: seconds,
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(turns(run)).toHaveLength(1);
+    expect(endingCalls(run)).toHaveLength(2);
+  });
+
   it('settles a message with COMPLETE and DONE on COMPLETE, for the backoff as for the stop', () => {
     const run = runSupervisor(scratchWorktree(), ['1'], {
       // A shepherd PR, because the backoff is asked to settle only when there is one.

@@ -1214,10 +1214,6 @@ done
 # Extra `ci/pr-wait.ts` flags, for a test that cannot wait out a real interval.
 read -r -a RALPH_PR_WAIT_FLAGS <<< "${RALPH_PR_WAIT_ARGS:-}"
 
-# `<ralph>AWAIT_HOST <n></ralph>`: the session needs a heavy local command the
-# project's host fence refuses while CI is busy, for an acceptance criterion CI
-# does not produce. `claims/host-lease.ts` owns the policy; `await_host` below runs it.
-
 # --- Phase boundaries ---------------------------------------------------------
 # An iteration yields at each boundary between its five phases (select,
 # implement, verify, review, finish — `ralph/phase.ts` owns the roster) with
@@ -1603,9 +1599,9 @@ take_gate_outcome() { # <file> [once]
 ENDING_TIMEOUT_SECONDS=60
 # How long after its first failure the command is asked again. A harness
 # checkout that is being updated is whole again well within it. A bad value is
-# the default, never a stop; more than six digits would be a wait without an end.
+# the default, never a stop, and so is one over four digits, which is hours.
 ENDING_RETRY_SECONDS="${RALPH_ENDING_RETRY_SECONDS:-60}"
-[[ "$ENDING_RETRY_SECONDS" =~ ^[0-9]{1,6}$ ]] || ENDING_RETRY_SECONDS=60
+[[ "$ENDING_RETRY_SECONDS" =~ ^[0-9]{1,4}$ ]] || ENDING_RETRY_SECONDS=60
 clear_ending() {
   ENDING_KIND=none ENDING_SIGIL="" ENDING_TICKET="" ENDING_PR=""
   ENDING_MODE="" ENDING_NEXT="" ENDING_LAST=""
@@ -2418,7 +2414,9 @@ release_host_lease() {
   (export_host_lease_secrets; bun "${RALPH_HOME}/claims/host-lease.ts" release) 2>> "$SUPERVISOR_LOG" || true
 }
 
-# The session ended `<ralph>AWAIT_HOST <n></ralph>`: wait, with no model, for
+# The session ended `<ralph>AWAIT_HOST <n></ralph>`: it needs a heavy local command
+# the project's host fence refuses while CI is busy, for an acceptance criterion
+# CI does not produce. `claims/host-lease.ts` owns the policy. Wait, with no model, for
 # `claims/host-lease.ts` to grant or refuse a quiet host (or the device, #651), then resume THIS session with
 # the answer, and release the lease when that turn ends — whatever it ended with.
 # Once per iteration: a second request is refused without asking the store.
@@ -4373,26 +4371,6 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     exit 0
   fi
 
-  # Nobody could say how the session ended, so nothing below may run: every
-  # branch acts on an ending, `none` included. Before the backoff settle and the
-  # clearing of the phase ledger, because a guess there would strike or reset a
-  # backoff, or drop the phases of a ticket that is not finished. The claim, the
-  # branch and the ledger are kept for the next run. The event is `no-sigil`
-  # because the reconciler starts that one again, and a harness checkout caught
-  # half way through an update is whole by then.
-  if [ "$ENDING_KIND" = unread ]; then
-    say "${LOOP_DISPLAY}: iteration ${i}: loop/phase.ts ending could not say how the session ended (${ENDING_REFUSED}) — stopping for safety; the claim is kept."
-    record --event no-sigil --stop failed --detail "$log" \
-      --why "iteration ${i}: loop/phase.ts ending could not say how the session ended (${ENDING_REFUSED}); the claim is kept; see ${log}"
-    # As in the usage-limit branch below: no settle runs, so this iteration's
-    # blocker and park hand-off go here, and so does a closed ticket's lease,
-    # which nothing would resume.
-    rm -f .ralph/logs/retry-blocker.json .ralph/logs/block-park.json
-    release_closed_ticket
-    say "       $(bun "${RALPH_HOME}/runners/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
-    exit 1
-  fi
-
   # Rejected by the account's usage limit — the main turn, its recovery, or
   # whichever session ran last (a PR wait's, a phase resume's, the token cap's
   # handoff), whose events are the last in the file. The cap's marker does not
@@ -4401,8 +4379,9 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
   # clear the phase ledger: the claim, the branch and the ledger are kept, and
   # the top of the loop waits out the reset. Not counted against the cap:
   # ~15 loops share one limit and hit it nightly, and a night of waits would
-  # otherwise retire a loop that never failed.
-  if [ "$ENDING_KIND" = none ] && usage_limited; then
+  # otherwise retire a loop that never failed. Asked for an ending that could not
+  # be read too: the events say why that turn ended, whatever its message holds.
+  if { [ "$ENDING_KIND" = none ] || [ "$ENDING_KIND" = unread ]; } && usage_limited; then
     say "${LOOP_DISPLAY}: iteration ${i} hit the account's usage limit — ${USAGE_WAIT_SAID}; the claim is kept."
     record --event usage-wait --stage gate --detail "$USAGE_WAIT_SAID"
     claude_account_limited
@@ -4415,6 +4394,26 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
     release_closed_ticket
     i=$((i - 1))
     continue
+  fi
+
+  # Nobody could say how the session ended, so nothing below may run: every
+  # branch acts on an ending, `none` included. Before the backoff settle and the
+  # clearing of the phase ledger, because a guess there would strike or reset a
+  # backoff, or drop the phases of a ticket that is not finished. The claim, the
+  # branch and the ledger are kept for the next run. The event is `no-sigil`
+  # because the reconciler starts that one again, and a harness checkout caught
+  # half way through an update is whole by then.
+  if [ "$ENDING_KIND" = unread ]; then
+    say "${LOOP_DISPLAY}: iteration ${i}: loop/phase.ts ending could not say how the session ended (${ENDING_REFUSED}) — stopping for safety; the claim is kept."
+    record --event no-sigil --stop failed --detail "$log" \
+      --why "iteration ${i}: loop/phase.ts ending could not say how the session ended (${ENDING_REFUSED}); the claim is kept; see ${log}"
+    # As in the usage-limit branch above: no settle runs, so this iteration's
+    # blocker and park hand-off go here, and so does a closed ticket's lease,
+    # which nothing would resume.
+    rm -f .ralph/logs/retry-blocker.json .ralph/logs/block-park.json
+    release_closed_ticket
+    say "       $(bun "${RALPH_HOME}/runners/runner-failure.ts" status --line 2>/dev/null || echo 'runner failures: unavailable')"
+    exit 1
   fi
 
   # An iteration ran, so the next spent wait may try the put-down again. Past

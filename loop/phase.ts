@@ -89,7 +89,7 @@ export const PHASE_SECTIONS: Record<Phase, string> = {
  * The ticket is optional in the grammar so a sigil that omits it
  * still yields — the supervisor then asks the tracker for this loop's claim.
  */
-const PHASE_SIGIL_SOURCE = `<ralph>PHASE (${PHASES.join("|")})( #?[0-9]+)?</ralph>`;
+const PHASE_SIGIL_SOURCE = `<ralph>PHASE (${PHASES.join("|")})( #?[0-9]{1,15})?</ralph>`;
 
 const isSigil = (value: string): value is Sigil => (SIGILS as readonly string[]).includes(value);
 
@@ -100,8 +100,11 @@ export type SessionSignal =
   | { kind: "phase"; next: Phase; ticket: number | null }
   | { kind: "none" };
 
-const AWAIT = /<ralph>AWAIT_PR ([0-9]+)(?: (ci|merge))?<\/ralph>/g;
-const HOST = /<ralph>AWAIT_HOST #?([0-9]+)<\/ralph>/g;
+// At most 15 digits in every number: a longer one is no ticket or pull request,
+// and past 21 digits `String(Number(…))` prints `1e+21`, which the supervisor cannot
+// use. Read as malformed, it gets the missing-sigil recovery instead.
+const AWAIT = /<ralph>AWAIT_PR ([0-9]{1,15})(?: (ci|merge))?<\/ralph>/g;
+const HOST = /<ralph>AWAIT_HOST #?([0-9]{1,15})<\/ralph>/g;
 
 /**
  * How the supervisor reads a session's final message, in one precedence order:

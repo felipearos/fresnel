@@ -144,6 +144,10 @@ describe("reading a session's final message", () => {
     ["<ralph>AWAIT_PR </ralph>", "AWAIT_PR"],
     ["<ralph>AWAIT_HOST</ralph>", "AWAIT_HOST"],
     ["<ralph>AWAIT_HOST soon</ralph>", "AWAIT_HOST"],
+    // Longer than any number the answer could print as digits.
+    ["<ralph>AWAIT_PR 1000000000000000000000</ralph>", "AWAIT_PR"],
+    ["<ralph>AWAIT_HOST 1000000000000000000000</ralph>", "AWAIT_HOST"],
+    ["<ralph>PHASE implement 1000000000000000000000</ralph>", "PHASE"],
     ["", ""],
   ])("reads a malformed sigil (%j) as no sigil at all, and still names it", (final, last) => {
     expect(answer(final)).toEqual(lines({ kind: "none", last }));
