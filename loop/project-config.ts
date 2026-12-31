@@ -575,7 +575,8 @@ export interface ProjectConfig {
    * — is the harness's, in `models/models.json` `reviewers`.
    *
    * `settleMinutes` is how long a head commit must stay unchanged before it
-   * is reviewed, so a loop pushing three fixes in a row is reviewed once.
+   * is reviewed, so a loop pushing three fixes in a row is reviewed at the
+   * last. A pull request gets one published review, whatever is pushed after.
    * `maxPerDay` caps reviews a UTC day, and the skips keep drafts, Renovate
    * bumps, docs-only diffs (every changed path matches `docsPattern`) and
    * tests-only diffs (every one matches `testsPattern` or `docsPattern`) off

@@ -3038,8 +3038,7 @@ Rolling one out on loggd is in
 ### The reviewer
 
 A `reviewer` loop (loggd#3618) reviews each open pull request once, at the
-first head that settles, with a
-**panel**: several reviewers, each a runner and a model, every one reading the
+first head that settles, with a **panel**: several reviewers, each a runner and a model, every one reading the
 same diff. Their findings are merged — two reviewers that agree make one
 comment signed by both — and posted as one `COMMENT` review whose body lists
 every finding, tagged `P1`–`P3`. It is **non-blocking** (#347): it never sets a
@@ -3098,10 +3097,10 @@ recorded as `a tests-only diff`. CI, scripts and configuration are not tests,
 so by default `.github/`, `.sh`, YAML and TOML files, `*.config.*`,
 `package.json`, `tsconfig*.json` and `.env*` do not count, in a test folder
 either. A diff of 100 files or more is never skipped for its paths, since
-GitHub's list may be cut short there. It also skips every later head of a pull
-request that has had its review: one published review each, in either mode. A
-head is reviewed once it has not moved for
-`settleMinutes` (5), at most `maxPerDay` heads a UTC day (80), so the panel's
+GitHub's list may be cut short there. A pull request that has had its published
+review, in either mode, is not reviewed again when its head moves. A head is
+reviewed once it has not moved for `settleMinutes` (5), at most `maxPerDay`
+heads a UTC day (80), so the panel's
 usage windows — OpenCode Go's five-hour and weekly limits are shared with
 other tools on the host — go to code that settled.
 
@@ -3151,9 +3150,10 @@ says which. One missing from a full list but still open is treated as any open
 one: published at the same head, started over at a new one. A state GitHub does
 not answer keeps the review for the next poll, three failed attempts at most,
 as for a failed post. A pull request that closes with no review finished or
-running is forgotten, and none is handed to a session once it has left the open
-list. That list stops at 100 pull requests: a full one proves nothing about
-those missing from it, so their records stay.
+running is forgotten, so one reopened later is reviewed again, and none is
+handed to a session once it has left the open list. That list stops at 100 pull
+requests: a full one proves nothing about those missing from it, so their
+records stay.
 
 **Follow-up tickets.** Before posting, the gate files some of the fresh
 findings, each as one ticket (#1424):
@@ -3183,8 +3183,10 @@ gate's log line say how many findings were not filed and why.
 **Modes.** `observe` (the default) does every read and records what it would
 have posted, in the store and the gate's log line, which also counts the
 tickets it would have filed, and writes nothing to GitHub or the tracker.
-`comment` posts the review and files the tickets. Switch with a merged config change; the gate
-reads the rules from the base branch on each poll, so no restart is needed:
+`comment` posts the review and files the tickets. Switch with a merged config
+change; the gate reads the rules from the base branch on each poll, so no
+restart is needed. A pull request already `observed` has had its review, so
+`comment` does not post on it:
 
 ```json
 "reviewer": { "mode": "comment" }

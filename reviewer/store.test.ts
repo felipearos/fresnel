@@ -97,6 +97,12 @@ describe("sightings", () => {
       expect(recordSighting(legacy(state), sighting(), later(10)).state).toBe(state);
     });
 
+    it.each([1, MAX_ATTEMPTS])("counts it as reviewed when its repeat review ends with no draft, after %i attempts", (attempts) => {
+      const store = legacy("reviewing");
+      store.pulls["7"]!.attempts = attempts;
+      expect(recordFailure(store, "7", NOW).state).toBe("posted");
+    });
+
     it("reads a record with no keys at all as one with none", () => {
       const store = seeded();
       delete (store.pulls["7"] as Partial<PullRecord>).postedKeys;

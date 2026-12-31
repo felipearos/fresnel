@@ -530,7 +530,7 @@ describe("publishing", () => {
   it.each<[string, Partial<Finding>, Partial<Finding>]>([
     ["a P1 from opencode alone that claude confirms", { severity: "P1", reviewers: ["opencode"] }, { severity: "P1" }],
     ["a P2 from one reviewer that both report, reworded", { reviewers: ["claude"] }, { line: 42, title: "Idempotency key is new on every retry" }],
-  ])("files %s on a later head, once, though it was posted already", async (_, first, later) => {
+  ])("files %s in a second review, once, though it was posted already", async (_, first, later) => {
     const h = harness({ rules: { mode: "comment" } });
     await reviewed(h, [finding(first)], "comment");
     await h.poll();
@@ -540,14 +540,14 @@ describe("publishing", () => {
     expect(h.tracker!.issues.size).toBe(1);
     expect(posts(h)).toHaveLength(2);
     expect(JSON.parse(posts(h)[1]!.input!).body).toContain("follow-up ticket");
-    // The second review names the ticket, so a third head repeats neither.
+    // The second review names the ticket, so a third repeats neither.
     await redrafted(h, [finding(first), finding(later)]);
     await h.poll();
     expect(h.tracker!.issues.size).toBe(1);
     expect(posts(h)).toHaveLength(2);
   });
 
-  it("does not repeat a posted finding on every head while there is no tracker to file it in", async () => {
+  it("does not repeat a posted finding in a second review while there is no tracker to file it in", async () => {
     const h = harness({ rules: { mode: "comment" }, tracker: null });
     await reviewed(h, [finding()], "comment");
     await h.poll();
@@ -647,6 +647,16 @@ describe("one review per pull request (#1423)", () => {
     h.setNow(at(60));
     expect(await h.poll()).toEqual(NONE_DUE);
     expect(h.record()).toMatchObject({ state: "posted", postedKeys: ["k1"] });
+  });
+
+  it("does not hand over an older store's repeat review again when its session ends with nothing", async () => {
+    const h = harness();
+    await h.poll();
+    h.setNow(at(6));
+    expect((await h.poll()).work).toBe(true);
+    await withStore(h.storePath, (store) => { store.pulls["7"]!.postedKeys = ["k1"]; });
+    expect(await h.poll()).toEqual(NONE_DUE);
+    expect(h.record()!.state).toBe("posted");
   });
 
   it.each([["seen", false], ["skipped", true]] as const)("counts a review posted while another gate reset the record to a new head: %s", async (_, isDraft) => {

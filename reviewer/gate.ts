@@ -448,9 +448,9 @@ async function publishOne(
   for (const review of reviews) existing.push(...summaryEntries(review.body ?? ""));
   const postedKeys = new Set(record.postedKeys);
   const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
-  // A finding an earlier head only commented on, which now earns a ticket, is
-  // posted once more: that entry names the ticket, which is how the next head
-  // knows it is filed. Not without a tracker, or every head would repeat it.
+  // A finding an earlier review only commented on, which now earns a ticket, is
+  // posted once more: that entry names the ticket, which is how another review
+  // knows it is filed. Not without a tracker, or each would repeat it.
   const earnsTicket = (finding: Finding): boolean =>
     filing.tracker !== null && filesTicket(finding, draft.runs) && postedUnfiled(finding, existing);
   const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys) || earnsTicket(finding));

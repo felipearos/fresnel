@@ -333,6 +333,9 @@ export function recordFailure(store: ReviewerStore, key: string, now: Date): Pul
   const record = store.pulls[key];
   if (record === undefined) throw new Error(`no reviewer record for pull request #${key}`);
   if (record.state === "reviewing" && record.draft !== null && record.draft.head === record.head) record.state = "drafted";
+  // An older store's repeat review that came to nothing: the pull request had
+  // its review, and `seen` would be handed over again in this same poll.
+  else if (record.state === "reviewing" && (record.postedKeys ?? []).length > 0) record.state = "posted";
   else if (record.state === "reviewing") record.state = record.attempts >= MAX_ATTEMPTS ? "failed" : "seen";
   record.updatedAt = now.toISOString();
   return record;
