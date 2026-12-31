@@ -276,22 +276,35 @@ export function attemptBudget(models: number, slot: number, usedSeconds: number,
  */
 const RECORDED_KIND = /^inspect: runner-failure: \S+ — ([\w-]+) \((?:live|post-hoc)\);/gm;
 
+/** `inspect.sh`'s own word that the run was killed at its budget, which for a fallback is a fraction. */
+const KILLED = /^inspect: TIMED OUT after (\d+)(?:\.\d+)?s/m;
+
 /**
- * Why an `inspect.sh` run failed, from its exit and stderr. The recorded kind
- * decides, with its own evidence only: the signals printed after it may be of
- * other kinds, such as a denial the run met before its timeout (#1426).
+ * The failure `observe` recorded, with its own evidence only: the signals
+ * printed after it may be of other kinds, such as a denial the run met before
+ * its timeout (#1426). Null when nothing was recorded.
  */
+function recordedFailure(stderr: string): { kind: string; evidence: string } | null {
+  const header = [...stderr.matchAll(RECORDED_KIND)].at(-1);
+  const kind = header?.[1];
+  if (header === undefined || kind === undefined) return null;
+  // A run killed at its budget may have recovered from an earlier timeout,
+  // whose signal would then explain the wrong one.
+  const budget = kind === "timeout" ? KILLED.exec(stderr)?.[1] : undefined;
+  if (budget !== undefined) return { kind, evidence: `killed after ${budget}s` };
+  const signal = `inspect:   ${kind}: `;
+  const line = stderr.slice(header.index).split("\n").find((text) => text.startsWith(signal));
+  return { kind, evidence: line?.slice(signal.length).trim() ?? "" };
+}
+
+/** Why an `inspect.sh` run failed, from its exit and stderr: the recorded kind, else the last line it printed. */
 export function failureReason(exit: number, stderr: string): string {
   if (exit === 5) return "another run of this axis is in progress";
-  const recorded = [...stderr.matchAll(RECORDED_KIND)].at(-1);
-  let reason = lastLine(stderr.replace(/^inspect: /gm, ""));
-  if (recorded !== undefined) {
-    const kind = recorded[1] ?? "";
-    const signal = `inspect:   ${kind}: `;
-    const evidence = stderr.slice(recorded.index).split("\n").find((line) => line.startsWith(signal))?.slice(signal.length).trim();
-    reason = evidence ? `${kind}: ${evidence}` : kind;
-  }
-  return exit === 2 ? `unavailable: ${reason}` : `failed (exit ${exit}): ${reason}`;
+  const prefix = exit === 2 ? "unavailable" : `failed (exit ${exit})`;
+  const recorded = recordedFailure(stderr);
+  if (recorded === null) return `${prefix}: ${lastLine(stderr.replace(/^inspect: /gm, ""))}`;
+  // "unavailable" is both an exit and a kind: said once.
+  return [prefix, recorded.kind === prefix ? "" : recorded.kind, recorded.evidence].filter(Boolean).join(": ");
 }
 
 /** One model's attempt at an axis, in the axis's worktree. Never rejects. */

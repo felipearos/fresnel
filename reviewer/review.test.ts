@@ -197,6 +197,18 @@ describe("why a run failed (#1426)", () => {
     expect(failureReason(4, `${header("timeout")}\n${denial}\n`)).toBe("failed (exit 4): timeout");
   });
 
+  it("is the budget a killed run spent, not an earlier timeout it recovered from", () => {
+    const earlier = "inspect:   timeout: opencode-run: watchdog-killed: never reached the model";
+    const killed = "inspect: TIMED OUT after 600s. Partial events remain in the log and timeline,";
+    expect(failureReason(4, [killed, header("timeout"), earlier].join("\n"))).toBe("failed (exit 4): timeout: killed after 600s");
+  });
+
+  it("says unavailable once when that is also the recorded kind", () => {
+    expect(failureReason(2, header("unavailable"))).toBe("unavailable");
+    expect(failureReason(2, `${header("unavailable")}\ninspect:   unavailable: claude not on PATH`)).toBe("unavailable: claude not on PATH");
+    expect(failureReason(2, `${header("authentication")}\ninspect:   authentication: not logged in`)).toBe("unavailable: authentication: not logged in");
+  });
+
   it("is the last failure recorded, and never one that evidence quotes", () => {
     const quoted = `inspect:   timeout: ${header("authentication").replace("inspect: ", "")}`;
     expect(failureReason(4, [header("api-error"), header("timeout"), quoted].join("\n"))).toMatch(/^failed \(exit 4\): timeout: runner-failure: /);
@@ -245,7 +257,7 @@ describe("why a run failed (#1426)", () => {
       head, at: "2026-12-31T00:00:00Z", source: "auto", findings: [],
       runs: [{ name: "go", runner: "opencode", model: models[0], axes: ["correctness"], ok: result.ok, why: `correctness: ${result.why}`, findings: 0 }],
     }, "draft.json");
-    for (const model of models) expect(text).toContain(`${model}: failed (exit 4): timeout`);
+    for (const model of models) expect(text).toMatch(new RegExp(`${model}: failed \\(exit 4\\): timeout: killed after \\d+s`));
     expect(text).not.toContain("permission-denied");
   });
 });
