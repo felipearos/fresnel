@@ -376,7 +376,7 @@ describe("which loops are old", () => {
     // Another loop's word, inherited: its own start decides.
     h.supervisor(inherited, join(home, "ralph.sh"), T0 + 30 * MINUTE, () => ({ RALPH_HARNESS_PID: 1, RALPH_HARNESS_COMMIT: first }));
     expect(only(await readLoops([updated, stale, inherited], join(home, "start.sh"), h.world())).loops).toEqual([
-      { worktree: updated, harness: "current" }, { worktree: stale, harness: "old" }, { worktree: inherited, harness: "current" },
+      { worktree: updated, harness: "current" }, { worktree: stale, harness: "old", reload: { state: "not-asked", why: null } }, { worktree: inherited, harness: "current" },
     ]);
   });
 

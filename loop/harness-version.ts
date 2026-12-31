@@ -20,14 +20,21 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { changeLocked, hostStatePath } from "./locked-file";
-import { listSupervisors, type SupervisorProcess } from "./loop-state";
+import { STATE_RELATIVE_PATH, listSupervisors, parseLoopState, type LoopState, type SupervisorProcess } from "./loop-state";
 import { processStartedAtMs } from "./process-start";
+import { CANNOT_RELOAD, reloadStanding } from "./reload-state";
 
 export interface HarnessLoop {
   /** The `--worktree` value exactly as given. */
   worktree: string;
   /** Whether it runs an older harness than its checkout now holds. */
   harness: "current" | "old" | "unknown";
+  /**
+   * Whether an old one has been asked to reload (`loop/harness-reload.ts`);
+   * only on one that is old. `paused` was asked and waits for an operator's
+   * hold or question; `cannot` says in `why` what is in the way and what to do.
+   */
+  reload?: { state: "not-asked" | "asked" | "paused" | "cannot"; why: string | null };
 }
 
 export interface HarnessCheckout {
@@ -180,8 +187,9 @@ export function fetchSeconds(raw: string | undefined): number {
  * ----------------------------------------------------------------------- */
 
 /** A loop, and when it started, in epoch ms; null when that could not be read. */
-interface StartedLoop {
+export interface StartedLoop {
   worktree: string;
+  pid: number;
   startedAt: number | null;
   /** The commit the supervisor says it runs, when it does; it wins over the start. */
   commit: string | null;
@@ -258,8 +266,26 @@ export async function readUpdate(git: Git, path: string, head: string, main: str
   return { command: `git -C ${shellQuote(path)} pull --ff-only` };
 }
 
-/** Whether each loop started on code the checkout no longer holds. Local, so it needs no fetch. */
-async function judgeLoops(git: Git, head: string, loops: readonly StartedLoop[]): Promise<HarnessLoop[]> {
+/** The record a running supervisor keeps of itself; null for another process's, and for none. */
+export function stateOf(worktree: string, pid: number): LoopState | null {
+  try {
+    const state = parseLoopState(readFileSync(join(worktree, STATE_RELATIVE_PATH), "utf8"));
+    return state?.owner.pid === pid ? state : null;
+  } catch {
+    return null;
+  }
+}
+
+function reloadOf(worktree: string, pid: number): NonNullable<HarnessLoop["reload"]> {
+  const { able, asked, held, failed } = reloadStanding(worktree, stateOf(worktree, pid)?.run ?? null);
+  if (asked) return { state: held ? "paused" : "asked", why: null };
+  if (able === false) return { state: "cannot", why: CANNOT_RELOAD };
+  if (failed !== null) return { state: "cannot", why: `${failed.why}; it goes on as it was, and updating again asks it again` };
+  return { state: "not-asked", why: null };
+}
+
+/** Whether each loop started on code other than `head`, the commit its checkout holds. Local, so it needs no fetch. */
+export async function judgeLoops(git: Git, head: string, loops: readonly StartedLoop[]): Promise<HarnessLoop[]> {
   if (loops.length === 0) return [];
   // The entries' own times. `HEAD@{<date>}` answers with the oldest entry for a
   // time before the reflog begins, and a commit's date says nothing about when
@@ -274,14 +300,18 @@ async function judgeLoops(git: Git, head: string, loops: readonly StartedLoop[])
     const { code } = await git(["diff", "--quiet", "--no-ext-diff", commit, head, ...CODE_PATHS]);
     return code === 0 ? "current" : code === 1 ? "old" : "unknown";
   };
-  return Promise.all(loops.map(async ({ worktree, startedAt, commit }) => {
+  const judged = async ({ startedAt, commit }: StartedLoop): Promise<HarnessLoop["harness"]> => {
     // The second of slack `wasRunningAt` gives: `btime` is whole seconds, so a
     // start reads up to one second too early, and a loop started right after a
     // pull would be put before it.
     const from = commit ?? (startedAt === null ? undefined : moves.find((move) => move.at <= startedAt + 1_000)?.commit);
-    if (from === undefined) return { worktree, harness: "unknown" as const };
+    if (from === undefined) return "unknown";
     if (!compared.has(from)) compared.set(from, compare(from));
-    return { worktree, harness: await compared.get(from)! };
+    return await compared.get(from)!;
+  };
+  return Promise.all(loops.map(async (loop) => {
+    const harness = await judged(loop);
+    return { worktree: loop.worktree, harness, ...(harness === "old" ? { reload: reloadOf(loop.worktree, loop.pid) } : {}) };
   }));
 }
 
@@ -396,6 +426,23 @@ function commitOf(pid: number, proc: string): string | null {
   }
 }
 
+/**
+ * The loop whose supervisor runs in `cwd`, and the checkout it runs from: null
+ * when none does. `home` is null when its script is not where its command line
+ * says: a symlink since removed, or a path relative to where it was started.
+ */
+export function loopIn(
+  cwd: string, worktree: string, supervisors: readonly SupervisorProcess[], proc: string,
+): { home: string | null; loop: StartedLoop } | null {
+  const oldest = oldestOf(supervisors.filter((supervisor) => supervisor.cwd === cwd), proc);
+  if (oldest === null) return null;
+  const script = realOrNull(oldest.script);
+  return {
+    home: script === null ? null : dirname(script),
+    loop: { worktree, pid: oldest.pid, startedAt: oldest.startedAt, commit: commitOf(oldest.pid, proc) },
+  };
+}
+
 /** The checkouts the loops in `worktrees` run from, or the one of `start` when none is found. */
 export async function readLoops(worktrees: readonly string[], start: string, world: World = systemWorld()): Promise<HarnessReading> {
   const listed = listSupervisors(world.proc);
@@ -404,18 +451,14 @@ export async function readLoops(worktrees: readonly string[], start: string, wor
   let lost = false;
   for (const worktree of new Set(worktrees)) {
     const cwd = realOrNull(worktree);
-    const oldest = oldestOf(listed?.supervisors.filter((supervisor) => supervisor.cwd === cwd) ?? [], world.proc);
-    if (oldest === null) continue;
-    const script = realOrNull(oldest.script);
-    // A symlink since removed, or a path relative to where the loop was started
-    // and not to where it runs: a loop whose checkout cannot be told.
-    if (script === null) {
+    const running = cwd === null ? null : loopIn(cwd, worktree, listed?.supervisors ?? [], world.proc);
+    if (running === null) continue;
+    if (running.home === null) {
       lost = true;
       continue;
     }
     found = true;
-    const path = dirname(script);
-    checkouts.set(path, [...(checkouts.get(path) ?? []), { worktree, startedAt: oldest.startedAt, commit: commitOf(oldest.pid, world.proc) }]);
+    checkouts.set(running.home, [...(checkouts.get(running.home) ?? []), running.loop]);
   }
   if (!found) {
     const script = realOrNull(start);

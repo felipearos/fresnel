@@ -91,6 +91,8 @@ export const AREAS: readonly Area[] = [
       "secrets/",
       "plugins/",
       "loop/controls.ts",
+      "loop/reload.sh",
+      "loop/harness-reload.ts",
       "usage/",
       "runners/claude-account.ts",
     ],

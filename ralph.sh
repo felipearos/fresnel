@@ -53,7 +53,13 @@ if [ "${RALPH_HARNESS_PID:-}" != "$$" ]; then
         export RALPH_HARNESS_UPDATE="$HARNESS_STATE"
         ;;
       none) ;;
-      *) export RALPH_HARNESS_UPDATE=unknown RALPH_HARNESS_UPDATE_DETAIL="the update did not answer" ;;
+      *)
+        export RALPH_HARNESS_UPDATE=unknown RALPH_HARNESS_UPDATE_DETAIL="the update did not answer"
+        # `loop/harness-version.ts` tells an old loop by this commit, and without
+        # one by when the process started, which a reload leaves as it was.
+        HARNESS_COMMIT="$(git -C "$RALPH_HOME" rev-parse --verify --quiet HEAD 2>/dev/null || true)"
+        [ -z "$HARNESS_COMMIT" ] || export RALPH_HARNESS_COMMIT="$HARNESS_COMMIT"
+        ;;
     esac
   fi
   export RALPH_HARNESS_PID="$$"
@@ -63,6 +69,10 @@ if [ "${RALPH_HARNESS_PID:-}" != "$$" ]; then
     exec bash "${RALPH_HOME}/ralph.sh" "$@"
   fi
 fi
+
+# How it does that again without being stopped, when an operator asks: see reload.sh.
+# shellcheck source=loop/reload.sh
+. "${RALPH_HOME}/loop/reload.sh"
 
 # Said at once, so that a start refused further down still names its version, and
 # again in the run's own log. An update that did not take is a warning and never
@@ -745,6 +755,9 @@ done
 # second loop looks like, would share a run id and `usage/usage.py` would silently
 # report one run whose tokens are the sum of two.
 export RALPH_RUN_ID="${RALPH_RUN_ID:-${RALPH_LOOP_NAME}-run-$(date +%Y%m%dT%H%M%S)-$$}"
+# A reload keeps the pid, so within one second only this tells the two runs apart.
+[ "$RALPH_RUN_ID" != "$RELOADED_FROM" ] || RALPH_RUN_ID="${RALPH_RUN_ID}-2"
+SUPERVISOR_RUN_ID="$RALPH_RUN_ID"
 export RALPH_SUPERVISOR_PID="$$"
 
 # The orchestrator waits on `runners/delegate.sh` through its Bash tool, whose ceiling
@@ -788,6 +801,7 @@ stop_lease_heartbeat() {
   if [ -n "$LEASE_HEARTBEAT_PID" ]; then
     kill "$LEASE_HEARTBEAT_PID" 2>/dev/null || true
     wait "$LEASE_HEARTBEAT_PID" 2>/dev/null || true
+    LEASE_HEARTBEAT_PID=""
   fi
 }
 # The plugins' pulse, for the same reason and on the same pattern. `record`
@@ -800,6 +814,7 @@ stop_plugin_pulse() {
   if [ -n "$PLUGIN_PULSE_PID" ]; then
     kill "$PLUGIN_PULSE_PID" 2>/dev/null || true
     wait "$PLUGIN_PULSE_PID" 2>/dev/null || true
+    PLUGIN_PULSE_PID=""
   fi
 }
 BUDGET_GUARD_PID=""
@@ -816,7 +831,8 @@ trap 'stop_lease_heartbeat; stop_plugin_pulse; stop_budget_guard; rm -f "$RALPH_
 # SIGTERM, SIGINT and SIGHUP end the run as `interrupted`, the way Stop now
 # does, so a shutdown or a `kill` stays stopped instead of reading to the
 # dashboard's reconciler as a crash to restart. See signal-stop.sh.
-. "${RALPH_HOME}/loop/signal-stop.sh"
+# A rehearsal has no run of its own to end, so a signal just ends it.
+[ -n "$RELOAD_REHEARSAL" ] || . "${RALPH_HOME}/loop/signal-stop.sh"
 # One event, and everyone who reads it. `loop/loop-state.ts` is the record an
 # operator already in this worktree reads; the lease is the fence that lets a
 # replacement recover a dead owner; `loop/push-notification.ts` decides whether it
@@ -865,7 +881,7 @@ last_sigil_name() { # <file>
 # `ralph/controls.ts` reads the loop's local inbox (`.ralph/control/inbox/`,
 # which the dashboard writes, and which an enabled plugin may write through its
 # `inbox` hook) for operator commands — pause, resume, stop, approve, deny,
-# retry, abandon, release — and answers with one of four verdicts, which it
+# retry, abandon, release, reload — and answers with one of five verdicts, which it
 # prints on its first line and repeats as an exit status:
 #
 #   0  continue   nothing is holding this loop.
@@ -877,12 +893,15 @@ last_sigil_name() { # <file>
 #   20 stop       end the run, with the stop kind on the second field.
 #   30 retry      only at a phase boundary: release the hold and run the phase
 #                 on the second field again.
+#   40 reload     only between iterations, and only for a supervisor that
+#                 passes `--can-reload`: replace this one with the newest
+#                 harness (reload.sh). When that fails it goes on and polls again.
 #
 # ANY other status is a poll that did not answer: a plugin that is down, a `bun`
 # that is missing, a bug in the poller. It changes nothing. A loop that is not
 # held goes on, because no fault here may hold or stop a loop that is otherwise
 # fine; a loop that is already held stays held and polls again, because only an
-# answer (0, 20 or 30) ends a hold (#778). That wait has no limit: a person, or
+# answer (0, 20, 30 or 40) ends a hold (#778). That wait has no limit: a person, or
 # the project's sleep, asked for it. After RALPH_CONTROL_BLIND_ALERT_SECONDS of
 # failed polls in a row one alert names the loop and the error. A poll that
 # answers, another hold included, ends the episode.
@@ -985,6 +1004,10 @@ control_checkpoint() {
   local -a where=()
   [ -n "$next" ] && where=(--phase "$next" ${finished:+--after "$finished"})
   [ -z "$next" ] && [ -n "${CONTROL_IN_ITERATION:-}" ] && where=(--in-iteration)
+  # At every boundary, so the request is accepted wherever it arrives; it is
+  # answered between iterations only.
+  can_reload && where+=(--can-reload)
+  [ -z "$RELOADED_FROM" ] || where+=(--reloaded-from "$RELOADED_FROM")
   while :; do
     local out status verdict detail why
     # `--supervised` says who is asking, and it has to be said rather than
@@ -1011,6 +1034,7 @@ control_checkpoint() {
       status=1
       error="${error:-the poll exited 0 without a verdict}"
     fi
+    [ "$status" -ne 40 ] || [ "$verdict" = reload ] || status=1
     # Everything after the machine line is for a human reading the pane.
     printf '%s\n' "$out" | tail -n +2 | while IFS= read -r notice; do
       [ -n "$notice" ] && say "${LOOP_DISPLAY}: control — ${notice}"
@@ -1036,6 +1060,8 @@ control_checkpoint() {
         fi
         return 0
         ;;
+      # Back here it was not replaced, and the next poll says how to go on.
+      40) reload_supervisor "$why" ;;
       10)
         if [ -n "$blind_since" ]; then
           say "${LOOP_DISPLAY}: its controls can be read again; still held."
@@ -2713,12 +2739,17 @@ wait_or_stop() {
   return 0
 }
 
+# A rehearsal ends here (reload.sh): everything that can refuse a start has been
+# read, and nothing of a run has been written.
+[ -z "$RELOAD_REHEARSAL" ] || exit 0
+
 say "${LOOP_DISPLAY} run ${RALPH_RUN_ID} — usage ledger: .ralph/logs/usage-ledger.tsv"
 [ -z "$HARNESS_LINE" ] || say "${LOOP_DISPLAY}: ${HARNESS_LINE}"
+[ -z "$RELOADED_FROM" ] || say "${LOOP_DISPLAY}: reloaded — the same process as run ${RELOADED_FROM}, which ends here."
 # First write of the run: it replaces the previous run's record, so a panel
 # reading a restarted worktree describes this supervisor rather than the last
 # one's ending.
-record --event supervisor-start --stage starting
+record --event supervisor-start --stage starting ${RELOADED_FROM:+--reloaded-from "$RELOADED_FROM"}
 # Promote pending learnings before the intake gate waits on an empty backlog.
 # A GitHub outage must not hold startup or prevent the loop taking other work.
 if [ -f "${RALPH_HOME}/review/findings.ts" ]; then
@@ -2730,7 +2761,9 @@ fi
 # a blocker a killed iteration left behind is not this run's to report. The
 # same goes for a park hand-off (#776) a session wrote and then died before
 # `tracker.ts blocked` read it: it must not park the next block of that ticket.
-rm -f .ralph/logs/backoff.json .ralph/logs/retry-blocker.json .ralph/logs/backoff-exhausted.json .ralph/logs/block-park.json
+# A reload is not that word from an operator, so its backoff waits on.
+[ -n "$RELOADED_FROM" ] || rm -f .ralph/logs/backoff.json
+rm -f .ralph/logs/retry-blocker.json .ralph/logs/backoff-exhausted.json .ralph/logs/block-park.json
 LEASE_HEARTBEAT_SECONDS="${RALPH_LEASE_HEARTBEAT_SECONDS:-30}"
 if [[ ! "$LEASE_HEARTBEAT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
   echo "${LOOP_DISPLAY}: RALPH_LEASE_HEARTBEAT_SECONDS must be a positive integer; got '${LEASE_HEARTBEAT_SECONDS}'." >&2
@@ -2741,9 +2774,12 @@ fi
 # prints on the way down (a crash) lands there too. It used to write to
 # /dev/null, and when it went quiet mid-iteration (#119) nothing said why.
 LEASE_HEARTBEAT_LOG=".ralph/logs/heartbeat-${RALPH_RUN_ID}.log"
-RALPH_LEASE_HEARTBEAT_SECONDS="$LEASE_HEARTBEAT_SECONDS" RALPH_LEASE_HEARTBEAT_LOG="$LEASE_HEARTBEAT_LOG" \
-  bun "${RALPH_HOME}/claims/claim-lease.ts" heartbeat --watch >/dev/null 2>>"$LEASE_HEARTBEAT_LOG" &
-LEASE_HEARTBEAT_PID=$!
+start_lease_heartbeat() {
+  RALPH_LEASE_HEARTBEAT_SECONDS="$LEASE_HEARTBEAT_SECONDS" RALPH_LEASE_HEARTBEAT_LOG="$LEASE_HEARTBEAT_LOG" \
+    bun "${RALPH_HOME}/claims/claim-lease.ts" heartbeat --watch >/dev/null 2>>"$LEASE_HEARTBEAT_LOG" &
+  LEASE_HEARTBEAT_PID=$!
+}
+start_lease_heartbeat
 # Said out loud, once, because a plugin's failure mode is silence: one that was
 # not working at startup produces, say, a board with no loop on it, and an
 # operator reading that has no way to tell "not shown" from "not running". The
@@ -2756,10 +2792,12 @@ say "${LOOP_DISPLAY}: $(bun "${RALPH_HOME}/loop/controls.ts" status --line 2>/de
 # Started after the first record, so a plugin has something to pulse about.
 # It ends with the supervisor: the trap kills it, and it checks the
 # supervisor's pid on every pulse for the kill that never runs one.
-if [ -n "$LOOP_PLUGINS" ]; then
+start_plugin_pulse() {
+  [ -n "$LOOP_PLUGINS" ] || return 0
   bun "${RALPH_HOME}/plugins/plugins.ts" pulse --watch >/dev/null 2>&1 &
   PLUGIN_PULSE_PID=$!
-fi
+}
+start_plugin_pulse
 # The lineup can now differ per loop and per run, so the log has to say which
 # one this was: the ledger records models per row, but only a run that already
 # happened. This line is what makes a run readable while it is still going.
