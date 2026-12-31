@@ -133,6 +133,7 @@ import {
   type StopNowResult,
   type TicketDetailView,
   type TicketOpenersView,
+  type TicketWorkView,
   type TicketOpenResult,
   type TrackerConnectReport,
   type TrackerRemoveResult,
@@ -679,6 +680,9 @@ const ROWS = [
   // Opening it in another app (ticket-open-group.ts): the app is on this
   // machine, so its window would open away from whoever is remote.
   answers<TicketOpenersView>()(localOnly("project", "GET", "/api/ticket/openers")),
+  // What is open in those apps now (plugins/ticket-work.ts): their threads and
+  // workspaces are this machine's, with names nobody meant to publish.
+  answers<TicketWorkView>()(localOnly("project", "GET", "/api/ticket/work")),
   answers<TicketOpenResult>()(localOnly("project", "POST", "/api/ticket/open")),
   // The unblocker chat (chat-group.ts) runs claude sessions on the machine:
   // a session, its turns and its event stream exist only there, so none of

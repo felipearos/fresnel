@@ -1,8 +1,8 @@
 /**
  * The host's Settings page (#134), at the unscoped `/settings`: what is set
  * once for this machine rather than per project. Today that is the time zone
- * every timestamp on the dashboard is shown in, and the memory limit all loops
- * of the machine share (#957).
+ * every timestamp on the dashboard is shown in, the memory limit all loops of
+ * the machine share (#957), and whether the Backlog marks tickets open in other apps.
  *
  * The settings live in one file on the host, read by every browser on the
  * local page and by the remote page alike. Writing them is local only: the
@@ -13,7 +13,7 @@
  * keep their drafts here, so turning the phone on its side loses none.
  */
 import { useEffect, useId, useMemo, useState } from "react";
-import { Globe, MemoryStick } from "lucide-react";
+import { AppWindow, Globe, MemoryStick } from "lucide-react";
 
 import type { HostSettingsView } from "../contracts";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { FormSection } from "./form-section";
@@ -35,6 +36,7 @@ import { LOOP_MEMORY_APPLIES, LOOP_MEMORY_EFFECT, LOOP_MEMORY_LABELS, loopMemory
 import { useOldData } from "./page-frame";
 import { oldDataOf } from "./page-frame-model";
 import { TONE_TEXT } from "./shell-parts";
+import { ticketAppsOn } from "./ticket-work-model";
 import { useHostSettings, useTimeZone } from "./use-reads";
 import { DisabledTip } from "./tip";
 
@@ -83,6 +85,8 @@ export function HostSettings() {
       {phone && locked && !unread && <ChangedOnTheMachine />}
       <TimeZoneSection phone={phone} />
       <LoopMemorySection phone={phone} />
+      {/* Only the wide Backlog has the marks it turns off. */}
+      {!phone && <TicketAppsSection />}
     </section>
   );
 }
@@ -324,6 +328,55 @@ function LoopMemorySection({ phone }: { phone: boolean }) {
         <p className="text-xs text-muted-foreground">
           {LOOP_MEMORY_EFFECT} {LOOP_MEMORY_APPLIES}
         </p>
+      </div>
+    </FormSection>
+  );
+}
+
+const APPS_LABEL = "Mark tickets open in other apps";
+
+/** One switch, sent as it is flipped: there is nothing to draft. */
+function TicketAppsSection() {
+  const { read, refresh } = useHostSettings();
+  const command = useCommand(PATH);
+  const labelId = useId();
+  const [failed, setFailed] = useState<string | null>(null);
+  const view = read.state === "loading" ? null : read.data;
+
+  const flip = async (ticketApps: boolean) => {
+    setFailed(null);
+    const answer = await command.send<HostSettingsView>({ ticketApps });
+    if (!answer.ok) setFailed(plainNotice(answer.error));
+    refresh();
+  };
+
+  return (
+    <FormSection
+      id="ticket-apps"
+      title="Other apps"
+      blurb="Show on the Backlog which tickets are open in T3 Code or another app on this machine."
+      icon={AppWindow}
+      help="An app's icon on a ticket's row: bright while an agent works on it there, dim while it waits. It only informs: a loop may still take the ticket."
+    >
+      <div className="space-y-3">
+        <LocalOnlyNote route={PATH} />
+        {read.state === "error" && view === null ? (
+          <p className={cn("text-xs", TONE_TEXT.bad)}>{read.message}</p>
+        ) : view === null ? (
+          <Loading label="Loading the setting…">
+            <Skeleton className="h-5 w-64 max-w-full" />
+          </Loading>
+        ) : (
+          <div className="flex items-center gap-3">
+            <span id={labelId} className="text-sm">
+              {APPS_LABEL}
+            </span>
+            <DisabledTip why={command.why} disabled={command.disabled}>
+              <Switch aria-labelledby={labelId} checked={ticketAppsOn(view)} disabled={command.disabled || command.pending} onCheckedChange={(next) => void flip(next)} />
+            </DisabledTip>
+          </div>
+        )}
+        {failed !== null && <AnswerLine className={cn("text-xs", TONE_TEXT.bad)}>{failed}</AnswerLine>}
       </div>
     </FormSection>
   );

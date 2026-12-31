@@ -22,9 +22,11 @@ import type {
   HumanReason,
   PullStatusView,
   StuckReason,
+  TicketWorkRow,
   TreeState,
 } from "../contracts";
 import { ActorLine } from "./actor-line";
+import { AppMark } from "./app-mark";
 import {
   noStuckGroups,
   parkLive,
@@ -57,7 +59,8 @@ import { PanelLink } from "./panel-link";
 import { awayRepo, pullHref, pullTab, repositories, ticketRepo } from "./repositories";
 import { type Counter, SummaryStrip } from "./summary-strip";
 import { Tip } from "./tip";
-import { useTimeFormat } from "./use-reads";
+import { workOn } from "./ticket-work-model";
+import { useTicketWork, useTimeFormat } from "./use-reads";
 import { Talk } from "./chat";
 import { blockingLoop } from "./chat-model";
 import {
@@ -164,6 +167,8 @@ interface BacklogClock {
   loops: readonly BacklogLoop[];
   /** The tickets of the view drawn, cut to the repository chosen. */
   tickets: Tickets;
+  /** What is open in other apps on the machine (T3 Code, a workspace app), for the rows' marks. */
+  work?: readonly TicketWorkRow[];
   /** The anchor a count has just jumped to; the Section with that id opens. */
   jump?: string | null;
   /** The tickets and specs the tree draws a row for, open groups only. */
@@ -215,6 +220,33 @@ function RowActor({ issue, named, className }: { issue: number; named?: readonly
       <ActorLine actor={actor} full />
     </UnderTitle>
   );
+}
+
+/**
+ * The other apps a ticket is open in: the app's icon, bright with a dot while
+ * an agent works there and dim while it waits. The tip names the thread.
+ */
+function AppChips({ ticket, repoUrl }: { ticket: number; repoUrl: string | null }) {
+  const { nowMs, tickets, work = [] } = useContext(Clock);
+  return workOn(work, { number: ticket, pull: tickets.tied(ticket).pull }, repoUrl).map(({ app, name, state, at }) => {
+    const says = state === "working" ? "working now" : at === null ? "waiting" : `waiting, last active ${relative(at, nowMs)}`;
+    return (
+      <Tip key={app.id} content={`${name}\n${app.title}, ${says}`}>
+        <span
+          role="img"
+          aria-label={`open in ${app.title}, ${says}: ${name}`}
+          data-ticket-app={app.id}
+          className={cn(
+            "inline-flex h-[18px] shrink-0 items-center gap-1 self-center rounded border px-1",
+            state === "working" ? "border-foreground/35 text-foreground" : "border-border text-muted-foreground opacity-70",
+          )}
+        >
+          <AppMark mark={app.mark} className="h-2.5 w-auto" />
+          {state === "working" && <span className="size-1.5 rounded-full bg-status-info motion-safe:animate-pulse" aria-hidden />}
+        </span>
+      </Tip>
+    );
+  });
 }
 
 function PullChip({ pull, repoUrl }: { pull: PullStatusView; repoUrl: string | null }) {
@@ -583,6 +615,7 @@ function Ready({ view, repoUrl }: { view: FrontierView; repoUrl: string | null }
                   </span>
                   <RepoChip repo={ticketRepo(ticket.repo)} />
                   <RowTitle title={ticket.title} />
+                  <AppChips ticket={ticket.number} repoUrl={repoUrl} />
                   {ticket.frees > 0 && (
                     <span className="text-xs whitespace-nowrap text-muted-foreground">frees {ticket.frees}</span>
                   )}
@@ -641,6 +674,7 @@ function InFlightRow({
         <TableCell className="max-w-0" title={ticket.title}>
           <span className="flex items-baseline gap-2">
             <RowTitle title={ticket.title} />
+            <AppChips ticket={ticket.number} repoUrl={repoUrl} />
             <DroppedChip ticket={ticket.number} />
           </span>
         </TableCell>
@@ -718,6 +752,7 @@ function TicketRows({
             </span>
             <RepoChip repo={ticketRepo(ticket.repo)} />
             <RowTitle title={ticket.title} />
+            <AppChips ticket={ticket.number} repoUrl={repoUrl} />
             <DroppedChip ticket={ticket.number} />
             <span className="ml-auto inline-flex items-baseline gap-2">
               <TicketPull ticket={ticket.number} repoUrl={repoUrl} />
@@ -816,6 +851,7 @@ function Stuck({
             </span>
             <RepoChip repo={ticketRepo(reason.repo)} />
             <RowTitle title={reason.title} />
+            <AppChips ticket={reason.number} repoUrl={repoUrl} />
             {tickets.get(reason.number)?.actor?.who === "you" && (
               <Tip content="A person has to act on this one; it is listed under For you too.">
                 <span className="shrink-0 rounded border border-foreground/40 bg-foreground/10 px-1 font-mono text-[10px] text-foreground">
@@ -1220,6 +1256,7 @@ function TreeRow({
             {node.human && actor?.because !== "human" && <HumanChip reason={node.human} detail={node.detail} />}
             <DroppedChip ticket={node.number} />
             {pull && node.state !== "done" && <PullChip pull={pull} repoUrl={repoUrl} />}
+            {node.state !== "done" && <AppChips ticket={node.number} repoUrl={repoUrl} />}
             {(blocked || notes.length > 0) && (
               <span className={ROW_NOTE}>
                 {blocked && (
@@ -1611,6 +1648,9 @@ export function Backlog({
     () => (frontier === null || view === whole ? everyTicket : readTickets({ ...frontier, view }, { tracker, loops, nowMs })),
     [everyTicket, frontier, whole, view, tracker, loops, nowMs],
   );
+  const phone = usePhone();
+  // A phone's rows have no room for the marks, so it does not read them.
+  const work = useTicketWork(phone ? null : screenProject());
   const forYou = forYouRows(tickets.open);
   const groups = forYouGroups(tickets.open);
   const waiting = waitingRows(tickets.open);
@@ -1620,6 +1660,7 @@ export function Backlog({
     nowMs,
     loops,
     tickets,
+    work,
   };
   // A wide screen's count jumps to its rows. The state buckets exist only in
   // the By state view, so a jump there switches to it first and scrolls once it
@@ -1627,7 +1668,6 @@ export function Backlog({
   const ids = useId();
   const anchor = (target: string) => `${ids}-${target}`;
   const [jump, setJump] = useState<string | null>(null);
-  const phone = usePhone();
   const tf = useTimeFormat();
   clock.jump = jump === null ? null : anchor(jump);
   useEffect(() => {
@@ -1905,6 +1945,7 @@ export function Backlog({
                             </span>
                             <RepoChip repo={ticketRepo(row.repo)} />
                             <RowTitle title={row.title} />
+                            <AppChips ticket={row.number} repoUrl={repoUrl} />
                             {/* "for you" is the section's own name; only a more specific reason earns a chip. */}
                             {row.actor.because === "human" && row.human !== null && row.human !== "ready-for-human" && (
                               <span className="ml-auto inline-flex shrink-0 items-baseline gap-2">

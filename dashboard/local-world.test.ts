@@ -56,6 +56,7 @@ const CONTROL_ROWS: readonly RouteId[] = ["POST /api/control"];
 const SMALL_ROWS: readonly RouteId[] = [
   "GET /api/ticket",
   "GET /api/ticket/openers",
+  "GET /api/ticket/work",
   "POST /api/ticket/open",
   "GET /api/jav",
   "POST /api/jav/save",

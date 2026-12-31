@@ -426,6 +426,19 @@ builtDemoInBrowser(() => {
     await blocked.waitFor({ timeout: RENDER_TIMEOUT_MS });
   });
 
+  it("marks the tickets open in other apps on the Backlog's rows", async () => {
+    const target = shared!.page;
+    await target.goto(`${origin}/p/${SHOWCASE_ID}/backlog`);
+    const rows = target.locator('li[data-issue="4169"]');
+    await rows.getByRole("img", { name: "open in T3 Code, working now: Trial length" }).waitFor({ timeout: RENDER_TIMEOUT_MS });
+    // Tied by its pull request in one app and by its number in the other, and each app once.
+    expect(await target.locator('li[data-issue="4167"] [data-ticket-app]').evaluateAll((marks) => marks.map((mark) => mark.getAttribute("data-ticket-app")))).toEqual(["workbench", "t3-code"]);
+    expect(await target.locator('li[data-issue="4108"] [data-ticket-app]').count()).toBe(0);
+    // The other view of the same tickets wears them too.
+    await target.getByText("By state", { exact: true }).click();
+    await target.getByRole("row").filter({ hasText: "Choose how long the trial lasts" }).getByRole("img", { name: "open in T3 Code, working now: Trial length" }).waitFor({ timeout: RENDER_TIMEOUT_MS });
+  });
+
   it("gives each page its own browser title, through links, back and forward (#618)", async () => {
     const target = shared!.page;
     const [project, other] = DEMO_PROJECT_IDS;

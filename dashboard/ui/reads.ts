@@ -95,6 +95,14 @@ export function ticketOpenersRead(project: string): ReadTarget<RouteResponse<"GE
   return oneShot(apiPath(project, "/api/ticket/openers"));
 }
 
+/** How often the Backlog asks what is open in other apps: one process here, and one for each app. */
+export const TICKET_WORK_POLL_MS = 15_000;
+
+/** What is open in other apps on the machine, for the Backlog's marks. Local only. */
+export function ticketWorkRead(project: string): ReadTarget<RouteResponse<"GET /api/ticket/work">> {
+  return { url: apiPath(project, "/api/ticket/work"), intervalMs: TICKET_WORK_POLL_MS };
+}
+
 /** One PR's patch, read when its Code tab opens and again only on Refresh. Local only. */
 export function pullDiffRead(project: string, number: number, repo?: string): ReadTarget<RouteResponse<"GET /api/pull/diff">> {
   return oneShot(apiPath(project, `/api/pull/diff?${pullQuery(number, repo)}`));

@@ -895,7 +895,8 @@ export function parseEvalProposalOpenPr(raw: unknown): { proposal: string } {
 
 /**
  * The host's settings write (`POST /api/host-settings`): the time zone (null
- * for Automatic), the loops' memory limit (null for the default), or both. A
+ * for Automatic), the loops' memory limit (null for the default), whether the
+ * Backlog marks tickets open in other apps, or any of them. A
  * field the body leaves out stays out of the result, because absent means
  * "unchanged". Only shape is judged: which zones and sizes are good is the
  * store's to say. Kept here, not in its feature group, so the design preview
@@ -903,8 +904,8 @@ export function parseEvalProposalOpenPr(raw: unknown): { proposal: string } {
  */
 export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
   if (!isObject(body)) throw invalid("the request body must be a JSON object");
-  if (!("timeZone" in body) && !("loopMemory" in body)) {
-    throw invalid("'timeZone' (an IANA zone, or null for Automatic) or 'loopMemory' (\"off\", a memory and swap limit, or null for the default) is required");
+  if (!("timeZone" in body) && !("loopMemory" in body) && !("ticketApps" in body)) {
+    throw invalid("'timeZone' (an IANA zone, or null for Automatic), 'loopMemory' (\"off\", a memory and swap limit, or null for the default) or 'ticketApps' (true or false) is required");
   }
   const request: HostSettingsRequest = {};
   if ("timeZone" in body) {
@@ -913,6 +914,10 @@ export function parseHostSettingsRequest(body: unknown): HostSettingsRequest {
     request.timeZone = timeZone;
   }
   if ("loopMemory" in body) request.loopMemory = parseLoopMemory(body.loopMemory);
+  if ("ticketApps" in body) {
+    if (typeof body.ticketApps !== "boolean") throw invalid("'ticketApps' must be true or false");
+    request.ticketApps = body.ticketApps;
+  }
   return request;
 }
 

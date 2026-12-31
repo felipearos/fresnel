@@ -1402,6 +1402,26 @@ export interface TicketOpenersView {
   problem: string | null;
 }
 
+/** A thread or workspace open in another app on the machine, and what it is about. */
+export interface TicketWorkRow {
+  app: TicketOpenerView;
+  /** The thread's or workspace's own name. */
+  name: string;
+  /** "working" while an agent runs in it. */
+  state: "working" | "waiting";
+  /** When something last happened in it; null when the app does not say. */
+  at: string | null;
+  /** Web addresses of its tickets and pull requests. */
+  issues: string[];
+  pulls: string[];
+}
+
+/** `GET /api/ticket/work`. `problem` names an app that could not be read; the others' work is still listed. */
+export interface TicketWorkView {
+  work: TicketWorkRow[];
+  problem: string | null;
+}
+
 /** `POST /api/ticket/open`: a null `problem` means the app shows it. */
 export interface TicketOpenResult {
   problem: string | null;
@@ -5196,12 +5216,15 @@ export type SnapshotKey =
  * `timeZone` is an IANA zone (`America/Santiago`); null is Automatic, each
  * viewer's own browser zone. `loopMemory` is the memory limit all loops of the
  * host share; null is the default (`DEFAULT_LOOP_MEMORY`, `loop-memory.ts`).
+ * `ticketApps` is whether the Backlog marks the tickets open in other apps on
+ * the machine; on unless it was turned off.
  * Stored at `ralph/host-settings.json` under the XDG config home.
  */
 export interface HostSettingsView {
   version: 1;
   timeZone: string | null;
   loopMemory: LoopMemory | null;
+  ticketApps: boolean;
 }
 
 /**
@@ -5220,6 +5243,7 @@ export type LoopMemory = "off" | { high: string; swap: string };
 export interface HostSettingsRequest {
   timeZone?: string | null;
   loopMemory?: LoopMemory | null;
+  ticketApps?: boolean;
 }
 
 /** One harness checkout that loops run from, and whether it is missing merged changes (#941). */

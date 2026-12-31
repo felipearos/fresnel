@@ -20,6 +20,9 @@
  * And `open-ticket` (`open-ticket.ts`): run by `plugins/ticket-openers.ts` when
  * an operator opens a ticket in Orca from the dashboard, enabled or not.
  *
+ * And `ticket-work` (`ticket-work.ts`): run by `plugins/ticket-work.ts` for the
+ * dashboard's Backlog, it lists the open workspaces and their tickets, enabled or not.
+ *
  * Off unless a project lists `orca` in `.ralph/config.json`'s `plugins`, or a
  * run sets `RALPH_PLUGINS=orca`. The verb allowlists in `lifecycle.ts`,
  * `mailbox.ts` and `binding.ts` are what this plugin may ask of Orca, and none
@@ -47,6 +50,8 @@ import {
 import { answer, deliver, mailboxLine } from "./mailbox";
 import { ORCA_MARK } from "./mark";
 import { findCli, openTicketInOrca } from "./open-ticket";
+import type { PluginWork } from "../ticket-work";
+import { ticketWorkInOrca } from "./ticket-work";
 import type { TicketRef } from "../ticket-openers";
 
 const present = (value: string | undefined): string | null => {
@@ -61,6 +66,8 @@ interface Answer {
   title?: string;
   mark?: typeof ORCA_MARK;
   available?: boolean;
+  /** `ticket-work`: what is open in the app. */
+  work?: PluginWork[];
 }
 
 const readAdapter = (root: string) => {
@@ -175,6 +182,13 @@ function main(): Answer | null {
     if (input.mode !== "open" || input.ticket === undefined) return { ok: false, why: "open-ticket needs a ticket" };
     process.env.RALPH_ORCA_CLI = cli;
     return openTicketInOrca(root, input.ticket);
+  }
+  if (hook === "ticket-work") {
+    delete process.env.ORCA_TERMINAL_HANDLE;
+    const cli = findCli();
+    if (cli === null) return { ok: true, title: "Orca", mark: ORCA_MARK, work: [] };
+    process.env.RALPH_ORCA_CLI = cli;
+    return { title: "Orca", mark: ORCA_MARK, ...ticketWorkInOrca() };
   }
   adoptBoundTerminal(root);
   if (hook === "status") {

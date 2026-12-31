@@ -58,27 +58,27 @@ describe("canonicalTimeZone", () => {
 
 describe("readHostSettings", () => {
   it("reads a missing file as Automatic", () => {
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("reads corrupt JSON as Automatic", () => {
     store("{not json");
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("reads a wrong version as Automatic", () => {
     store(JSON.stringify({ version: 2, timeZone: "America/Santiago" }));
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("reads a stored unknown zone as Automatic", () => {
     store(JSON.stringify({ version: 1, timeZone: "Mars/Olympus" }));
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("reads a file from before loopMemory as the default limit", () => {
     store(JSON.stringify({ version: 1, timeZone: "America/Santiago" }));
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
   });
 
   it.each<[string, unknown]>([
@@ -90,23 +90,23 @@ describe("readHostSettings", () => {
     ["an array", ["50%", "25%"]],
   ])("reads %s as the default limit and keeps the zone", (_what, loopMemory) => {
     store(JSON.stringify({ version: 1, timeZone: "America/Santiago", loopMemory }));
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
   });
 
   it("keeps a good loopMemory beside an unknown zone", () => {
     store(JSON.stringify({ version: 1, timeZone: "Mars/Olympus", loopMemory: { high: "12G", swap: "0G" } }));
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: { high: "12G", swap: "0G" } });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: { high: "12G", swap: "0G" }, ticketApps: true });
   });
 });
 
 describe("writeHostSettings", () => {
   it("round-trips a zone and Automatic", () => {
-    expect(writeHostSettings(env, { timeZone: "America/Santiago" })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
-    expect(JSON.parse(readFileSync(hostSettingsFile(env), "utf8"))).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+    expect(writeHostSettings(env, { timeZone: "America/Santiago" })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
+    expect(JSON.parse(readFileSync(hostSettingsFile(env), "utf8"))).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
 
-    expect(writeHostSettings(env, { timeZone: null })).toEqual({ version: 1, timeZone: null, loopMemory: null });
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(writeHostSettings(env, { timeZone: null })).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("refuses an unknown zone and leaves the file as it was", () => {
@@ -119,14 +119,14 @@ describe("writeHostSettings", () => {
   it("changes only the field it is given", () => {
     const loopMemory = { high: "60%", swap: "10%" };
     writeHostSettings(env, { loopMemory });
-    expect(writeHostSettings(env, { timeZone: "America/Santiago" })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory });
-    expect(writeHostSettings(env, { loopMemory: "off" })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: "off" });
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: "off" });
+    expect(writeHostSettings(env, { timeZone: "America/Santiago" })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory, ticketApps: true });
+    expect(writeHostSettings(env, { loopMemory: "off" })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: "off", ticketApps: true });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: "off", ticketApps: true });
   });
 
   it("resets the limit on an explicit null", () => {
     writeHostSettings(env, { timeZone: "America/Santiago", loopMemory: "off" });
-    expect(writeHostSettings(env, { loopMemory: null })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+    expect(writeHostSettings(env, { loopMemory: null })).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
     expect(readHostSettings(env).loopMemory).toBeNull();
   });
 
@@ -149,14 +149,23 @@ describe("the host settings route", () => {
   it("answers GET with the view", async () => {
     const response = await handlerOf()(get());
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(await response.json()).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("answers POST with the new view", async () => {
     const response = await handlerOf()(post(JSON.stringify({ timeZone: "America/Santiago" })));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+    expect(await response.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
     expect(readHostSettings(env).timeZone).toBe("America/Santiago");
+  });
+
+  it("turns the app marks off, keeps the rest, and refuses anything but true or false", async () => {
+    writeHostSettings(env, { timeZone: "America/Santiago" });
+    const response = await handlerOf()(post(JSON.stringify({ ticketApps: false })));
+    expect(await response.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: false });
+    expect(writeHostSettings(env, { loopMemory: "off" }).ticketApps).toBe(false);
+    expect((await handlerOf()(post(JSON.stringify({ ticketApps: "no" })))).status).toBe(400);
+    expect(readHostSettings(env).ticketApps).toBe(false);
   });
 
   it("saves a body with only loopMemory", async () => {
@@ -164,7 +173,7 @@ describe("the host settings route", () => {
     const loopMemory = { high: "12G", swap: "0%" };
     const response = await handlerOf()(post(JSON.stringify({ loopMemory })));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory });
+    expect(await response.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory, ticketApps: true });
   });
 
   it("names both fields when the body has neither, and the range when the limit is out of it", async () => {
@@ -188,7 +197,7 @@ describe("the host settings route", () => {
     const answer = (await response.json()) as { error: string; message: string };
     expect(answer.error).toBe("ControlRequestError");
     expect(answer.message.length).toBeGreaterThan(0);
-    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(readHostSettings(env)).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
   });
 
   it("answers other methods with 405", async () => {
@@ -214,10 +223,10 @@ describe("the host settings route", () => {
     const handler = handlerOf(projects);
     const read = await handler(get());
     expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({ version: 1, timeZone: null, loopMemory: null });
+    expect(await read.json()).toEqual({ version: 1, timeZone: null, loopMemory: null, ticketApps: true });
     const written = await handler(post(JSON.stringify({ timeZone: "America/Santiago" })));
     expect(written.status).toBe(200);
-    expect(await written.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null });
+    expect(await written.json()).toEqual({ version: 1, timeZone: "America/Santiago", loopMemory: null, ticketApps: true });
   });
 
   it("answers the generic 404 without host settings", async () => {
