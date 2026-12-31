@@ -3106,7 +3106,12 @@ the sentence in `RALPH_INTAKE_CASE`, which is all a supervisor started before
 throwaway worktree per reviewer and axis and runs them at once through
 `loop/inspect.sh` with the reviewer's runner and model (its logs and reports
 under `.ralph/logs/reviewer/pr-<n>-<sha>/`), then merges the findings into a
-draft. The session may refine that draft — merge what the automatic match
+draft. Before it removes a worktree it books the tokens of every run there that
+left counts, a failed one or a fallback's too, into the loop's
+`usage-ledger.tsv`, one row each, labelled `reviewer-panel: <reviewer> <axis>,
+pr <n>` (#1427). `status.sh`, `usage/usage.py` and the dashboard count those rows
+as the reviewer's, as tokens with no price. A row that cannot be booked is a
+line on stderr, and the review goes on. The session may refine that draft — merge what the automatic match
 missed, drop a false positive — and hands it over with `review.ts draft
 <file>`, or `review.ts draft --keep`. A session that ends without either
 leaves the automatic draft, which is posted as it is. A head whose panel

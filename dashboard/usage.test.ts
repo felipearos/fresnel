@@ -140,16 +140,16 @@ describe("summarizeUsage over real files", () => {
         init(session, 1, ago(2)), tokens, tokens,
       ], [
         ledger(session, ago(1.5), `claim #${800 + index}`, "codex/gpt-5.4", [40, 10, 0, 0, 30]),
-        ...["delegated", "mapper", "review.standards", "review.spec"].map(stage =>
+        ...["delegated", "mapper", "review.standards", "review.spec", "review.correctness", "reviewer-panel"].map(stage =>
           ledger(session, ago(1), `${stage}: brief.md`, "codex/gpt-5.4", [5, 2, 0, 0, 3])),
       ]) };
     });
     const reader = createUsageReader();
     const live = summarizeUsage(reader.read(targets), NOW);
     for (const loop of live.loops) {
-      expect(loop).toMatchObject({ unpricedTokens: 240, costUsd: 0, runs: 0 });
+      expect(loop).toMatchObject({ unpricedTokens: 260, costUsd: 0, runs: 0 });
       expect(loop.models).toEqual([{ model: "codex/gpt-5.4", costUsd: null,
-        tokens: { input: 120, output: 28, cacheRead: 92, cacheWrite: 0 } }]);
+        tokens: { input: 130, output: 32, cacheRead: 98, cacheWrite: 0 } }]);
     }
     expect(live.tasks.every(task => task.unreported)).toBe(true);
     for (const target of targets) {
@@ -175,8 +175,8 @@ describe("summarizeUsage over real files", () => {
       } }, ...tags("orchestrator", 1, ago(0.1)),
     }) + "\n");
     const continued = summarizeUsage(reader.read(targets), NOW);
-    expect(continued.loops.find(loop => loop.loop === "ralph")?.unpricedTokens).toBe(275);
-    expect(continued.loops.filter(loop => loop.loop !== "ralph").map(loop => loop.unpricedTokens)).toEqual([240, 240, 240]);
+    expect(continued.loops.find(loop => loop.loop === "ralph")?.unpricedTokens).toBe(295);
+    expect(continued.loops.filter(loop => loop.loop !== "ralph").map(loop => loop.unpricedTokens)).toEqual([260, 260, 260]);
   });
 
   const events = [
@@ -211,6 +211,29 @@ describe("summarizeUsage over real files", () => {
     ]);
     expect(done!.models.find((model) => model.model === "opencode-go/glm-5.3")).toMatchObject({ costUsd: null });
     expect(report.loops[0]).toMatchObject({ loop: "rafa", costUsd: 12, runs: 2, unpricedTokens: 160 });
+  });
+
+  it("counts a reviewer panel's rows as its loop's tokens, once and with no price", () => {
+    const root = worktree(
+      [init("orch-1", 1, ago(3)), result("orch-a", "orchestrator", "orch-1", 1, ago(1), 4, "claude-opus-5")],
+      [
+        ledger("orch-1", ago(2), "reviewer-panel: claude correctness, pr 41", "claude-opus-5", [10, 20, 30, 0, 40]),
+        ledger("orch-1", ago(2), "reviewer-panel: opencode correctness, pr 41", "opencode-go/glm-5.3", [1, 2, 0, 0, 3]),
+        // The session's own step: its result event above holds these tokens.
+        ledger("orch-1", ago(1), "iteration 1 end", "claude-opus-5", [500, 500, 0, 0, 500]),
+      ],
+    );
+    // A report of the same totals would price the row, were it not a panel's.
+    writeFileSync(join(root, ".ralph/logs/inspect-a.usage"), "DELEGATE_MODEL=opencode-go/glm-5.3\nDELEGATE_INPUT=1\nDELEGATE_OUTPUT=2\nDELEGATE_CACHE_READ=3\nDELEGATE_CACHE_WRITE=0\n");
+    writeFileSync(join(root, ".ralph/logs/inspect-a.log.jsonl"), '{"type":"step_finish","part":{"cost":0}}\n');
+    const report = summarizeUsage(createUsageReader().read([{ loop: "revi", worktree: root }]), NOW);
+
+    expect(report.loops[0]).toMatchObject({ loop: "revi", costUsd: 4, runs: 1, unpricedTokens: 106 });
+    // A panel label names its pull request, never an issue.
+    expect(report.tasks).toHaveLength(1);
+    expect(report.tasks[0]).toMatchObject({ issue: null, costUsd: 4, unpricedTokens: 106 });
+    expect(report.loops[0]!.models.find((model) => model.model === "opencode-go/glm-5.3"))
+      .toEqual({ model: "opencode-go/glm-5.3", costUsd: null, tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 0 } });
   });
 
   it("takes the plan status from the newest event and the windows from the newest that has them", () => {
