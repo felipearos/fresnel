@@ -197,6 +197,9 @@ describe("the poll's answer (#317)", () => {
   });
 });
 
+/** A pull request that changes these paths. */
+const changing = (...paths: string[]): ListedPull => pull({ files: paths.map((path) => ({ path })) });
+
 describe("skips", () => {
   it.each([
     ["a draft", pull({ isDraft: true })],
@@ -204,6 +207,8 @@ describe("skips", () => {
     ["a renovate branch", pull({ headRefName: "renovate/vitest-4.x" })],
     ["an empty diff", pull({ files: [] })],
     ["a docs-only diff", pull({ files: [{ path: "docs/setup.md" }, { path: "README.md" }, { path: "journal/2026-12-08.md" }] })],
+    ["a tests-only diff", changing("src/a.test.ts", "web/b.spec.tsx", "src/__tests__/helpers.ts", "e2e/login.ts")],
+    ["a tests-only diff", changing("src/a.test.ts", "docs/testing.md")],
   ])("skips %s", (why, listed) => {
     expect(skipReason(listed, rules())).toBe(why);
   });
@@ -212,6 +217,36 @@ describe("skips", () => {
     expect(skipReason(pull({ files: [{ path: "docs/setup.md" }, { path: "src/a.ts" }] }), rules())).toBeNull();
     const capped = Array.from({ length: 100 }, (_, index) => ({ path: `docs/${index}.md` }));
     expect(skipReason(pull({ files: capped }), rules())).toBeNull();
+    const cappedTests = Array.from({ length: 100 }, (_, index) => `src/${index}.test.ts`);
+    expect(skipReason(changing(...cappedTests), rules())).toBeNull();
+    expect(skipReason(changing(...cappedTests.slice(1)), rules())).toBe("a tests-only diff");
+  });
+
+  it.each([
+    ["a source file", "src/a.ts"],
+    ["a workflow", ".github/workflows/ci.yml"],
+    ["a script", "scripts/run-tests.sh"],
+    ["the suite's configuration", "vitest.config.ts"],
+    ["a name that ends like a test", "src/latest.ts"],
+    ["a folder that ends like a test", "src/contest/a.ts"],
+  ])("reviews tests beside %s", (_label, path) => {
+    expect(skipReason(changing("src/a.test.ts", path), rules())).toBeNull();
+    expect(skipReason(changing(path), rules())).toBeNull();
+  });
+
+  it("goes by the project's own tests pattern", () => {
+    const own = rules({ testsPattern: "^checks/" });
+    expect(skipReason(changing("checks/a.ts"), own)).toBe("a tests-only diff");
+    expect(skipReason(changing("src/a.test.ts"), own)).toBeNull();
+  });
+
+  it("never skips on a pattern that does not compile, and still goes by the other one", () => {
+    const brokenTests = rules({ testsPattern: "(" });
+    expect(skipReason(changing("src/a.test.ts"), brokenTests)).toBeNull();
+    expect(skipReason(changing("docs/setup.md"), brokenTests)).toBe("a docs-only diff");
+    const brokenDocs = rules({ docsPattern: "(" });
+    expect(skipReason(changing("docs/setup.md"), brokenDocs)).toBeNull();
+    expect(skipReason(changing("src/a.test.ts"), brokenDocs)).toBe("a tests-only diff");
   });
 });
 

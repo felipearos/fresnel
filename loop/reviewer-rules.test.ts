@@ -44,6 +44,13 @@ const FORM_CASES: [string, Block, string[]][] = [
   ["an empty docs pattern", edit({ docsPattern: "" }), [`'reviewer.docsPattern' must be a regular expression over a changed path; got ""`]],
   ["a custom docs pattern", edit({ docsPattern: "^site/" }), []],
   [
+    "a tests pattern that does not compile",
+    edit({ testsPattern: "(" }),
+    [`'reviewer.testsPattern' must be a regular expression over a changed path; got "("`],
+  ],
+  ["an empty tests pattern", edit({ testsPattern: "" }), [`'reviewer.testsPattern' must be a regular expression over a changed path; got ""`]],
+  ["a custom tests pattern", edit({ testsPattern: "^spec/" }), []],
+  [
     "several problems at once, the pattern among them",
     edit({ mode: "loud", maxPerDay: 0, docsPattern: "[" }),
     [
@@ -70,9 +77,10 @@ const FILE_CASES: [string, Block, string[]][] = [
     ],
   ],
   ["a docs pattern that is no string", { docsPattern: 3 }, ["'reviewer.docsPattern' must be a regular expression over a changed path; got 3"]],
+  ["a tests pattern that is no string", { testsPattern: 3 }, ["'reviewer.testsPattern' must be a regular expression over a changed path; got 3"]],
   [
     "every rule bad at once, in document order",
-    { docsPattern: null, skipBranchPrefixes: null, skipAuthors: null, maxPerDay: null, settleMinutes: null, mode: null, enabled: null },
+    { testsPattern: null, docsPattern: null, skipBranchPrefixes: null, skipAuthors: null, maxPerDay: null, settleMinutes: null, mode: null, enabled: null },
     [
       "'reviewer.enabled' must be true or false; got null",
       "'reviewer.mode' must be 'observe' or 'comment'; got null",
@@ -81,6 +89,7 @@ const FILE_CASES: [string, Block, string[]][] = [
       "'reviewer.skipAuthors' must be a list of non-empty strings; got null",
       "'reviewer.skipBranchPrefixes' must be a list of non-empty strings; got null",
       "'reviewer.docsPattern' must be a regular expression over a changed path; got null",
+      "'reviewer.testsPattern' must be a regular expression over a changed path; got null",
     ],
   ],
 ];

@@ -15,8 +15,9 @@
  * Each poll:
  *
  *   1. lists the open pull requests and records each one's head in the store
- *      (`reviewer/store.ts`), skipping drafts, Renovate and Dependabot bumps
- *      and docs-only diffs — none is worth the shared usage windows;
+ *      (`reviewer/store.ts`), skipping drafts, Renovate and Dependabot bumps,
+ *      and docs-only and tests-only diffs — none is worth the shared usage
+ *      windows;
  *   2. publishes the reviews sessions drafted: in `comment` mode it posts
  *      each as one body-only GitHub review listing every finding, tagged
  *      P1–P3 and signed by the reviewers that made it, skipping what an
@@ -168,6 +169,16 @@ export interface ListedPull {
   files?: { path: string }[] | null;
 }
 
+/** Whether a path matches a rule's pattern. One that does not compile matches nothing, so it never skips a review. */
+function pathMatcher(pattern: string): (path: string) => boolean {
+  try {
+    const compiled = new RegExp(pattern);
+    return (path) => compiled.test(path);
+  } catch {
+    return () => false;
+  }
+}
+
 /** Why a pull request is not worth a review, or null when it is. */
 export function skipReason(pull: ListedPull, rules: ReviewerRules): string | null {
   if (pull.isDraft) return "a draft";
@@ -177,15 +188,12 @@ export function skipReason(pull: ListedPull, rules: ReviewerRules): string | nul
   if (prefix !== undefined) return `a ${prefix.replace(/\/$/, "")} branch`;
   const files = pull.files ?? null;
   if (files !== null && files.length === 0) return "an empty diff";
-  // A list at the cap may be cut short, so it cannot prove every path is docs.
+  // A list at the cap may be cut short, so it cannot prove every path is docs or tests.
   if (files !== null && files.length < LISTED_FILES_CAP) {
-    let docs: RegExp;
-    try {
-      docs = new RegExp(rules.docsPattern);
-    } catch {
-      return null;
-    }
-    if (files.every((file) => docs.test(file.path))) return "a docs-only diff";
+    const isDoc = pathMatcher(rules.docsPattern);
+    const isTest = pathMatcher(rules.testsPattern);
+    if (files.every((file) => isDoc(file.path))) return "a docs-only diff";
+    if (files.every((file) => isTest(file.path) || isDoc(file.path))) return "a tests-only diff";
   }
   return null;
 }

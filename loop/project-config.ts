@@ -577,7 +577,8 @@ export interface ProjectConfig {
    * `settleMinutes` is how long a head commit must stay unchanged before it
    * is reviewed, so a loop pushing three fixes in a row is reviewed once.
    * `maxPerDay` caps reviews a UTC day, and the skips keep drafts, Renovate
-   * bumps and docs-only diffs (every changed path matches `docsPattern`) off
+   * bumps, docs-only diffs (every changed path matches `docsPattern`) and
+   * tests-only diffs (every one matches `testsPattern` or `docsPattern`) off
    * the shared usage windows.
    */
   reviewer?: {
@@ -588,6 +589,7 @@ export interface ProjectConfig {
     skipAuthors?: string[];
     skipBranchPrefixes?: string[];
     docsPattern?: string;
+    testsPattern?: string;
   };
   /**
    * The loops that work this project, by name and whatever their role: the
@@ -2417,6 +2419,7 @@ export interface ReviewerRules {
   skipAuthors: string[];
   skipBranchPrefixes: string[];
   docsPattern: string;
+  testsPattern: string;
 }
 
 /** The project's `reviewer` block with every default applied; never null, since no key is required. */
@@ -2430,6 +2433,7 @@ export function reviewerRules(config: ProjectConfig): ReviewerRules {
     skipAuthors: [...(block.skipAuthors ?? REVIEWER_RULE_DEFAULTS.skipAuthors)],
     skipBranchPrefixes: [...(block.skipBranchPrefixes ?? REVIEWER_RULE_DEFAULTS.skipBranchPrefixes)],
     docsPattern: block.docsPattern ?? REVIEWER_RULE_DEFAULTS.docsPattern,
+    testsPattern: block.testsPattern ?? REVIEWER_RULE_DEFAULTS.testsPattern,
   };
 }
 

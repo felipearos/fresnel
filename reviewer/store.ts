@@ -52,7 +52,7 @@ export const MAX_POST_FAILURES = 3;
  * - `reviewing`: a session holds it.
  * - `drafted`: a review is recorded and waits for the gate.
  * - `posted`: comment mode posted it. `observed`: observe mode recorded it.
- * - `skipped`: a draft, a bump or a docs-only diff; `skipped` says which.
+ * - `skipped`: a draft, a bump, or a docs-only or tests-only diff; `skipped` says which.
  * - `failed`: every session or every post attempt failed for this head.
  */
 export const PULL_STATES = ["seen", "reviewing", "drafted", "posted", "observed", "skipped", "failed"] as const;
