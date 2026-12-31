@@ -50,9 +50,15 @@
  *     and `--head` are the checkout the phase finished on.
  *   ralph/phase.ts clear --ticket N
  *     Removes the ticket's ledger and handoff notes: its iteration finished.
+ *   ralph/phase.ts ending --final <file> --sigils "<space separated names>"
+ *     Reads a session's final message and prints which ending the supervisor
+ *     acts on, one `field=value` a line from `version=1` to `end` (`endingLines`).
+ *     Only the endings named in `--sigils` count. A file that is missing or
+ *     empty is `kind=none`; a call it cannot answer exits non-zero and prints
+ *     no answer, and the supervisor falls back to its own patterns.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * The five phases, in the order `prompt.md` walks them. A phase may be skipped
@@ -89,6 +95,12 @@ export const PHASE_SIGIL_SOURCE = `<ralph>PHASE (${PHASES.join("|")})( #?[0-9]+)
 export const STOP_SIGILS = ["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE"] as const;
 export type StopSigil = (typeof STOP_SIGILS)[number];
 
+/** Every ending a session may name, in precedence order: the terminal ones, then the three hand-backs. */
+export const ENDING_SIGILS = [...STOP_SIGILS, "AWAIT_HOST", "AWAIT_PR", "PHASE"] as const;
+export type EndingSigil = (typeof ENDING_SIGILS)[number];
+
+const isEndingSigil = (value: string): value is EndingSigil => (ENDING_SIGILS as readonly string[]).includes(value);
+
 export type SessionSignal =
   | { kind: "stop"; sigil: StopSigil }
   | { kind: "host"; ticket: number }
@@ -112,25 +124,84 @@ const HOST = /<ralph>AWAIT_HOST #?([0-9]+)<\/ralph>/g;
  *
  * Within one kind the last occurrence wins, as `ralph.sh`'s `tail -n 1` does.
  * The greps there are unanchored, so this is too.
+ *
+ * `allowed` is the set the session's role may end with, every ending by
+ * default. One outside it is not read at all, so it never hides an allowed one
+ * beside it, and alone it is no sigil.
  */
-export function sessionSignal(final: string): SessionSignal {
+export function sessionSignal(final: string, allowed: readonly EndingSigil[] = ENDING_SIGILS): SessionSignal {
   for (const sigil of STOP_SIGILS) {
-    if (final.includes(`<ralph>${sigil}</ralph>`)) return { kind: "stop", sigil };
+    if (allowed.includes(sigil) && final.includes(`<ralph>${sigil}</ralph>`)) return { kind: "stop", sigil };
   }
-  const lastHost = [...final.matchAll(HOST)].at(-1);
+  const lastHost = allowed.includes("AWAIT_HOST") ? [...final.matchAll(HOST)].at(-1) : undefined;
   if (lastHost) return { kind: "host", ticket: Number(lastHost[1]) };
-  const awaits = [...final.matchAll(AWAIT)];
+  const awaits = allowed.includes("AWAIT_PR") ? [...final.matchAll(AWAIT)] : [];
   const lastAwait = awaits.at(-1);
   if (lastAwait) {
     return { kind: "await", pr: Number(lastAwait[1]), mode: lastAwait[2] === "merge" ? "merge" : "ci" };
   }
-  const phases = [...final.matchAll(new RegExp(PHASE_SIGIL_SOURCE, "g"))];
+  const phases = allowed.includes("PHASE") ? [...final.matchAll(new RegExp(PHASE_SIGIL_SOURCE, "g"))] : [];
   const lastPhase = phases.at(-1);
   if (lastPhase && isPhase(lastPhase[1])) {
     const ticket = lastPhase[2] ? Number(lastPhase[2].replace(/[ #]/g, "")) : null;
     return { kind: "phase", next: lastPhase[1], ticket };
   }
   return { kind: "none" };
+}
+
+/**
+ * The last ending a message NAMES, whatever the role and however malformed the
+ * rest of it is: what the timeline and the logs call the outcome, so that a
+ * `PHASE daydream` still says which ending the session was reaching for.
+ */
+function lastNamed(final: string): string {
+  return [...final.matchAll(new RegExp(`<ralph>(${ENDING_SIGILS.join("|")})[ <]`, "g"))].at(-1)?.[1] ?? "";
+}
+
+/**
+ * The answer of `phase.ts ending`, one `field=value` a line.
+ *
+ * Fields may only be ADDED, before `end`: a supervisor runs for days and the
+ * checkout is updated under it, so the one reading this is often older than the
+ * command it calls. A change in what a field means needs a new `version`. An
+ * answer the supervisor cannot use (another version, no `end`, a non-zero
+ * exit) makes it fall back to its old patterns, never stop.
+ */
+function endingLines(final: string, allowed: readonly EndingSigil[]): string {
+  const signal = sessionSignal(final, allowed);
+  const fields = { sigil: "", ticket: "", pr: "", mode: "", next: "" };
+  switch (signal.kind) {
+    case "stop":
+      fields.sigil = signal.sigil;
+      break;
+    case "host":
+      fields.sigil = "AWAIT_HOST";
+      fields.ticket = String(signal.ticket);
+      break;
+    case "await":
+      fields.sigil = "AWAIT_PR";
+      fields.pr = String(signal.pr);
+      fields.mode = signal.mode;
+      break;
+    case "phase":
+      fields.sigil = "PHASE";
+      fields.ticket = signal.ticket === null ? "" : String(signal.ticket);
+      fields.next = signal.next;
+      break;
+    case "none":
+      break;
+  }
+  return [
+    "version=1",
+    `kind=${signal.kind}`,
+    `sigil=${fields.sigil}`,
+    `ticket=${fields.ticket}`,
+    `pr=${fields.pr}`,
+    `mode=${fields.mode}`,
+    `next=${fields.next}`,
+    `last=${lastNamed(final)}`,
+    "end",
+  ].join("\n");
 }
 
 /** The handoff note the orchestrator writes as it finishes `phase` of ticket `ticket`. */
@@ -305,6 +376,7 @@ function flag(argv: string[], name: string): string | undefined {
 const USAGE = [
   "usage: phase.ts boundary --from <phase> --next <phase> [--ticket N] [--iteration I] [--retry] [--branch B] [--head SHA]",
   "       phase.ts clear --ticket N",
+  '       phase.ts ending --final <file> --sigils "<space separated names>"',
 ].join("\n");
 
 const positive = (raw: string | undefined): number | null =>
@@ -349,6 +421,26 @@ export function main(argv: string[], root: string, env: Record<string, string | 
     if (ticket === null) return { code: 64, out: USAGE };
     clearLedger(root, ticket);
     return { code: 0, out: `cleared the phase ledger of #${ticket}` };
+  }
+  if (mode === "ending") {
+    const path = flag(rest, "final");
+    const names = (flag(rest, "sigils") ?? "").split(/\s+/).filter(Boolean);
+    // A flag in a value's place is a value left out. An unknown name is refused
+    // too: dropping it would silently ignore an ending the caller asked for,
+    // while a refusal only sends the supervisor back to its own patterns.
+    if (!path?.trim() || path.startsWith("--") || names.length === 0 || !names.every(isEndingSigil)) {
+      return { code: 64, out: USAGE };
+    }
+    let final = "";
+    try {
+      final = readFileSync(resolve(root, path), "utf8");
+    } catch (error) {
+      // A session that died before its last message leaves no file: no sigil.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        return { code: 1, out: `phase: could not read ${path}: ${String(error)}` };
+      }
+    }
+    return { code: 0, out: endingLines(final, names) };
   }
   return { code: 64, out: USAGE };
 }

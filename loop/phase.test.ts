@@ -12,6 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   appendLedger,
   clearLedger,
+  ENDING_SIGILS,
   LEDGER_DIR,
   ledgerPath,
   main,
@@ -21,9 +22,9 @@ import {
   readLedger,
   readLedgerHistory,
   resumePrompt,
-  sessionSignal,
   STOP_SIGILS,
 } from "./phase";
+import { roleDescriptor, SIGILS } from "../roles/roles";
 
 const RALPH_SH = readFileSync(join(dirname(import.meta.dirname), "ralph.sh"), "utf8");
 const PROMPT = readFileSync(join(dirname(import.meta.dirname), "prompts/prompt.md"), "utf8");
@@ -67,16 +68,138 @@ describe("the vocabulary the supervisor and the prompt share", () => {
 });
 
 describe("reading a session's final message", () => {
-  it("reads a phase sigil, with or without its ticket", () => {
-    expect(sessionSignal("done mapping\n<ralph>PHASE implement 612</ralph>")).toEqual({ kind: "phase", next: "implement", ticket: 612 });
-    expect(sessionSignal("<ralph>PHASE verify #7</ralph>")).toEqual({ kind: "phase", next: "verify", ticket: 7 });
-    expect(sessionSignal("<ralph>PHASE finish</ralph>")).toEqual({ kind: "phase", next: "finish", ticket: null });
+  /** The precedence, spelled out here on purpose: read from the source, it would agree with any order. */
+  const PRECEDENCE = ["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE", "AWAIT_HOST", "AWAIT_PR", "PHASE"] as const;
+  type Name = (typeof PRECEDENCE)[number];
+  type Fields = Partial<Record<"kind" | "sigil" | "ticket" | "pr" | "mode" | "next" | "last", string>>;
+
+  /** One well-formed sigil of each ending, and what the command says of it. */
+  const ENDINGS: Record<Name, { text: string; fields: Fields }> = {
+    NEEDS_TRIAGE: { text: "<ralph>NEEDS_TRIAGE</ralph>", fields: { kind: "stop", sigil: "NEEDS_TRIAGE" } },
+    RETRY_LATER: { text: "<ralph>RETRY_LATER</ralph>", fields: { kind: "stop", sigil: "RETRY_LATER" } },
+    COMPLETE: { text: "<ralph>COMPLETE</ralph>", fields: { kind: "stop", sigil: "COMPLETE" } },
+    ALL_BLOCKED: { text: "<ralph>ALL_BLOCKED</ralph>", fields: { kind: "stop", sigil: "ALL_BLOCKED" } },
+    DONE: { text: "<ralph>DONE</ralph>", fields: { kind: "stop", sigil: "DONE" } },
+    AWAIT_HOST: { text: "<ralph>AWAIT_HOST 1604</ralph>", fields: { kind: "host", sigil: "AWAIT_HOST", ticket: "1604" } },
+    AWAIT_PR: { text: "<ralph>AWAIT_PR 9 merge</ralph>", fields: { kind: "await", sigil: "AWAIT_PR", pr: "9", mode: "merge" } },
+    PHASE: { text: "<ralph>PHASE review 3</ralph>", fields: { kind: "phase", sigil: "PHASE", ticket: "3", next: "review" } },
+  };
+
+  const root = worktree();
+  const run = (...args: string[]) => main(["ending", ...args], root, {}, new Date(0));
+  const answer = (final: string, sigils: readonly string[] = PRECEDENCE) => {
+    writeFileSync(join(root, "final.txt"), final);
+    return run("--final", join(root, "final.txt"), "--sigils", sigils.join(" "));
+  };
+  /** The whole answer, so a field that should be empty and is not fails too. */
+  const lines = (fields: Fields) => ({
+    code: 0,
+    out: [
+      "version=1",
+      ...(["kind", "sigil", "ticket", "pr", "mode", "next", "last"] as const).map((name) => `${name}=${fields[name] ?? ""}`),
+      "end",
+    ].join("\n"),
   });
 
-  it("reads AWAIT_HOST above AWAIT_PR and PHASE, and below every stop sigil", () => {
-    expect(sessionSignal("<ralph>AWAIT_HOST 1604</ralph>")).toEqual({ kind: "host", ticket: 1604 });
-    expect(sessionSignal("<ralph>PHASE finish 1</ralph>\n<ralph>AWAIT_PR 9 ci</ralph>\n<ralph>AWAIT_HOST #1604</ralph>")).toEqual({ kind: "host", ticket: 1604 });
-    expect(sessionSignal("<ralph>AWAIT_HOST 1604</ralph>\n<ralph>DONE</ralph>")).toEqual({ kind: "stop", sigil: "DONE" });
+  it("prints the version, every field in its order, and the end", () => {
+    // Literal: a running supervisor is older than this command, so fields may only be added.
+    expect(answer("mapped it\n<ralph>PHASE implement 612</ralph>\n")).toEqual({
+      code: 0,
+      out: "version=1\nkind=phase\nsigil=PHASE\nticket=612\npr=\nmode=\nnext=implement\nlast=PHASE\nend",
+    });
+  });
+
+  it("knows the same endings as the roles", () => {
+    expect([...ENDING_SIGILS].sort()).toEqual([...SIGILS].sort());
+  });
+
+  it.each<[string, Fields]>([
+    ...PRECEDENCE.map((name): [string, Fields] => [ENDINGS[name].text, { ...ENDINGS[name].fields, last: name }]),
+    ["<ralph>AWAIT_PR 9 ci</ralph>", { kind: "await", sigil: "AWAIT_PR", pr: "9", mode: "ci", last: "AWAIT_PR" }],
+    ["<ralph>AWAIT_PR 9</ralph>", { kind: "await", sigil: "AWAIT_PR", pr: "9", mode: "ci", last: "AWAIT_PR" }],
+    ["<ralph>AWAIT_HOST #1604</ralph>", { kind: "host", sigil: "AWAIT_HOST", ticket: "1604", last: "AWAIT_HOST" }],
+    ["<ralph>PHASE verify #7</ralph>", { kind: "phase", sigil: "PHASE", ticket: "7", next: "verify", last: "PHASE" }],
+    ["<ralph>PHASE finish</ralph>", { kind: "phase", sigil: "PHASE", next: "finish", last: "PHASE" }],
+  ])("reads %s alone", (text, fields) => {
+    expect(answer(`all that is left\n${text}\n`)).toEqual(lines(fields));
+  });
+
+  const pairs = PRECEDENCE.flatMap((winner, at) => PRECEDENCE.slice(at + 1).map((loser): [Name, Name] => [winner, loser]));
+  it.each(pairs)("lets %s win over %s, whichever comes first", (winner, loser) => {
+    const { text, fields } = ENDINGS[winner];
+    expect(answer(`${text}\n${ENDINGS[loser].text}`)).toEqual(lines({ ...fields, last: loser }));
+    expect(answer(`${ENDINGS[loser].text}\n${text}`)).toEqual(lines({ ...fields, last: winner }));
+  });
+
+  it.each<[string, Fields]>([
+    ["<ralph>PHASE implement 1</ralph>\n<ralph>PHASE verify 2</ralph>", { kind: "phase", sigil: "PHASE", ticket: "2", next: "verify", last: "PHASE" }],
+    ["<ralph>AWAIT_PR 9 merge</ralph>\n<ralph>AWAIT_PR 10 ci</ralph>", { kind: "await", sigil: "AWAIT_PR", pr: "10", mode: "ci", last: "AWAIT_PR" }],
+    ["<ralph>AWAIT_HOST 1</ralph>\n<ralph>AWAIT_HOST 2</ralph>", { kind: "host", sigil: "AWAIT_HOST", ticket: "2", last: "AWAIT_HOST" }],
+  ])("lets the last of two of one kind win, as the supervisor's tail does (%j)", (final, fields) => {
+    expect(answer(final)).toEqual(lines(fields));
+  });
+
+  it.each([
+    ["<ralph>PHASE</ralph>", "PHASE"],
+    ["<ralph>PHASE daydream 3</ralph>", "PHASE"],
+    ["<ralph>PHASE Implement 3</ralph>", "PHASE"],
+    ["<ralph>PHASE implement three</ralph>", "PHASE"],
+    ["<ralph>PHASE implement 3", "PHASE"],
+    ["PHASE implement 3", ""],
+    ["", ""],
+  ])("reads a malformed phase sigil (%j) as no sigil at all, and still names it", (final, last) => {
+    expect(answer(final)).toEqual(lines({ kind: "none", last }));
+  });
+
+  it("reads a final message that was never written as no sigil", () => {
+    expect(run("--final", join(root, "never-written.txt"), "--sigils", "DONE")).toEqual(lines({ kind: "none" }));
+  });
+
+  // Exact, so that a role whose set grows to everything cannot leave the cases below empty.
+  const ROLES = [
+    { role: "triager", outside: ["COMPLETE", "AWAIT_HOST", "AWAIT_PR", "PHASE"] },
+    { role: "ci-doctor", outside: ["COMPLETE"] },
+  ] as const;
+  describe.each(ROLES)("for the $role", ({ role, outside }) => {
+    const allowed = roleDescriptor(role).sigils;
+
+    it("is given every ending but the ones outside its set", () => {
+      expect(PRECEDENCE.filter((name) => !allowed.includes(name))).toEqual([...outside]);
+    });
+
+    it.each([...outside])("reads %s alone as no sigil, and still names it", (name) => {
+      expect(answer(ENDINGS[name].text, allowed)).toEqual(lines({ kind: "none", last: name }));
+    });
+
+    it.each([...outside])("never lets %s hide an ending it may use", (name) => {
+      for (const own of PRECEDENCE.filter((candidate) => allowed.includes(candidate))) {
+        const { text, fields } = ENDINGS[own];
+        expect(answer(`${ENDINGS[name].text}\n${text}`, allowed)).toEqual(lines({ ...fields, last: own }));
+        expect(answer(`${text}\n${ENDINGS[name].text}`, allowed)).toEqual(lines({ ...fields, last: name }));
+      }
+    });
+  });
+
+  it.each([
+    ["no --final", ["--sigils", "DONE"]],
+    ["a --final with no value", ["--final", "--sigils", "DONE"]],
+    ["a blank --final", ["--final", "", "--sigils", "DONE"]],
+    ["no --sigils", ["--final", "final.txt"]],
+    ["a --sigils with no value", ["--final", "final.txt", "--sigils"]],
+    ["a blank --sigils", ["--final", "final.txt", "--sigils", "  "]],
+    ["a name it does not know", ["--final", "final.txt", "--sigils", "DONE FINISHED"]],
+  ])("refuses %s, with no answer to mistake for one", (_what, args) => {
+    writeFileSync(join(root, "final.txt"), "<ralph>DONE</ralph>");
+    const { code, out } = run(...args);
+    expect(code).toBe(64);
+    expect(out).not.toContain("version=1");
+  });
+
+  it("fails on a file it cannot read, rather than calling it no sigil", () => {
+    // A directory: the one read error a test can count on whoever runs it.
+    const { code, out } = run("--final", root, "--sigils", "DONE");
+    expect(code).toBe(1);
+    expect(out).not.toContain("version=1");
   });
 
   it("gives ralph.sh a host sigil the reader agrees with", () => {
@@ -85,49 +208,10 @@ describe("reading a session's final message", () => {
     expect(PROMPT).toContain("`<ralph>AWAIT_HOST <n></ralph>` — only as §4's host lease describes");
   });
 
-  it("lets the last phase sigil win, as the supervisor's tail does", () => {
-    expect(sessionSignal("<ralph>PHASE implement 1</ralph>\n<ralph>PHASE verify 1</ralph>")).toMatchObject({ next: "verify" });
-  });
-
-  it.each([
-    ["DONE", "<ralph>PHASE review 3</ralph>\n<ralph>DONE</ralph>"],
-    ["DONE", "<ralph>DONE</ralph>\n<ralph>PHASE review 3</ralph>"],
-    ["NEEDS_TRIAGE", "<ralph>PHASE implement 3</ralph> <ralph>NEEDS_TRIAGE</ralph>"],
-    ["RETRY_LATER", "<ralph>RETRY_LATER</ralph><ralph>PHASE finish 3</ralph>"],
-    ["ALL_BLOCKED", "<ralph>ALL_BLOCKED</ralph> <ralph>PHASE finish 3</ralph>"],
-    ["COMPLETE", "<ralph>COMPLETE</ralph> <ralph>PHASE finish 3</ralph>"],
-  ])("lets a terminal sigil (%s) win over a phase sigil", (sigil, final) => {
-    expect(sessionSignal(final)).toEqual({ kind: "stop", sigil });
-  });
-
-  it("keeps the supervisor's order among the terminal sigils", () => {
-    expect(sessionSignal("<ralph>DONE</ralph><ralph>NEEDS_TRIAGE</ralph>")).toEqual({ kind: "stop", sigil: "NEEDS_TRIAGE" });
-    expect(sessionSignal("<ralph>DONE</ralph><ralph>RETRY_LATER</ralph>")).toEqual({ kind: "stop", sigil: "RETRY_LATER" });
-  });
-
-  it("lets AWAIT_PR win over a phase sigil, and lose to a terminal one", () => {
-    expect(sessionSignal("<ralph>PHASE finish 3</ralph>\n<ralph>AWAIT_PR 9 ci</ralph>")).toEqual({ kind: "await", pr: 9, mode: "ci" });
-    expect(sessionSignal("<ralph>AWAIT_PR 9 merge</ralph>\n<ralph>PHASE finish 3</ralph>")).toEqual({ kind: "await", pr: 9, mode: "merge" });
-    expect(sessionSignal("<ralph>AWAIT_PR 9</ralph>")).toEqual({ kind: "await", pr: 9, mode: "ci" });
-    expect(sessionSignal("<ralph>AWAIT_PR 9 ci</ralph><ralph>DONE</ralph>")).toEqual({ kind: "stop", sigil: "DONE" });
-  });
-
-  it.each([
-    "<ralph>PHASE</ralph>",
-    "<ralph>PHASE daydream 3</ralph>",
-    "<ralph>PHASE Implement 3</ralph>",
-    "<ralph>PHASE implement three</ralph>",
-    "<ralph>PHASE implement 3",
-    "PHASE implement 3",
-    "",
-  ])("reads a malformed phase sigil (%j) as no sigil at all", (final) => {
-    expect(sessionSignal(final)).toEqual({ kind: "none" });
-  });
-
   it("agrees with the supervisor's grep on what is a phase sigil", () => {
     const grep = new RegExp(PHASE_SIGIL_SOURCE);
     for (const final of ["<ralph>PHASE review 3</ralph>", "<ralph>PHASE daydream 3</ralph>", "<ralph>PHASE implement three</ralph>"]) {
-      expect(grep.test(final)).toBe(sessionSignal(final).kind === "phase");
+      expect(answer(final).out.includes("\nkind=phase\n")).toBe(grep.test(final));
     }
   });
 });
