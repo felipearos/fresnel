@@ -58,8 +58,9 @@ describe("the ticket a checkout is about", () => {
     expect(namedIssues(REPO, "Fix the form (#12)", "someone/12-fix")).toEqual([`${REPO}/issues/12`]);
     expect(namedIssues(REPO, "Top 10 of 2026, acme/other#5", "release-2026-01")).toEqual([]);
     expect(namedIssues(REPO, "Fixes #12", "fix/issue-13")).toEqual([`${REPO}/issues/12`, `${REPO}/issues/13`]);
+    expect(namedIssues(REPO, "", "fig/1234-10-items")).toEqual([`${REPO}/issues/1234`]);
     expect(namedIssues(REPO, "#12: the form", "773-the-form")).toEqual([`${REPO}/issues/12`, `${REPO}/issues/773`]);
-    for (const branch of ["2026-12-cleanup", "2026-01-release", "2026-12", "feat/2-factor-login"]) expect(namedIssues(REPO, "Use #333 for borders", branch), branch).toEqual([]);
+    for (const branch of ["2026-12-cleanup", "2026-01-release", "2026-q1-cleanup", "feat/2-factor-login"]) expect(namedIssues(REPO, "Use #333 for borders", branch), branch).toEqual([]);
     expect(namedIssues(null, "#12", null)).toEqual([]);
   });
 });
@@ -125,7 +126,13 @@ describe("Orca's workspaces", () => {
   it("reads a ticket on another tracker, and no number beside a linked pull request", () => {
     const linear = "https://linear.app/acme/issue/AND-184/fix-the-form";
     expect(workOfWorkspace({ ...workspace, linkedItems: [{ url: linear }] }, origin)).toMatchObject({ issues: [linear], pulls: [] });
-    expect(workOfWorkspace({ ...workspace, linkedPR: 70 }, origin)).toMatchObject({ issues: [], pulls: [`${REPO}/pull/70`] });
+    // As Orca keeps one linked by name alone.
+    const named = { provider: "linear", type: "issue", number: 0, identifier: "AND-184" };
+    expect(workOfWorkspace({ ...workspace, linkedItems: [{ ...named, linearOrganizationUrlKey: "acme" }] }, origin)).toMatchObject({ issues: ["https://linear.app/acme/issue/AND-184"] });
+    expect(workOfWorkspace({ ...workspace, linkedItems: [named] }, origin)).toMatchObject({ issues: [], pulls: [] });
+    // `worktree ps` answers with the pull request as an object, and its linked item has no address.
+    const pull = { ...workspace, linkedItems: [{ provider: "github", type: "pr", number: 70 }] };
+    for (const linkedPR of [{ number: 70, state: "open", url: `${REPO}/pull/70` }, { number: 70 }, 70]) expect(workOfWorkspace({ ...pull, linkedPR }, origin)).toMatchObject({ issues: [], pulls: [`${REPO}/pull/70`] });
   });
 
   it("leaves out a checkout nobody works in, and an archived one", () => {

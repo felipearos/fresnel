@@ -97,10 +97,10 @@ export function originOf(folder: string): string | null {
   }
 }
 
-/** `#12` where a name writes a ticket: first, in brackets, or after a word like "fix"; not a colour or a count in the middle. */
+/** `#12` where a name writes a ticket: first, in brackets, or after a word like "fix". A bare one mid-sentence may be a colour. */
 const NUMBER_IN_NAME = /(?:^|[([]|\b(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|implement|issue|ticket)\s+)#(\d{1,7})\b/gi;
-/** A branch part that starts with the number, `issue-` before it or not. One digit (`2-factor`) and a date (`2026-12-cleanup`) are not a ticket's. */
-const NUMBER_IN_BRANCH = /(?:^|\/)(?:issue-(\d{1,7})(?![\w.])|(\d{2,7})-(?!\d{1,2}(?:-|$)))/g;
+/** A branch part that starts with the number, `issue-` before it or not. One digit (`2-factor`) and a year (`2026-12-cleanup`) are not a ticket's. */
+const NUMBER_IN_BRANCH = /(?:^|\/)(?:issue-(\d{1,7})(?![\w.])|(?!20\d\d-)(\d{2,7})-)/g;
 
 /**
  * The tickets a name or a branch spells: `(#12)`, `12-fix-it`,
