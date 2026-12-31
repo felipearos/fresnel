@@ -20,8 +20,9 @@
  *   2. publishes the reviews sessions drafted: in `comment` mode it posts
  *      each as one body-only GitHub review listing every finding, tagged
  *      P1–P3 and signed by the reviewers that made it, skipping what an
- *      earlier head's review already posted, and files each fresh P1 as one
- *      follow-up ticket through the tracker first (#347); in `observe` mode
+ *      earlier head's review already posted, and first files each fresh
+ *      finding `filesTicket` picks (`reviewer/findings.ts`, #1424) as one
+ *      follow-up ticket through the tracker (#347); in `observe` mode
  *      it posts and files nothing and records what it would have. A pull
  *      request that merged at the reviewed head while its panel ran is
  *      published the same way; one closed, or merged at another head, has its
@@ -34,9 +35,9 @@
  * review is advisory and non-blocking (#347) — a COMMENT review with no
  * inline comments, so it opens no review thread, never a status and never
  * REQUEST CHANGES — so nothing it says, no failure here, and no reviewer that
- * ran out of usage, can hold a merge: pull requests merge on green CI. A P1
- * gets read because it is filed as a `needs-triage` ticket, not because a
- * thread waits on an answer.
+ * ran out of usage, can hold a merge: pull requests merge on green CI. A
+ * finding that matters gets read because it is filed as a `needs-triage`
+ * ticket, not because a thread waits on an answer.
  *
  * `enabled: false` in the rules switches all of it off: each poll still
  * re-reads the rules from origin, and answers `disabled in config`.
@@ -59,8 +60,10 @@ import { createTracker } from "../tracker/index";
 import type { Tracker } from "../tracker/types";
 import {
   alreadyPosted,
+  filesTicket,
   findingKey,
   followUpTicket,
+  postedUnfiled,
   summaryBody,
   summaryEntries,
   type ExistingComment,
@@ -81,6 +84,7 @@ import {
   takeLease,
   utcDay,
   withStore,
+  type Finding,
   type Holder,
   type PullRecord,
   type PullSighting,
@@ -111,7 +115,7 @@ export interface PollDeps {
   holder: Holder;
   gh: Gh;
   /**
-   * Where a fresh P1 is filed as a follow-up ticket in `comment` mode (#347).
+   * Where a fresh finding is filed as a follow-up ticket in `comment` mode (#347).
    * Null with the reason when no tracker could be built: the review is still
    * posted, and the log line says the tickets were not filed.
    */
@@ -381,11 +385,11 @@ async function publishDrafts(deps: PollDeps, listed: ReadonlySet<number>): Promi
   return published;
 }
 
-/** The label a P1's follow-up ticket is filed under, so the triager reads it. */
+/** The label a finding's follow-up ticket is filed under, so the triager reads it. */
 export const FOLLOW_UP_LABEL = "needs-triage";
 
 /**
- * File one P1 as its follow-up ticket, the way `sentinel/file.ts` files a
+ * File one finding as its follow-up ticket, the way `sentinel/file.ts` files a
  * report: search for its token first and adopt a hit, so a retry after a
  * failed post files nothing twice; refuse when the label cannot exist. A
  * tracker error propagates, and the post that waits on it fails with it.
@@ -395,7 +399,7 @@ async function fileFollowUp(tracker: Tracker, ticket: { title: string; body: str
   if (found[0] !== undefined) return { number: found[0].number, created: false };
   const { missing } = await tracker.ensureLabels([FOLLOW_UP_LABEL]);
   if (missing.includes(FOLLOW_UP_LABEL)) {
-    throw new Error(`the tracker has no '${FOLLOW_UP_LABEL}' label and could not create it; refusing to file a P1 follow-up`);
+    throw new Error(`the tracker has no '${FOLLOW_UP_LABEL}' label and could not create it; refusing to file a follow-up ticket`);
   }
   const created = await tracker.create({ title: ticket.title, body: ticket.body, labels: [FOLLOW_UP_LABEL, ...repoLabels], marker: ticket.token });
   return { number: created.number, created: true };
@@ -425,8 +429,21 @@ async function publishOne(
   // caught near its old line as on a legacy comment.
   for (const review of reviews) existing.push(...summaryEntries(review.body ?? ""));
   const postedKeys = new Set(record.postedKeys);
-  const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys));
-  const p1s = fresh.filter((finding) => finding.severity === "P1");
+  const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
+  // A finding an earlier head only commented on, which now earns a ticket, is
+  // posted once more: that entry names the ticket, which is how the next head
+  // knows it is filed. Not without a tracker, or every head would repeat it.
+  const earnsTicket = (finding: Finding): boolean =>
+    filing.tracker !== null && filesTicket(finding, draft.runs) && postedUnfiled(finding, existing);
+  const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys) || earnsTicket(finding));
+  // By key, so what is counted below is tickets: two findings of one key (same
+  // file and title words, lines apart) are one ticket, since its token is the
+  // key and a second filing would only adopt the first.
+  const toFile = new Map<string, Finding>();
+  for (const finding of fresh) {
+    const key = findingKey(finding);
+    if (!toFile.has(key) && filesTicket(finding, draft.runs)) toFile.set(key, finding);
+  }
   const panel: Signer[] = draft.runs.map((run) => ({ name: run.name, model: run.model }));
   const keys = fresh.map((finding) => findingKey(finding));
   const repeated = draft.findings.length - fresh.length;
@@ -446,33 +463,29 @@ async function publishOne(
     return {
       posted: { at, head: record.head, reviewId: null, inline: 0, outside: fresh.length },
       keys: [],
-      line: `${where}: observe mode — would post one review of ${counts} and file ${plural(p1s.length, "P1 ticket")}`,
+      line: `${where}: observe mode — would post one review of ${counts} and file ${plural(toFile.size, "ticket")}`,
     };
   }
 
   // The tickets first: the review names each one, and a tracker error fails
   // the whole publish so the next poll retries it, the token keeping the
   // retry from filing twice.
-  const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
   const tickets = new Map<string, string>();
   let filed = 0;
   let ticketsNote: string | null = null;
   let ticketsLine = "";
-  if (p1s.length > 0) {
+  if (toFile.size > 0) {
     if (filing.tracker === null) {
-      ticketsNote = `The P1 finding${p1s.length === 1 ? " was" : "s were"} not filed as a ticket: ${filing.why}.`;
-      ticketsLine = `; ${plural(p1s.length, "P1 ticket")} not filed: ${filing.why}`;
+      ticketsNote = `${plural(toFile.size, "finding")} ${toFile.size === 1 ? "was not filed as a ticket" : "were not filed as tickets"}: ${filing.why}.`;
+      ticketsLine = `; ${plural(toFile.size, "ticket")} not filed: ${filing.why}`;
     } else {
-      for (const finding of p1s) {
-        // Two P1s of one key (same file and title words, lines apart) are one
-        // ticket: its token is the key, so a second filing would only adopt it.
-        if (tickets.has(findingKey(finding))) continue;
+      for (const [key, finding] of toFile) {
         const ticket = followUpTicket(finding, { repo: deps.repo, pr: record.number, head: record.head, panel });
         const outcome = await fileFollowUp(filing.tracker, ticket, filing.repoLabels ?? []);
         if (outcome.created) filed += 1;
-        tickets.set(findingKey(finding), filing.tracker.ref(outcome.number));
+        tickets.set(key, filing.tracker.ref(outcome.number));
       }
-      ticketsLine = `; P1 tickets ${[...tickets.values()].join(", ")} (${filed} filed, ${tickets.size - filed} adopted)`;
+      ticketsLine = `; tickets ${[...tickets.values()].join(", ")} (${filed} filed, ${tickets.size - filed} adopted)`;
     }
   }
   const review = {
@@ -530,7 +543,7 @@ export function wire(root: string, env: NodeJS.ProcessEnv = process.env, config:
 }
 
 /**
- * The tracker a P1 is filed in. An unconnected Linear or Jira is not a wire
+ * The tracker a finding is filed in. An unconnected Linear or Jira is not a wire
  * failure: the review still posts, and its log line says why no ticket was
  * filed. GitHub's adapter gets the bounded `gh`, so a hung call fails rather
  * than hangs.
@@ -578,7 +591,7 @@ async function main(): Promise<void> {
     );
     // A tracker that could not be built at start (a credential not yet on
     // the host, a flaky first call) is tried again every poll, rather than
-    // leaving P1s unfiled until the rules happen to change.
+    // leaving findings unfiled until the rules happen to change.
     if (next.filing?.tracker === null) return { ...next, filing: filingOf(root, process.env, wiredConfig) };
     return next;
   };

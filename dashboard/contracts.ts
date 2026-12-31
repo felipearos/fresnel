@@ -145,7 +145,7 @@ export const ROLE_SUMMARIES: Record<LoopRole, string> = {
   clerk: "files the settled reports of one Slack channel on its Jira intake board, and keeps the channel's canvas in step",
   verifier: "follows merged pull requests into production and verifies them against their tickets",
   sentinel: "watches the error reporter and drafts diagnosed tickets for new or regressed production errors",
-  reviewer: "reviews open pull requests with a panel of reviewers and posts their findings as one advisory summary comment, filing each P1 as a ticket",
+  reviewer: "reviews open pull requests with a panel of reviewers and posts their findings as one advisory summary comment, filing the serious, credible ones as tickets",
 };
 
 /**
