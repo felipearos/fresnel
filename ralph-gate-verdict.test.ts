@@ -5,7 +5,7 @@
  * Drives `ralph.sh` against the scratch worktree in test-support/test-ralph-fixture.ts;
  * its header says what these suites guard and how.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_CONFIG, scratchWorktree, type Run, runSupervisor, gateCalls, parkAtStart, gateAnswer, workAnswer } from './test-support/test-ralph-fixture';
@@ -546,6 +546,55 @@ describe('backing off a target that is not moving', () => {
       });
       expect(records(shared).join('\n')).toContain(`--event backoff-exhausted-shared --stop blocked --why ${why}`);
     }, 60_000);
+
+    describe('and its ticket (#1413)', () => {
+      const asks = (run: Run): string[] => run.argv.filter((line) => line.includes('block-spent-ticket.ts'));
+      const log = (made: ReturnType<typeof scratchWorktree>) => {
+        const dir = join(made.root, '.ralph', 'logs');
+        return readdirSync(dir).filter((name) => name.startsWith('supervisor-')).map((name) => readFileSync(join(dir, name), 'utf8')).join('\n');
+      };
+      const STOP = '--event backoff-exhausted --stop blocked';
+
+      it('asks for a coder\'s ticket to be blocked once, after the record whose alert needs the live claim', () => {
+        const run = spend(work('lior', 'coder'), 'lior', '4', { FAKE_BLOCK_SPENT_STATUS: '0' });
+        expect(run.status).toBe(0);
+        expect(turns(run)).toHaveLength(2);
+        expect(asks(run)).toHaveLength(1);
+        expect(asks(run)[0]).toContain('--event backoff-exhausted');
+        const at = (text: string) => run.argv.findIndex((line) => line.includes(text));
+        expect(at(STOP)).toBeGreaterThan(-1);
+        expect(at('block-spent-ticket.ts')).toBeGreaterThan(at(STOP));
+      }, 60_000);
+
+      it('names the shared event, which left no alert on the ticket', () => {
+        const why = 'shared blocker ref:example-org/acme#9 did not clear in 1s; already escalated on this host';
+        const run = spend(work('lior', 'coder'), 'lior', '4', {
+          FAKE_BACKOFF_EXHAUSTED: JSON.stringify({ event: 'backoff-exhausted-shared', why }),
+        });
+        expect(asks(run)).toHaveLength(1);
+        expect(asks(run)[0]).toContain('--event backoff-exhausted-shared');
+      }, 60_000);
+
+      it.each([['medi', 'pr-medic'], ['doco', 'ci-doctor']])('leaves the ticket of %s, a %s, alone', (name, role) => {
+        const run = spend(work(name, role), name, '4', { FAKE_PUT_DOWN: '1' });
+        expect(records(run).join('\n')).toContain(STOP);
+        expect(asks(run)).toHaveLength(0);
+      }, 60_000);
+
+      it.each([
+        ['never answers', { FAKE_BLOCK_SPENT_HANG: '1', RALPH_SPENT_TICKET_TIMEOUT: '1' }, 'did not finish in 1s'],
+        ['cannot run', { FAKE_BLOCK_SPENT_STATUS: '127' }, 'failed (status 127)'],
+        ['left the label', { FAKE_BLOCK_SPENT_STATUS: '1' }, 'block-spent-ticket: status 1'],
+      ])('stops as before, with the reason in the log, when the script %s', (_case, env, said) => {
+        const made = work('lior', 'coder');
+        const run = spend(made, 'lior', '4', env);
+        expect(run.status).toBe(0);
+        expect(turns(run)).toHaveLength(2);
+        expect(records(run).filter((line) => line.includes(STOP))).toHaveLength(1);
+        expect(run.stdout).toContain(said);
+        expect(log(made)).toContain(said);
+      }, 60_000);
+    });
   });
 
   it('starts every run with a clean slate — a restart is an operator saying try now', () => {

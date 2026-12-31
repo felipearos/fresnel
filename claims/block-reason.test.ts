@@ -53,6 +53,10 @@ describe('blockReasonOf', () => {
     expect(blockReasonOf(hardRail)).toMatchObject({ kind: 'migration', pr: 1242, migration: 'drizzle/0062_streaming_region.sql' });
   });
 
+  it('reads the mirror of a project with several repositories, whose heading leads with the repository (#1413)', () => {
+    expect(blockReasonOf({ ...mirror1109, body: mirror1109.body.replace('### ', '### web: ') })).toMatchObject({ kind: 'other', pr: 1276 });
+  });
+
   it('reads a mirror whose reason is anything else as another reason', () => {
     expect(blockReasonOf(mirror1109)).toMatchObject({ kind: 'other', pr: 1276, migration: null });
   });

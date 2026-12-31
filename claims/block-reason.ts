@@ -75,7 +75,8 @@ export interface IssueComment {
 
 export const UNKNOWN_BLOCK: BlockReason = { kind: "unknown", reason: null, pr: null, migration: null, at: null };
 
-const MIRROR_HEADING = /^#{1,6}\s+Ticket\s+#\d+\s+blocked\s*$/i;
+/** The key before `Ticket` is the repository's, in a project with several (`push` in `push-notification.ts`). */
+const MIRROR_HEADING = /^#{1,6}\s+(?:[\w.-]+:\s+)?Ticket\s+#\d+\s+blocked\s*$/i;
 const MIGRATION_LEAD = /^needs-migration\b/i;
 const BLOCKED_LEAD = /^blocked\s*:/i;
 /**
