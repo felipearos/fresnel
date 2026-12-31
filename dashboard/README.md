@@ -1103,7 +1103,8 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   as failed, and the page shows from the reading whether it had begun. A store
   created before it needs
   `remote/migrations/20261231-harness-update-command.sql`, after the one of
-  20261223 and safe to run twice; until then the remote function answers a 503
+  20261223 and never after a later one, since each writes the whole list of
+  kinds; until then the remote function answers a 503
   `StoreOutdated` ("the hosted store needs an update first…").
 - `GET /api/push` — `PushView`: the operator's phones and desktops, as
   `push/push.ts view` lists them (#871): the public key a browser subscribes
@@ -1132,10 +1133,11 @@ Paths below are shown unscoped; each is also served under `/api/p/:project`.
   restarted, or could not write how one ended, ends it as failed within
   minutes. A double click is one command only until the first has ended,
   since its body is gone by then. A store created before it needs
-  `remote/migrations/20261223-push-device-command.sql`, which is safe to run
-  twice; until then the remote function answers a 503 `StoreOutdated` ("the
-  hosted store needs an update first…") before it tries to store the row, and
-  everything else works.
+  `remote/migrations/20261223-push-device-command.sql`. Never run it on
+  a store that already has a later migration: it writes the whole list of kinds
+  as it was, so it would take the later ones out. Until it is applied the remote
+  function answers a 503 `StoreOutdated` ("the hosted store needs an update
+  first…") before it tries to store the row, and everything else works.
 
 - `GET /api/claude-accounts` — `ClaudeAccountsView`: the host's registered
   Claude accounts (login, address, spent-limit time), the config directories
