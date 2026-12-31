@@ -574,6 +574,9 @@ const usageKey = (usage: Pick<LedgerRow, "model" | "input" | "output" | "cacheRe
 /** A row `reviewer/review.ts` booked for one run of its panel. Its Claude model id is bare, so only the label tells it from the session's own. */
 const isPanelRow = (row: LedgerRow): boolean => row.label.startsWith("reviewer-panel:");
 
+/** A panel's model has a line of its own: its tokens have no price, and beside the session's cost for the same model they would read as paid by it. */
+const ledgerModel = (row: LedgerRow): string => (isPanelRow(row) ? `${row.model} (panel)` : row.model);
+
 const stageForExternal = (label: string): string => {
   for (const stage of ["mapper", "review.standards", "review.spec", "review.correctness"]) {
     if (label.startsWith(`${stage}:`)) return stage;
@@ -766,7 +769,8 @@ export function summarizeUsage(logs: readonly LoopLogs[], nowMs: number): UsageR
 
     // Delegated runners book `provider/model` rows. OpenCode's raw event log
     // also reports per-step cost; when its usage totals match the ledger row,
-    // that row is priced. Runners without such a report remain token-only.
+    // that row is priced. Runners without such a report remain token-only, and
+    // so does a reviewer's panel, on any runner.
     for (const row of loop.ledger) {
       const panel = isPanelRow(row);
       if (!panel && !row.model.includes("/")) continue;
@@ -798,11 +802,11 @@ export function summarizeUsage(logs: readonly LoopLogs[], nowMs: number): UsageR
         continue;
       }
       task.unpricedTokens += tokens;
-      addModel(task.models, row.model, run, null);
-      addModel(loopModels, row.model, run, null);
+      addModel(task.models, ledgerModel(row), run, null);
+      addModel(loopModels, ledgerModel(row), run, null);
       loopView.unpricedTokens += tokens;
-      if (nowMs - Date.parse(row.at) <= 168 * HOUR_MS) addModel(weekModels, row.model, run, null);
-      addDaily(row.at, row.model, run, null);
+      if (nowMs - Date.parse(row.at) <= 168 * HOUR_MS) addModel(weekModels, ledgerModel(row), run, null);
+      addDaily(row.at, ledgerModel(row), run, null);
     }
 
     // Codex emits token deltas while a turn is running. Ledger checkpoints

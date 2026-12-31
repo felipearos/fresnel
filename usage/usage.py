@@ -503,8 +503,8 @@ def main() -> int:
     ap.add_argument("--no-record", action="store_true",
                     help="report without advancing the step baseline or ledger")
     ap.add_argument("--record-external", metavar="PROVIDER/MODEL",
-                    help="record delegated executor usage (ralph/delegate.sh) "
-                         "against the current step, then exit")
+                    help="record delegated usage (an executor's, or a reviewer panel's "
+                         "run, whose Claude model id is bare) against the current step, then exit")
     for f in ("input", "output", "cache-read", "cache-write"):
         ap.add_argument(f"--{f}", type=int, default=0)
     args = ap.parse_args()

@@ -149,7 +149,8 @@ describe("summarizeUsage over real files", () => {
     for (const loop of live.loops) {
       expect(loop).toMatchObject({ unpricedTokens: 260, costUsd: 0, runs: 0 });
       expect(loop.models).toEqual([{ model: "codex/gpt-5.4", costUsd: null,
-        tokens: { input: 130, output: 32, cacheRead: 98, cacheWrite: 0 } }]);
+        tokens: { input: 125, output: 30, cacheRead: 95, cacheWrite: 0 } }, { model: "codex/gpt-5.4 (panel)", costUsd: null,
+        tokens: { input: 5, output: 2, cacheRead: 3, cacheWrite: 0 } }]);
     }
     expect(live.tasks.every(task => task.unreported)).toBe(true);
     for (const target of targets) {
@@ -232,8 +233,12 @@ describe("summarizeUsage over real files", () => {
     // A panel label names its pull request, never an issue.
     expect(report.tasks).toHaveLength(1);
     expect(report.tasks[0]).toMatchObject({ issue: null, costUsd: 4, unpricedTokens: 106 });
-    expect(report.loops[0]!.models.find((model) => model.model === "opencode-go/glm-5.3"))
-      .toEqual({ model: "opencode-go/glm-5.3", costUsd: null, tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 0 } });
+    // Apart from the session's own use of the same model, which has a price.
+    const models = report.loops[0]!.models;
+    expect(models.map((model) => [model.model, model.costUsd])).toEqual([
+      ["claude-opus-5", 4], ["claude-opus-5 (panel)", null], ["opencode-go/glm-5.3 (panel)", null],
+    ]);
+    expect(models[1]!.tokens).toEqual({ input: 10, output: 20, cacheRead: 40, cacheWrite: 30 });
   });
 
   it("takes the plan status from the newest event and the windows from the newest that has them", () => {

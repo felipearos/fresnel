@@ -17,7 +17,8 @@
  *       agree on, and records the result as the AUTOMATIC draft, then prints
  *       it with the path of an editable copy. A second `run` on the same head
  *       prints the recorded result instead of spending the panel again;
- *       `--again` re-runs it.
+ *       `--again` re-runs it. Books every run's tokens in the loop's
+ *       `usage-ledger.tsv`.
  *   draft <file>
  *       Records the session's merged review (`{ "findings": [...] }`) in place
  *       of the automatic one, and hands it to the gate.
@@ -32,7 +33,7 @@
  * this head is already in progress — wait for it; 64 usage.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -383,6 +384,18 @@ function signalFiles(stageLogs: string): string[] {
 /** How long one row may take to book: the worktree waits on it before it is removed. */
 const BOOK_TIMEOUT_MS = 10_000;
 
+/** A real `inspect-*.usage` file is under 1 KB. */
+const USAGE_FILE_BYTES = 16_384;
+
+/** The usage files in a worktree's logs, sorted; none when there is no such directory. */
+function usageFiles(stageLogs: string): string[] {
+  try {
+    return readdirSync(stageLogs).filter((name) => name.startsWith("inspect-") && name.endsWith(".usage")).sort();
+  } catch {
+    return [];
+  }
+}
+
 /** A model id as `runners/delegate-render.py` writes it; never a leading dash, which `usage.py` would read as a flag. */
 const USAGE_MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]*$/;
 
@@ -399,23 +412,25 @@ const USAGE_COUNTS = [
  * for each run in `stageLogs`, failed ones too. `inspect.sh` books into the
  * throwaway worktree's ledger, which is removed with it.
  *
+ * `before` is what the directory held before the first run: the worktree is the
+ * pull request's head, which can have such files committed, and those are
+ * nobody's usage. For the same reason only a small regular file is read; a link
+ * to a device would never end.
+ *
  * Best effort: a file that cannot be booked costs one stderr line and its own
  * row. Never throws, and never retries: a call that timed out may have written
- * its row already.
+ * its row already. Synchronous, so two axes that end together never write the
+ * ledger's header twice.
  */
-export function bookPanelUsage(options: { stageLogs: string; root: string; reviewer: string; axis: ReviewAxis; number: number }): void {
-  let names: string[];
-  try {
-    names = readdirSync(options.stageLogs).filter((name) => name.endsWith(".usage")).sort();
-  } catch {
-    // No logs directory: nothing ran here.
-    return;
-  }
+export function bookPanelUsage(options: { stageLogs: string; before: readonly string[]; root: string; reviewer: string; axis: ReviewAxis; number: number }): void {
   // `pr 41`, never `#41`: the dashboard reads `#n` in a label as the session's issue.
   const label = `reviewer-panel: ${options.reviewer} ${options.axis}, pr ${options.number}`;
-  for (const name of names) {
+  for (const name of usageFiles(options.stageLogs)) {
+    if (options.before.includes(name)) continue;
     try {
-      // Read as text, never sourced: the reviewer's process could write here.
+      const stat = lstatSync(join(options.stageLogs, name));
+      if (!stat.isFile() || stat.size > USAGE_FILE_BYTES) throw new Error("it is not a usage file");
+      // Read as text, never sourced.
       const values = new Map<string, string>();
       for (const line of readFileSync(join(options.stageLogs, name), "utf8").split("\n")) {
         const at = line.indexOf("=");
@@ -428,7 +443,8 @@ export function bookPanelUsage(options: { stageLogs: string; root: string; revie
         if (!/^\d+$/.test(value)) throw new Error(`${key} is not a count`);
         return [flag, value] as const;
       });
-      if (counts.every(([, value]) => Number(value) === 0)) continue;
+      // A Claude run killed at its timeout: it reports its tokens only at its end.
+      if (counts.every(([, value]) => Number(value) === 0)) throw new Error("the run ended without reporting its tokens");
       const booked = boundedRunSync(
         join(RALPH_HOME, "usage", "usage.py"),
         ["--record-external", model, ...counts.flat(), "--step", label],
@@ -450,7 +466,7 @@ export function bookPanelUsage(options: { stageLogs: string; root: string; revie
  * Spawn one axis of one reviewer and collect it, falling back through the
  * reviewer's `fallback` models on any failure but a bad call (exit 3) or a
  * run already in progress (exit 5) — those would fail the same way again.
- * Never rejects.
+ * Never rejects. Exported for the test.
  */
 export async function runAxis(options: {
   reviewer: Reviewer;
@@ -478,13 +494,14 @@ export async function runAxis(options: {
   const added = git(options.root, ["worktree", "add", "--detach", "--quiet", dir, options.head]);
   if (!added.ok) return done(reviewer.model, 4, `could not check out the head: ${firstLine(added.err)}`);
 
+  const before = usageFiles(join(dir, ".ralph", "logs"));
   const cleanup = (): void => {
     // The stage logs are kept beside the review; the worktree is not.
     try {
       const stageLogs = join(dir, ".ralph", "logs");
       if (existsSync(stageLogs)) cpSync(stageLogs, join(options.logs, `${reviewer.name}-${axis}`), { recursive: true });
     } catch {}
-    bookPanelUsage({ stageLogs: join(dir, ".ralph", "logs"), root: options.root, reviewer: reviewer.name, axis, number: options.number });
+    bookPanelUsage({ stageLogs: join(dir, ".ralph", "logs"), before, root: options.root, reviewer: reviewer.name, axis, number: options.number });
     const removed = git(options.root, ["worktree", "remove", "--force", dir]);
     if (!removed.ok) rmSync(dir, { recursive: true, force: true });
   };
