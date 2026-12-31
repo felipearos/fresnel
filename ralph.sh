@@ -3295,6 +3295,35 @@ put_down_medic_case() {
   return 1
 }
 
+# A coder's backoff budget is spent (#1413). The loop stops for a person, as it
+# always did, but its ticket used to stay `ready-for-agent`: the lease lapsed,
+# and the next coder claimed it and waited the same six hours. So a ticket with
+# no pull request becomes `<loop>-blocked` first. `claims/block-spent-ticket.ts`
+# decides, and says in the log why when it leaves the label.
+#
+# It never changes how the loop stops. The answer goes through a file, not a
+# pipe: a child that outlived the time limit would hold a pipe open, and `tee`
+# with it, and the loop would hang where it should end.
+SPENT_TICKET_TIMEOUT="${RALPH_SPENT_TICKET_TIMEOUT:-180}"
+case "$SPENT_TICKET_TIMEOUT" in '' | *[!0-9]* | 0*) SPENT_TICKET_TIMEOUT=180 ;; esac
+block_spent_ticket() { # <the event that was recorded>
+  [ "$RALPH_LOOP_ROLE" = coder ] || return 0
+  local answer=.ralph/logs/block-spent-ticket.out spent_status=0
+  (
+    export_gate_secrets
+    exec timeout --kill-after=5s "${SPENT_TICKET_TIMEOUT}s" bun "${RALPH_HOME}/claims/block-spent-ticket.ts" --event "$1"
+  ) >"$answer" 2>&1 </dev/null || spent_status=$?
+  [ -s "$answer" ] && tee -a "$SUPERVISOR_LOG" <"$answer"
+  rm -f "$answer"
+  # 0 and 1 are its own answers, with a line that says which.
+  case "$spent_status" in
+    0 | 1) ;;
+    124 | 137) say "${LOOP_DISPLAY}: the ticket's label may be unchanged: blocking it did not finish in ${SPENT_TICKET_TIMEOUT}s." ;;
+    *) say "${LOOP_DISPLAY}: the ticket's label may be unchanged: blocking it failed (status ${spent_status})." ;;
+  esac
+  return 0
+}
+
 # --- A gate that never reached a verdict ------------------------------------
 # The gate's exits are verdicts: 0 is work (or a control command, or an orphaned
 # supervisor), 1 is `--once`'s "nothing to do", and anything else means the gate
@@ -3757,6 +3786,8 @@ while [ "$MAX" -eq 0 ] || [ "$i" -lt "$MAX" ]; do
         fi
       fi
       record --event "$EXHAUSTED_EVENT" --stop blocked --why "$EXHAUSTED_WHY"
+      # After the record: its alert finds the ticket through the live claim.
+      block_spent_ticket "$EXHAUSTED_EVENT" || true
       exit 0
     fi
   fi

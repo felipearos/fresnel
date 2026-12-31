@@ -34,6 +34,12 @@
  * loop. `pr-medic/put-down.ts` labels the pull request `<loop>-blocked`, tells
  * the operator, and the loop asks its gate for the next one.
  *
+ * A coder still stops, but not with its ticket left for the next coder to wait
+ * on just as long (#1413): when the wait was on a ticket with no pull request,
+ * `claims/block-spent-ticket.ts` makes `<loop>-wip` `<loop>-blocked`. Restarting
+ * the loop does not give that ticket back: a person takes the label off, or the
+ * triager's Rescue changes the ticket.
+ *
  * Usage (from the project root, as `ralph.sh` calls it):
  *   backoff.ts fingerprint <pr>          print the PR's state fingerprint; 1 if unreadable
  *   backoff.ts settle --sigil retry-later|done|other [--pr N] [--before FP] [--blocker-file PATH]
