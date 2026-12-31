@@ -3144,23 +3144,25 @@ findings, each as one ticket (#1424):
 
 Every other finding, each `P3` included, stays in the review's comment only. A
 `P1` whose only reviewer has no run on record is filed: a gap in the record
-must not hide a serious bug.
+must not hide a serious bug. When a later head's panel makes a finding that was
+only commented on earn a ticket (Claude confirms a `P1` that OpenCode alone had
+reported), it is filed then, and posted once more with its ticket's name.
 
 The ticket goes to the project's tracker (through the `Tracker` interface, so
 GitHub, Linear or Jira), labelled `needs-triage` so the triager routes it. It
 gives the finding's severity and the reviewers that reported it, and links the
 pull request and the head sha. The review names the ticket beside the finding.
-Its body carries a one-word token (`ralphreviewerpr<pr>k<finding key>end`) the
-gate searches for first, so a retry, a re-review of the same head or a later
+Its body carries a one-word token
+(`ralphreviewer<repo>pr<pr>k<finding key>end`) the gate searches for first, so a retry, a re-review of the same head or a later
 head with the same finding files nothing twice. A tracker error fails that
 publish and the next poll retries it; a tracker that cannot be built at all (an
 unconnected Linear or Jira) still lets the review post, and the review and the
 gate's log line say how many findings were not filed and why.
 
 **Modes.** `observe` (the default) does every read and records what it would
-have posted and how many tickets it would have filed, in the store and the
-gate's log line, and writes nothing to GitHub or the tracker. `comment` posts
-the review and files the tickets. Switch with a merged config change; the gate
+have posted, in the store and the gate's log line, which also counts the
+tickets it would have filed, and writes nothing to GitHub or the tracker.
+`comment` posts the review and files the tickets. Switch with a merged config change; the gate
 reads the rules from the base branch on each poll, so no restart is needed:
 
 ```json

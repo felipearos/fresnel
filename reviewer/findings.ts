@@ -219,12 +219,14 @@ export interface ExistingComment {
   path: string;
   line: number | null;
   body: string;
+  /** Does our summary's entry name the follow-up ticket it was filed as? Absent on a legacy inline comment, which never says. */
+  filed?: boolean;
 }
 
 const BADGE_LINE = /^!\[P[1-3] Badge\]\([^)]*\) \*\*/;
 
 /** A summary entry's place line: `` `path:line` `` or `` `path` ``, maybe followed by ` · follow-up ticket #12`. */
-const PLACE_LINE = /^`(.+?)(?::(\d+))?`(?: · .*)?$/;
+const PLACE_LINE = /^`(.+?)(?::(\d+))?`( · follow-up ticket .*)?(?: · .*)?$/;
 
 /**
  * Every finding a summary review of ours lists, read back as an existing
@@ -236,10 +238,10 @@ const PLACE_LINE = /^`(.+?)(?::(\d+))?`(?: · .*)?$/;
  */
 export function summaryEntries(body: string): ExistingComment[] {
   const entries: ExistingComment[] = [];
-  let current: { title: string; path: string | null; line: number | null } | null = null;
+  let current: { title: string; path: string | null; line: number | null; filed: boolean } | null = null;
   for (const line of body.split("\n")) {
     if (BADGE_LINE.test(line)) {
-      current = { title: line, path: null, line: null };
+      current = { title: line, path: null, line: null, filed: false };
       continue;
     }
     if (current === null) continue;
@@ -247,10 +249,11 @@ export function summaryEntries(body: string): ExistingComment[] {
     if (place !== null) {
       current.path = place[1]!;
       current.line = place[2] === undefined ? null : Number(place[2]);
+      current.filed = place[3] !== undefined;
       continue;
     }
     if (markerOf(line) !== null) {
-      if (current.path !== null) entries.push({ path: current.path, line: current.line, body: `${current.title}\n${line.trim()}` });
+      if (current.path !== null) entries.push({ path: current.path, line: current.line, body: `${current.title}\n${line.trim()}`, filed: current.filed });
       current = null;
     }
   }
@@ -265,10 +268,25 @@ export function summaryEntries(body: string): ExistingComment[] {
  * it twice.
  */
 export function alreadyPosted(finding: Finding, existing: readonly ExistingComment[], postedKeys: ReadonlySet<string>): boolean {
+  return postedKeys.has(findingKey(finding)) || postedAs(finding, existing).length > 0;
+}
+
+/**
+ * Was this finding posted with no ticket (#1424)? A P1 from OpenCode alone, or
+ * a P2 from one reviewer, is only commented; when a later head's panel agrees
+ * on it, being posted already must not keep it from its ticket. Only our summary
+ * entries can say that, so a legacy comment, or no entry at all, is false.
+ */
+export function postedUnfiled(finding: Finding, existing: readonly ExistingComment[]): boolean {
+  const entries = postedAs(finding, existing);
+  return entries.length > 0 && entries.every((entry) => entry.filed === false);
+}
+
+/** The comments on the pull request that already say this finding. */
+function postedAs(finding: Finding, existing: readonly ExistingComment[]): ExistingComment[] {
   const own = findingKey(finding);
-  if (postedKeys.has(own)) return true;
   const title = words(finding.title);
-  return existing.some((comment) => {
+  return existing.filter((comment) => {
     const key = markerOf(comment.body);
     if (key === null) return false;
     if (key === own) return true;

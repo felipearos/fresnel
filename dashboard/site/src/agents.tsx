@@ -285,7 +285,7 @@ const AGENT_SPECS: Spec[] = [
     properties: [
       ["reviewers", "The panel in models.json: up to six, each a runner and a model"],
       ["mode", "observe by default, which posts nothing; comment posts"],
-      ["Tickets", "In comment mode, a P1, or a P2 two models agree on, is also filed; a P1 from OpenCode alone is not"],
+      ["Tickets", "In comment mode, files a P1, or a P2 two reviewers agree on, for triage; not a P1 from OpenCode alone"],
       ["maxPerDay", "At most 40 reviews a day by default"],
       ["Never", "Fail a check or request changes"],
     ],

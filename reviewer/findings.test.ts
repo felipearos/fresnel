@@ -177,8 +177,8 @@ describe("the summary review", () => {
   it("reads each entry of a summary back with its place, title and marker, a follow-up ticket after the place included", () => {
     const body = summaryBody({ head: "a".repeat(40), runs, findings: [finding, p3], panel, tickets: new Map([[findingKey(finding), "#12"]]) });
     expect(summaryEntries(body)).toEqual([
-      { path: "src/sync/queue.ts", line: 42, body: `${badgeOf("P1")} **${finding.title}**\n${markerFor(findingKey(finding))}` },
-      { path: "src/b.ts", line: null, body: `${badgeOf("P3")} **${p3.title}**\n${markerFor(findingKey(p3))}` },
+      { path: "src/sync/queue.ts", line: 42, body: `${badgeOf("P1")} **${finding.title}**\n${markerFor(findingKey(finding))}`, filed: true },
+      { path: "src/b.ts", line: null, body: `${badgeOf("P3")} **${p3.title}**\n${markerFor(findingKey(p3))}`, filed: false },
     ]);
     // A body that is not ours lists nothing.
     expect(summaryEntries("LGTM\n\n`src/a.ts:3`")).toEqual([]);

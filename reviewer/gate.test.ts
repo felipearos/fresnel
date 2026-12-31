@@ -480,6 +480,35 @@ describe("publishing", () => {
     expect(posts(h)).toHaveLength(1);
   });
 
+  it.each<[string, Partial<Finding>, Partial<Finding>]>([
+    ["a P1 from opencode alone that claude confirms", { severity: "P1", reviewers: ["opencode"] }, { severity: "P1" }],
+    ["a P2 from one reviewer that both report, reworded", { reviewers: ["claude"] }, { line: 42, title: "Idempotency key is new on every retry" }],
+  ])("files %s on a later head, once, though it was posted already", async (_, first, later) => {
+    const h = harness({ rules: { mode: "comment" } });
+    await reviewed(h, [finding(first)], "comment");
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(0);
+    await redrafted(h, [finding(later)]);
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(posts(h)).toHaveLength(2);
+    expect(JSON.parse(posts(h)[1]!.input!).body).toContain("follow-up ticket");
+    // The second review names the ticket, so a third head repeats neither.
+    await redrafted(h, [finding(first), finding(later)]);
+    await h.poll();
+    expect(h.tracker!.issues.size).toBe(1);
+    expect(posts(h)).toHaveLength(2);
+  });
+
+  it("does not repeat a posted finding on every head while there is no tracker to file it in", async () => {
+    const h = harness({ rules: { mode: "comment" }, tracker: null });
+    await reviewed(h, [finding()], "comment");
+    await h.poll();
+    await redrafted(h, [finding()]);
+    await h.poll();
+    expect(posts(h)).toHaveLength(1);
+  });
+
   it("still posts the review with no tracker, and says how many findings were not filed and why", async () => {
     const h = harness({ rules: { mode: "comment" }, tracker: null });
     await reviewed(h, three(), "comment");

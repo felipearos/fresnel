@@ -63,6 +63,7 @@ import {
   filesTicket,
   findingKey,
   followUpTicket,
+  postedUnfiled,
   summaryBody,
   summaryEntries,
   type ExistingComment,
@@ -428,7 +429,13 @@ async function publishOne(
   // caught near its old line as on a legacy comment.
   for (const review of reviews) existing.push(...summaryEntries(review.body ?? ""));
   const postedKeys = new Set(record.postedKeys);
-  const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys));
+  const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
+  // A finding an earlier head only commented on, which now earns a ticket, is
+  // posted once more: that entry names the ticket, which is how the next head
+  // knows it is filed. Not without a tracker, or every head would repeat it.
+  const earnsTicket = (finding: Finding): boolean =>
+    filing.tracker !== null && filesTicket(finding, draft.runs) && postedUnfiled(finding, existing);
+  const fresh = draft.findings.filter((finding) => !alreadyPosted(finding, existing, postedKeys) || earnsTicket(finding));
   // By key, so what is counted below is tickets: two findings of one key (same
   // file and title words, lines apart) are one ticket, since its token is the
   // key and a second filing would only adopt the first.
@@ -463,7 +470,6 @@ async function publishOne(
   // The tickets first: the review names each one, and a tracker error fails
   // the whole publish so the next poll retries it, the token keeping the
   // retry from filing twice.
-  const filing = deps.filing ?? { tracker: null, why: "no tracker wired" };
   const tickets = new Map<string, string>();
   let filed = 0;
   let ticketsNote: string | null = null;
