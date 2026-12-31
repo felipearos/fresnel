@@ -1996,8 +1996,9 @@ orchestrator_turn() {
 
 # Every model turn of an iteration, start to finish: the names of its files,
 # the turn, the line about its stderr, the observation, `final`, how it ended
-# (`read_ending`), and one recovery of a missing sigil. The caller says what is about to start and keeps
-# its own record; nothing else calls `orchestrator_turn`.
+# (`read_ending`), and one recovery of a missing sigil. The caller says what is
+# about to start and keeps its own record; nothing else calls
+# `orchestrator_turn`.
 #   run_turn <tag> <prompt> <resume|fresh> [options]
 # <tag> ends the names of the turn's files, which the operator finds it by (the
 # dashboard reads how they begin); the iteration's first turn has none and is

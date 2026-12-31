@@ -27,13 +27,14 @@ describe('how a turn ended', () => {
       .filter((line) => line.includes('old patterns'));
 
   // One run holds every kind of ending that carries a number, then DONE. All
-  // four cases share the assertions: a fallback has to go on exactly as the
+  // cases share the assertions: a fallback has to go on exactly as the
   // command's own answer does.
   it.each([
     { answer: 'a whole answer', knob: undefined, refused: undefined },
     { answer: 'a command that fails', knob: 'fail', refused: 'the command exited with 1' },
     { answer: 'an answer without its last line', knob: 'cut', refused: 'its answer was cut off' },
     { answer: 'an answer in another version', knob: 'version', refused: 'its answer is not version 1' },
+    { answer: 'an answer of an unknown kind', knob: 'kind', refused: 'its answer names no ending this loop can use' },
   ])('acts on every ending of an iteration with $answer', ({ knob, refused }) => {
     const work = scratchWorktree();
     const run = runSupervisor(work, ['1'], {
@@ -77,6 +78,32 @@ describe('how a turn ended', () => {
     expect(fallbacks(work, run)).toEqual(
       refused === undefined ? [] : Array(4).fill(`ending: read by the old patterns (${refused})`),
     );
+  });
+
+  // The command's table cannot see the patterns, so their order is held here.
+  it('keeps the order of precedence when it falls back', () => {
+    const run = runSupervisor(scratchWorktree(), ['1'], {
+      FAKE_ENDING: 'fail',
+      FAKE_SIGIL_SEQUENCE: [
+        '<ralph>AWAIT_HOST 1604</ralph> <ralph>AWAIT_PR 7 ci</ralph> <ralph>PHASE implement 612</ralph>',
+        '<ralph>AWAIT_PR 7 ci</ralph> <ralph>PHASE finish 612</ralph>',
+        '<ralph>DONE</ralph> <ralph>AWAIT_HOST 1604</ralph> <ralph>AWAIT_PR 7 ci</ralph> <ralph>PHASE finish 612</ralph>',
+      ].join('|'),
+      FAKE_PR_WAIT_RESULT: '{"outcome":"green","mode":"ci","pr":"7","head":"aaaa111"}',
+    });
+    expect(run.status, run.stdout).toBe(0);
+    expect(turns(run)).toHaveLength(3);
+    expect(events(run).filter((name) => /^(phase|host-lease|pr-session|sigil-recovery)$/.test(name ?? ''))).toEqual([
+      'host-lease',
+      'pr-session',
+    ]);
+
+    const fault = runSupervisor(scratchWorktree(), ['3'], {
+      FAKE_ENDING: 'fail',
+      FAKE_SIGIL: '<ralph>DONE</ralph> <ralph>COMPLETE</ralph> <ralph>NEEDS_TRIAGE</ralph>',
+    });
+    expect(fault.status).toBe(1);
+    expect(fault.stdout).toContain('halting for repair');
   });
 
   it('settles a message with COMPLETE and DONE on COMPLETE, for the backoff as for the stop', () => {

@@ -209,6 +209,15 @@ describe("reading a session's final message", () => {
     expect(PROMPT).toContain("`<ralph>AWAIT_HOST <n></ralph>` — only as §4's host lease describes");
   });
 
+  it("gives ralph.sh a pull request sigil the reader agrees with", () => {
+    const grep = new RegExp(/^AWAIT_SIGIL='(.*)'$/m.exec(RALPH_SH)?.[1] ?? "no pattern in ralph.sh");
+    for (const text of ["9", "9 ci", "9 merge", "#9", "9 later", "nine", ""]) {
+      const final = `<ralph>AWAIT_PR ${text}</ralph>`;
+      expect(grep.test(final), final).toBe(answer(final).out.includes("\nkind=await\n"));
+    }
+    expect(grep.test("<ralph>AWAIT_PR 9 ci</ralph>")).toBe(true);
+  });
+
   it("agrees with the supervisor's grep on what is a phase sigil", () => {
     const grep = new RegExp(PHASE_SIGIL_SOURCE);
     for (const final of ["<ralph>PHASE review 3</ralph>", "<ralph>PHASE daydream 3</ralph>", "<ralph>PHASE implement three</ralph>"]) {

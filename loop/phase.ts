@@ -89,7 +89,7 @@ export const PHASE_SECTIONS: Record<Phase, string> = {
 export const PHASE_SIGIL_SOURCE = `<ralph>PHASE (${PHASES.join("|")})( #?[0-9]+)?</ralph>`;
 
 /**
- * The terminal sigils, in the precedence `ralph.sh` settles them: a fault
+ * The terminal sigils, in the order of precedence: a fault
  * outranks everything, an external block outranks the rest, and DONE is last.
  */
 export const STOP_SIGILS = ["NEEDS_TRIAGE", "RETRY_LATER", "COMPLETE", "ALL_BLOCKED", "DONE"] as const;
@@ -122,8 +122,8 @@ const HOST = /<ralph>AWAIT_HOST #?([0-9]+)<\/ralph>/g;
  *   5. anything else, a malformed `PHASE` included, is no sigil at all, which
  *      is the missing-sigil recovery's to handle — never a hang.
  *
- * Within one kind the last occurrence wins, as `ralph.sh`'s `tail -n 1` does.
- * The greps there are unanchored, so this is too.
+ * Within one kind the last occurrence wins, and a sigil counts wherever it
+ * stands in the text. The patterns `ralph.sh` falls back to read it the same way.
  *
  * `allowed` is the set the session's role may end with, every ending by
  * default. One outside it is not read at all, so it never hides an allowed one
@@ -151,7 +151,7 @@ export function sessionSignal(final: string, allowed: readonly EndingSigil[] = E
 
 /**
  * The last ending a message NAMES, whatever the role and however malformed the
- * rest of it is: what the timeline and the logs call the outcome, so that a
+ * rest of it is: the outcome the speed ledger records, so that a
  * `PHASE daydream` still says which ending the session was reaching for.
  */
 function lastNamed(final: string): string {
@@ -164,8 +164,8 @@ function lastNamed(final: string): string {
  * Fields may only be ADDED, before `end`: a supervisor runs for days and the
  * checkout is updated under it, so the one reading this is often older than the
  * command it calls. A change in what a field means needs a new `version`. An
- * answer the supervisor cannot use (another version, no `end`, a non-zero
- * exit) makes it fall back to its old patterns, never stop.
+ * answer the supervisor cannot use (another version, no `end`, an ending
+ * it does not know, a non-zero exit) makes it fall back to its old patterns, never stop.
  */
 function endingLines(final: string, allowed: readonly EndingSigil[]): string {
   const signal = sessionSignal(final, allowed);

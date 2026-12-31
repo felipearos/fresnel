@@ -3962,7 +3962,8 @@ only be added; a change of meaning needs a new version.
 
 `ending: read by the old patterns (<reason>)` in the supervisor log means that
 command gave no usable answer: it failed or took over 60 seconds, its answer
-was cut off, or it was of another version. The supervisor then read the message
+was cut off, it was of another version, or it named no ending this loop can
+use. The supervisor then read the message
 with its own patterns, by the same precedence, and the loop went on, so there
 is nothing to repair in the iteration. A line that keeps coming back is a fault
 in the harness checkout: run the command by hand on the turn's

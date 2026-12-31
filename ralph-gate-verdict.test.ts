@@ -548,15 +548,6 @@ describe('backing off a target that is not moving', () => {
     }, 60_000);
   });
 
-  it('lets a fault outrank RETRY_LATER when the final message carries both', () => {
-    const run = runSupervisor(scratchWorktree(), ['3'], {
-      ...FAST,
-      FAKE_SIGIL: '<ralph>RETRY_LATER</ralph> <ralph>NEEDS_TRIAGE</ralph>',
-    });
-    expect(run.status).toBe(1);
-    expect(run.stdout).toContain('halting for repair');
-  });
-
   it('starts every run with a clean slate — a restart is an operator saying try now', () => {
     const work = scratchWorktree();
     writeFileSync(
