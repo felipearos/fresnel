@@ -36,10 +36,9 @@ import { STOP_SIGILS, type StopSigil } from "../loop/phase";
  * symptom is a sigil silently unmatched at runtime. `roles/roles.test.ts` fences
  * `SIGILS` against the same roster.
  *
- * The ORDER is `loop/phase.ts`'s so the two read the same way. It is not what makes
- * the supervisor's precedence: `ralph.sh` turns this list into one `grep -E`
- * alternation, where order cannot matter, and settles the precedence in its own
- * hand-written sequence of `stop_sigil_seen` calls.
+ * The ORDER is `loop/phase.ts`'s, and it matters: when `phase.ts ending` cannot
+ * answer, `ralph.sh` reads the final message for each of these in turn, and the
+ * first one found is the ending.
  */
 const stopSigilsOf = (role: Role): readonly StopSigil[] =>
   STOP_SIGILS.filter((sigil) => (roleDescriptor(role).sigils as readonly string[]).includes(sigil));

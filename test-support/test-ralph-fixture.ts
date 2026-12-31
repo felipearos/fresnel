@@ -981,8 +981,21 @@ export function scratchWorktree(): { root: string; home: string; bin: string; ar
     // The real prompt builder: it is pure, and the fresh session's prompt is
     // exactly what these tests read back out of the fake claude's argv.
     `  *ship-prompt.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
-    // The real phase ledger and resume prompt, for the same reason.
-    `  *phase.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
+    // The real phase ledger and resume prompt, for the same reason. FAKE_ENDING
+    // spoils only the answer to `ending`, in the ways the supervisor must refuse
+    // (#1263): `fail` exits 1 with nothing said, `cut` loses the last line (`end`),
+    // `version` answers in a version this supervisor does not know, and `kind`
+    // names a kind of ending it does not know.
+    '  *phase.ts)',
+    '    if [ "$2" = ending ]; then',
+    '      case "${FAKE_ENDING:-}" in',
+    '        fail) exit 1 ;;',
+    `        cut) ${JSON.stringify(REAL_BUN)} "$@" | sed '$d'; exit 0 ;;`,
+    `        version) ${JSON.stringify(REAL_BUN)} "$@" | sed 's/^version=.*/version=2/'; exit 0 ;;`,
+    `        kind) ${JSON.stringify(REAL_BUN)} "$@" | sed 's/^kind=.*/kind=nap/'; exit 0 ;;`,
+    '      esac',
+    '    fi',
+    `    exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     `  *phase-prompt.ts) exec ${JSON.stringify(REAL_BUN)} "$@" ;;`,
     // The real backoff: its decisions are pinned by `loop/backoff.test.ts`, and
     // here the knobs are shrunk to seconds so a whole streak fits in a test.
