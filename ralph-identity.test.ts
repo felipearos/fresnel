@@ -359,7 +359,11 @@ describe('loop identity', () => {
     // No resume probe, no ledger, no boundary — and no ledger directory either,
     // which is what a later iteration would read as an interrupted ticket.
     expect(run.argv.some((line) => line.includes('prompts/phase-prompt.ts'))).toBe(false);
-    expect(run.argv.some((line) => line.includes('loop/phase.ts'))).toBe(false);
+    // The module is still asked how the turn ended (#1263), as for every role,
+    // and for nothing else.
+    const asked = run.argv.filter((line) => line.includes('loop/phase.ts'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('loop/phase.ts ending ');
     expect(existsSync(join(work.root, '.ralph', 'logs', 'phases'))).toBe(false);
     // And no record claims a phase. This is the assertion that can fail: the
     // fixture has no ledger and no claim, so `phase_resume` would return early
