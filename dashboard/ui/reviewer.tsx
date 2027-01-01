@@ -46,7 +46,7 @@ const DAILY_CAP = {
 const SETTLE = {
   label: "Settle time",
   unit: "minutes",
-  hint: "A head is reviewed once it has not moved for this long, so a burst of pushes is reviewed once.",
+  hint: "A pull request is reviewed once, at the first head that has not moved for this long.",
   fallback: `${REVIEWER_RULE_DEFAULTS.settleMinutes}`,
 } as const;
 

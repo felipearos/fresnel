@@ -56,17 +56,19 @@ export const REVIEWER_RULE_KEYS = [
 
 /**
  * What a reviewer runs on when the file says nothing (loggd#3618): observe
- * only, a head that has sat still for five minutes, at most forty reviews a
- * UTC day (the busiest loggd day so far opened 35 pull requests), and none of
- * the pull requests whose review would only spend the shared usage windows —
- * Renovate and Dependabot bumps, and a diff of nothing but docs, notes and
- * tests. CI, scripts and configuration are not tests: a mistake there ships.
+ * only, a head that has sat still for five minutes, at most eighty reviews a
+ * UTC day (the busiest day so far opened 132 pull requests, and a replay of
+ * real arrivals with one review each covers 85% of them at eighty, against
+ * 61% at forty), and none of the pull requests whose review would only spend
+ * the shared usage windows — Renovate and Dependabot bumps, and a diff of
+ * nothing but docs, notes and tests. CI, scripts and configuration are not
+ * tests: a mistake there ships.
  */
 export const REVIEWER_RULE_DEFAULTS = {
   enabled: true,
   mode: "observe",
   settleMinutes: 5,
-  maxPerDay: 40,
+  maxPerDay: 80,
   skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"] as string[],
   skipBranchPrefixes: ["renovate/", "dependabot/"] as string[],
   docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
