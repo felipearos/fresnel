@@ -2,7 +2,8 @@
  * The reviewer's rules (loggd#3618): whether the panel's findings are posted
  * on pull requests or only recorded, how long a head must sit still before it
  * is reviewed, how many heads it may review a day, and which pull requests it
- * skips (authors, head branch prefixes, docs-only and tests-only diffs; #293).
+ * skips (authors, head branch prefixes, docs-only diffs, #293, and tests-only
+ * ones, #1425).
  *
  * A form over `GET /api/agents/reviewer` and `POST /api/agents/reviewer`, the
  * sentinel's sheet with less in it: the config is edited by

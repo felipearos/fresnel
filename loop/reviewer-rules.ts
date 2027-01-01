@@ -70,7 +70,9 @@ export const REVIEWER_RULE_DEFAULTS = {
   skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"] as string[],
   skipBranchPrefixes: ["renovate/", "dependabot/"] as string[],
   docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
-  testsPattern: "(^|/)(__tests__|e2e)/|\\.(test|spec)\\.[^/]+$",
+  // What the lookahead leaves out would otherwise match by folder or name: `e2e/playwright.config.ts`, `openapi.spec.yaml`.
+  testsPattern:
+    "^(?!\\.github/|.*\\.(ya?ml|toml|sh|config\\.[^/]+)$|(.*/)?((package|tsconfig[^/]*)\\.json$|\\.env))(.*/)?((__tests__|e2e)/|[^/]*\\.(test|spec)\\.[^/]+$)",
 } as const;
 
 /** Every problem with the rule keys present in a `reviewer` block, in document order. A key left out means its default. */
