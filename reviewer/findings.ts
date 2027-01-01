@@ -192,8 +192,8 @@ export function mergeFindings(byReviewer: ReadonlyArray<{ reviewer: string; find
 }
 
 /**
- * The key a posted finding is remembered by, so the next head's review does
- * not post it again: its file and its title's words, which survive the lines
+ * The key a posted finding is remembered by, so a second draft of the
+ * head does not post it again: its file and its title's words, which survive the lines
  * moving under it.
  */
 export function findingKey(finding: Pick<Finding, "path" | "title">): string {
@@ -264,7 +264,7 @@ export function summaryEntries(body: string): ExistingComment[] {
  * Was this finding already posted? Its key in the record, or on one of our
  * existing comments (legacy inline ones, and the entries of our summary
  * reviews) — or one of those on the same file, near the same line, saying the
- * same thing: a reviewer rewording its title on the next head must not post
+ * same thing: a reviewer rewording its title in a second draft must not post
  * it twice.
  */
 export function alreadyPosted(finding: Finding, existing: readonly ExistingComment[], postedKeys: ReadonlySet<string>): boolean {
@@ -273,8 +273,8 @@ export function alreadyPosted(finding: Finding, existing: readonly ExistingComme
 
 /**
  * Was this finding posted with no ticket (#1424)? A P1 from OpenCode alone, or
- * a P2 from one reviewer, is only commented; when a later head's panel agrees
- * on it, being posted already must not keep it from its ticket. Only our summary
+ * a P2 from one reviewer, is only commented; when a second review (a pull request
+ * closed and reopened) agrees on it, being posted already must not keep it from its ticket. Only our summary
  * entries can say that, so a legacy comment, or no entry at all, is false.
  */
 export function postedUnfiled(finding: Finding, existing: readonly ExistingComment[]): boolean {
@@ -343,8 +343,8 @@ export interface RunLine {
  * COMMENT review opens no review thread, and a thread is what a merge rule
  * waits on: the reviewer is advisory, so nothing it says may hold a green
  * pull request. Each finding carries its badge, bold title, place, scenario,
- * signers and its hidden marker on a line of its own, so the next head's poll
- * reads it back and never posts it twice. `tickets` names the follow-up
+ * signers and its hidden marker on a line of its own, so a retry after a
+ * failed post reads it back and never posts it twice. `tickets` names the follow-up
  * ticket a finding was filed as, by finding key; `ticketsNote` says why the
  * findings {@link filesTicket} picks were not filed, when they were not.
  */
