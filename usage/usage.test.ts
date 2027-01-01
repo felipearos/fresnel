@@ -273,6 +273,26 @@ describe("the usage report", () => {
     expect(payload.run.usage.input).toBe(51_100);
   });
 
+  it("counts a reviewer panel's bare Claude row of this session once, and no other bare row", () => {
+    const header = "run_id\tsession\tstep\tts\tlabel\tmodel\tinput\toutput\tcache_5m\tcache_1h\tcache_read\n";
+    const row = (label: string, input: number): string =>
+      `run-a\tsession-a\t1\t2026-09-19T12:00:00+00:00\t${label}\tclaude-opus-5\t${input}\t0\t0\t0\t0\n`;
+    const result = runReporter(
+      [assistant("claude-opus-5", { input_tokens: 100, output_tokens: 0 })],
+      {
+        args: ["--json", "--run-id", "run-a"],
+        // The second is a step of the session itself: its transcript holds those tokens.
+        ledger: header + row("reviewer-panel: opus correctness, pr 41", 1_000) + row("read the case", 50_000),
+      },
+    );
+
+    expect(result.status).toBe(0);
+    const payload = JSON.parse(result.stdout);
+    expect(payload.step.usage.input).toBe(1_100);
+    expect(payload.iteration.usage.input).toBe(1_100);
+    expect(payload.run.usage.input).toBe(1_100);
+  });
+
   it("keeps the unknown-model occupancy honest in JSON", () => {
     const result = runReporter([
       assistant("provider/new-model", { input_tokens: 120, output_tokens: 7 }),
