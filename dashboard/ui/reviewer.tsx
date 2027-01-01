@@ -2,7 +2,8 @@
  * The reviewer's rules (loggd#3618): whether the panel's findings are posted
  * on pull requests or only recorded, how long a head must sit still before it
  * is reviewed, how many heads it may review a day, and which pull requests it
- * skips (authors, head branch prefixes, docs-only diffs; #293).
+ * skips (authors, head branch prefixes, docs-only diffs, #293, and tests-only
+ * ones, #1425).
  *
  * A form over `GET /api/agents/reviewer` and `POST /api/agents/reviewer`, the
  * sentinel's sheet with less in it: the config is edited by
@@ -64,6 +65,11 @@ const DOCS_PATTERN = {
   hint: "A regular expression over a changed path: a diff that changes only matching paths is skipped.",
 } as const;
 
+const TESTS_PATTERN = {
+  label: "Tests pattern",
+  hint: "A regular expression over a changed path: a diff that changes only matching paths, or those and docs, is skipped.",
+} as const;
+
 const ROUTE = "/api/agents/reviewer";
 
 /** A one-entry-per-line list, its own problem under it in place of the hint, as `UnitField` does. */
@@ -88,7 +94,7 @@ function ListField({ id, label, hint, value, error, onChange }: { id: string; la
   );
 }
 
-/** The docs pattern: a text input, since a regular expression is no number. */
+/** The docs or tests pattern: a text input, since a regular expression is no number. */
 function PatternField({ id, label, hint, value, error, onChange }: { id: string; label: string; hint: string; value: string; error?: string; onChange: (value: string) => void }) {
   const hintId = `${id}-hint`;
   return (
@@ -247,6 +253,14 @@ export function ReviewerSettings({ onDirtyChange }: { onDirtyChange?: (dirty: nu
         value={draft.docsPattern}
         error={problems.docsPattern}
         onChange={(docsPattern) => edit({ ...draft, docsPattern })}
+      />
+
+      <PatternField
+        id="reviewer-tests-pattern"
+        {...TESTS_PATTERN}
+        value={draft.testsPattern}
+        error={problems.testsPattern}
+        onChange={(testsPattern) => edit({ ...draft, testsPattern })}
       />
 
       <div className="flex gap-2 text-xs text-muted-foreground">

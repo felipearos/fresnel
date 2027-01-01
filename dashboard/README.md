@@ -1633,9 +1633,9 @@ The Automations page that sends these is in Factory Settings, `/settings/automat
 - `POST /api/agents/reviewer` `{ rules }` — save new reviewer rules, as the
   sentinel's POST does: `project-config --set-reviewer` replaces the whole
   block's rules, `enabled`, `mode`, `settleMinutes`, `maxPerDay`, `skipAuthors`,
-  `skipBranchPrefixes` and `docsPattern` (#293), so a key left out goes back to
-  its default. A `docsPattern` that does not compile as a regular expression is
-  refused (`loop/reviewer-rules.ts`). Not relayed by the remote dashboard.
+  `skipBranchPrefixes`, `docsPattern` (#293) and `testsPattern` (#1425), so a key
+  left out goes back to its default. A pattern that does not compile as a regular
+  expression is refused (`loop/reviewer-rules.ts`). Not relayed by the remote dashboard.
 - `GET /api/sentinel` — what the sentinel has seen: `{ rostered, rules, issues,
   problem }`, the checkout's sentinel rules with their defaults filled in and
   `sentinel/issues.ts --json`'s view of the issue store (each issue's state,

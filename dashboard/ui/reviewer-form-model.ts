@@ -28,6 +28,8 @@ export interface ReviewerForm {
   skipBranchPrefixes: string;
   /** The regular expression as typed: what is typed is what is saved. */
   docsPattern: string;
+  /** As `docsPattern`, for test files. */
+  testsPattern: string;
 }
 
 /** The form from the base branch's rules, every key it leaves out filled with its default. */
@@ -41,6 +43,7 @@ export function formFromView(rules: ReviewerRulesView | null): ReviewerForm {
     skipAuthors: block.skipAuthors.join("\n"),
     skipBranchPrefixes: block.skipBranchPrefixes.join("\n"),
     docsPattern: block.docsPattern,
+    testsPattern: block.testsPattern,
   };
 }
 
@@ -69,6 +72,7 @@ export type ReviewerFormValues = {
   skipAuthors: string[];
   skipBranchPrefixes: string[];
   docsPattern: string;
+  testsPattern: string;
 };
 
 /**
@@ -84,6 +88,7 @@ export function formValues(form: ReviewerForm): ReviewerFormValues {
     skipAuthors: lines(form.skipAuthors),
     skipBranchPrefixes: lines(form.skipBranchPrefixes),
     docsPattern: form.docsPattern,
+    testsPattern: form.testsPattern,
   };
 }
 
@@ -96,7 +101,7 @@ export function rulesFromForm(form: ReviewerForm): ReviewerRules | null {
   return formValues(form) as ReviewerRules;
 }
 
-export type ReviewerField = "mode" | "settleMinutes" | "maxPerDay" | "skipAuthors" | "skipBranchPrefixes" | "docsPattern";
+export type ReviewerField = "mode" | "settleMinutes" | "maxPerDay" | "skipAuthors" | "skipBranchPrefixes" | "docsPattern" | "testsPattern";
 
 const FIELD_WORDS: Record<ReviewerField, string> = {
   mode: "Pick a mode.",
@@ -106,6 +111,7 @@ const FIELD_WORDS: Record<ReviewerField, string> = {
   skipAuthors: "Leave no line empty.",
   skipBranchPrefixes: "Leave no line empty.",
   docsPattern: "Enter a regular expression that compiles.",
+  testsPattern: "Enter a regular expression that compiles.",
 };
 
 /** Each field's problem in plain words: the same verdict as `formProblems`, said for a person. */
