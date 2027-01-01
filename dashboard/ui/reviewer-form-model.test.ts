@@ -20,6 +20,7 @@ const DEFAULT_LISTS = {
   skipAuthors: REVIEWER_RULE_DEFAULTS.skipAuthors,
   skipBranchPrefixes: REVIEWER_RULE_DEFAULTS.skipBranchPrefixes,
   docsPattern: REVIEWER_RULE_DEFAULTS.docsPattern,
+  testsPattern: REVIEWER_RULE_DEFAULTS.testsPattern,
 };
 const DEFAULT_FORM: ReviewerForm = {
   enabled: true,
@@ -29,6 +30,7 @@ const DEFAULT_FORM: ReviewerForm = {
   skipAuthors: DEFAULT_LISTS.skipAuthors.join("\n"),
   skipBranchPrefixes: DEFAULT_LISTS.skipBranchPrefixes.join("\n"),
   docsPattern: DEFAULT_LISTS.docsPattern,
+  testsPattern: DEFAULT_LISTS.testsPattern,
 };
 const edit = (patch: Partial<ReviewerForm>): ReviewerForm => ({ ...DEFAULT_FORM, ...patch });
 
@@ -58,10 +60,10 @@ describe("the reviewer form", () => {
     });
   });
 
-  it("round-trips custom lists and a custom pattern, one entry per line", () => {
-    const rules = { skipAuthors: ["acme-bot", "app/acme"], skipBranchPrefixes: ["bump/"], docsPattern: "^site/" };
+  it("round-trips custom lists and custom patterns, one entry per line", () => {
+    const rules = { skipAuthors: ["acme-bot", "app/acme"], skipBranchPrefixes: ["bump/"], docsPattern: "^site/", testsPattern: "^checks/" };
     const form = formFromView(rules);
-    expect(form).toEqual(edit({ skipAuthors: "acme-bot\napp/acme", skipBranchPrefixes: "bump/", docsPattern: "^site/" }));
+    expect(form).toEqual(edit({ skipAuthors: "acme-bot\napp/acme", skipBranchPrefixes: "bump/", docsPattern: "^site/", testsPattern: "^checks/" }));
     expect(rulesFromForm(form)).toMatchObject(rules);
   });
 
@@ -72,14 +74,14 @@ describe("the reviewer form", () => {
     });
   });
 
-  it("refuses a docs pattern that is empty or does not compile", () => {
-    expect(rulesFromForm(edit({ docsPattern: "(" }))).toBeNull();
-    expect(formProblems(edit({ docsPattern: "" }))).toEqual(["'reviewer.docsPattern' must be a regular expression over a changed path; got \"\""]);
-    expect(fieldProblems(edit({ docsPattern: "(" }))).toEqual({ docsPattern: "Enter a regular expression that compiles." });
+  it.each(["docsPattern", "testsPattern"] as const)("refuses a %s that is empty or does not compile", (key) => {
+    expect(rulesFromForm(edit({ [key]: "(" }))).toBeNull();
+    expect(formProblems(edit({ [key]: "" }))).toEqual([`'reviewer.${key}' must be a regular expression over a changed path; got ""`]);
+    expect(fieldProblems(edit({ [key]: "(" }))).toEqual({ [key]: "Enter a regular expression that compiles." });
   });
 
-  it("keeps a project's own lists and pattern when a save changes only the mode", () => {
-    const view = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["bump/"], docsPattern: "^site/" };
+  it("keeps a project's own lists and patterns when a save changes only the mode", () => {
+    const view = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["bump/"], docsPattern: "^site/", testsPattern: "^checks/" };
     const rules = rulesFromForm({ ...formFromView(view), mode: "comment" });
     expect(rules).toEqual({ enabled: true, mode: "comment", settleMinutes: 5, maxPerDay: 40, ...view });
     expect(switchRules(view, false)).toMatchObject(view);
@@ -89,7 +91,7 @@ describe("the reviewer form", () => {
     expect(reviewerChangedCount(edit({ enabled: false, maxPerDay: "40.0" }), DEFAULT_FORM)).toBe(0);
     expect(reviewerChangedCount(edit({ mode: "comment", settleMinutes: "9" }), DEFAULT_FORM)).toBe(2);
     expect(reviewerChangedCount(edit({ skipAuthors: `${DEFAULT_FORM.skipAuthors}\n\n` }), DEFAULT_FORM)).toBe(0);
-    expect(reviewerChangedCount(edit({ skipAuthors: "acme-bot", docsPattern: "^site/" }), DEFAULT_FORM)).toBe(2);
+    expect(reviewerChangedCount(edit({ skipAuthors: "acme-bot", docsPattern: "^site/", testsPattern: "^checks/" }), DEFAULT_FORM)).toBe(3);
     expect(switchRules({ mode: "comment" }, false)).toEqual({ enabled: false, mode: "comment", settleMinutes: 5, maxPerDay: 40, ...DEFAULT_LISTS });
   });
 

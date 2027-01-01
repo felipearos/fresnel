@@ -17,6 +17,19 @@ function wholeNumberProblem(value: unknown, where: string, least: number): strin
   return null;
 }
 
+/** A regular expression over a changed path, as the problem with it or null. */
+function pathPatternProblem(value: unknown, where: string): string | null {
+  if (typeof value === "string" && value !== "") {
+    try {
+      new RegExp(value);
+      return null;
+    } catch {
+      // Falls through to the one message: a pattern that does not compile is as unusable as none.
+    }
+  }
+  return `'${where}' must be a regular expression over a changed path; got ${JSON.stringify(value)}`;
+}
+
 /**
  * What a reviewer does with its findings: `observe` records the review it
  * would post, `comment` posts it as inline pull request comments.
@@ -27,8 +40,8 @@ export type ReviewerMode = (typeof REVIEWER_MODES)[number];
 /**
  * The reviewer's rules the dashboard edits (`editRoleRules`): whether it runs,
  * its mode, how hard it may spend the panel's usage windows, and which pull
- * requests it skips (the authors, the branch prefixes and the docs pattern).
- * That is every key of the block.
+ * requests it skips (the authors, the branch prefixes, and the docs and tests
+ * patterns). That is every key of the block.
  */
 export const REVIEWER_RULE_KEYS = [
   "enabled",
@@ -38,6 +51,7 @@ export const REVIEWER_RULE_KEYS = [
   "skipAuthors",
   "skipBranchPrefixes",
   "docsPattern",
+  "testsPattern",
 ] as const;
 
 /**
@@ -45,7 +59,8 @@ export const REVIEWER_RULE_KEYS = [
  * only, a head that has sat still for five minutes, at most forty reviews a
  * UTC day (the busiest loggd day so far opened 35 pull requests), and none of
  * the pull requests whose review would only spend the shared usage windows —
- * Renovate and Dependabot bumps, and a diff of nothing but docs and notes.
+ * Renovate and Dependabot bumps, and a diff of nothing but docs, notes and
+ * tests. CI, scripts and configuration are not tests: a mistake there ships.
  */
 export const REVIEWER_RULE_DEFAULTS = {
   enabled: true,
@@ -55,6 +70,9 @@ export const REVIEWER_RULE_DEFAULTS = {
   skipAuthors: ["renovate[bot]", "app/renovate", "renovate", "dependabot[bot]", "app/dependabot"] as string[],
   skipBranchPrefixes: ["renovate/", "dependabot/"] as string[],
   docsPattern: "^(docs/|journal/|learnings/)|\\.(md|mdx|markdown|txt|rst)$",
+  // What the lookahead leaves out would otherwise match by folder or name: `e2e/playwright.config.ts`, `openapi.spec.yaml`.
+  testsPattern:
+    "^(?!\\.github/|.*\\.(ya?ml|toml|sh|config\\.[^/]+)$|(.*/)?((package|tsconfig[^/]*)\\.json$|\\.env))(.*/)?((__tests__|e2e)/|[^/]*\\.(test|spec)\\.[^/]+$)",
 } as const;
 
 /** Every problem with the rule keys present in a `reviewer` block, in document order. A key left out means its default. */
@@ -81,17 +99,10 @@ export function reviewerRuleProblems(block: Readonly<Record<string, unknown>>): 
       problems.push(`'reviewer.${key}' must be a list of non-empty strings; got ${JSON.stringify(list)}`);
     }
   }
-  if ("docsPattern" in block) {
-    const pattern = block.docsPattern;
-    let compiles = typeof pattern === "string" && pattern !== "";
-    if (compiles) {
-      try {
-        new RegExp(pattern as string);
-      } catch {
-        compiles = false;
-      }
-    }
-    if (!compiles) problems.push(`'reviewer.docsPattern' must be a regular expression over a changed path; got ${JSON.stringify(pattern)}`);
+  for (const key of ["docsPattern", "testsPattern"]) {
+    if (!(key in block)) continue;
+    const problem = pathPatternProblem(block[key], `reviewer.${key}`);
+    if (problem !== null) problems.push(problem);
   }
   return problems;
 }

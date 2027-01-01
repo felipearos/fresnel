@@ -1225,11 +1225,11 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
       refused: [
         [
           { skipAuthors: [], x: 1 },
-          "the reviewer rules may only set enabled, mode, settleMinutes, maxPerDay, skipAuthors, skipBranchPrefixes, docsPattern; refused 'x'",
+          "the reviewer rules may only set enabled, mode, settleMinutes, maxPerDay, skipAuthors, skipBranchPrefixes, docsPattern, testsPattern; refused 'x'",
         ],
         [
           { reporter: {}, language: "en" },
-          "the reviewer rules may only set enabled, mode, settleMinutes, maxPerDay, skipAuthors, skipBranchPrefixes, docsPattern; refused 'reporter', 'language'",
+          "the reviewer rules may only set enabled, mode, settleMinutes, maxPerDay, skipAuthors, skipBranchPrefixes, docsPattern, testsPattern; refused 'reporter', 'language'",
         ],
       ],
       notAnObject: "the reviewer rules must be an object; got ",
@@ -1238,6 +1238,7 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
         [{ maxPerDay: 0 }, "'reviewer.maxPerDay' must be a whole number of at least 1; got 0"],
         [{ enabled: "no" }, "'reviewer.enabled' must be true or false; got \"no\""],
         [{ docsPattern: "(" }, "'reviewer.docsPattern' must be a regular expression over a changed path; got \"(\""],
+        [{ testsPattern: "(" }, "'reviewer.testsPattern' must be a regular expression over a changed path; got \"(\""],
       ],
       unrostered: ["'reviewer' needs a roster entry with the reviewer role; no loop in 'loops' has it"],
       cli: { rules: { mode: "comment" }, block: { mode: "comment" } },
@@ -1367,8 +1368,8 @@ describe("the roster at a ref, and a roster edit for a PR", () => {
     expect(JSON.parse(kept).reviewer).toEqual({ mode: "comment", skipAuthors: ["renovate[bot]"] });
   });
 
-  it("edits the reviewer's skip lists and docs pattern as rules", () => {
-    const rules = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["acme/"], docsPattern: "^notes/" };
+  it("edits the reviewer's skip lists and its docs and tests patterns as rules", () => {
+    const rules = { skipAuthors: ["acme-bot"], skipBranchPrefixes: ["acme/"], docsPattern: "^notes/", testsPattern: "^checks/" };
     const edited = editRoleRules(reviewedText, "reviewer", rules);
     expect(JSON.parse(edited).reviewer).toEqual(rules);
     expect(reviewerRules(parseProjectConfig(edited))).toMatchObject(rules);
@@ -2894,10 +2895,11 @@ describe("the whole list of problems of a role's block with several faults", () 
   });
 
   it("puts the reviewer's rules after its unknown keys", () => {
-    expect(listed("reviewer", { docsPattern: "(", maxPerDay: 0, bogus: 1 })).toEqual([
+    expect(listed("reviewer", { testsPattern: "[", docsPattern: "(", maxPerDay: 0, bogus: 1 })).toEqual([
       "unknown key 'reviewer.bogus'",
       "'reviewer.maxPerDay' must be a whole number of at least 1; got 0",
       "'reviewer.docsPattern' must be a regular expression over a changed path; got \"(\"",
+      "'reviewer.testsPattern' must be a regular expression over a changed path; got \"[\"",
     ]);
   });
 });

@@ -92,7 +92,7 @@ phoneSuite(null, () => {
         expect(await picked("Sentinel")).toBe("Failed to file 2");
         expect(await foldOf(page, "Following").getByText(/overdue by/).evaluate((element) => element.className)).toContain("text-status-warn");
 
-        for (const [panel, all] of [["Triage", 6], ["Following", 6], ["Reviewer", 8]] as const) {
+        for (const [panel, all] of [["Triage", 6], ["Following", 6], ["Reviewer", 9]] as const) {
           expect(await rowsOf(page, panel).count(), panel).toBe(5);
           await foldOf(page, panel).getByRole("button", { name: `Show all ${all}` }).tap();
           expect(await rowsOf(page, panel).count(), panel).toBe(all);
@@ -144,10 +144,11 @@ phoneSuite(null, () => {
         holds(await sheetWords(page, row("Sentinel", /^would have filed: Production error: the export/)), ["Export worker killed: out of memory", "would have filed: Production error: the export worker runs out of memory on large workspaces"], "a draft held back");
 
         holds(await said(foldOf(page, "Reviewer")), ["Comment mode: reviews are posted to the pull request", "6 of 25 reviews today (UTC)"], "reviewer");
-        await foldOf(page, "Reviewer").getByRole("button", { name: "Show all 8" }).tap();
+        await foldOf(page, "Reviewer").getByRole("button", { name: "Show all 9" }).tap();
         holds(await sheetWords(page, row("Reviewer", /^Move the billing/)), ["#7115", "State failed", "Head 0", "3 attempts", "claude/claude-opus-5-5", "answered: 2 findings", "no answer: runner timed out after 900s", "updated", "Open PR #7115"], "a failed review");
         holds(await sheetWords(page, row("Reviewer", /^Cache the workspace/)), ["3 inline · 1 outside the diff · review 880412"], "a posted review");
         holds(await sheetWords(page, row("Reviewer", /^Bump the lockfile/)), ["Why skipped lockfile-only diff"], "a skipped review");
+        holds(await sheetWords(page, row("Reviewer", /^Cover the audit log/)), ["Why skipped a tests-only diff"], "a tests-only pull request");
       } finally {
         await context.close();
       }

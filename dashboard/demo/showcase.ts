@@ -1351,12 +1351,13 @@ function reviewerOf(nowMs: number, ago: (ms: number) => string): NonNullable<Dem
     row(7118, "Cache the workspace lookup per request", "ada", "posted", 35, { mode: "comment", posted: posted(7118, 35, 880_412, 3, 1), runs: panel(3, 2) }),
     // Recorded in observe mode, before the reviewer was switched to comment.
     row(7117, "Validate webhook signatures before parsing", "bo", "observed", 80, { mode: "observe", posted: posted(7117, 80, null, 2, 0), runs: panel(1, 1) }),
-    row(7116, "Fix typos in the onboarding guide", "dex", "skipped", 130, { skipped: "docs-only diff" }),
+    row(7116, "Fix typos in the onboarding guide", "dex", "skipped", 130, { skipped: "a docs-only diff" }),
     row(7115, "Move the billing job to the queue", "cleo", "failed", 210, {
       attempts: 3,
       runs: [run("claude", "claude", "claude-opus-5-5", 2), run("codex", "codex", "gpt-5-codex", 0, { ok: false, why: "runner timed out after 900s" })],
     }),
     row(7114, "Bump the lockfile", "deps-bot", "skipped", 400, { skipped: "lockfile-only diff" }),
+    row(7113, "Cover the audit log's empty page", "bo", "skipped", 460, { skipped: "a tests-only diff" }),
   ];
   return { rules, pulls: { version: 1, pulls, today: { day: new Date(nowMs).toISOString().slice(0, 10), reviews: 6 } } }; // time-format: utc-day key — the reviewer store's day
 }

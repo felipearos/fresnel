@@ -18,7 +18,7 @@ const screen: Screen = {
     { sheet: "action held back", path: ofProject("/"), open: [press(/^Following/), press(/^Would have acted/), press(/^#4081/)], save: null },
     { sheet: "criterion not verifiable", path: ofProject("/"), open: [press(/^Following/), press(/^Not verifiable live/), press(/^The sort order/)], save: null },
     { sheet: "sentinel issue", path: ofProject("/"), open: [press(/^Sentinel/), press(/^Filed/), press(/^Login redirect loop/)], save: null },
-    { sheet: "reviewed pull request", path: ofProject("/"), open: [press(/^Reviewer/), press("Show all 8"), press(/^Move the billing job/)], save: null },
+    { sheet: "reviewed pull request", path: ofProject("/"), open: [press(/^Reviewer/), press("Show all 9"), press(/^Move the billing job/)], save: null },
   ],
 };
 
