@@ -9,7 +9,9 @@
  *   carry the plan's five-hour and seven-day utilisation.
  * - `usage-ledger.tsv`, where `usage/usage.py` books tokens per step. Its labels name
  *   the issue a session worked on (`claim #874`), and delegated runners that
- *   do not report a cost book their tokens here.
+ *   do not report a cost book their tokens here. So does each run of a
+ *   reviewer's panel (`reviewer/review.ts`), Claude's too, whose own stream
+ *   stays with the review: those rows are tokens with no cost.
  * - delegated `*.usage` sidecars paired with their redacted `*.log.jsonl`
  *   streams. OpenCode reports an incremental cost on each `step_finish`; the
  *   sidecar's exact token totals match that cost back to its ledger row.
@@ -569,6 +571,12 @@ const tokensOf = (tally: ModelTally): number => tally.input + tally.output + tal
 const usageKey = (usage: Pick<LedgerRow, "model" | "input" | "output" | "cacheRead" | "cacheWrite">): string =>
   [usage.model, usage.input, usage.output, usage.cacheRead, usage.cacheWrite].join("\0");
 
+/** A row `reviewer/review.ts` booked for one run of its panel. Its Claude model id is bare, so only the label tells it from the session's own. */
+const isPanelRow = (row: LedgerRow): boolean => row.label.startsWith("reviewer-panel:");
+
+/** A panel's model has a line of its own: its tokens have no price, and beside the session's cost for the same model they would read as paid by it. */
+const ledgerModel = (row: LedgerRow): string => (isPanelRow(row) ? `${row.model} (panel)` : row.model);
+
 const stageForExternal = (label: string): string => {
   for (const stage of ["mapper", "review.standards", "review.spec", "review.correctness"]) {
     if (label.startsWith(`${stage}:`)) return stage;
@@ -761,14 +769,17 @@ export function summarizeUsage(logs: readonly LoopLogs[], nowMs: number): UsageR
 
     // Delegated runners book `provider/model` rows. OpenCode's raw event log
     // also reports per-step cost; when its usage totals match the ledger row,
-    // that row is priced. Runners without such a report remain token-only.
+    // that row is priced. Runners without such a report remain token-only, and
+    // so does a reviewer's panel, on any runner.
     for (const row of loop.ledger) {
-      if (!row.model.includes("/")) continue;
+      const panel = isPanelRow(row);
+      if (!panel && !row.model.includes("/")) continue;
       const tokens = row.input + row.output + row.cacheRead + row.cacheWrite;
       if (tokens === 0) continue;
       const run = { input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite };
       const task = taskFor(loop.loop, issueOf(row.session), row.at);
-      const reportedCosts = externalByUsage.get(usageKey(row));
+      // OpenCode reports 0 for a panel run on the Go plan, which is no price.
+      const reportedCosts = panel ? undefined : externalByUsage.get(usageKey(row));
       const reportedCost = reportedCosts?.shift();
       if (reportedCost !== undefined) {
         const ageMs = nowMs - Date.parse(row.at);
@@ -791,11 +802,11 @@ export function summarizeUsage(logs: readonly LoopLogs[], nowMs: number): UsageR
         continue;
       }
       task.unpricedTokens += tokens;
-      addModel(task.models, row.model, run, null);
-      addModel(loopModels, row.model, run, null);
+      addModel(task.models, ledgerModel(row), run, null);
+      addModel(loopModels, ledgerModel(row), run, null);
       loopView.unpricedTokens += tokens;
-      if (nowMs - Date.parse(row.at) <= 168 * HOUR_MS) addModel(weekModels, row.model, run, null);
-      addDaily(row.at, row.model, run, null);
+      if (nowMs - Date.parse(row.at) <= 168 * HOUR_MS) addModel(weekModels, ledgerModel(row), run, null);
+      addDaily(row.at, ledgerModel(row), run, null);
     }
 
     // Codex emits token deltas while a turn is running. Ledger checkpoints
@@ -805,7 +816,7 @@ export function summarizeUsage(logs: readonly LoopLogs[], nowMs: number): UsageR
       JSON.stringify([row.run, row.session, row.model]);
     const booked = new Map<string, ModelTally>();
     for (const row of loop.ledger) {
-      if (row.model.startsWith("codex/") && !/^(delegated|mapper|review\.standards|review\.spec):/.test(row.label)) {
+      if (row.model.startsWith("codex/") && !/^(delegated|mapper|review\.standards|review\.spec|review\.correctness|reviewer-panel):/.test(row.label)) {
         addModel(booked, tokenKey(row), row, null);
       }
     }

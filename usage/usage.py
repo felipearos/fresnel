@@ -44,7 +44,9 @@ record themselves into the same ledger:
     ralph/usage.py --record-external opencode-go/deepseek-v4-flash \
         --input N --output N --cache-read N --step "..."
 
-Those rows are folded back into all three scopes by model id. With none
+Those rows are folded back into all three scopes: by model id
+(`provider/model`), or by label for a reviewer panel's (`reviewer-panel: ...`,
+reviewer/review.ts), whose Claude runs carry a bare model id. With none
 present — delegation off, or pure Claude Code — every number here is exactly
 what it was before delegation existed.
 """
@@ -119,6 +121,9 @@ CONTEXT_WINDOWS = {
     "codex/": 400_000,
 }
 
+# A row reviewer/review.ts booked for one run of its panel starts with this.
+PANEL_LABEL = "reviewer-panel:"
+
 FIELDS = ("input", "output", "cache_5m", "cache_1h", "cache_read")
 
 
@@ -150,8 +155,8 @@ def is_external(model: str) -> bool:
     """True for a delegated executor (ralph/delegate.sh).
 
     Claude Code writes bare model ids; delegated rows are always recorded in
-    `provider/model` form, so the slash is the discriminator. Nothing else in
-    this file needs to know what a delegate is.
+    `provider/model` form, so the slash is the discriminator. The one exception
+    is a reviewer panel's Claude run, which `read_external` knows by its label.
     """
     return "/" in (model or "")
 
@@ -368,7 +373,9 @@ def read_external(run_id: str, session: str, step_no: int | None = None):
             parts = line_.rstrip("\n").split("\t")
             if len(parts) < 11 or parts[0] != run_id or parts[1] != session:
                 continue
-            if not is_external(parts[5]):
+            # A panel's Claude run has a bare model id, like this session's own
+            # steps, which the transcript already counts: only its label tells.
+            if not is_external(parts[5]) and not parts[4].startswith(PANEL_LABEL):
                 continue
             if step_no is not None and parts[2] != str(step_no):
                 continue
@@ -496,8 +503,8 @@ def main() -> int:
     ap.add_argument("--no-record", action="store_true",
                     help="report without advancing the step baseline or ledger")
     ap.add_argument("--record-external", metavar="PROVIDER/MODEL",
-                    help="record delegated executor usage (ralph/delegate.sh) "
-                         "against the current step, then exit")
+                    help="record delegated usage (an executor's, or a reviewer panel's "
+                         "run, whose Claude model id is bare) against the current step, then exit")
     for f in ("input", "output", "cache-read", "cache-write"):
         ap.add_argument(f"--{f}", type=int, default=0)
     args = ap.parse_args()
